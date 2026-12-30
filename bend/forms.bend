@@ -1,7 +1,20 @@
 import ./spike.bend as Spike
 import ./shapes.bend as Shapes
 import ./more.bend as More
-import ./refused.bend as Refused
+
+def repeat(n: Nat, x: U32) -> U32:
+  match n:
+    case 0n:
+      x
+    case 1n+m:
+      repeat(m, (x + 1 : U32))
+
+def if_small(x: U32, b: Bool) -> U32:
+  match b:
+    case True{}:
+      x
+    case False{}:
+      7
 
 def up(n: Nat, +i: U32, xs: List<&1, U32>) -> List<&1, U32>:
   match n:
@@ -17,10 +30,10 @@ def trees(limit: U32, x: U32) -> U32:
   Shapes.run(limit, [7, x, 4000000000])
 
 def loop(n: U32, x: U32) -> U32:
-  Refused.loop(U32.to_nat(n), x)
+  repeat(U32.to_nat(n), x)
 
 def choose(x: U32, +y: U32) -> U32:
-  Refused.choose(x, U32.is_lt(y, 5))
+  if_small(x, U32.is_lt(y, 5))
 
 def compare(+a: U32, +b: U32) -> U32:
   More.both(a, b)
