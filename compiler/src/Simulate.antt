@@ -360,7 +360,7 @@ mod _ (book : Book) where
   if_live_of (PartGives.p_live q _ _ _ l _) = rw l refl
   if_live_of (PartGives.p_dead q _ _ l) = rw l refl
 
-  operate_at : (k : String) (o : Operator) (a b : ℕ)
+  pub operate_at : (k : String) (o : Operator) (a b : ℕ)
       → operator_of k ≡ some o
       → a < modulus
       → b < modulus
