@@ -65,9 +65,9 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) (fe
 
   -- Code that may run with these slots set, and whose blocks start at `next`.
   pub record Sound (c : Code) (set_ : List ℕ) (next : ℕ) : Type 0 where
-    reads_set : is_sound exists c set_ ≡ true
-    has_numbers : all_valid labels c ≡ true
-    sits : Sits c next
+    pub reads_set : is_sound exists c set_ ≡ true
+    pub has_numbers : all_valid labels c ≡ true
+    pub sits : Sits c next
 
   abbrev pub Good : List ℕ → Slots → Regs → Type 0
   Good set_ slots r =
@@ -103,10 +103,10 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) (fe
 
   -- The heap is below the stack.
   pub record World (h : Heap) (frames : List Frame) (r : Regs) (m : Memory) : Type 0 where
-    cells : Holds h m
-    at_top : r top ≡ BendMir.Machine.size h
-    below : BendMir.Machine.size h ≤ r stack
-    frames_there : Stack frames (r stack) m
+    pub cells : Holds h m
+    pub at_top : r top ≡ BendMir.Machine.size h
+    pub below : BendMir.Machine.size h ≤ r stack
+    pub frames_there : Stack frames (r stack) m
 
   -- ---- Slots
 
