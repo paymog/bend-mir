@@ -1,0 +1,1342 @@
+-- The register code of a block does what the block machine does.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.String use String
+from BendMir.Calls use both
+from BendMir.Code use
+    Code, Packed, Slot, Target, Word, bits, code, fields, nat, u32, all_in, apart, broken, call, cell, choose, close, closure, count_up,
+    function, give, has, in_a_cell, is_new, is_reachable, is_sound, is_unit, jump, label, nothing, operate,
+    pack, pair, put, split, stuck, too_large, used, word
+from BendMir.Emit use
+    is_label, is_valid,
+    Entries, Fact, Facts, all_valid, block_of_arguments, block_of_closure, block_of_return, emit, entry_of,
+    fact, go, inner, is_pair, known_labels, label_number, load_all, number, pass, push, receive, room, somes,
+    store_all
+from BendMir.Encoded use Valid, valid
+from BendMir.Machine use
+    splits, pairs, both_items, unpack,
+    Ends, Frame, Heap, Item, Next, Slots, State, all_arguments, all_captures, argument, body, captured,
+    closed, fields_of, finishes, first_of, frame, full, goes, grow, heap, in_closure, in_order, is_the_label,
+    item, one, set, state, step, two, word_in, wrong
+from BendMir.Paired use less_by, no_equal, no_less, yes_equal, yes_less
+from BendMir.Pieces use Kept, Right, is_in, kept_put, made_in, on_test, put_there, same_slot
+from BendMir.Registers use
+    Leads, Low, Memory, Post, Reg, Regs, block, change, kind, put as assign, same_reg, size, slot, stack, top, transfer, x, y, z
+use BendMir.Halves
+use BendMir.Kinds
+use BendMir.Pieces
+use BendMir.Registers
+use native.Bool
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) (few_labels : length labels < kind)
+    (capacity : ℕ) (small : capacity ≤ kind)
+    (entries : Entries) (code_for : String → ℕ → Code) (exists : String → ℕ → Bool) (arms : ℕ → Low) where
+
+  -- ---- What a state's registers and memory hold
+
+  -- The blocks inside this code are where the emitter put them.
+  abbrev pub Sits : Code → (next : ℕ) → Type 0
+  Sits (give _) next = Unit
+  Sits stuck next = Unit
+  Sits broken next = Unit
+  Sits (put _ _ rest) next = Sits rest next
+  Sits (pair _ _ _ rest) next = Sits rest next
+  Sits (split _ _ rest) next = Sits rest next
+  Sits (choose _ _ hit miss) next = Sits hit next × Sits miss (next + inner hit)
+  Sits (operate _ _ _ _ rest) next = Sits rest next
+  Sits (close _ captures c rest) next =
+      (arms next ≡ block_of_closure labels entries (length captures) c (suc next))
+      × Sits c (suc next) × Sits rest (suc (next + inner c))
+  Sits (jump _ _) next = Unit
+  Sits (call _ _ d saved rest) next =
+      (arms next ≡ block_of_return labels entries d saved rest (suc next)) × Sits rest (suc next)
+  Sits (apart captures args d saved c rest) next =
+      (arms next ≡ block_of_arguments labels entries (length captures + length args) c (suc next))
+      × Sits c (suc next)
+      × (arms (suc (next + inner c)) ≡ block_of_return labels entries d saved rest (suc (suc (next + inner c))))
+      × Sits rest (suc (suc (next + inner c)))
+
+  -- Code that may run with these slots set, and whose blocks start at `next`.
+  pub record Sound (c : Code) (set_ : List ℕ) (next : ℕ) : Type 0 where
+    reads_set : is_sound exists c set_ ≡ true
+    has_numbers : all_valid labels c ≡ true
+    sits : Sits c next
+
+  abbrev pub Good : List ℕ → Slots → Regs → Type 0
+  Good set_ slots r =
+      (s : ℕ) → has s set_ ≡ true → (r (slot s) ≡ number labels (slots s)) × Valid labels (slots s)
+
+  abbrev pub Known : Facts → Slots → List ℕ → Type 0
+  Known facts slots set_ =
+      (s : ℕ) (f : Fact) → fact facts s ≡ some f → (has s set_ ≡ true) × Right (some f) (slots s)
+
+  abbrev pub At : Item → Heap → Memory → ℕ → Type 0
+  At (one w) h m i = (m i ≡ number labels w) × Valid labels w
+  At (body count c) h m i =
+      (0 < m i)
+      × (arms (m i) ≡ block_of_closure labels entries count c (suc (m i)))
+      × Sound c (count_up 0 (suc count)) (suc (m i))
+      × ((j : ℕ) → j < count → (w : Word) × (item h (i + suc j) ≡ some (one w)))
+
+  abbrev pub Holds : Heap → Memory → Type 0
+  Holds h m = (i : ℕ) (it : Item) → item h i ≡ some it → (i < BendMir.Machine.size h) × At it h m i
+
+  abbrev pub Saved : List ℕ → Slots → (at : ℕ) → Memory → Type 0
+  Saved [] slots p m = Unit
+  Saved (s ∷ rest) slots p m = ((m p ≡ number labels (slots s)) × Valid labels (slots s)) × Saved rest slots (suc p) m
+
+  abbrev pub Stack : List Frame → (at : ℕ) → Memory → Type 0
+  Stack [] p m = (m p ≡ 0) × (p < capacity)
+  Stack (frame d saved rest slots ∷ frames) p m =
+      (0 < m p)
+      × (arms (m p) ≡ block_of_return labels entries d saved rest (suc (m p)))
+      × Sound rest (d ∷ saved) (suc (m p))
+      × Saved saved slots (suc p) m
+      × Stack frames (p + suc (length saved)) m
+
+  -- The heap is below the stack.
+  pub record World (h : Heap) (frames : List Frame) (r : Regs) (m : Memory) : Type 0 where
+    cells : Holds h m
+    at_top : r top ≡ BendMir.Machine.size h
+    below : BendMir.Machine.size h ≤ r stack
+    frames_there : Stack frames (r stack) m
+
+  -- ---- Slots
+
+  split_or : (b : Bool) (c : Bool) → cond b true c ≡ true → (b ≡ false → c ≡ true)
+  split_or true c _ never = absurd (false≢true (sym never))
+  split_or false c is _ = is
+
+  pub good_put : (set_ : List ℕ) (slots : Slots) (r r' : Regs) (d : ℕ) (w : Word)
+      → Good set_ slots r
+      → Valid labels w
+      → r' (slot d) ≡ number labels w
+      → ((s : ℕ) → eqb s d ≡ false → r' (slot s) ≡ r (slot s))
+      → Good (d ∷ set_) (set slots d w) r'
+  good_put set_ slots r r' d w good ok at_d same_ s = by (eqb s d) refl
+    where
+      by : (b : Bool) → eqb s d ≡ b → cond b true (has s set_) ≡ true
+          → (r' (slot s) ≡ number labels (cond b w (slots s))) × Valid labels (cond b w (slots s))
+      by true is _ = (ap (λ s. r' (slot s)) ((native.Bool.eqb-eq-true_iff s d).0 is) ∙ at_d, ok)
+      by false is there = let old = good s there in (same_ s is ∙ old.0, old.1)
+
+  pub known_put : (set_ : List ℕ) (facts : Facts) (slots : Slots) (d : ℕ) (w : Word) (f : Fact)
+      → Known facts slots set_
+      → Right (some f) w
+      → Known ((d, f) ∷ facts) (set slots d w) (d ∷ set_)
+  known_put set_ facts slots d w f known right_ s g = by (eqb s d)
+    where
+      by : (b : Bool) → cond b (some f) (fact facts s) ≡ some g
+          → (cond b true (has s set_) ≡ true) × Right (some g) (cond b w (slots s))
+      by true is = (refl, subst (λ o. Right o w) is right_)
+      by false is = known s g is
+
+  -- A new slot is one about which nothing is known.
+  pub known_new : (set_ : List ℕ) (facts : Facts) (slots : Slots) (d : ℕ) (w : Word)
+      → Known facts slots set_
+      → is_new d set_ ≡ true
+      → Known facts (set slots d w) (d ∷ set_)
+  known_new set_ facts slots d w known new s g is = by (eqb s d) refl
+    where
+      by : (b : Bool) → eqb s d ≡ b
+          → (cond b true (has s set_) ≡ true) × Right (some g) (cond b w (slots s))
+      by true here =
+          let there : has d set_ ≡ true =
+            subst (λ s. has s set_ ≡ true) ((native.Bool.eqb-eq-true_iff s d).0 here) (known s g is).0 in
+          absurd (false≢true (subst (λ b. cond b false true ≡ true) there new))
+      by false _ = known s g is
+
+  -- ---- The heap
+
+  pub kept_at : (n : ℕ) (f : ℕ → Option Item) (count : ℕ) (new : ℕ → Option Item) (m m' : Memory)
+      (it : Item) (i : ℕ)
+      → Holds (heap n f) m
+      → ((i : ℕ) → i < n → m' i ≡ m i)
+      → i < n
+      → At it (heap n f) m i
+      → At it (grow (heap n f) count new) m' i
+  kept_at n f count new m m' (one w) i holds same_ less (is, ok) = (same_ i less ∙ is, ok)
+  kept_at n f count new m m' (body captures c) i holds same_ less (more_, is, sound, there) =
+      subst (λ k. (0 < k)
+          × (arms k ≡ block_of_closure labels entries captures c (suc k))
+          × Sound c (count_up 0 (suc captures)) (suc k)
+          × ((j : ℕ) → j < captures
+            → (w : Word) × (item (grow (heap n f) count new) (i + suc j) ≡ some (one w))))
+        (sym (same_ i less))
+        (more_, is, sound, λ j under.
+          let old = there j under in
+          (old.0, rw (yes_less (i + suc j) n (holds (i + suc j) (one old.0) old.1).0) old.1))
+
+  pub holds_grown : (n : ℕ) (f : ℕ → Option Item) (count : ℕ) (new : ℕ → Option Item) (m m' : Memory)
+      → Holds (heap n f) m
+      → ((i : ℕ) → i < n → m' i ≡ m i)
+      → ((j : ℕ) (it : Item) → new j ≡ some it
+        → (j < count) × At it (grow (heap n f) count new) m' (n + j))
+      → Holds (grow (heap n f) count new) m'
+  holds_grown n f count new m m' holds same_ fresh i it = by (ltb i n) refl
+    where
+      by : (b : Bool) → ltb i n ≡ b → cond b (f i) (new (i - n)) ≡ some it
+          → (i < n + count) × At it (grow (heap n f) count new) m' i
+      by true is old =
+          let less = (native.Bool.ltb-eq-true_iff i n).0 is in
+          (omega only less, kept_at n f count new m m' it i holds same_ less (holds i it old).1)
+      by false is there =
+          let over = (native.Bool.ltb-eq-false_iff i n).0 is in
+          let old = fresh (i - n) it there in
+          let less = old.0 in
+          (omega only (less, over),
+            subst (At it (grow (heap n f) count new) m') (let is : n + (i - n) ≡ i = omega only over in is) old.1)
+
+  -- ---- The stack
+
+  pub saved_kept : (saved : List ℕ) (slots : Slots) (p : ℕ) (m m' : Memory)
+      → ((i : ℕ) → p ≤ i → m' i ≡ m i)
+      → Saved saved slots p m
+      → Saved saved slots p m'
+  saved_kept [] slots p m m' same_ _ = tt
+  saved_kept (s ∷ rest) slots p m m' same_ ((is, ok), later) =
+      ((same_ p (omega) ∙ is, ok), saved_kept rest slots (suc p) m m' (λ i more_. same_ i (omega only more_)) later)
+
+  pub stack_kept : (frames : List Frame) (p : ℕ) (m m' : Memory)
+      → ((i : ℕ) → p ≤ i → m' i ≡ m i)
+      → Stack frames p m
+      → Stack frames p m'
+  stack_kept [] p m m' same_ (is, less) = (same_ p (omega) ∙ is, less)
+  stack_kept (frame d saved rest slots ∷ frames) p m m' same_ (more_, is, sound, there, later) =
+      let there' = saved_kept saved slots (suc p) m m' (λ i more_. same_ i (omega only more_)) there in
+      let later' = stack_kept frames (p + suc (length saved)) m m' (λ i more_. same_ i (omega only more_)) later in
+      subst (λ k. (0 < k) × (arms k ≡ block_of_return labels entries d saved rest (suc k))
+          × Sound rest (d ∷ saved) (suc k) × Saved saved slots (suc p) m'
+          × Stack frames (p + suc (length saved)) m')
+        (sym (same_ p (omega))) (more_, is, sound, there', later')
+
+  pub stack_inside : (frames : List Frame) (p : ℕ) (m : Memory) → Stack frames p m → p < capacity
+  stack_inside [] p m (_, less) = less
+  stack_inside (frame d saved rest slots ∷ frames) p m (_, _, _, _, later) =
+      let less = stack_inside frames (p + suc (length saved)) m later in omega only less
+
+  -- ---- Loops over slots
+
+  or_right : (b c : Bool) → c ≡ true → cond b true c ≡ true
+  or_right true _ _ = refl
+  or_right false _ is = is
+
+  neither : (b c : Bool) → cond b true c ≡ false → (b ≡ false) × (c ≡ false)
+  neither true _ never = absurd (false≢true (sym never))
+  neither false _ is = (refl, is)
+
+  pub stores : (saved : List ℕ) (slots : Slots) (p : ℕ) (rest : Low) (r : Regs) (m : Memory) (Q : Post)
+      → r x ≡ p
+      → p + length saved ≤ capacity
+      → Good saved slots r
+      → ((r' : Regs) (m' : Memory)
+        → Kept [ x ] r r'
+        → r' x ≡ p + length saved
+        → Saved saved slots p m'
+        → ((i : ℕ) → i < p → m' i ≡ m i)
+        → ((i : ℕ) → p + length saved ≤ i → m' i ≡ m i)
+        → Leads capacity rest r' m' Q)
+      → Leads capacity (store_all saved rest) r m Q
+  stores [] slots p rest r m Q at_x room_ good after =
+      after r m (λ _ _. refl) (omega only at_x) tt (λ _ _. refl) (λ _ _. refl)
+  stores (s ∷ more) slots p rest r m Q at_x room_ good after =
+      (omega only (at_x, room_),
+        stores more slots (suc p) rest r1 m1 Q (omega only (at_x, room_, small)) (omega only room_)
+          (λ t there. good t (or_right (eqb t s) (has t more) there))
+          λ r' m' kept at_x' there under over.
+            after r' m'
+              (λ e outside. kept e outside ∙ kept_put [ x ] r r x ((r x + 1) % size) refl (λ _ _. refl) e outside)
+              (omega only at_x')
+              ((under p (omega) ∙ here ∙ first.0, first.1), there)
+              (λ i less. under i (omega only less) ∙ other i (omega only less))
+              (λ i more_. over i (omega only more_) ∙ other i (omega only more_)))
+    where
+      r1 : Regs
+      r1 = assign x ((r x + 1) % size) r
+      m1 : Memory
+      m1 = change m (r x) (r (slot s))
+      first : (r (slot s) ≡ number labels (slots s)) × Valid labels (slots s)
+      first = good s (rw (same_slot s) refl)
+      here : m1 p ≡ r (slot s)
+      here = rw (yes_equal p (r x) (sym at_x)) refl
+      other : (i : ℕ) → i ≢ p → m1 i ≡ m i
+      other i differs = rw (no_equal i (r x) λ is. differs (is ∙ at_x)) refl
+
+  abbrev is_loaded : Reg → List ℕ → Bool
+  is_loaded BendMir.Registers.x saved = true
+  is_loaded (BendMir.Registers.slot s) saved = has s saved
+  is_loaded _ _ = false
+
+  pub loads : (saved : List ℕ) (slots : Slots) (p : ℕ) (rest : Low) (r : Regs) (m : Memory) (Q : Post)
+      → r x ≡ p
+      → p + length saved < capacity
+      → Saved saved slots (suc p) m
+      → ((r' : Regs)
+        → Good saved slots r'
+        → r' x ≡ p + length saved
+        → ((e : Reg) → is_loaded e saved ≡ false → r' e ≡ r e)
+        → Leads capacity rest r' m Q)
+      → Leads capacity (load_all saved rest) r m Q
+  loads [] slots p rest r m Q at_x room_ there after =
+      after r (λ s never. absurd (false≢true never)) (omega only at_x) (λ _ _. refl)
+  loads (s ∷ more) slots p rest r m Q at_x room_ (first, there) after =
+      (omega only (next_is, room_),
+        loads more slots (suc p) rest r2 m Q next_is (omega only room_) there
+          λ r' good at_x' kept. after r' (both_good r' good kept) (omega only at_x') (through r' kept))
+    where
+      r1 : Regs
+      r1 = assign x ((r x + 1) % size) r
+      r2 : Regs
+      r2 = assign (slot s) (m (r1 x)) r1
+      next_is : (r x + 1) % size ≡ suc p
+      next_is = omega only (at_x, room_, small)
+      both_good : (r' : Regs) → Good more slots r'
+          → ((e : Reg) → is_loaded e more ≡ false → r' e ≡ r2 e)
+          → Good (s ∷ more) slots r'
+      both_good r' good kept t = by (has t more) (eqb t s) refl refl
+        where
+          by : (b c : Bool) → has t more ≡ b → eqb t s ≡ c → cond c true b ≡ true
+              → (r' (slot t) ≡ number labels (slots t)) × Valid labels (slots t)
+          by true _ is _ _ = good t is
+          by false true out is _ =
+              let same_ = (native.Bool.eqb-eq-true_iff t s).0 is in
+              (kept (slot t) out ∙ rw is (ap m next_is ∙ first.0 ∙ ap (λ s. number labels (slots s)) (sym same_)),
+                subst (λ s. Valid labels (slots s)) (sym same_) first.1)
+          by false false _ _ never = absurd (false≢true never)
+      through : (r' : Regs) → ((e : Reg) → is_loaded e more ≡ false → r' e ≡ r2 e)
+          → (e : Reg) → is_loaded e (s ∷ more) ≡ false → r' e ≡ r e
+      through r' kept BendMir.Registers.block _ = kept block refl
+      through r' kept BendMir.Registers.top _ = kept top refl
+      through r' kept BendMir.Registers.stack _ = kept stack refl
+      through r' kept BendMir.Registers.x never = absurd (false≢true (sym never))
+      through r' kept BendMir.Registers.y _ = kept y refl
+      through r' kept BendMir.Registers.z _ = kept z refl
+      through r' kept (BendMir.Registers.transfer i) _ = kept (transfer i) refl
+      through r' kept (BendMir.Registers.slot t) out =
+          let halves = neither (eqb t s) (has t more) out in
+          kept (slot t) halves.1 ∙ rw halves.0 refl
+
+  -- Registers of a loop from `first` on.
+  abbrev is_passed : ℕ → Reg → Bool
+  is_passed first (BendMir.Registers.transfer i) = cond (ltb i first) false true
+  is_passed _ _ = false
+
+  abbrev is_received : ℕ → Reg → Bool
+  is_received first (BendMir.Registers.slot i) = cond (ltb i first) false true
+  is_received _ _ = false
+
+  before_ : (i first : ℕ) → cond (ltb i first) false true ≡ false → i < first
+  before_ i first out = by (ltb i first) refl out
+    where
+      by : (b : Bool) → ltb i first ≡ b → cond b false true ≡ false → i < first
+      by true is _ = (native.Bool.ltb-eq-true_iff i first).0 is
+      by false _ never = absurd (false≢true (sym never))
+
+  one_passed : (first : ℕ) (s : Slot) (more : List Slot) (slots : Slots) (v : ℕ) (r : Regs) (rest : Low)
+      (m : Memory) (Q : Post)
+      → v ≡ number labels (argument slots s)
+      → ((r' : Regs)
+        → ((i : ℕ) → i < suc (length more)
+          → r' (transfer (first + i)) ≡ number labels (in_order (argument slots s ∷ all_arguments slots more) i))
+        → ((e : Reg) → is_passed first e ≡ false → r' e ≡ r e)
+        → Leads capacity rest r' m Q)
+      → (r' : Regs)
+      → ((i : ℕ) → i < length more
+        → r' (transfer (suc first + i)) ≡ number labels (in_order (all_arguments slots more) i))
+      → ((e : Reg) → is_passed (suc first) e ≡ false → r' e ≡ assign (transfer first) v r e)
+      → Leads capacity rest r' m Q
+  one_passed first s more slots v r rest m Q is after r' there kept = after r' values through
+    where
+      values : (i : ℕ) → i < suc (length more)
+          → r' (transfer (first + i)) ≡ number labels (in_order (argument slots s ∷ all_arguments slots more) i)
+      values zero _ =
+          ap (λ i. r' (transfer i)) (let plain : first + 0 ≡ first = omega in plain)
+          ∙ kept (transfer first) (rw (yes_less first (suc first) omega) refl)
+          ∙ rw (same_slot first) is
+      values (suc i) less =
+          ap (λ i. r' (transfer i)) (let plain : first + suc i ≡ suc first + i = omega in plain)
+          ∙ there i (omega only less)
+      through : (e : Reg) → is_passed first e ≡ false → r' e ≡ r e
+      through BendMir.Registers.block _ = kept block refl
+      through BendMir.Registers.top _ = kept top refl
+      through BendMir.Registers.stack _ = kept stack refl
+      through BendMir.Registers.x _ = kept x refl
+      through BendMir.Registers.y _ = kept y refl
+      through BendMir.Registers.z _ = kept z refl
+      through (BendMir.Registers.slot t) _ = kept (slot t) refl
+      through (BendMir.Registers.transfer i) out =
+          let less = before_ i first out in
+          kept (transfer i) (rw (yes_less i (suc first) (omega only less)) refl)
+          ∙ rw (no_equal i first (omega only less)) refl
+
+  pub passes : (first : ℕ) (args : List Slot) (slots : Slots) (set_ : List ℕ) (rest : Low) (r : Regs)
+      (m : Memory) (Q : Post)
+      → Good set_ slots r
+      → all_in (used args) set_ ≡ true
+      → ((r' : Regs)
+        → ((i : ℕ) → i < length args
+          → r' (transfer (first + i)) ≡ number labels (in_order (all_arguments slots args) i))
+        → ((e : Reg) → is_passed first e ≡ false → r' e ≡ r e)
+        → Leads capacity rest r' m Q)
+      → Leads capacity (pass first args rest) r m Q
+  passes first [] slots set_ rest r m Q good there after = after r (λ i never. absurd (omega only never)) (λ _ _. refl)
+  passes first (some s ∷ more) slots set_ rest r m Q good there after =
+      let halves = both (has s set_) _ there in
+      passes (suc first) more slots set_ rest (assign (transfer first) (r (slot s)) r) m Q good halves.1
+        (one_passed first (some s) more slots (r (slot s)) r rest m Q (good s halves.0).0 after)
+  passes first (none ∷ more) slots set_ rest r m Q good there after =
+      passes (suc first) more slots set_ rest (assign (transfer first) 0 r) m Q good there
+        (one_passed first none more slots 0 r rest m Q refl after)
+
+  pub receives : (first count : ℕ) (rest : Low) (r : Regs) (m : Memory) (Q : Post)
+      → ((r' : Regs)
+        → ((i : ℕ) → i < count → r' (slot (first + i)) ≡ r (transfer (first + i)))
+        → ((e : Reg) → is_received first e ≡ false → r' e ≡ r e)
+        → Leads capacity rest r' m Q)
+      → Leads capacity (receive first count rest) r m Q
+  receives first zero rest r m Q after = after r (λ i never. absurd (omega only never)) (λ _ _. refl)
+  receives first (suc count) rest r m Q after =
+      receives (suc first) count rest (assign (slot first) (r (transfer first)) r) m Q
+        λ r' there kept. after r' (values r' there kept) (through r' kept)
+    where
+      values : (r' : Regs)
+          → ((i : ℕ) → i < count → r' (slot (suc first + i)) ≡ r (transfer (suc first + i)))
+          → ((e : Reg) → is_received (suc first) e ≡ false → r' e ≡ assign (slot first) (r (transfer first)) r e)
+          → (i : ℕ) → i < suc count → r' (slot (first + i)) ≡ r (transfer (first + i))
+      values r' there kept zero _ =
+          subst (λ i. r' (slot i) ≡ r (transfer i)) (let plain : first ≡ first + 0 = omega in plain)
+            (kept (slot first) (rw (yes_less first (suc first) omega) refl) ∙ rw (same_slot first) refl)
+      values r' there kept (suc i) less =
+          subst (λ i. r' (slot i) ≡ r (transfer i)) (let plain : suc first + i ≡ first + suc i = omega in plain)
+            (there i (omega only less))
+      through : (r' : Regs)
+          → ((e : Reg) → is_received (suc first) e ≡ false → r' e ≡ assign (slot first) (r (transfer first)) r e)
+          → (e : Reg) → is_received first e ≡ false → r' e ≡ r e
+      through r' kept BendMir.Registers.block _ = kept block refl
+      through r' kept BendMir.Registers.top _ = kept top refl
+      through r' kept BendMir.Registers.stack _ = kept stack refl
+      through r' kept BendMir.Registers.x _ = kept x refl
+      through r' kept BendMir.Registers.y _ = kept y refl
+      through r' kept BendMir.Registers.z _ = kept z refl
+      through r' kept (BendMir.Registers.transfer t) _ = kept (transfer t) refl
+      through r' kept (BendMir.Registers.slot i) out =
+          let less = before_ i first out in
+          kept (slot i) (rw (yes_less i (suc first) (omega only less)) refl)
+          ∙ rw (no_equal i first (omega only less)) refl
+
+  pub in_count : (first count s : ℕ) → has s (count_up first count) ≡ true → s < first + count
+  in_count first zero s never = absurd (false≢true never)
+  in_count first (suc count) s here = by (eqb s first) refl (in_count (suc first) count s) here
+    where
+      by : (b : Bool) → eqb s first ≡ b
+          → (has s (count_up (suc first) count) ≡ true → s < suc first + count)
+          → cond b true (has s (count_up (suc first) count)) ≡ true
+          → s < first + suc count
+      by true is _ _ = let same_ = (native.Bool.eqb-eq-true_iff s first).0 is in omega only same_
+      by false _ later there = let less = later there in omega only less
+
+  pub counted : (first count s : ℕ) → first ≤ s → s < first + count → has s (count_up first count) ≡ true
+  counted first zero s more_ less = absurd (omega only (more_, less))
+  counted first (suc count) s more_ less = by (eqb s first) refl (counted (suc first) count s)
+    where
+      by : (b : Bool) → eqb s first ≡ b
+          → (suc first ≤ s → s < suc first + count → has s (count_up (suc first) count) ≡ true)
+          → cond b true (has s (count_up (suc first) count)) ≡ true
+      by true _ _ = refl
+      by false is later =
+          let differs = (native.Bool.eqb-eq-false_iff s first).0 is in
+          later (omega only (more_, differs)) (omega only less)
+
+  -- Every word that a list gives has a number, also past its end.
+  pub arguments_valid : (args : List Slot) (slots : Slots) (set_ : List ℕ) (r : Regs)
+      → Good set_ slots r
+      → all_in (used args) set_ ≡ true
+      → (i : ℕ) → Valid labels (in_order (all_arguments slots args) i)
+  arguments_valid [] slots set_ r good there i = (omega, omega)
+  arguments_valid (some s ∷ more) slots set_ r good there zero = (good s (both (has s set_) _ there).0).1
+  arguments_valid (some s ∷ more) slots set_ r good there (suc i) =
+      arguments_valid more slots set_ r good (both (has s set_) _ there).1 i
+  arguments_valid (none ∷ more) slots set_ r good there zero = (omega, omega)
+  arguments_valid (none ∷ more) slots set_ r good there (suc i) = arguments_valid more slots set_ r good there i
+
+  -- ---- Into a block
+
+  length_up : (first count : ℕ) → length (count_up first count) ≡ count
+  length_up first zero = refl
+  length_up first (suc count) = ap suc (length_up (suc first) count)
+
+  first_in_order : (ws : List Word) → first_of ws ≡ in_order ws 0
+  first_in_order [] = refl
+  first_in_order (_ ∷ _) = refl
+
+  pub moved : (h : Heap) (frames : List Frame) (r r' : Regs) (m : Memory)
+      → World h frames r m
+      → r' top ≡ r top
+      → r' stack ≡ r stack
+      → World h frames r' m
+  moved h frames r r' m world same_top same_stack = record {
+    cells = world.cells;
+    at_top = same_top ∙ world.at_top;
+    below = subst (λ p. BendMir.Machine.size h ≤ p) (sym same_stack) world.below;
+    frames_there = subst (λ p. Stack frames p m) (sym same_stack) world.frames_there;
+  }
+
+  mod _ (last : Word) (Running : Post)
+      (enter : (r : Regs) (m : Memory) → 0 < r block → Leads capacity (arms (r block)) r m Running → Running r m)
+      (stop : (r : Regs) (m : Memory) → r block ≡ 0 → r (transfer 0) ≡ number labels last → Running r m)
+      (functions : (k : String) (n : ℕ) → exists k n ≡ true
+        → (0 < entry_of entries k n)
+          × (arms (entry_of entries k n)
+            ≡ block_of_arguments labels entries n (code_for k n) (suc (entry_of entries k n)))
+          × Sound (code_for k n) (count_up 0 n) (suc (entry_of entries k n))) where
+    -- The register code of this state runs well.
+    abbrev pub Simulated : State → Type 0
+    Simulated (state c slots h frames) =
+        (set_ : List ℕ) (facts : Facts) (next : ℕ) (r : Regs) (m : Memory)
+        → 0 < next
+        → Sound c set_ next
+        → Good set_ slots r
+        → Known facts slots set_
+        → World h frames r m
+        → Leads capacity (emit labels entries c facts next) r m Running
+
+    abbrev pub After : Next → Type 0
+    After (goes s) = Simulated s
+    After (finishes w) = w ≡ last
+    After full = Unit
+    After wrong = ⊥
+
+    no_facts : (slots : Slots) (set_ : List ℕ) → Known [] slots set_
+    no_facts slots set_ s f never = absurd (none-ne-some f never)
+
+    into_arguments : (count : ℕ) (c : Code) (next : ℕ) (slots : Slots) (h : Heap) (frames : List Frame)
+        (r : Regs) (m : Memory)
+        → 0 < next
+        → Sound c (count_up 0 count) next
+        → ((i : ℕ) → i < count → r (transfer i) ≡ number labels (slots i))
+        → ((i : ℕ) → Valid labels (slots i))
+        → World h frames r m
+        → Simulated (state c slots h frames)
+        → Leads capacity (block_of_arguments labels entries count c next) r m Running
+    into_arguments count c next slots h frames r m positive sound there ok world runs =
+        receives 0 count (emit labels entries c [] next) r m Running λ r' got kept.
+          runs (count_up 0 count) [] next r' m positive sound
+            (λ s in_. let less : s < count = omega only (in_count 0 count s in_) in
+              (subst (λ i. r' (slot i) ≡ r (transfer i)) (let is : 0 + s ≡ s = omega in is) (got s less) ∙ there s less, ok s))
+            (no_facts slots (count_up 0 count))
+            (moved h frames r r' m world (kept top refl) (kept stack refl))
+
+    saved_closure : (h : Heap) (m : Memory) (at_ count : ℕ) (w : Word) (first k : ℕ)
+        → Holds h m
+        → ((j : ℕ) → j < count → (w : Word) × (item h (at_ + suc j) ≡ some (one w)))
+        → first + k ≡ count
+        → Saved (count_up first k) (in_closure h at_ count w) (suc (at_ + first)) m
+    saved_closure h m at_ count w first zero holds there is = tt
+    saved_closure h m at_ count w first (suc k) holds there is =
+        let less : first < count = omega only is in
+        let here = there first less in
+        let good = (holds (at_ + suc first) (one here.0) here.1).1 in
+        let place : at_ + suc first ≡ suc (at_ + first) = omega in
+        let word_ : in_closure h at_ count w first ≡ here.0 = rw (yes_less first count less, here.1) refl in
+        ((subst (λ i. m i ≡ number labels (in_closure h at_ count w first)) place
+            (good.0 ∙ ap (number labels) (sym word_)),
+          subst (Valid labels) (sym word_) good.1),
+          subst (λ i. Saved (count_up (suc first) k) (in_closure h at_ count w) (suc i) m) place
+            (saved_closure h m at_ count w (suc first) k holds there (omega only is)))
+
+    into_closure : (count : ℕ) (c : Code) (next at_ : ℕ) (w : Word) (h : Heap) (frames : List Frame)
+        (r : Regs) (m : Memory)
+        → 0 < next
+        → Sound c (count_up 0 (suc count)) next
+        → r (transfer 1) ≡ at_
+        → r (transfer 0) ≡ number labels w
+        → Valid labels w
+        → at_ < BendMir.Machine.size h
+        → ((j : ℕ) → j < count → (w : Word) × (item h (at_ + suc j) ≡ some (one w)))
+        → World h frames r m
+        → Simulated (state c (in_closure h at_ count w) h frames)
+        → Leads capacity (block_of_closure labels entries count c next) r m Running
+    into_closure count c next at_ w h frames r m positive sound is_at is_w ok inside_ there world runs =
+        loads (count_up 0 count) slots at_ (BendMir.Registers.set (slot count)
+            (BendMir.Registers.value (BendMir.Registers.reg (transfer 0))) (emit labels entries c [] next))
+          (assign x (r (transfer 1)) r) m Running is_at
+          (rw (length_up 0 count) (room_ count there))
+          (subst (λ i. Saved (count_up 0 count) slots (suc i) m) (let is : at_ + 0 ≡ at_ = omega in is)
+            (saved_closure h m at_ count w 0 count world.cells there (omega)))
+          λ r' good at_x kept.
+            runs (count_up 0 (suc count)) [] next (assign (slot count) (r' (transfer 0)) r') m positive sound
+              (all_good r' good (kept (transfer 0) refl ∙ is_w))
+              (no_facts slots (count_up 0 (suc count)))
+              (moved h frames r (assign (slot count) (r' (transfer 0)) r') m world (kept top refl) (kept stack refl))
+      where
+        slots : Slots
+        slots = in_closure h at_ count w
+        room_ : (count : ℕ) → ((j : ℕ) → j < count → (w : Word) × (item h (at_ + suc j) ≡ some (one w)))
+            → at_ + count < capacity
+        room_ zero _ =
+            let high = stack_inside frames (r stack) m world.frames_there in
+            let low = world.below in omega only (high, low, inside_)
+        room_ (suc j) there =
+            let here = there j (omega) in
+            let less = (world.cells (at_ + suc j) (one here.0) here.1).0 in
+            let high = stack_inside frames (r stack) m world.frames_there in
+            let low = world.below in omega only (high, low, less)
+        all_good : (r' : Regs) → Good (count_up 0 count) slots r' → r' (transfer 0) ≡ number labels w
+            → Good (count_up 0 (suc count)) slots (assign (slot count) (r' (transfer 0)) r')
+        all_good r' good is s in_ = by (eqb s count) refl
+          where
+            by : (b : Bool) → eqb s count ≡ b
+                → (cond b (r' (transfer 0)) (r' (slot s)) ≡ number labels (slots s)) × Valid labels (slots s)
+            by true here =
+                let same_ = (native.Bool.eqb-eq-true_iff s count).0 here in
+                let last_ : slots s ≡ w = rw (no_less s count (omega only same_), here) refl in
+                (is ∙ ap (number labels) (sym last_), subst (Valid labels) (sym last_) ok)
+            by false here =
+                let differs = (native.Bool.eqb-eq-false_iff s count).0 here in
+                let less = in_count 0 (suc count) s in_ in
+                good s (counted 0 count s (omega) (omega only (less, differs)))
+
+    into_return : (d : ℕ) (saved : List ℕ) (c : Code) (next p : ℕ) (slots : Slots) (w : Word) (h : Heap)
+        (frames : List Frame) (r : Regs) (m : Memory)
+        → 0 < next
+        → Sound c (d ∷ saved) next
+        → r stack ≡ p
+        → r top ≡ BendMir.Machine.size h
+        → BendMir.Machine.size h ≤ p
+        → Holds h m
+        → Saved saved slots (suc p) m
+        → Stack frames (p + suc (length saved)) m
+        → r (transfer 0) ≡ number labels w
+        → Valid labels w
+        → Simulated (state c (set slots d w) h frames)
+        → Leads capacity (block_of_return labels entries d saved c next) r m Running
+    into_return d saved c next p slots w h frames r m positive sound is_stack is_top low holds there later is_w ok runs =
+        let high = stack_inside frames (p + suc (length saved)) m later in
+        loads saved slots p _ (assign x (r stack) r) m Running is_stack (omega only high) there
+          λ r' good at_x kept.
+            let next_is : (r' x + 1) % size ≡ p + suc (length saved) = omega only (at_x, high, small) in
+            let r2 = assign stack ((r' x + 1) % size) r' in
+            let r3 = assign (slot d) (r' (transfer 0)) r2 in
+            runs (d ∷ saved) [] next r3 m positive sound
+              (good_put saved slots r' r3 d w good ok
+                (put_there d (r' (transfer 0)) r2 ∙ kept (transfer 0) refl ∙ is_w)
+                (λ s differs. rw differs refl))
+              (no_facts (set slots d w) (d ∷ saved))
+              (record {
+                cells = holds;
+                at_top = kept top refl ∙ is_top;
+                below = omega only (next_is, low);
+                frames_there = subst (λ p. Stack frames p m) (sym next_is) later;
+              })
+
+    go_leads : (target : Target) (args : List Slot) (set_ : List ℕ) (slots : Slots) (h : Heap)
+        (frames : List Frame) (r : Regs) (m : Memory)
+        → Good set_ slots r
+        → World h frames r m
+        → is_reachable exists target args set_ ≡ true
+        → After (BendMir.Machine.enters code_for target slots (all_arguments slots args) h frames)
+        → Leads capacity (go labels entries target args) r m Running
+    go_leads (function k n) args set_ slots h frames r m good world reach after =
+        let halves = both (exists k n) _ reach in
+        let rest = both (eqb (length args) n) _ halves.1 in
+        let long = (native.Bool.eqb-eq-true_iff (length args) n).0 rest.0 in
+        let there = functions k n halves.0 in
+        let entry = entry_of entries k n in
+        passes 0 args slots set_ _ r m Running good rest.1 λ r' passed kept.
+          enter (assign block entry r') m there.0
+            (subst (λ low. Leads capacity low (assign block entry r') m Running) (sym there.1)
+              (into_arguments n (code_for k n) (suc entry) (in_order (all_arguments slots args)) h frames
+                (assign block entry r') m (omega) there.2
+                (λ i less.
+                  subst (λ j. r' (transfer j) ≡ number labels (in_order (all_arguments slots args) i))
+                    (let is : 0 + i ≡ i = omega in is) (passed i (omega only (less, long))))
+                (arguments_valid args slots set_ r good rest.1)
+                (moved h frames r (assign block entry r') m world (kept top refl) (kept stack refl))
+                after))
+    go_leads (closure s) args set_ slots h frames r m good world reach after =
+        let halves = both (eqb (length args) 1) _ reach in
+        let rest = both (has s set_) _ halves.1 in
+        let long = (native.Bool.eqb-eq-true_iff (length args) 1).0 halves.0 in
+        let here = good s rest.0 in
+        passes 0 args slots set_ _ r m Running good rest.1 λ r' passed kept.
+          by_word (slots s) after r' (kept (slot s) refl ∙ here.0)
+            (passed 0 (omega only long) ∙ ap (number labels) (sym (first_in_order (all_arguments slots args))))
+            (subst (Valid labels) (sym (first_in_order (all_arguments slots args)))
+              (arguments_valid args slots set_ r good rest.1 0))
+            (moved h frames r r' m world (kept top refl) (kept stack refl))
+      where
+        arg : Word
+        arg = first_of (all_arguments slots args)
+        Goal : Regs → Type 0
+        Goal r' =
+            let r1 = assign (transfer 1) (r' (slot s)) r' in
+            (r' (slot s) < capacity) × Running (assign block (m (r' (slot s))) r1) m
+        by_item : (o : Option Item) (at_ : ℕ) → item h at_ ≡ o
+            → After (BendMir.Machine.into code_for o at_ (all_arguments slots args) h frames)
+            → (r' : Regs) → r' (slot s) ≡ at_ → r' (transfer 0) ≡ number labels arg → Valid labels arg
+            → World h frames r' m → Goal r'
+        by_item (some (body count c)) at_ is runs r' at_s is_arg ok_arg world' =
+            let found = world'.cells at_ (body count c) is in
+            let high = stack_inside frames (r' stack) m world'.frames_there in
+            let low = world'.below in
+            let less = found.0 in
+            let r1 = assign (transfer 1) (r' (slot s)) r' in
+            let r2 = assign block (m (r' (slot s))) r1 in
+            let same_n = ap m at_s in
+            (omega only (at_s, high, low, less),
+              enter r2 m (subst (λ n. 0 < n) (sym same_n) found.1.0)
+                (subst (λ n. Leads capacity (arms n) r2 m Running) (sym same_n)
+                  (subst (λ low. Leads capacity low r2 m Running) (sym found.1.1)
+                    (into_closure count c (suc (m at_)) at_ arg h frames r2 m (omega) found.1.2 at_s is_arg
+                      ok_arg less found.1.3 (moved h frames r' r2 m world' refl refl) runs))))
+        by_item (some (one w)) at_ is never r' _ _ _ _ = absurd never
+        by_item none at_ is never r' _ _ _ _ = absurd never
+        by_word : (w : Word)
+            → After (BendMir.Machine.into_word code_for w (all_arguments slots args) h frames)
+            → (r' : Regs) → r' (slot s) ≡ number labels w → r' (transfer 0) ≡ number labels arg → Valid labels arg
+            → World h frames r' m → Goal r'
+        by_word (zero, cell at_) runs r' at_s is_arg ok_arg world' =
+            by_item (item h at_) at_ refl runs r' (omega only at_s) is_arg ok_arg world'
+        by_word (zero, code _) never r' _ _ _ _ = absurd never
+        by_word (zero, u32 _) never r' _ _ _ _ = absurd never
+        by_word (zero, nat _) never r' _ _ _ _ = absurd never
+        by_word (zero, label _) never r' _ _ _ _ = absurd never
+        by_word (zero, bits _ _) never r' _ _ _ _ = absurd never
+        by_word (zero, fields _ _) never r' _ _ _ _ = absurd never
+        by_word (suc _, _) never r' _ _ _ _ = absurd never
+
+    -- ---- One step
+
+    apart_new : (a d : ℕ) (set_ : List ℕ) → has a set_ ≡ true → is_new d set_ ≡ true → eqb a d ≡ false
+    apart_new a d set_ there new = by (eqb a d) refl
+      where
+        by : (b : Bool) → eqb a d ≡ b → b ≡ false
+        by true here =
+            let old : has d set_ ≡ true =
+              subst (λ s. has s set_ ≡ true) ((native.Bool.eqb-eq-true_iff a d).0 here) there in
+            absurd (false≢true (subst (λ b. cond b false true ≡ true) old new))
+        by false _ = refl
+
+    right_fact : (set_ : List ℕ) (facts : Facts) (slots : Slots) (s : ℕ) → Known facts slots set_
+        → Right (fact facts s) (slots s)
+    right_fact set_ facts slots s known = by (fact facts s) refl
+      where
+        by : (o : Option Fact) → fact facts s ≡ o → Right o (slots s)
+        by none _ = tt
+        by (some f) here = (known s f here).1
+
+    slot_out : (d a : ℕ) → eqb a d ≡ false → is_in (slot a) (made_in d) ≡ false
+    slot_out d a differs = rw differs refl
+
+    -- After code that only sets slot `d`.
+    next_slot : (rest : Code) (set_ : List ℕ) (facts : Facts) (next d : ℕ) (w : Word) (slots : Slots)
+        (h : Heap) (frames : List Frame) (r r' : Regs) (m : Memory)
+        → 0 < next
+        → Sound rest (d ∷ set_) next
+        → Good set_ slots r
+        → Known facts (set slots d w) (d ∷ set_)
+        → World h frames r m
+        → Kept (made_in d) r r'
+        → r' (slot d) ≡ number labels w
+        → Valid labels w
+        → Simulated (state rest (set slots d w) h frames)
+        → Leads capacity (emit labels entries rest facts next) r' m Running
+    next_slot rest set_ facts next d w slots h frames r r' m positive sound good known world kept at_d ok runs =
+        runs (d ∷ set_) facts next r' m positive sound
+          (good_put set_ slots r r' d w good ok at_d λ s differs. kept (slot s) (slot_out d s differs))
+          known (moved h frames r r' m world (kept top refl) (kept stack refl))
+
+    one_put : (d : ℕ) (w : Word) (rest : Code) (slots : Slots) (h : Heap) (frames : List Frame)
+        → Simulated (state rest (set slots d w) h frames)
+        → Simulated (state (put d w rest) slots h frames)
+    one_put d w rest slots h frames runs set_ facts next r m positive sound good known world =
+        let reads = both (is_new d set_) _ sound.reads_set in
+        let numbers = both (is_valid labels w) _ sound.has_numbers in
+        next_slot rest set_ ((d, Fact.is w) ∷ facts) next d w slots h frames r (assign (slot d) (number labels w) r) m
+          positive (record { reads_set = reads.1; has_numbers = numbers.1; sits = sound.sits; }) good
+          (known_put set_ facts slots d w (Fact.is w) known refl) world
+          (kept_put (made_in d) r r (slot d) (number labels w) (BendMir.Pieces.slot_in d) (λ _ _. refl))
+          (put_there d (number labels w) r) (valid labels w numbers.0) runs
+
+    one_choose : (s : ℕ) (k : String) (hit miss : Code) (slots : Slots) (h : Heap) (frames : List Frame)
+        → Simulated (state (cond (is_the_label k (slots s)) hit miss) slots h frames)
+        → Simulated (state (choose s k hit miss) slots h frames)
+    one_choose s k hit miss slots h frames runs set_ facts next r m positive sound good known world =
+        let reads = both (has s set_) _ sound.reads_set in
+        let halves = both (is_sound exists hit set_) _ reads.1 in
+        let numbers = both (is_label k labels) _ sound.has_numbers in
+        let each = both (all_valid labels hit) _ numbers.1 in
+        let here = good s reads.0 in
+        let test = ap (λ n. eqb n (label_number labels k)) here.0
+          ∙ BendMir.Halves.label_tells labels more begins few_labels k numbers.0 (slots s) here.1 in
+        rw test (by (is_the_label k (slots s)) runs
+          (record { reads_set = halves.0; has_numbers = each.0; sits = sound.sits.0; })
+          (record { reads_set = halves.1; has_numbers = each.1; sits = sound.sits.1; }))
+      where
+        by : (b : Bool) → Simulated (state (cond b hit miss) slots h frames)
+            → Sound hit set_ next → Sound miss set_ (next + inner hit)
+            → cond b (Leads capacity (emit labels entries hit facts next) r m Running)
+              (Leads capacity (emit labels entries miss facts (next + inner hit)) r m Running)
+        by true runs sound_hit _ = runs set_ facts next r m positive sound_hit good known world
+        by false runs _ sound_miss =
+            runs set_ facts (next + inner hit) r m (omega only positive) sound_miss good known world
+
+    one_operate : (o : BendMir.Code.Operator) (d a b : ℕ) (rest : Code) (slots : Slots) (h : Heap)
+        (frames : List Frame)
+        → After (BendMir.Machine.puts (BendMir.Machine.calculate o (slots a) (slots b)) d rest slots h frames)
+        → Simulated (state (operate o d a b rest) slots h frames)
+    one_operate o d a b rest slots h frames after set_ facts next r m positive sound good known world =
+        by (BendMir.Machine.calculate o (slots a) (slots b)) refl after
+      where
+        reads : (has a set_ && has b set_ ≡ true) × (is_new d set_ && is_sound exists rest (d ∷ set_) ≡ true)
+        reads = both (has a set_ && has b set_) _ sound.reads_set
+        used_ : (has a set_ ≡ true) × (has b set_ ≡ true)
+        used_ = both (has a set_) _ reads.0
+        later : (is_new d set_ ≡ true) × (is_sound exists rest (d ∷ set_) ≡ true)
+        later = both (is_new d set_) _ reads.1
+        by : (q : Option Word) → BendMir.Machine.calculate o (slots a) (slots b) ≡ q
+            → After (BendMir.Machine.puts q d rest slots h frames)
+            → Leads capacity (emit labels entries (operate o d a b rest) facts next) r m Running
+        by none _ never = absurd never
+        by (some w) is_w runs =
+            BendMir.Halves.operate_leads labels more begins few_labels capacity d a b
+              (emit labels entries rest facts next) r m Running o (slots a) (slots b) w is_w
+              (good a used_.0).1 (good b used_.1).1 (good a used_.0).0 (good b used_.1).0
+              λ r' kept at_d.
+                next_slot rest set_ facts next d w slots h frames r r' m positive
+                  (record { reads_set = later.1; has_numbers = sound.has_numbers; sits = sound.sits; }) good
+                  (known_new set_ facts slots d w known later.0) world kept at_d
+                  (BendMir.Halves.operate_valid labels more begins o (slots a) (slots b) w is_w (good a used_.0).1
+                    (good b used_.1).1)
+                  runs
+
+    celled_world : (n : ℕ) (f : ℕ → Option Item) (frames : List Frame) (r r' : Regs) (m m' : Memory)
+        (d : ℕ) (a b : Word)
+        → World (heap n f) frames r m
+        → Valid labels a → Valid labels b
+        → BendMir.Pieces.Celled capacity d r m (number labels a) (number labels b) r' m'
+        → World (grow (heap n f) 2 (two a b)) frames r' m'
+    celled_world n f frames r r' m m' d a b world ok_a ok_b (kept, at_d, top_is, m_is, room_) = record {
+      cells = holds_grown n f 2 (two a b) m m' world.cells low fresh;
+      at_top = omega only (top_is, here);
+      below = subst (λ p. n + 2 ≤ p) (sym same_stack) (omega only (room_, here));
+      frames_there = subst (λ p. Stack frames p m') (sym same_stack)
+        (stack_kept frames (r stack) m m' (λ i more_. high i more_) world.frames_there);
+    }
+      where
+        here : r top ≡ n
+        here = world.at_top
+        same_stack : r' stack ≡ r stack
+        same_stack = kept stack refl
+        other : (i : ℕ) → i ≢ r top → i ≢ suc (r top) → m' i ≡ m i
+        other i one_ two_ = ap (λ m. m i) m_is ∙ rw (no_equal i (suc (r top)) two_, no_equal i (r top) one_) refl
+        low : (i : ℕ) → i < n → m' i ≡ m i
+        low i less = other i (omega only (less, here)) (omega only (less, here))
+        high : (i : ℕ) → r stack ≤ i → m' i ≡ m i
+        high i more_ = other i (omega only (more_, room_)) (omega only (more_, room_))
+        fresh : (j : ℕ) (it : Item) → two a b j ≡ some it
+            → (j < 2) × At it (grow (heap n f) 2 (two a b)) m' (n + j)
+        fresh zero it is_it =
+            (omega, subst (λ it. At it (grow (heap n f) 2 (two a b)) m' (n + 0)) (some-injective _ _ is_it)
+              (ap (λ m. m (n + 0)) m_is
+                ∙ rw (no_equal (n + 0) (suc (r top)) (omega only here), yes_equal (n + 0) (r top) (omega only here)) refl,
+                ok_a))
+        fresh (suc zero) it is_it =
+            (omega, subst (λ it. At it (grow (heap n f) 2 (two a b)) m' (n + 1)) (some-injective _ _ is_it)
+              (ap (λ m. m (n + 1)) m_is ∙ rw (yes_equal (n + 1) (suc (r top)) (omega only here)) refl, ok_b))
+        fresh (suc (suc _)) it never = absurd (none-ne-some it never)
+
+    one_pair : (d a b : ℕ) (rest : Code) (slots : Slots) (n : ℕ) (f : ℕ → Option Item) (frames : List Frame)
+        → After (pairs (pack (slots a) (slots b)) d (slots a) (slots b) rest slots (heap n f) frames)
+        → Simulated (state (pair d a b rest) slots (heap n f) frames)
+    one_pair d a b rest slots n f frames after set_ facts next r m positive sound good known world =
+        BendMir.Pieces.pair_leads labels more begins few_labels capacity small d a b
+          (emit labels entries rest ((d, is_pair) ∷ facts) next) r m Running (slots a) (slots b)
+          (fact facts a) (fact facts b)
+          (apart_new a d set_ used_.0 later.0) (apart_new b d set_ used_.1 later.0)
+          (subst (λ n. n ≤ r stack) (sym world.at_top) world.below)
+          (stack_inside frames (r stack) m world.frames_there)
+          (good a used_.0).1 (good b used_.1).1 (good a used_.0).0 (good b used_.1).0
+          (right_fact set_ facts slots a known) (right_fact set_ facts slots b known)
+          (by (pack (slots a) (slots b)) refl after)
+      where
+        reads : (has a set_ && has b set_ ≡ true) × (is_new d set_ && is_sound exists rest (d ∷ set_) ≡ true)
+        reads = both (has a set_ && has b set_) _ sound.reads_set
+        used_ : (has a set_ ≡ true) × (has b set_ ≡ true)
+        used_ = both (has a set_) _ reads.0
+        later : (is_new d set_ ≡ true) × (is_sound exists rest (d ∷ set_) ≡ true)
+        later = both (is_new d set_) _ reads.1
+        sound' : Sound rest (d ∷ set_) next
+        sound' = record { reads_set = later.1; has_numbers = sound.has_numbers; sits = sound.sits; }
+        by : (p : Packed) → pack (slots a) (slots b) ≡ p
+            → After (pairs p d (slots a) (slots b) rest slots (heap n f) frames)
+            → BendMir.Pieces.AfterPair labels more begins few_labels capacity small d a b
+              (emit labels entries rest ((d, is_pair) ∷ facts) next) r m Running (slots a) (slots b) p
+        by (word w) is_w runs = λ r' kept at_d.
+            next_slot rest set_ ((d, is_pair) ∷ facts) next d w slots (heap n f) frames r r' m positive sound' good
+              (known_put set_ facts slots d w is_pair known
+                (BendMir.Kinds.pair_not_unit labels more begins (slots a) (slots b) w is_w))
+              world kept at_d
+              (BendMir.Kinds.pack_valid labels more begins (slots a) (slots b) w (good a used_.0).1
+                (good b used_.1).1 is_w)
+              runs
+        by too_large _ _ = tt
+        by in_a_cell _ runs = λ r' m' it.
+            let room_ = it.4 in
+            let low = world.below in
+            let high = stack_inside frames (r stack) m world.frames_there in
+            runs (d ∷ set_) ((d, is_pair) ∷ facts) next r' m' positive sound'
+              (good_put set_ slots r r' d (0, cell n) good (omega, omega only (low, high, small))
+                (it.1 ∙ world.at_top ∙ (let is : n ≡ number labels (0, cell n) = omega in is))
+                (λ s differs. it.0 (slot s) (slot_out d s differs)))
+              (known_put set_ facts slots d (0, cell n) is_pair known refl)
+              (celled_world n f frames r r' m m' d (slots a) (slots b) world (good a used_.0).1 (good b used_.1).1 it)
+
+    swapped : (p q c : Bool) → cond p true (cond q true c) ≡ cond q true (cond p true c)
+    swapped true true _ = refl
+    swapped true false _ = refl
+    swapped false true _ = refl
+    swapped false false _ = refl
+
+    one_split : (d s : ℕ) (rest : Code) (slots : Slots) (h : Heap) (frames : List Frame)
+        → After (splits (fields_of h (slots s)) d rest slots h frames)
+        → Simulated (state (split d s rest) slots h frames)
+    one_split d s rest slots h frames after set_ facts next r m positive sound good known world =
+        by_word (slots s) (good s reads.0).0 (good s reads.0).1 after
+      where
+        reads : (has s set_ ≡ true)
+            × ((is_new d set_ && is_new (suc d) set_) && is_sound exists rest (d ∷ suc d ∷ set_) ≡ true)
+        reads = both (has s set_) _ sound.reads_set
+        later : (is_new d set_ && is_new (suc d) set_ ≡ true) × (is_sound exists rest (d ∷ suc d ∷ set_) ≡ true)
+        later = both (is_new d set_ && is_new (suc d) set_) _ reads.1
+        new : (is_new d set_ ≡ true) × (is_new (suc d) set_ ≡ true)
+        new = both (is_new d set_) _ later.0
+        low : Low
+        low = emit labels entries rest facts next
+        AfterTwo : Option (Word × Word) → Type 0
+        AfterTwo = BendMir.Halves.AfterSplit labels more begins capacity d s low r m Running
+        two_set : (a b : Word) → Valid labels a → Valid labels b
+            → Simulated (state rest (set (set slots d a) (suc d) b) h frames)
+            → AfterTwo (some (a, b))
+        two_set a b ok_a ok_b runs r' kept at_d at_e =
+            runs (d ∷ suc d ∷ set_) facts next r' m positive
+              (record { reads_set = later.1; has_numbers = sound.has_numbers; sits = sound.sits; })
+              (λ t there. good2 t (sym (swapped (eqb t d) (eqb t (suc d)) (has t set_)) ∙ there))
+              (λ t g here. let old = known2 t g here in
+                (swapped (eqb t d) (eqb t (suc d)) (has t set_) ∙ old.0, old.1))
+              (moved h frames r r' m world (kept top refl) (kept stack refl))
+          where
+            r1 : Regs
+            r1 = assign (slot d) (number labels a) r
+            good1 : Good (d ∷ set_) (set slots d a) r1
+            good1 = good_put set_ slots r r1 d a good ok_a (put_there d (number labels a) r)
+              λ t differs. rw differs refl
+            good2 : Good (suc d ∷ d ∷ set_) (set (set slots d a) (suc d) b) r'
+            good2 = good_put (d ∷ set_) (set slots d a) r1 r' (suc d) b good1 ok_b at_e
+              λ t differs. same_ t differs (eqb t d) refl
+              where
+                same_ : (t : ℕ) → eqb t (suc d) ≡ false → (c : Bool) → eqb t d ≡ c
+                    → r' (slot t) ≡ cond c (number labels a) (r (slot t))
+                same_ t differs true here =
+                    ap (λ t. r' (slot t)) ((native.Bool.eqb-eq-true_iff t d).0 here) ∙ at_d
+                same_ t differs false here = kept (slot t) (rw (here, differs) refl)
+            new2 : is_new (suc d) (d ∷ set_) ≡ true
+            new2 = rw (no_equal (suc d) d (omega)) new.1
+            known2 : Known facts (set (set slots d a) (suc d) b) (suc d ∷ d ∷ set_)
+            known2 = known_new (d ∷ set_) facts (set slots d a) (suc d) b
+              (known_new set_ facts slots d a known new.0) new2
+        after_two : (o : Option (Word × Word)) → BendMir.Kinds.Both labels more begins o
+            → After (splits o d rest slots h frames) → AfterTwo o
+        after_two none _ never = absurd never
+        after_two (some (a, b)) ok runs = two_set a b ok.0 ok.1 runs
+        apart_ : eqb s d ≡ false
+        apart_ = apart_new s d set_ reads.0 new.0
+        Goal : Type 0
+        Goal = Leads capacity (emit labels entries (split d s rest) facts next) r m Running
+        atom : (w : Word) → r (slot s) ≡ number labels w → Valid labels w
+            → After (splits (unpack w) d rest slots h frames) → Goal
+        atom w is_w ok runs =
+            BendMir.Halves.atom_leads labels more begins capacity d s low r m Running few_labels apart_ w ok is_w
+              (after_two (unpack w) (BendMir.Kinds.both_valid labels more begins w ok) runs)
+        by_items : (at_ : ℕ) → r (slot s) ≡ at_ → (o1 o2 : Option Item) → item h at_ ≡ o1 → item h (suc at_) ≡ o2
+            → After (splits (both_items o1 o2) d rest slots h frames) → Goal
+        by_items at_ at_s (some (one a)) (some (one b)) is_a is_b runs =
+            let first = world.cells at_ (one a) is_a in
+            let second = world.cells (suc at_) (one b) is_b in
+            let low_ = world.below in
+            let high = stack_inside frames (r stack) m world.frames_there in
+            let less = second.0 in
+            BendMir.Halves.two_leads labels more begins capacity d s low r m Running few_labels apart_ small at_ a b
+              at_s (omega only (low_, high, less)) first.1.0 second.1.0 (two_set a b first.1.1 second.1.1 runs)
+        by_items at_ at_s (some (one a)) (some (body _ _)) _ _ never = absurd never
+        by_items at_ at_s (some (one a)) none _ _ never = absurd never
+        by_items at_ at_s (some (body _ _)) _ _ _ never = absurd never
+        by_items at_ at_s none _ _ _ never = absurd never
+        by_word : (w : Word) → r (slot s) ≡ number labels w → Valid labels w
+            → After (splits (fields_of h w) d rest slots h frames) → Goal
+        by_word (zero, cell at_) is_w ok runs =
+            by_items at_ (omega only is_w) (item h at_) (item h (suc at_)) refl refl runs
+        by_word (zero, code n) is_w ok runs = atom (zero, code n) is_w ok runs
+        by_word (zero, u32 n) is_w ok runs = atom (zero, u32 n) is_w ok runs
+        by_word (zero, nat n) is_w ok runs = atom (zero, nat n) is_w ok runs
+        by_word (zero, label k) is_w ok runs = atom (zero, label k) is_w ok runs
+        by_word (zero, bits k n) is_w ok runs = atom (zero, bits k n) is_w ok runs
+        by_word (zero, fields k n) is_w ok runs = atom (zero, fields k n) is_w ok runs
+        by_word (suc depth, a) is_w ok runs = atom (suc depth, a) is_w ok runs
+
+    subset_has : (some_ set_ : List ℕ) (s : ℕ) → all_in some_ set_ ≡ true → has s some_ ≡ true → has s set_ ≡ true
+    subset_has [] set_ s _ never = absurd (false≢true never)
+    subset_has (t ∷ more) set_ s all_ there =
+        let halves = both (has t set_) _ all_ in
+        here (eqb s t) refl (subset_has more set_ s halves.1) halves.0 there
+      where
+        here : (b : Bool) → eqb s t ≡ b → (has s more ≡ true → has s set_ ≡ true) → has t set_ ≡ true
+            → cond b true (has s more) ≡ true → has s set_ ≡ true
+        here true is_t _ there _ =
+            subst (λ t. has t set_ ≡ true) (sym ((native.Bool.eqb-eq-true_iff s t).0 is_t)) there
+        here false _ later _ rest = later rest
+
+    subset_good : (some_ set_ : List ℕ) (slots : Slots) (r : Regs)
+        → all_in some_ set_ ≡ true → Good set_ slots r → Good some_ slots r
+    subset_good some_ set_ slots r inside_ good s there = good s (subset_has some_ set_ s inside_ there)
+
+    captured_at : (captures : List ℕ) (slots : Slots) (p : ℕ) (h : Heap) (m : Memory) (j : ℕ) (it : Item)
+        → Saved captures slots p m
+        → captured slots captures j ≡ some it
+        → (j < length captures) × At it h m (p + j)
+    captured_at [] slots p h m j it _ never = absurd (none-ne-some it never)
+    captured_at (s ∷ more) slots p h m zero it (here, _) is_it =
+        (omega, subst (λ it. At it h m (p + 0)) (some-injective _ _ is_it)
+          (subst (λ i. (m i ≡ number labels (slots s)) × Valid labels (slots s)) (let plain : p ≡ p + 0 = omega in plain)
+            here))
+    captured_at (s ∷ more) slots p h m (suc j) it (_, later) is_it =
+        let old = captured_at more slots (suc p) h m j it later is_it in
+        let less = old.0 in
+        (omega only less, subst (At it h m) (let plain : suc p + j ≡ p + suc j = omega in plain) old.1)
+
+    captured_there : (captures : List ℕ) (slots : Slots) (j : ℕ) → j < length captures
+        → (w : Word) × (captured slots captures j ≡ some (one w))
+    captured_there [] slots j never = absurd (omega only never)
+    captured_there (s ∷ _) slots zero _ = (slots s, refl)
+    captured_there (_ ∷ more) slots (suc j) less = captured_there more slots j (omega only less)
+
+    one_close : (d : ℕ) (captures : List ℕ) (c rest : Code) (slots : Slots) (n : ℕ) (f : ℕ → Option Item)
+        (frames : List Frame)
+        → Simulated (state rest (set slots d (0, cell n))
+          (grow (heap n f) (suc (length captures)) (closed slots captures c)) frames)
+        → Simulated (state (close d captures c rest) slots (heap n f) frames)
+    one_close d captures c rest slots n f frames runs set_ facts next r m positive sound good known world =
+        on_test (ltb v (suc count)) (λ _. tt) λ no.
+          let room_ : n + suc count ≤ r stack =
+            (let over = (native.Bool.ltb-eq-false_iff v (suc count)).0 no in
+              omega only (over, low, high, here, small)) in
+          (omega only (room_, high, here),
+            stores captures slots (suc n) _ r2 m1 Running
+              (omega only (here, room_, high, small)) (omega only (room_, high))
+              (λ s there.
+                let old = subset_good captures set_ slots r reads.0 good s there in
+                (rw (apart_new s d set_ (in_set s there) later.0) old.0, old.1))
+              λ r' m' kept at_x there under over.
+                runs (d ∷ set_) facts (suc (next + inner c)) (assign top (r' x) r') m' (omega)
+                  (record { reads_set = later.1; has_numbers = numbers.1; sits = sound.sits.2; })
+                  (good_put set_ slots r (assign top (r' x) r') d (0, cell n) good
+                    (omega, omega only (room_, high, small))
+                    (kept (slot d) refl ∙ put_there d (r top) r1 ∙ omega only here)
+                    (λ s differs. kept (slot s) refl ∙ rw differs refl))
+                  (known_new set_ facts slots d (0, cell n) known later.0)
+                  (world' r' m' kept at_x there under over room_))
+      where
+        count : ℕ
+        count = length captures
+        here : r top ≡ n
+        here = world.at_top
+        low : n ≤ r stack
+        low = world.below
+        high : r stack < capacity
+        high = stack_inside frames (r stack) m world.frames_there
+        v : ℕ
+        v = less_by (r stack) (r top)
+        r1 : Regs
+        r1 = assign x v r
+        r2 : Regs
+        r2 = assign x ((r top + 1) % size) (assign (slot d) (r top) r1)
+        m1 : Memory
+        m1 = change m (r top) next
+        reads : (all_in captures set_ ≡ true)
+            × (is_sound exists c (count_up 0 (suc count)) && (is_new d set_ && is_sound exists rest (d ∷ set_)) ≡ true)
+        reads = both (all_in captures set_) _ sound.reads_set
+        halves : (is_sound exists c (count_up 0 (suc count)) ≡ true)
+            × (is_new d set_ && is_sound exists rest (d ∷ set_) ≡ true)
+        halves = both (is_sound exists c (count_up 0 (suc count))) _ reads.1
+        later : (is_new d set_ ≡ true) × (is_sound exists rest (d ∷ set_) ≡ true)
+        later = both (is_new d set_) _ halves.1
+        numbers : (all_valid labels c ≡ true) × (all_valid labels rest ≡ true)
+        numbers = both (all_valid labels c) _ sound.has_numbers
+        in_set : (s : ℕ) → has s captures ≡ true → has s set_ ≡ true
+        in_set s there = subset_has captures set_ s reads.0 there
+        h' : Heap
+        h' = grow (heap n f) (suc count) (closed slots captures c)
+        world' : (r' : Regs) (m' : Memory)
+            → Kept [ x ] r2 r'
+            → r' x ≡ suc n + count
+            → Saved captures slots (suc n) m'
+            → ((i : ℕ) → i < suc n → m' i ≡ m1 i)
+            → ((i : ℕ) → suc n + count ≤ i → m' i ≡ m1 i)
+            → n + suc count ≤ r stack
+            → World h' frames (assign top (r' x) r') m'
+        world' r' m' kept at_x there under over room_ = record {
+          cells = holds_grown n f (suc count) (closed slots captures c) m m' world.cells
+            (λ i less. under i (omega only less) ∙ other i (omega only (less, here)))
+            fresh;
+          at_top = omega only at_x;
+          below = subst (λ p. n + suc count ≤ p) (sym same_stack) room_;
+          frames_there = subst (λ p. Stack frames p m') (sym same_stack)
+            (stack_kept frames (r stack) m m'
+              (λ i more_. over i (omega only (more_, room_)) ∙ other i (omega only (more_, room_, here)))
+              world.frames_there);
+        }
+          where
+            same_stack : r' stack ≡ r stack
+            same_stack = kept stack refl
+            other : (i : ℕ) → i ≢ r top → m1 i ≡ m i
+            other i differs = rw (no_equal i (r top) differs) refl
+            at_n : m' (n + 0) ≡ next
+            at_n = under (n + 0) (omega) ∙ rw (yes_equal (n + 0) (r top) (omega only here)) refl
+            fresh : (j : ℕ) (it : Item) → closed slots captures c j ≡ some it
+                → (j < suc count) × At it h' m' (n + j)
+            fresh zero it is_it =
+                (omega, subst (λ it. At it h' m' (n + 0)) (some-injective _ _ is_it)
+                  (subst (λ k. (0 < k) × (arms k ≡ block_of_closure labels entries count c (suc k))
+                      × Sound c (count_up 0 (suc count)) (suc k)
+                      × ((j : ℕ) → j < count → (w : Word) × (item h' (n + 0 + suc j) ≡ some (one w))))
+                    (sym at_n)
+                    (positive, sound.sits.0,
+                      record { reads_set = halves.0; has_numbers = numbers.0; sits = sound.sits.1; },
+                      λ j less.
+                        let old = captured_there captures slots j less in
+                        (old.0,
+                          rw (no_less (n + 0 + suc j) n (omega),
+                            (let plain : n + 0 + suc j - n ≡ suc j = omega in plain)) old.1))))
+            fresh (suc j) it is_it =
+                let old = captured_at captures slots (suc n) h' m' j it there is_it in
+                let less = old.0 in
+                (omega only less, subst (At it h' m') (let plain : suc n + j ≡ n + suc j = omega in plain) old.1)
+
+    push_leads : (k d : ℕ) (saved : List ℕ) (c : Code) (slots : Slots) (n : ℕ) (f : ℕ → Option Item)
+        (frames : List Frame) (after : Low) (r : Regs) (m : Memory)
+        → 0 < k
+        → arms k ≡ block_of_return labels entries d saved c (suc k)
+        → Sound c (d ∷ saved) (suc k)
+        → Good saved slots r
+        → World (heap n f) frames r m
+        → ((r' : Regs) (m' : Memory)
+          → ((e : Reg) → is_in e [ x, stack ] ≡ false → r' e ≡ r e)
+          → World (heap n f) (frame d saved c slots ∷ frames) r' m'
+          → Leads capacity after r' m' Running)
+        → Leads capacity (push k saved after) r m Running
+    push_leads k d saved c slots n f frames after r m positive is_block sound good world runs =
+        on_test (ltb v (suc count)) (λ _. tt) λ no.
+          let over = (native.Bool.ltb-eq-false_iff v (suc count)).0 no in
+          let room_ : n + suc count ≤ r stack = omega only (over, low, high, here, small) in
+          let p_is : p + suc count ≡ r stack = omega only (room_, high, small) in
+          let x_is : (p + 1) % size ≡ suc p = omega only (p_is, high, small) in
+          (omega only (p_is, high),
+            stores saved slots (suc p) after r3 m1 Running x_is (omega only (p_is, high)) good
+              λ r' m' kept at_x there under over_.
+                runs r' m' (through r' kept) (record {
+                  cells = λ i it is_it.
+                    let old = world.cells i it is_it in
+                    (old.0, same_at it i (λ i less. low_same r' m' under room_ p_is i less) old.0 old.1);
+                  at_top = kept top refl ∙ here;
+                  below = subst (λ q. n ≤ q) (sym (kept stack refl)) (omega only (room_, p_is));
+                  frames_there = subst (λ q. Stack (frame d saved c slots ∷ frames) q m') (sym (kept stack refl))
+                    (at_p r' m' there under over_ p_is);
+                }))
+      where
+        count : ℕ
+        count = length saved
+        here : r top ≡ n
+        here = world.at_top
+        low : n ≤ r stack
+        low = world.below
+        high : r stack < capacity
+        high = stack_inside frames (r stack) m world.frames_there
+        v : ℕ
+        v = less_by (r stack) (r top)
+        p : ℕ
+        p = less_by (r stack) (suc count)
+        r2 : Regs
+        r2 = assign stack p (assign x v r)
+        r3 : Regs
+        r3 = assign x ((p + 1) % size) r2
+        m1 : Memory
+        m1 = change m p k
+        through : (r' : Regs) → Kept [ x ] r3 r' → (e : Reg) → is_in e [ x, stack ] ≡ false → r' e ≡ r e
+        through r' kept e out = by (same_reg e x) (same_reg e stack) refl refl out
+          where
+            by : (a b : Bool) → same_reg e x ≡ a → same_reg e stack ≡ b → cond a true (cond b true false) ≡ false
+                → r' e ≡ r e
+            by true _ _ _ never = absurd (false≢true (sym never))
+            by false true _ _ never = absurd (false≢true (sym never))
+            by false false one_ two_ _ = kept e (rw one_ refl) ∙ rw (one_, two_) refl
+        other : (i : ℕ) → i ≢ p → m1 i ≡ m i
+        other i differs = rw (no_equal i p differs) refl
+        low_same : (r' : Regs) (m' : Memory) → ((i : ℕ) → i < suc p → m' i ≡ m1 i)
+            → n + suc count ≤ r stack → p + suc count ≡ r stack
+            → (i : ℕ) → i < n → m' i ≡ m i
+        low_same r' m' under room_ p_is i less =
+            under i (omega only (less, room_, p_is)) ∙ other i (omega only (less, room_, p_is))
+        same_at : {m' : Memory} (it : Item) (i : ℕ) → ((i : ℕ) → i < n → m' i ≡ m i) → i < n
+            → At it (heap n f) m i → At it (heap n f) m' i
+        same_at (one w) i same_ less (is_w, ok) = (same_ i less ∙ is_w, ok)
+        same_at (body captures c) i same_ less it =
+            subst (λ k. (0 < k)
+                × (arms k ≡ block_of_closure labels entries captures c (suc k))
+                × Sound c (count_up 0 (suc captures)) (suc k)
+                × ((j : ℕ) → j < captures → (w : Word) × (item (heap n f) (i + suc j) ≡ some (one w))))
+              (sym (same_ i less)) it
+        at_p : (r' : Regs) (m' : Memory)
+            → Saved saved slots (suc p) m'
+            → ((i : ℕ) → i < suc p → m' i ≡ m1 i)
+            → ((i : ℕ) → suc p + count ≤ i → m' i ≡ m1 i)
+            → p + suc count ≡ r stack
+            → Stack (frame d saved c slots ∷ frames) p m'
+        at_p r' m' there under over_ p_is =
+            subst (λ q. (0 < q) × (arms q ≡ block_of_return labels entries d saved c (suc q))
+                × Sound c (d ∷ saved) (suc q) × Saved saved slots (suc p) m'
+                × Stack frames (p + suc count) m')
+              (sym (under p (omega) ∙ rw (yes_equal p p refl) refl))
+              (positive, is_block, sound, there,
+                subst (λ q. Stack frames q m') (sym p_is)
+                  (stack_kept frames (r stack) m m'
+                    (λ i more_. over_ i (omega only (more_, p_is)) ∙ other i (omega only (more_, p_is)))
+                    world.frames_there))
+
+    good_same : (set_ : List ℕ) (slots : Slots) (r r' : Regs) → Good set_ slots r
+        → ((s : ℕ) → r' (slot s) ≡ r (slot s)) → Good set_ slots r'
+    good_same set_ slots r r' good same_ s there = let old = good s there in (same_ s ∙ old.0, old.1)
+
+    one_call : (target : Target) (args : List Slot) (d : ℕ) (saved : List ℕ) (rest : Code) (slots : Slots)
+        (n : ℕ) (f : ℕ → Option Item) (frames : List Frame)
+        → After (BendMir.Machine.enters code_for target slots (all_arguments slots args) (heap n f)
+          (frame d saved rest slots ∷ frames))
+        → Simulated (state (call target args d saved rest) slots (heap n f) frames)
+    one_call target args d saved rest slots n f frames runs set_ facts next r m positive sound good known world =
+        let reads = both (is_reachable exists target args set_) _ sound.reads_set in
+        let halves = both (all_in saved set_) _ reads.1 in
+        let later = both (is_new d saved) _ halves.1 in
+        push_leads next d saved rest slots n f frames (go labels entries target args) r m positive sound.sits.0
+          (record { reads_set = later.1; has_numbers = sound.has_numbers; sits = sound.sits.1; })
+          (subset_good saved set_ slots r halves.0 good) world
+          λ r' m' kept world'.
+            go_leads target args set_ slots (heap n f) (frame d saved rest slots ∷ frames) r' m'
+              (good_same set_ slots r r' good λ s. kept (slot s) refl) world' reads.0 runs
+
+    joined : (captures : List ℕ) (args : List Slot) (slots : Slots)
+        → all_arguments slots (somes captures ++ args) ≡ all_captures slots captures ++ all_arguments slots args
+    joined [] args slots = refl
+    joined (s ∷ more) args slots = ap (λ ws. slots s ∷ ws) (joined more args slots)
+
+    joined_in : (captures : List ℕ) (args : List Slot) (set_ : List ℕ)
+        → all_in captures set_ ≡ true → all_in (used args) set_ ≡ true
+        → all_in (used (somes captures ++ args)) set_ ≡ true
+    joined_in [] args set_ _ it = it
+    joined_in (s ∷ more) args set_ all_ it =
+        let halves = both (has s set_) _ all_ in rw (halves.0, joined_in more args set_ halves.1 it) refl
+
+    joined_length : (captures : List ℕ) (args : List Slot)
+        → length (somes captures ++ args) ≡ length captures + length args
+    joined_length [] args = omega
+    joined_length (_ ∷ more) args = let later = joined_length more args in omega only later
+
+    one_apart : (captures : List ℕ) (args : List Slot) (d : ℕ) (saved : List ℕ) (c rest : Code) (slots : Slots)
+        (n : ℕ) (f : ℕ → Option Item) (frames : List Frame)
+        → Simulated (state c (in_order (all_captures slots captures ++ all_arguments slots args)) (heap n f)
+          (frame d saved rest slots ∷ frames))
+        → Simulated (state (apart captures args d saved c rest) slots (heap n f) frames)
+    one_apart captures args d saved c rest slots n f frames runs set_ facts next r m positive sound good known world =
+        let reads = both (all_in captures set_ && all_in (used args) set_) _ sound.reads_set in
+        let given = both (all_in captures set_) _ reads.0 in
+        let halves = both (is_sound exists c (count_up 0 (length captures + length args))) _ reads.1 in
+        let kept_ = both (all_in saved set_) _ halves.1 in
+        let later = both (is_new d saved) _ kept_.1 in
+        let numbers = both (all_valid labels c) _ sound.has_numbers in
+        let all_ = somes captures ++ args in
+        let there = joined_in captures args set_ given.0 given.1 in
+        let long = joined_length captures args in
+        push_leads (suc (next + inner c)) d saved rest slots n f frames _ r m (omega) sound.sits.2
+          (record { reads_set = later.1; has_numbers = numbers.1; sits = sound.sits.3; })
+          (subset_good saved set_ slots r kept_.0 good) world
+          λ r1 m1 kept1 world1.
+            let good1 = good_same set_ slots r r1 good λ s. kept1 (slot s) refl in
+            passes 0 all_ slots set_ _ r1 m1 Running good1 there λ r2 passed kept2.
+              enter (assign block next r2) m1 positive
+                (subst (λ low. Leads capacity low (assign block next r2) m1 Running) (sym sound.sits.0)
+                  (into_arguments (length captures + length args) c (suc next)
+                    (in_order (all_captures slots captures ++ all_arguments slots args)) (heap n f)
+                    (frame d saved rest slots ∷ frames) (assign block next r2) m1 (omega)
+                    (record { reads_set = halves.0; has_numbers = numbers.0; sits = sound.sits.1; })
+                    (λ i less.
+                      subst (λ j. r2 (transfer j) ≡ number labels (in_order (all_arguments slots all_) i))
+                        (let plain : 0 + i ≡ i = omega in plain)
+                        (passed i (omega only (less, long)))
+                      ∙ ap (λ ws. number labels (in_order ws i)) (joined captures args slots))
+                    (λ i. subst (λ ws. Valid labels (in_order ws i)) (joined captures args slots)
+                      (arguments_valid all_ slots set_ r1 good1 there i))
+                    (moved (heap n f) (frame d saved rest slots ∷ frames) r1 (assign block next r2) m1 world1
+                      (kept2 top refl) (kept2 stack refl))
+                    runs))
+
+    one_give : (s : ℕ) (slots : Slots) (h : Heap) (frames : List Frame)
+        → After (BendMir.Machine.back (slots s) h frames)
+        → Simulated (state (give s) slots h frames)
+    one_give s slots h frames runs set_ facts next r m positive sound good known world =
+        (stack_inside frames (r stack) m world.frames_there, by frames runs world.frames_there)
+      where
+        here : (r (slot s) ≡ number labels (slots s)) × Valid labels (slots s)
+        here = good s sound.reads_set
+        r1 : Regs
+        r1 = assign (transfer 0) (r (slot s)) r
+        r2 : Regs
+        r2 = assign block (m (r stack)) r1
+        by : (frames : List Frame) → After (BendMir.Machine.back (slots s) h frames) → Stack frames (r stack) m
+            → Running r2 m
+        by [] is_last there = stop r2 m there.0 (here.0 ∙ ap (number labels) is_last)
+        by (frame d saved rest slots' ∷ frames) runs there =
+            enter r2 m there.0
+              (subst (λ low. Leads capacity low r2 m Running) (sym there.1)
+                (into_return d saved rest (suc (m (r stack))) (r stack) slots' (slots s) h frames r2 m (omega)
+                  there.2 refl world.at_top world.below world.cells there.3 there.4 here.0 here.1 runs))
+
+    one_step : (now : State) → After (step code_for now) → Simulated now
+    one_step (state (give s) slots h frames) it = one_give s slots h frames it
+    one_step (state stuck slots h frames) never = absurd never
+    one_step (state broken slots h frames) never = absurd never
+    one_step (state (put d w rest) slots h frames) it = one_put d w rest slots h frames it
+    one_step (state (pair d a b rest) slots (heap n f) frames) it = one_pair d a b rest slots n f frames it
+    one_step (state (split d s rest) slots h frames) it = one_split d s rest slots h frames it
+    one_step (state (choose s k hit miss) slots h frames) it = one_choose s k hit miss slots h frames it
+    one_step (state (operate o d a b rest) slots h frames) it = one_operate o d a b rest slots h frames it
+    one_step (state (close d captures c rest) slots (heap n f) frames) it =
+        one_close d captures c rest slots n f frames it
+    one_step (state (jump target args) slots h frames) it =
+        λ set_ facts next r m positive sound good known world.
+          go_leads target args set_ slots h frames r m good world sound.reads_set it
+    one_step (state (call target args d saved rest) slots (heap n f) frames) it =
+        one_call target args d saved rest slots n f frames it
+    one_step (state (apart captures args d saved c rest) slots (heap n f) frames) it =
+        one_apart captures args d saved c rest slots n f frames it
+
+    -- When the block machine ends with a word, the register code runs well.
+    pub simulates : (now : State) → Ends code_for last now → Simulated now
+    simulates now (Ends.moves _ next is_next later) =
+        one_step now (subst After (sym is_next) (simulates next later))
+    simulates now (Ends.stops _ is_last) = one_step now (subst After (sym is_last) refl)
+    simulates now (Ends.fills _ is_full) = one_step now (subst After (sym is_full) tt)

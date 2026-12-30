@@ -42,3 +42,4 @@ pub mod Paired
 pub mod Pieces
 pub mod Kinds
 pub mod Halves
+pub mod Simulation

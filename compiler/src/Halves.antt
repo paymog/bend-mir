@@ -6,14 +6,14 @@ from BendMir.Bend use is_quantity, meet, same
 from BendMir.Calls use both
 from BendMir.Code use Operator, Word, bits, cell, code, compare, fields, label, minus, nat, plus, times, u32
 from BendMir.Emit use
-    index_from, is_label, known, known_labels, number, one_deep, operate_body, split_bits, split_body, split_cell,
+    index_from, is_label, known, known_labels, label_number, number, one_deep, operate_body, split_bits, split_body, split_cell,
     split_fields, split_nat, split_u32, two_to_32
-from BendMir.Encoded use Valid, at_most_32
+from BendMir.Encoded use Valid, at_most_32, index_same
 from BendMir.Env use comparison
 from BendMir.Machine use bit_word, unpack
 use BendMir.Machine
 from BendMir.Compile use modulus
-from BendMir.Paired use atom_small, less_by, no_equal, no_less, yes_equal, yes_less
+from BendMir.Paired use atom_small, label_small, less_by, no_equal, no_less, yes_equal, yes_less
 from BendMir.Pieces use Kept, is_in, kept_put, made_in, slot_in, on_test, put_there, same_slot
 from BendMir.Recognize use same_is
 from BendMir.Registers use
@@ -480,3 +480,55 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) whe
           let halves = both (is_quantity i) (is_quantity j) both_ in
           rw both_ (omega, subst (λ k. is_label k labels ≡ true) (sym (lower_is i j halves.0 halves.1))
             (one_of (ltb (index_from 0 labels i) (index_from 0 labels j)) i j ok_a.1 ok_b.1))
+
+  -- ---- A test for a label
+
+  pub label_tells : (small_labels : length labels < kind) (k : String) → is_label k labels ≡ true
+      → (w : Word) → Valid labels w
+      → eqb (number labels w) (label_number labels k) ≡ BendMir.Machine.is_the_label k w
+  label_tells small_labels k is_k (zero, cell n) ok =
+      let less_k = label_small labels more begins small_labels k is_k in let less = ok.1 in 
+      no_equal (number labels (zero, cell n)) (label_number labels k) (omega only (less_k, less))
+  label_tells small_labels k is_k (zero, code n) ok = absurd ok.1
+  label_tells small_labels k is_k (zero, u32 n) ok =
+      let less_k = label_small labels more begins small_labels k is_k in let less = ok.1 in 
+      no_equal (number labels (zero, u32 n)) (label_number labels k) (omega only (less_k, less))
+  label_tells small_labels k is_k (zero, nat n) ok =
+      let less_k = label_small labels more begins small_labels k is_k in let more = ok.1.0 in let less = ok.1.1 in 
+      no_equal (number labels (zero, nat n)) (label_number labels k) (omega only (less_k, more, less))
+  label_tells small_labels k is_k (zero, label j) ok =
+      by (eqb (index_from 0 labels j) (index_from 0 labels k)) refl ∙ index_same labels j k ok.1 is_k
+    where
+      by : (b : Bool) → eqb (index_from 0 labels j) (index_from 0 labels k) ≡ b
+          → eqb (number labels (zero, label j)) (label_number labels k) ≡ b
+      by true is =
+          let same_ = (native.Bool.eqb-eq-true_iff (index_from 0 labels j) (index_from 0 labels k)).0 is in
+          yes_equal (number labels (zero, label j)) (label_number labels k) (omega only same_)
+      by false is =
+          let differs = (native.Bool.eqb-eq-false_iff (index_from 0 labels j) (index_from 0 labels k)).0 is in
+          no_equal (number labels (zero, label j)) (label_number labels k) λ equal_. differs (omega only equal_)
+  label_tells small_labels k is_k (zero, bits j m) ok =
+      let less_k = label_small labels more begins small_labels k is_k in let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 j m ok.1.1 ok.1.2 in 
+      no_equal (number labels (zero, bits j m)) (label_number labels k) (omega only (less_k, more, few, less))
+  label_tells small_labels k is_k (zero, fields j m) ok =
+      let less_k = label_small labels more begins small_labels k is_k in let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 j m ok.1.1 ok.1.2 in 
+      no_equal (number labels (zero, fields j m)) (label_number labels k) (omega only (less_k, more, few, less))
+  label_tells small_labels k is_k (suc depth, cell n) ok =
+      let less_k = label_small labels more begins small_labels k is_k in let shallow = ok.0 in let less = ok.1 in 
+      no_equal (number labels (suc depth, cell n)) (label_number labels k) (omega only (less_k, shallow, less))
+  label_tells small_labels k is_k (suc depth, code n) ok = absurd ok.1
+  label_tells small_labels k is_k (suc depth, u32 n) ok =
+      let less_k = label_small labels more begins small_labels k is_k in let shallow = ok.0 in let less = ok.1 in 
+      no_equal (number labels (suc depth, u32 n)) (label_number labels k) (omega only (less_k, shallow, less))
+  label_tells small_labels k is_k (suc depth, nat n) ok =
+      let less_k = label_small labels more begins small_labels k is_k in let shallow = ok.0 in let more = ok.1.0 in let less = ok.1.1 in 
+      no_equal (number labels (suc depth, nat n)) (label_number labels k) (omega only (less_k, shallow, more, less))
+  label_tells small_labels k is_k (suc depth, label j) ok =
+      let less_k = label_small labels more begins small_labels k is_k in let shallow = ok.0 in let less = label_small labels more begins small_labels j ok.1 in 
+      no_equal (number labels (suc depth, label j)) (label_number labels k) (omega only (less_k, shallow, less))
+  label_tells small_labels k is_k (suc depth, bits j m) ok =
+      let less_k = label_small labels more begins small_labels k is_k in let shallow = ok.0 in let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 j m ok.1.1 ok.1.2 in 
+      no_equal (number labels (suc depth, bits j m)) (label_number labels k) (omega only (less_k, shallow, more, few, less))
+  label_tells small_labels k is_k (suc depth, fields j m) ok =
+      let less_k = label_small labels more begins small_labels k is_k in let shallow = ok.0 in let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 j m ok.1.1 ok.1.2 in 
+      no_equal (number labels (suc depth, fields j m)) (label_number labels k) (omega only (less_k, shallow, more, few, less))

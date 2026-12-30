@@ -213,7 +213,7 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) whe
   pub unit_valid : Valid labels unit_word
   unit_valid = (omega, knows "()" refl)
 
-  abbrev Both : Option (Word × Word) → Type 0
+  abbrev pub Both : Option (Word × Word) → Type 0
   Both none = Unit
   Both (some (a, b)) = Valid labels a × Valid labels b
 
@@ -221,7 +221,7 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) whe
   bit_valid zero = (omega, knows "False" refl)
   bit_valid (suc _) = (omega, knows "True" refl)
 
-  both_valid : (w : Word) → Valid labels w → Both (unpack w)
+  pub both_valid : (w : Word) → Valid labels w → Both (unpack w)
   both_valid (suc depth, a) ok = let less = ok.0 in ((omega only less, ok.1), unit_valid)
   both_valid (zero, cell _) ok = tt
   both_valid (zero, code _) ok = tt
