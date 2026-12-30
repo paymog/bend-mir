@@ -2,24 +2,23 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Prim.Native.String use String
-from BendMir.Bend use
-    Argument, Book, Evaluates, Term, app, get, lab, lam, once, ref, same, spine, tup, var
+from BendMir.Bend use Argument, Book, Evaluates, Term, app, get, once, ref, same, spine
 from BendMir.Big use all_fit
 from BendMir.Bits use bits as binary
 from BendMir.Calls use both as split_and
 from BendMir.Code use
-    Code, Word, body_of, count_up, body_with, constant, function_code, is_sound, is_usable, all_usable,
-    numbered, operator_of, u32, wrapper
-from BendMir.Compile use modulus
+    Code, Word, body_of, count_up, body_with, constant, function_code, is_sound, is_usable,
+    all_usable, numbered, u32, wrapper
 from BendMir.Emit use Name, Routine, callees, gather, is_among, is_closed, routines_of
 from BendMir.Env use
-    Calls, Enters, Env, Gives, Head, Heads, Invokes, PartGives, Trees, Value, bare, is_node, named,
-    number, operated, push, word_value
+    Calls, Enters, Env, Gives, Head, Heads, Invokes, PartGives, Trees, Value, bare, named, number,
+    word_value
 from BendMir.Evaluation use gives_number, with_base
-from BendMir.Follow use constant_ok, numbered_ok, trees_ok
-from BendMir.Machine use Ends, Slots, all_arguments, empty, in_order, state
+from BendMir.Follow use constant_ok, trees_ok
+from BendMir.Machine use Ends, Slots, empty, in_order, state
 from BendMir.Numbers use u32_term
 from BendMir.Packing use number_word, word_for
+from BendMir.Registers use modulus
 from BendMir.Represents use Rep, RepAll, RepEnv, RepSlot, is_whole, only_word, sound_whole
 from BendMir.Recognize use same_is
 from BendMir.Simulate use operate_at
@@ -29,7 +28,7 @@ from native.Bool use eqb, eqb-eq-true_iff
 from native.List use length
 from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
 from std.List use List, [], append_assoc, append-nil, map, ◌++◌, ◌∷◌
-from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Option use some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 abbrev pub numbers : List ℕ → List Argument

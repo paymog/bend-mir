@@ -3,15 +3,14 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌≤◌
 from Prim.Native.String use String
 from BendMir.Bend use
-    Argument, Book, Outcome, Quantity, Term, accepts, all, ann, app, are_values, bound, efq,
-    enu, eql, field, get, is_partial, is_partial_call, is_quantity, is_value, lab, lam, lett, live, mat,
-    meet, min, needs_more, prj, reaches, ref, rfl, rwt, same, sig, spine, stuck, substitute, tup,
-    typ, var, waits, walk
+    Argument, Book, Quantity, Term, accepts, all, ann, app, bound, efq, enu, eql, field, get,
+    is_partial, is_partial_call, is_quantity, is_value, lab, lam, lett, live, mat, meet, min, prj,
+    reaches, ref, rfl, rwt, same, sig, spine, substitute, tup, typ, var, waits, walk
 from BendMir.Big use Big, Meets, Part, fits, if_strict, is_settled, value_of_partial
-from BendMir.Calls use both, is_reached, result_of
-from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
-from std.List use List, [], append-nil, ◌++◌, ◌∷◌
-from std.Option use Option, none, none-ne-some, some, some-injective
+from BendMir.Calls use both
+from std.Bool use Bool, cond, false, false≢true, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 mod _ (book : Book) (strict : Bool) where

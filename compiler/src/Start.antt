@@ -2,13 +2,13 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
 from BendMir.Array use Placed, limit
-from BendMir.Emit use clear, program_body, variables
+from BendMir.Emit use clear, program_body
 from BendMir.Loop use Running, final, leaving, loops, turning
 from BendMir.Lowered use
     Does, InRange, Shows, after_all, after_assign, at_abort, below_all, context, goes, number, onwards, types
-from BendMir.Paths use Fine, Stage, Words, maps
+from BendMir.Paths use Fine, Stage, maps
 from BendMir.Registers use
-    Cases, Leads, Low, Memory, Reg, Regs, block, is_low, kind, local, lower, slot, stack, top, transfer, x,
+    Cases, Leads, Low, Reg, Regs, block, is_low, kind, local, lower, slot, stack, top, transfer, x,
     y, z
 from BendMir.Wide use wide_back, wide_fits
 from RattleDenotation.Context use has_type
@@ -17,10 +17,10 @@ from RattleDenotation.Operations use Call, Op, on_memory
 from RattleDenotation.Intrinsics use null
 from RattleDenotation.Expressions use Locals, update
 from RattleLanguage.Syntax use
-    Arms, Body, Statement, Ty, abort, addr, arm, assign, constant, copy, heap_overflow, intrinsic, map_pages,
-    operand, otherwise, raw_pointer, skip, usize, ◌⨾◌
+    Arms, Body, Statement, abort, addr, arm, assign, constant, copy, heap_overflow, intrinsic,
+    map_pages, operand, otherwise, raw_pointer, skip, usize, ◌⨾◌
 from RattleLanguage.Types use Declarations
-from RattleLanguage.Value use Pointer, Value, ptr
+from RattleLanguage.Value use Pointer, ptr
 from RattleMachine.Thread use Computation
 from RattleMemory.Memory use pointer_into
 from RattleTrees.Node use op, ◌⊕◌
@@ -28,10 +28,10 @@ from RattleTrees.Proofs.Tree use bind_assoc, node-bind, pure-bind
 from RattleTrees.Tree use Tree, node, ◌>>=◌
 use RattleLanguage.MemoryOp
 use native.Bool
-from native.Bool use eqb, ltb
+from native.Bool use eqb
 from native.List use get_elem?
-from std.Bool use Bool, cond, false, true
-from std.List use List, [], ◌∷◌
+from std.Bool use false, true
+from std.List use [], ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌

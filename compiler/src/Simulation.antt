@@ -1,23 +1,21 @@
 -- The register code of a block does what the block machine does.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Prim.Native.String use String
 from BendMir.Calls use both
 from BendMir.Code use
-    Code, Packed, Slot, Target, Word, bits, code, fields, nat, u32, all_in, apart, broken, call, cell, choose, close, closure, count_up,
-    function, give, has, in_a_cell, is_new, is_reachable, is_sound, is_unit, jump, label, nothing, operate,
-    pack, pair, put, split, stuck, too_large, used, word
+    Code, Packed, Slot, Target, Word, bits, code, fields, nat, u32, all_in, apart, broken, call,
+    cell, choose, close, closure, count_up, function, give, has, in_a_cell, is_new, is_reachable,
+    is_sound, jump, label, operate, pack, pair, put, split, stuck, too_large, used, word
 from BendMir.Emit use
-    is_label, is_valid,
-    Entries, Fact, Facts, all_valid, block_of_arguments, block_of_closure, block_of_return, emit, entry_of,
-    fact, go, inner, is_pair, known_labels, label_number, load_all, number, pass, push, receive, room, somes,
-    store_all
+    is_label, is_valid, Entries, Fact, Facts, all_valid, block_of_arguments, block_of_closure,
+    block_of_return, emit, entry_of, fact, go, inner, is_pair, known_labels, label_number, load_all,
+    number, pass, push, receive, somes, store_all
 from BendMir.Encoded use Valid, valid
 from BendMir.Machine use
-    splits, pairs, both_items, unpack,
-    Ends, Frame, Heap, Item, Next, Slots, State, all_arguments, all_captures, argument, body, captured,
-    closed, fields_of, finishes, first_of, frame, full, goes, grow, heap, in_closure, in_order, is_the_label,
-    item, one, set, state, step, two, word_in, wrong
+    splits, pairs, both_items, unpack, Ends, Frame, Heap, Item, Next, Slots, State, all_arguments,
+    all_captures, argument, body, captured, closed, fields_of, finishes, first_of, frame, full,
+    goes, grow, heap, in_closure, in_order, is_the_label, item, one, set, state, step, two, wrong
 from BendMir.Paired use less_by, no_equal, no_less, yes_equal, yes_less
 from BendMir.Pieces use Kept, Right, is_in, kept_put, made_in, on_test, put_there, same_slot
 from BendMir.Registers use
@@ -109,10 +107,6 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) (fe
     pub frames_there : Stack frames (r stack) m
 
   -- ---- Slots
-
-  split_or : (b : Bool) (c : Bool) → cond b true c ≡ true → (b ≡ false → c ≡ true)
-  split_or true c _ never = absurd (false≢true (sym never))
-  split_or false c is _ = is
 
   pub good_put : (set_ : List ℕ) (slots : Slots) (r r' : Regs) (d : ℕ) (w : Word)
       → Good set_ slots r

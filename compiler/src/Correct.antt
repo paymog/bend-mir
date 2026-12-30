@@ -1,39 +1,38 @@
 -- The compiled program ends with the low byte of the value that Bend gives, or runs out of room.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌<◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌
 from Prim.Native.String use String
 from BendMir.Bend use Book
 from BendMir.Blocks use AllRight, AllSmall, code_of, number_words
 from BendMir.Code use u32
 from BendMir.Emit use
-    Routine, begin, cases_of, crate_of, fits_machine, is_closed, main_of, slots_of, transfers_of, variables,
-    words
+    Routine, cases_of, crate_of, fits_machine, is_closed, limits, main_of, slots_of, transfers_of,
+    variables, words
 from BendMir.Entry use main_runs
 from BendMir.Loop use leaving
 from BendMir.Machine use Ends, empty, in_order, state
 from BendMir.Paths use Fine, fine_is_correct, room
-from BendMir.Program use limits
 from BendMir.Runs use ends_with
 from RattleContracts.Link use Loads
 from RattleDenotation.Context use Context, type_layout
 from RattleDenotation.Denotation use run_body
-from RattleDenotation.Operations use Call, Op, for_frame, reserve
+from RattleDenotation.Operations use for_frame, reserve
 from RattleDenotation.Program use Program, enter
 from RattleGuarantees.Crates use link
 from RattleGuarantees.Guarantee use IsCorrect, main_call
 from RattleGuarantees.Verified use with_statics
 from RattleIntegers.Integer use pos
 from RattleLanguage.Options use all, is_some
-from RattleLanguage.Syntax use Function, Static, Ty, u8
+from RattleLanguage.Syntax use Function, Static, u8
 from RattleLanguage.Target use x86_64
 from RattleLanguage.Value use Value
 from RattleLinux.SystemCalls use linux_calls
-from RattleTrees.Node use op, ◌⊕◌
-from RattleTrees.Proofs.Tree use node-bind, pure-bind
+from RattleTrees.Node use op
+from RattleTrees.Proofs.Tree use pure-bind
 from RattleTrees.Tree use node, ◌>>=◌
 from native.List use get_elem?, length
-from std.Bool use Bool, true
-from std.List use List, [], ◌++◌, ◌∷◌
+from std.Bool use true
+from std.List use List, [], ◌∷◌
 from std.Logic use inl
 from std.Option use none
 from std.Path use refl, subst⁻¹, ◌≡◌

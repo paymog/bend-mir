@@ -1,21 +1,53 @@
--- Rattle's integers of 64 bits, on natural numbers.
+-- Rattle's integers of 32 and 64 bits, on natural numbers.
 
 from Prim.Native.Nat use bit_and, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from BendMir.Array use bytes_of, limit
-from BendMir.Compile use modulus, reads_back, wraps
-from BendMir.Registers use Arithmetic, adds, computed, multiplies, subtracts
+from BendMir.Registers use Arithmetic, adds, computed, modulus, multiplies, subtracts
 from RattleIntegers.Integer use eqb_ℤ, ltb_ℤ, negsuc, pos, ℤ, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌
-from RattleLanguage.Bytes use Bytes, digits, read_digits
+from RattleLanguage.Bytes use digits, read_digits
 from RattleLanguage.Operators use bitwise, wrap
 from RattleLanguage.Syntax use u32, u64
-from RattleLanguage.Value use Provenance, fits, from_bits, to_bits, no_provenance
+from RattleLanguage.Value use fits, from_bits, no_provenance
 use native.Bits
-use native.Bool
 use native.Nat
 from native.Bool use eqb, leb, ltb
-from std.Bool use Bool, cond, false, true
-from std.Option use Option, none, some
+from std.Bool use cond, false, true
+from std.Option use some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+word_fits : (n : ℕ) → n < modulus → fits u32 (pos n) ≡ true
+word_fits n small = grind_qf
+
+reads_back : (n : ℕ) → n < modulus → from_bits u32 n ≡ pos n
+reads_back n small = rw (word_fits n small) refl
+
+-- MIR's wrapping subtraction, on natural numbers.
+wraps : (a b : ℕ)
+    → a < modulus
+    → b < modulus
+    → wrap u32 (pos a -ℤ pos b) ≡ pos ((a + (modulus - b)) % modulus)
+wraps a zero small_a _ =
+    reads_back ((a + 0) % modulus) omega
+      ∙ ap pos {x = (a + 0) % modulus} {y = (a + modulus) % modulus} omega
+wraps a (suc b) small_a small_b =
+    (elim (leb (suc b) a)
+        as (λ answer.
+          leb (suc b) a ≡ answer
+          → wrap u32 (cond answer (pos (a - suc b)) (negsuc (suc b - suc a)))
+            ≡ pos ((a + (modulus - suc b)) % modulus)) [
+              | true ↦ λ is.
+                  let less : suc b ≤ a = grind only is in
+                  reads_back ((a - suc b) % modulus) omega
+                    ∙ ap pos {x = (a - suc b) % modulus} {y = (a + (modulus - suc b)) % modulus} omega
+              | false ↦ λ is.
+                  let more : a < suc b = grind only is in
+                  reads_back (modulus - suc ((suc b - suc a) % modulus)) omega
+                    ∙ ap pos {x = modulus - suc ((suc b - suc a) % modulus)}
+                    {y = (a + (modulus - suc b)) % modulus} omega
+            ])
+      refl
+
+-- ---- 64 bits
 
 pub wide_fits : (n : ℕ) → n < limit → fits u64 (pos n) ≡ true
 wide_fits n small = grind_qf

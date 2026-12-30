@@ -1,6 +1,6 @@
 -- Every program that the compiler accepts is verified, in the one statement that Rattle's backends need.
 
-from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌<◌
 from Prim.Native.String use String
 from BendMir.Accepted use program_typed
 from BendMir.Array use limit
@@ -8,17 +8,16 @@ from BendMir.Bend use Book, Evaluates, ref, spine
 from BendMir.Blocks use AllRight, AllSmall, blocks_end, code_of, entry_first, number_words, numbers, routines_right
 from BendMir.Calls use both
 from BendMir.Code use all_usable, u32
-from BendMir.Compile use modulus
 from BendMir.Correct use is_right
 from BendMir.Emit use
-    Routine, all_labels, begin, cases_of, crate_of, fits_machine, is_closed, known_labels, main_from,
-    main_of, routines_of, slots_of, transfers_of
+    Routine, all_labels, begin, cases_of, crate_of, fits_machine, is_closed, known_labels, limits,
+    main_from, main_of, routines_of, slots_of, transfers_of
 from BendMir.Entry use low, sizes
 from BendMir.Big use all_fit
 from BendMir.Evaluation use with_base
 from BendMir.Machine use Ends, empty, in_order, state
 from BendMir.Numbers use u32_term
-from BendMir.Program use limits
+from BendMir.Registers use modulus
 from BendMir.Runs use ends_with
 from RattleGuarantees.Crates use link
 from RattleGuarantees.Verified use IsVerified
@@ -28,11 +27,10 @@ from RattleLinux.SystemCalls use linux_calls
 from RattleLinuxHost.Loading {0} use load_with_inputs
 from RattleLinuxInputs.Inputs use linux_loader
 use native.Bool
-from native.Bool use ltb
 from native.List use length
 from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use List, [], ◌∷◌
-from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Option use none, none-ne-some, some, some-injective
 from std.Path use refl, subst, ◌≡◌
 
 -- What the compiler checked before it gave this function.

@@ -1,29 +1,21 @@
 -- One block of pages as an array of 64-bit words, for one thread.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from BendMir.Calls use both as split_and
 from BendMir.Registers use Memory, change
-from BendMir.Runs use AreStatic, is_static
-from RattleDenotation.Operations use on_memory, plain
-from RattleDenotation.Platform use Event, calls_in, map_refused
 from RattleLanguage.Bytes use Bytes, digits, in_range, overwrite, range
-from RattleLanguage.MemoryOp use load, map_pages, store
-from RattleLanguage.Options use bind, without
-from RattleLanguage.Target use Target, x86_64
-from RattleLanguage.Value use Pointer, byte, no_provenance, uninit
+from RattleLanguage.Value use no_provenance, uninit
 from RattleMachine.History use Access, History, conflict, learn, record_access, sees_conflicts
-from RattleMachine.World use World, perform, plain_access
 use RattleMemory.Memory
 from RattleMemory.Memory use Block, new_block, pages, pointer_into
-from RattleMemory.Result use Result, done, impossible, undefined
-from RattleMemory.ThreadLocals use cleanup
+from RattleMemory.Result use done
 use native.Bool
 from native.Bool use eqb, leb, ltb
 from native.List use get_elem?, length, set
-from std.Bool use Bool, cond, false, false≢true, not, true, ◌&&◌, ◌||◌
-from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
-from std.Option use Option, none, some
-from std.Path use ap, fun_ext, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, fun_ext, refl, subst, ◌∙◌, ◌≡◌
 
 abbrev Blocks : Type 0
 Blocks = RattleMemory.Memory.Memory

@@ -134,7 +134,7 @@ class Parser:
             return f"(var {names.index(token)})"
         if re.match(r"[A-Za-z_]", token):
             return f'(ref "{token}")'
-        raise SystemExit(f"a form outside the slice: {token!r}")
+        raise SystemExit(f"an unknown form: {token!r}")
 
 
 def bodies(text):

@@ -13,10 +13,10 @@ from BendMir.Natives use early, early_one, enough, number_value, right
 from BendMir.Numbers use u32_term
 from BendMir.Same use Same
 from BendMir.Simulate use same_number, simulates
-from std.Bool use Bool, cond, false, true, ◌&&◌
-from std.List use List, [], ◌++◌, ◌∷◌
-from std.Option use none, none-ne-some, some, some-injective
-from std.Path use refl, subst, ◌≡◌
+from std.Bool use cond, false, true
+from std.List use [], ◌++◌, ◌∷◌
+from std.Option use none-ne-some, some, some-injective
+from std.Path use subst, ◌≡◌
 
 -- A user's definitions beside Bend's arithmetic, which they cannot replace.
 abbrev pub with_base : Book → Book

@@ -1,17 +1,17 @@
 -- What block code does, on a heap of words and a stack of frames.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
 from Prim.Native.String use String
 from BendMir.Bend use is_quantity, meet as lower, same
 from BendMir.Code use
     Atom, Code, Operator, Packed, Slot, Target, Word, apart, bits, broken, call, cell, choose, close,
     closure, code, compare, fields, function, give, in_a_cell, jump, label, minus, nat, nothing,
     operate, pack, pair, plus, put, split, stuck, times, too_large, u32, unit_word, word
-from BendMir.Compile use modulus
 from BendMir.Env use comparison
+from BendMir.Registers use modulus
 from native.Bool use eqb, ltb
 from native.List use length
-from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.Bool use Bool, cond, false, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌

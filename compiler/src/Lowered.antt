@@ -5,17 +5,17 @@ from BendMir.Array use Placed, bytes_of, limit
 from BendMir.Emit use variables, words
 from BendMir.Calls use both
 from BendMir.Paths use Fine, Stage, Words, loads, overflows, stores
-from BendMir.Compile use modulus
 from BendMir.Registers use
-    Arithmetic, Cases, Expr, Leads, LeadsCase, Low, Post, Reg, Regs, Source, Test, adds, at, block,
-    calculate, change, computed, done, fetch, inside, kind, lower, lower_cases, multiplies, on, operator,
-    others, overflow, select, set, subtracts, when, write, wrong, is_low, are_low, difference, equal, from, high_bits, holds, is_expr, is_reg,
-    is_source, is_test, local, low_bits, put, reg, result, rvalue, same_reg, slot, stack, sum, tested,
-    top, transfer, under, value, word, worth, x, y, z
+    Arithmetic, Cases, Expr, Leads, LeadsCase, Low, Post, Reg, Regs, Source, Test, adds, are_low,
+    at, block, calculate, change, computed, difference, done, equal, fetch, from, high_bits, holds,
+    inside, is_expr, is_low, is_reg, is_source, is_test, kind, local, low_bits, lower, lower_cases,
+    modulus, multiplies, on, operator, others, overflow, put, reg, result, rvalue, same_reg, select,
+    set, slot, stack, subtracts, sum, tested, top, transfer, under, value, when, word, worth, write,
+    wrong, x, y, z
 from BendMir.Wide use half_fits, half_result, less_test, narrow, reads_word, same_test, wide_back, wide_difference, wide_fits, wide_masks, wide_sum
 from RattleDenotation.Denotation use
     Flow, after_block, and_then, finish_with, normally, or_fault, run_arms, run_body, run_rvalue
-from RattleDenotation.Operations use Call, Op, abort, on_memory
+from RattleDenotation.Operations use abort, on_memory
 from RattleLanguage.Bytes use Bytes, digits, read_digits, read_number
 from RattleLanguage.MemoryOp use load, store
 from RattleLanguage.Options use bind
@@ -24,25 +24,25 @@ from RattleDenotation.Context use Context, has_type
 from RattleDenotation.Expressions use Locals, evaluate, read, update
 from RattleIntegers.Integer use pos
 from RattleLanguage.Syntax use
-    Arms, Body, Rvalue, Statement, Ty, abort, add, arm, assign, binary, bool, cast, constant, copy,
-    heap_overflow, int, load, skip, store, truncating_cast, u32, u64, usize, wrapping, ◌⨾◌
+    Arms, Body, Rvalue, Statement, Ty, abort, arm, assign, binary, bool, cast, copy, heap_overflow,
+    int, load, skip, store, truncating_cast, u32, u64, usize, ◌⨾◌
 from RattleLanguage.Target use x86_64
 from RattleLanguage.Types use Declarations
 from RattleLanguage.Value use Value, from_bits, no_provenance, ptr
 from RattleMemory.Memory use pointer_into
 from RattleMachine.Thread use Computation
-from RattleTrees.Node use op, ◌⊕◌
+from RattleTrees.Node use op
 from RattleTrees.Proofs.Tree use bind_assoc, node-bind, pure-bind
 from RattleTrees.Tree use node, pure, ◌>>=◌
 use native.Bits
 use native.Bool
 use native.Nat
-from native.Bool use eqb, leb, ltb
+from native.Bool use eqb
 from native.List use get_elem?
-from std.Bool use Bool, cond, false, false≢true, true
-from std.List use List, [], ◌++◌, ◌∷◌
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
 from std.Logic use inl, ◌≢◌
-from std.Option use Option, none, some
+from std.Option use none, some
 from std.Path use ap, fun_ext, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
 abbrev pub number : ℕ → Value

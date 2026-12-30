@@ -5,17 +5,15 @@ from Prim.Native.String use String
 from BendMir.Bend use Book, Term
 from BendMir.Calls use both as split_and
 from BendMir.Code use
-    Atom, Code, Packed, Parts, Slot, Target, Word, all_in, apart, broken, call, cell, choose, close,
-    closure, count_up, function, give, if_word, in_a_cell, is_new, is_reachable, is_sound, jump, label,
-    operate, pack, pack_both, pair, parts, put, reads, split, stuck, too_large, unit_word, used, word
+    Atom, Code, Slot, Target, Word, apart, broken, call, cell, choose, close, closure, function,
+    give, if_word, in_a_cell, is_reachable, is_sound, jump, label, operate, pack, pack_both, pair,
+    parts, put, split, stuck, word
 from BendMir.Env use Env, Value, bare, is_node, junk, push
-from BendMir.Machine use
-    Heap, Item, Slots, argument, body, both_items, fields_of, grow, item, one, set, size, unpack,
-    unpack_atom
+from BendMir.Machine use Heap, Item, Slots, body, fields_of, grow, item, one, set, size, unpack
 from BendMir.Packing use pack_undone, word_for
 from native.Bool use eqb, eqb-eq-true_iff, ltb, ltb-eq-true_iff
 from native.List use length
-from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
+from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use List, [], ◌∷◌
 from std.Option use Option, none, none-ne-some, some, some-injective
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌

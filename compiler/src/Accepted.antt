@@ -1,19 +1,18 @@
 -- A compiled program passes MIR's type checker.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌
 from BendMir.Array use limit
 from BendMir.Checks use cases_report, cases_typed, low_reports, low_typed
-from BendMir.Emit use clear, crate_of, function_of, program_body, variables, words
-from BendMir.Program use limits
+from BendMir.Emit use clear, crate_of, function_of, limits, words
 from BendMir.Registers use
-    Cases, Low, Reg, are_low, block, is_low, is_reg, kind, local, lower, lower_cases, slot, stack, top,
+    Cases, Low, Reg, are_low, block, is_low, is_reg, local, lower, lower_cases, slot, stack, top,
     transfer, x, y, z
-from RattleGuarantees.Crates use CrateCode, all_code
+from RattleGuarantees.Crates use CrateCode
 from RattleGuarantees.Typed use
     CrateHeaders, CrateIsTyped, ProgramIsTyped, declarations_seen, header_index, headers_seen,
-    next_crate, no_crates, own_headers, passes_checker
+    next_crate, no_crates, own_headers
 from RattleLanguage.Options use traverse
-from RattleLanguage.Syntax use Body, Function, Local, Ty, int, skip, u32, u8, usize
+from RattleLanguage.Syntax use Body, Local, int, skip, u32, u8, usize
 from RattleLanguage.Target use x86_64
 from RattleLanguage.Types use Declarations
 from RattleLinuxInputs.Inputs use linux_loader
@@ -26,10 +25,10 @@ from RattleTypeCheck.Reports use reports_ok
 use native.Bool
 from native.Bool use ltb
 from native.List use get_elem?
-from std.Bool use Bool, true
+from std.Bool use true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, some
-from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, ◌∙◌, ◌≡◌
 
 abbrev signature : Signature
 signature = record {

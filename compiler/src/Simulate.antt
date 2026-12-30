@@ -3,31 +3,31 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌, ◌%◌, ◌*◌, ◌+◌, ◌-◌
 from Prim.Native.String use String
 from BendMir.Bend use
-    Argument, Book, Outcome, Quantity, Term, accepts, all, ann, app, bound, efq, enu, eql, erased, field,
-    get, is_partial, is_partial_call, is_quantity, is_value, lab, lam, lett, live, many, mat, meet as lower, min,
-    needs_more, once, prj, reaches, ref, rfl, rwt, same, sig, spine, stuck, substitute, takes, tup, typ,
-    under, var, waits, walk
-from BendMir.Big use fits, if_strict, is_settled, spine_joins
+    Argument, Book, Quantity, Term, all, ann, app, bound, efq, enu, eql, erased, field, get,
+    is_partial, is_partial_call, is_value, lab, lam, lett, live, mat, meet as lower, min,
+    needs_more, once, prj, reaches, ref, rfl, rwt, same, sig, spine, stuck, substitute, tup, typ,
+    var, waits, walk
+from BendMir.Big use fits, is_settled, spine_joins
 from BendMir.Bits use bits
 from BendMir.Calls use both, result_of
 from BendMir.Code use
-    Operator, body_of, body_with, compare, flag_of, is_usable, minus, operator_of, plus, times, wrapper
-from BendMir.Compile use modulus
+    Operator, body_of, compare, is_usable, minus, operator_of, plus, times, wrapper
 from BendMir.Env use
     Calls, Enters, Env, Feeds, Gives, Head, Heads, Invokes, One, PartGives, Trees, Value, at, bare,
-    bit_value, closure, comparison, held, if_live, invokes_more, is_leaf, is_node, is_other, is_plain,
+    bit_value, closure, comparison, held, if_live, invokes_more, is_leaf, is_node, is_other,
     is_type, junk, label, named, number, operated, push, trees_more, unit_value, word_value, written
 from BendMir.Low use Low, LowMeets, LowPart, partial_spine, still, still_part, up, up_meets, up_part
 from BendMir.Numbers use u32_term
+from BendMir.Registers use modulus
 from BendMir.Same use
-    Same, SameAll, SameEnv, SameIf, Shape, Walked, a_leaf, a_look, a_node, alive_of, call_is_called, enter,
-    if_alive, if_dead, is_called, leaf_not_node, like, live_field, not_called, look, look_if, more_same, no_same, node_kept,
-    node_not_called, same_label, same_pair, shape, walked, w_lands, w_stuck, w_waits
+    Same, SameAll, SameEnv, SameIf, Shape, Walked, a_leaf, a_look, a_node, alive_of, call_is_called,
+    enter, if_alive, if_dead, is_called, leaf_not_node, like, live_field, not_called, look, look_if,
+    more_same, no_same, node_kept, same_label, same_pair, shape, walked, w_lands, w_stuck, w_waits
 from BendMir.Substitution use one_after, substitute_var
 from BendMir.Words use bit, unit, word_of
-from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
+from std.Bool use Bool, cond, false, false≢true, true
 from std.List use List, [], append_assoc, append-nil, ◌++◌, ◌∷◌
-from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Option use Option, none, some, some-injective
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 abbrev pub shown : Operator → ℕ → ℕ → Term

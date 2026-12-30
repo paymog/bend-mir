@@ -4,7 +4,7 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌
 from Prim.Native.String use String
 from BendMir.Bend use same
 from BendMir.Code use
-    Atom, Packed, Word, bit_of, bits, cell, code, fields, in_a_cell, is_unit, label, nat, nat_limit, pack,
+    Atom, Packed, Word, bits, cell, code, fields, in_a_cell, is_unit, label, nat, nat_limit, pack,
     pack_bits, pack_fields, pack_pair, pack_succ, pack_u32, pack_unit, too_large, u32, word
 from BendMir.Emit use atom_number, index_from, is_label, known, known_labels, number, one_deep, two_to_32
 from BendMir.Encoded use Valid, ValidAtom, at_most_32, index_high, index_same
@@ -12,11 +12,11 @@ from BendMir.Registers use kind, size
 use native.Bool
 from native.Bool use eqb, ltb
 from native.List use length
-from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
+from std.Bool use Bool, cond, false, true
 from std.List use List, ◌++◌
 from std.Logic use ◌≢◌
 from std.Option use Option, none, some
-from std.Path use ap, refl, subst⁻¹, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 pub yes_less : (a b : ℕ) → a < b → ltb a b ≡ true
 yes_less a b = (native.Bool.ltb-eq-true_iff a b).1

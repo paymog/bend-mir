@@ -1,22 +1,23 @@
 -- From the first instruction to the last: the program's body runs well.
 
-from Prim.Native.Nat use max, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Prim.Native.String use String
 from BendMir.Array use Placed
-from BendMir.Bend use Book, same
+from BendMir.Bend use Book
 from BendMir.Blocks use AllRight, AllSmall, code_of, number_words
 from BendMir.Calls use both
-from BendMir.Code use Code, count_up, u32
+from BendMir.Code use count_up, u32
 from BendMir.Emit use
     Entries, Routine, begin, begins_with, block_of_arguments, cases_of, entries_from, entry_of, fits_machine,
     is_among, is_closed, known_labels, pass_numbers, program_body, routines_valid, slots_of, transfers_of
 from BendMir.Encoded use Valid, same_itself, starts
 from BendMir.Lowered use Does
 from BendMir.Loop use Running, enters, final, leaving, stops
-from BendMir.Machine use Ends, Item, Slots, empty, in_order, item, state
+from BendMir.Machine use Ends, empty, in_order, state
 from BendMir.Registers use
-    Cases, Leads, Low, Memory, Post, Reg, are_low, Regs, block, change, is_low, kind, stack, top, transfer, value, word
-from BendMir.Simulation use Sound, World, into_arguments, simulates
+    Cases, Leads, Low, Memory, Post, are_low, Regs, block, change, is_low, kind, stack, top,
+    transfer
+from BendMir.Simulation use Sound, into_arguments, simulates
 from BendMir.Start use begins, cleared
 from BendMir.Table use arm_of, finds
 from RattleDenotation.Expressions use Locals
@@ -26,8 +27,8 @@ from native.Bool use eqb, leb, ltb
 from native.List use length
 from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Option use Option, none, none-ne-some, some
-from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+from std.Option use none, none-ne-some
+from std.Path use ap, refl, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
 numbers_valid : (labels : List String) (ns : List ℕ) → AllSmall ns
     → (i : ℕ) → Valid labels (in_order (number_words ns) i)

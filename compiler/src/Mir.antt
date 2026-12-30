@@ -1,13 +1,13 @@
 -- The compiler's output in the MIR file format of Rattle's `verified`. Nothing is proved about it.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌/◌
 from RattleGuarantees.Crates use CrateCode
 from RattleLanguage.Syntax use
-    AbortKind, Arms, BinaryOp, Body, Function, FunctionRef, IntTy, Operand, Place, Rvalue, Statement,
-    Ty, abort, add, addr, address_of, arm, assign, binary, bit_and, block, bool, call, cast, cond,
-    constant, copy, deref, eq, function, further, heap_overflow, int, intrinsic, load, loop, lt,
-    map_pages, mul, operand, otherwise, raw_pointer, return, seq, shr, skip, store, sub, switch,
-    truncating_cast, u32, u8, user_abort, usize, wrapping
+    AbortKind, Arms, BinaryOp, Body, Function, Operand, Place, Rvalue, Statement, Ty, abort, add,
+    addr, arm, assign, binary, bit_and, block, bool, call, cast, cond, constant, copy, deref, eq,
+    function, further, heap_overflow, int, intrinsic, load, loop, lt, map_pages, mul, operand,
+    otherwise, raw_pointer, return, seq, shr, skip, store, sub, switch, truncating_cast, u32, u8,
+    user_abort, usize, wrapping
 from native.Bool use ltb
 from native.List use length
 from std.Bool use cond as pick

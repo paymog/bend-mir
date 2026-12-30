@@ -1,13 +1,11 @@
 -- The numbers of words tell the words apart.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
 from Prim.Native.String use String
 from BendMir.Bend use same
 from BendMir.Calls use both
 from BendMir.Code use Atom, Word, bits, cell, code, fields, label, nat, nat_limit, u32
-from BendMir.Emit use
-    atom_number, begins_with, index_from, is_label, is_valid, is_valid_atom, known_labels, label_number,
-    number, one_deep, two_to_32
+from BendMir.Emit use begins_with, index_from, is_label, is_valid, is_valid_atom, two_to_32
 from BendMir.Recognize use same_is
 from BendMir.Registers use kind
 from native-text.TextPositions use compare_refl
@@ -17,7 +15,7 @@ from native.Bool use eqb, leb, ltb
 from native.List use length
 from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 pub same_itself : (k : String) → same k k ≡ true
 same_itself k = rw (compare_refl k) refl

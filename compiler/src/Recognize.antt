@@ -1,19 +1,19 @@
 -- Which terms are `U32` values.
 
-from Prim.Native.Nat use ℕ, ◌%◌, ◌<◌
+from Prim.Native.Nat use ℕ, ◌%◌
 from Prim.Native.String use String
 from BendMir.Bend use
     Term, all, ann, app, efq, enu, eql, erased, lab, lam, lett, many, mat, min, once, prj, ref, rfl, rwt,
     same, sig, tup, typ, var
 from BendMir.Bits use bits, worth
 from BendMir.Calls use both
-from BendMir.Compile use modulus
 from BendMir.Numbers use u32_term
-from BendMir.Words use bit, unit, word_of
+from BendMir.Registers use modulus
+from BendMir.Words use bit, word_of
 from native-text.TextEquality use path_by_compare
 from std.Bool use Bool, false, false≢true, true, ◌&&◌
 from std.List use List, [], ◌∷◌
-from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, ◌∙◌, ◌≡◌
 
 abbrev is_label : String → Term → Bool
 is_label k (lab j) = same j k

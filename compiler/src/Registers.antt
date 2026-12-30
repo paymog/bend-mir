@@ -2,8 +2,7 @@
 --
 -- `Leads` says what a piece of it does, by computation.
 
-from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
-from BendMir.Compile use modulus
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
 from RattleLanguage.Syntax use
     Arms, BinaryOp, Body, Local, Operand, Place, Rvalue, Statement, abort, add, arm, assign, binary,
     bit_and, cast, constant, copy, deref, eq, further, heap_overflow, int, load, lt, mul, operand,
@@ -48,6 +47,9 @@ mutual
 
 abbrev pub size : ℕ
 size = 18446744073709551616
+
+abbrev pub modulus : ℕ
+modulus = 4294967296
 
 abbrev pub kind : ℕ
 kind = 576460752303423488

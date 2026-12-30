@@ -1,28 +1,27 @@
 -- A term has at most one value, and what Bend's four `U32` operations give.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌
 from Prim.Native.String use String
 from BendMir.Base use base
 from BendMir.Bend use
-    Argument, Book, Evaluates, Outcome, Quantity, Term, accepts, all, ann, app, bound, efq, enu, eql, erased,
-    get, is_partial, is_partial_call, is_value, lab, lam, lett, live, many, mat, min, needs_more, once, prj,
-    reaches, ref, rfl, rwt, same, sig, spine, stuck, takes, tup, typ, var, waits, walk
-from BendMir.Big use fits, if_strict, in_one, is_native, itself, is_settled
+    Argument, Book, Evaluates, Outcome, Quantity, Term, accepts, all, ann, app, bound, efq, enu,
+    eql, erased, get, is_partial, is_partial_call, is_value, lab, lam, lett, live, many, mat, min,
+    once, prj, reaches, ref, rfl, rwt, same, sig, spine, stuck, takes, tup, typ, var, waits, walk
+from BendMir.Big use fits, in_one, is_native, itself
 from BendMir.Bits use bits
 from BendMir.Calls use both, is_reached, result_of
 from BendMir.Code use Operator, compare, minus, operator_of, plus, times
 from BendMir.Compared use cmp_u32
-from BendMir.Compile use modulus
-from BendMir.Env use is_node
-from BendMir.Low use Low, LowMeets, LowPart, low, partial_spine, still, still_part, up, up_meets
+from BendMir.Low use Low, LowMeets, LowPart, low, partial_spine, still, up, up_meets
 from BendMir.Numbers use add_u32, mul_u32, sub_u32, u32_term
 from BendMir.Recognize use is_number, number_is, number_of, same_is
+from BendMir.Registers use modulus
 from BendMir.Same use Label, Pair, a_label, a_pair, label_of, no_label, no_pair, not_called, pair_of
 from BendMir.Simulate use one_call, settled_value, shown, word_is_value
 from native.List use length
 from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Option use none, none-ne-some, some, some-injective
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 abbrev label_name : Term → String

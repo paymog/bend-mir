@@ -1,14 +1,13 @@
 -- The main loop runs the block of its number, again and again, until block 0.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
-from BendMir.Array use Placed, limit
-from BendMir.Emit use last_block, variables
+from Prim.Native.Nat use ℕ, ◌%◌, ◌<◌
+from BendMir.Array use Placed
+from BendMir.Emit use last_block
 from BendMir.Lowered use
-    After, Does, Shows, Small, after_all, after_assign, after_switch, context, goes_case, number,
-    onwards, types
-from BendMir.Paths use Fine, Stage, Words, ends, silent
-from BendMir.Registers use
-    Cases, Leads, LeadsCase, Low, Memory, Post, Regs, are_low, block, is_low, lower_cases, transfer
+    Does, Shows, Small, after_all, after_assign, after_switch, context, goes_case, number, onwards,
+    types
+from BendMir.Paths use Fine, ends, silent
+from BendMir.Registers use Cases, Leads, Memory, Post, Regs, are_low, block, lower_cases, transfer
 from BendMir.Table use arm_of, leads_arm
 from RattleDenotation.Denotation use
     Flow, after_iteration, and_then, normally, or_fault, returned_value, returning, run_arms, run_body
@@ -17,21 +16,21 @@ from RattleIntegers.Integer use pos
 from BendMir.Wide use wide_fits
 from RattleLanguage.Operators use wrap
 from RattleLanguage.Syntax use
-    Arms, Body, Statement, Ty, arm, assign, copy, int, return, skip, truncating_cast, u8, usize, ◌⨾◌
+    Body, Statement, arm, copy, int, return, skip, truncating_cast, u8, usize, ◌⨾◌
 from RattleLanguage.Types use Declarations
 from RattleLanguage.Value use Value, fits
 from RattleMachine.Thread use Computation
 from RattleDenotation.Operations use Call, Op
-from RattleTrees.Node use choose, fin, ◌⊕◌
+from RattleTrees.Node use ◌⊕◌
 from RattleTrees.Proofs.Tree use again, bind_assoc, iterate_unfold, node-bind, pure-bind
-from RattleTrees.Tree use Tree, iterate, node, pure, ◌>>=◌
+from RattleTrees.Tree use Tree, iterate, pure, ◌>>=◌
 use native.Bool
-from native.Bool use eqb, ltb
-from std.Bool use Bool, cond, false, true
-from std.List use List, [], ◌∷◌
-from std.Logic use inl, inr, ◌⊎◌
-from std.Option use none, some
-from std.Path use ap, fun_ext, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+from native.Bool use ltb
+from std.Bool use true
+from std.List use [], ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use some
+from std.Path use ap, fun_ext, refl, subst⁻¹, ◌∙◌, ◌≡◌
 
 mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (cases : Cases) (last : ℕ) where
   abbrev pub final : Value

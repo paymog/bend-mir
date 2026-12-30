@@ -1,25 +1,25 @@
 -- Lowered code passes MIR's type checker.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌
+from Prim.Native.Nat use suc, ℕ, ◌-◌, ◌<◌, ◌^◌
 from BendMir.Array use limit
 from BendMir.Calls use both
 from BendMir.Registers use
-    Arithmetic, Cases, Expr, adds, multiplies, subtracts, Low, Reg, Source, Test, are_low, at, calculate, difference, done, equal, fetch,
-    from, high_bits, inside, is_expr, is_low, is_reg, is_source, is_test, local, low_bits, lower,
-    lower_cases, on, others, overflow, reg, rvalue, select, set, sum, tested, under, value, when, word,
-    write, wrong
-from RattleLanguage.Syntax use Arms, Body, Local, Operand, bool, skip, int, raw_pointer, u32, u8, usize
+    Arithmetic, Cases, Expr, adds, multiplies, subtracts, Low, Reg, Source, Test, are_low,
+    calculate, difference, done, equal, fetch, from, high_bits, inside, is_expr, is_low, is_reg,
+    is_source, is_test, local, low_bits, lower, lower_cases, on, others, overflow, reg, rvalue,
+    select, set, sum, tested, under, value, when, word, write, wrong
+from RattleLanguage.Syntax use Body, Local, bool, skip, int, raw_pointer, u32, usize
 from RattleTypeCheck.Bodies use arms_by, body_by
 from RattleTypeCheck.OpenTerms use Open, Site, scalar
 from RattleTypeCheck.Reports use arms_reports_ok, reports_ok
-from RattleTypeCheck.Rvalues use operand_has, operand_type, rvalue_has
+from RattleTypeCheck.Rvalues use operand_type, rvalue_has
 use native.Bits
 use native.Bool
 from native.Bool use ltb
-from std.Bool use Bool, true, ◌&&◌
+from std.Bool use true, ◌&&◌
 from std.List use List, []
 from std.Option use Option, some
-from std.Path use refl, ◌∙◌, ◌≡◌
+from std.Path use refl, ◌≡◌
 
 abbrev W : Open
 W = scalar usize

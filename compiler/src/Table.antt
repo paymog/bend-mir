@@ -1,6 +1,6 @@
 -- Every block is where the emitter says it is.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Prim.Native.String use String
 from BendMir.Bend use Book, same
 from BendMir.Blocks use AllRight, code_of

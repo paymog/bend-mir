@@ -5,11 +5,10 @@ from Prim.Native.String use String
 from BendMir.Bend use Book, Evaluates, ref, spine
 from BendMir.Big use all_fit
 from BendMir.Blocks use AllSmall, numbers
-from BendMir.Compile use modulus
-from BendMir.Emit use crate_of, main_from, routines_of, source_of
+from BendMir.Emit use crate_of, limits, main_from, routines_of, source_of
 from BendMir.Evaluation use with_base
 from BendMir.Numbers use u32_term
-from BendMir.Program use limits
+from BendMir.Registers use modulus
 from BendMir.Runs use ends_with
 from BendMir.Verified use verified
 from Rattle.link.specs.Loading use file_of

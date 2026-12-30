@@ -3,16 +3,16 @@
 from Prim.Native.Nat use suc, zero, ℕ
 from Prim.Native.String use String
 from BendMir.Bend use
-    Argument, Book, Outcome, Quantity, Term, accepts, all, ann, app, bound, efq, enu, eql, erased, field,
-    is_partial_call, is_value, lab, lam, lett, live, many, mat, min, needs_more, once, prj, reaches, ref, rfl,
-    rwt, same, sig, spine, stuck, substitute, takes, tup, typ, under, var, walk
-from BendMir.Calls use both, is_reached
+    Argument, Book, Quantity, Term, accepts, all, ann, app, bound, efq, enu, eql, erased, field,
+    is_value, lab, lam, lett, live, many, mat, min, needs_more, once, prj, reaches, ref, rfl, rwt,
+    same, sig, spine, stuck, substitute, takes, tup, typ, var, walk
+from BendMir.Calls use both
 from BendMir.Code use is_usable, flag_of, operator_of, wrapper
 from BendMir.Env use
     Enters, Env, Trees, Value, at, bare, closure, if_live, is_leaf, is_node, is_type, junk, label, push
-from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
-from std.List use List, [], append-nil, ◌++◌, ◌∷◌
-from std.Option use Option, none, some
+from std.Bool use Bool, cond, false, false≢true, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ---- Shapes of terms

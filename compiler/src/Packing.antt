@@ -5,14 +5,14 @@ from Prim.Native.String use String
 from BendMir.Bend use same
 from BendMir.Bits use bits as binary, bits_length, one_if, worth, worth_of_bits
 from BendMir.Code use
-    Atom, Packed, Word, bit_of, bits, cell, code, fields, in_a_cell, is_unit, label, nat, nat_limit,
-    pack, pack_bits, pack_both, pack_fields, pack_pair, pack_succ, pack_u32, pack_unit, too_large,
-    u32, unit_word, word
-from BendMir.Compile use modulus
-from BendMir.Env use Value, bit_value, both, closure, junk, number, unit_value, word_value
+    Packed, Word, bit_of, bits, cell, code, fields, in_a_cell, is_unit, label, nat, pack, pack_bits,
+    pack_both, pack_fields, pack_pair, pack_succ, pack_u32, pack_unit, too_large, u32, unit_word,
+    word
+from BendMir.Env use Value, both, closure, junk, number, word_value
 from BendMir.Machine use bit_word, unpack
 from BendMir.Recognize use same_is
-from native.Bool use eqb, eqb-eq-true_iff, ltb, ltb-eq-true_iff
+from BendMir.Registers use modulus
+from native.Bool use eqb-eq-true_iff, ltb, ltb-eq-true_iff
 from native.List use length
 from std.Bool use Bool, cond, false, false≢true, true
 from std.List use List, [], ◌∷◌
@@ -309,13 +309,6 @@ word_for (Value.label k) = some (0, label k)
 word_for (both a b) = pack_both (word_for a) (word_for b)
 word_for (closure _ _) = none
 word_for junk = none
-
-bit_word_for : (b : Bool) → word_for (bit_value b) ≡ some (1, label (cond b "True" "False"))
-bit_word_for true = refl
-bit_word_for false = refl
-
-box : (V : Value) (a : Atom) → word_for V ≡ some (0, a) → word_for (both V unit_value) ≡ some (1, a)
-box V a is = rw is refl
 
 one_field : (b : Bool) (rest : List Bool) (k m : ℕ)
     → suc (suc k) ≤ 32

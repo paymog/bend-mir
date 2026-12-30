@@ -1,6 +1,6 @@
 -- A program whose `main` works on one array ends well, whatever address the array gets.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌
 from BendMir.Array use
     Holds, Placed, SeesAll, array_block, array_loads, array_stores, bytes_of, extended, limit,
     recorded, stored
@@ -8,36 +8,34 @@ from BendMir.Calls use both as split_and
 from BendMir.Registers use change
 from BendMir.Runs use AreStatic, IfDone, ends_with, is_static, starts_static
 from RattleContracts.Link use Loads, may_start
-from RattleDenotation.Operations use
-    Call, Invocation, Op, Request, RequestAnswer, abort, for_frame, on_memory, on_world, plain,
-    reserve
+from RattleDenotation.Operations use abort, for_frame, on_memory, plain, reserve
 from RattleDenotation.Platform use Event, calls_in, map_refused
 from RattleDenotation.Program use Program, enter
 from RattleGuarantees.Guarantee use
-    Assumptions, Claim, IsCorrect, MayEndAs, NoIo, main_call, may_block, usual_assumptions
+    Assumptions, IsCorrect, MayEndAs, main_call, may_block, usual_assumptions
 from RattleIntegers.Integer use pos
 from RattleLanguage.Bytes use Bytes, digits, overwrite, range
 from RattleLanguage.MemoryOp use load, map_pages, store
 from RattleLanguage.Options use all, any, bind
-from RattleLanguage.Syntax use AbortKind, heap_overflow, stack_overflow, u8
+from RattleLanguage.Syntax use heap_overflow, u8
 from RattleLanguage.Target use Target, x86_64
 from RattleLanguage.Value use Byte, Pointer, Value, byte, no_provenance
 from RattleMachine.Fairness use HasTurn, IsFair, NeverHalts, Run, is_runnable, mover
-from RattleMachine.History use Access, History, empty_history, record_access
+from RattleMachine.History use Access, empty_history
 from RattleMachine.Machine use
-    Outcome, Starts, State, Step, StepBy, Steps, aborted, cleans_up, ending, exhausts, first_step,
-    halted, halts, moves, no_steps, pauses, performs, returned, running, schedules, start, trace_of,
-    violates, wakes_up
-from RattleMachine.Statics use Placement, initial_memory
+    Outcome, Starts, State, Step, StepBy, Steps, aborted, cleans_up, exhausts, first_step, halted,
+    halts, moves, no_steps, pauses, performs, running, schedules, start, trace_of, violates,
+    wakes_up
+from RattleMachine.Statics use initial_memory
 from RattleMachine.Thread use Caller, Computation, Thread, at_node, calls, chooses, reserves, returns
-from RattleMachine.World use RequestChoice, Sleeper, World, perform
+from RattleMachine.World use Sleeper, World, perform
 from RattleMemory.Memory use Block, pages, pointer_into
 use RattleMemory.Memory
 from RattleMemory.Result use Result, done, impossible, undefined
 from RattleMemory.ThreadLocals use cleanup
-from RattleTrees.Node use Choice, choose, fin, op, ret, ◌⊕◌
+from RattleTrees.Node use Choice, choose, fin, op, ret
 from RattleTrees.Proofs.Tree use root-node
-from RattleTrees.Tree use Tree, node, pure, root
+from RattleTrees.Tree use node, pure, root
 use native.Bool
 from native.Bool use eqb, ltb
 from native.List use get_elem?, length
@@ -202,10 +200,6 @@ mod _ (program : Program) (Good : ℕ → Type 0) where
   }
 
 -- ---- Threads
-
-threads_of : State → List Thread
-threads_of (running threads _) = threads
-threads_of (halted _ _) = []
 
 abbrev is_kept : Block → Bool
 is_kept block = elim block.kind [ RattleMemory.Memory.thread_local _ _ ↦ false | _ ↦ true ]

@@ -9,12 +9,12 @@ from BendMir.Code use
     Atom, Code, Operator, Slot, Target, Word, all_usable, apart, bits, body_of, broken, call, cell,
     choose, close, closure, code, compare, count_up, fields, function, function_code, give, is_sound,
     jump, label, meet, minus, nat, nat_limit, operate, pair, plus, put, split, stuck, times, u32
-from BendMir.Program use limits
 from BendMir.Registers use
     Cases, Low, Reg, adds, are_low, block, calculate, difference, done, equal, fetch, high_bits,
     inside, is_low, kind, low_bits, lower, lower_cases, multiplies, on, others, overflow, reg, select,
     set, slot, stack, subtracts, sum, top, transfer, under, value, when, word, write, wrong, x, y, z
 from RattleGuarantees.Crates use CrateCode, link
+from RattleLanguage.Limits use CompilationConfig
 from RattleLanguage.Syntax use
     Body, Function, Statement, Ty, abort, addr, arm, assign, bool, constant, copy, heap_overflow, int,
     intrinsic, map_pages, operand, otherwise, raw_pointer, return, skip, truncating_cast, u32, u8,
@@ -571,6 +571,9 @@ main_from book routines capacity arguments =
     let labels = all_labels routines known_labels in
     cond (all_usable book && (is_closed routines routines && fits_machine labels routines capacity arguments))
       (some (main_of labels routines capacity arguments)) none
+
+abbrev pub limits : CompilationConfig
+limits = record { max_type_depth = 128 }
 
 abbrev pub crate_of : Function → CrateCode
 crate_of f = record {
