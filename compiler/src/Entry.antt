@@ -98,7 +98,7 @@ mod _ (book : Book) (routines : List Routine) (labels : List String) (name : Str
   halves : (ltb 1 capacity && leb capacity kind ≡ true) × (labels_fit && code_fits ≡ true)
   halves = both (ltb 1 capacity && leb capacity kind) (labels_fit && code_fits) fits_
 
-  sizes : (1 < capacity) × (capacity ≤ kind)
+  pub sizes : (1 < capacity) × (capacity ≤ kind)
   sizes =
       let it = both (ltb 1 capacity) _ halves.0 in
       ((native.Bool.ltb-eq-true_iff 1 capacity).0 it.0, (native.Bool.leb-eq-true_iff capacity kind).0 it.1)
@@ -124,7 +124,7 @@ mod _ (book : Book) (routines : List Routine) (labels : List String) (name : Str
       let it = both (ltb (length labels) kind) _ (both (begins_with known_labels labels) _ parts.0).1 in
       ((native.Bool.ltb-eq-true_iff (length labels) kind).0 it.0, it.1)
 
-  low : (is_low transfers slots (begin capacity ns) ≡ true) × (are_low transfers slots cases ≡ true)
+  pub low : (is_low transfers slots (begin capacity ns) ≡ true) × (are_low transfers slots cases ≡ true)
   low = both (is_low transfers slots (begin capacity ns)) _ parts.1
 
   mod _ (id : ℕ) where

@@ -1,13 +1,21 @@
--- What the pieces of a compiled program make up is an executable that does what the source means.
+-- What the pieces of a compiled program make up is an executable that does what Bend says.
 
-from Prim.Native.Nat use ℕ, ◌%◌, ◌<◌, ◌^◌
-from BendMir.Function use Def, WellScoped, arity, meaning
-from BendMir.Program use crate_of, limits, source_of
+from Prim.Native.Nat use ℕ, ◌%◌, ◌<◌
+from Prim.Native.String use String
+from BendMir.Bend use Book, Evaluates, ref, spine
+from BendMir.Big use all_fit
+from BendMir.Blocks use AllSmall, numbers
+from BendMir.Compile use modulus
+from BendMir.Emit use crate_of, main_from, routines_of, source_of
+from BendMir.Evaluation use with_base
+from BendMir.Numbers use u32_term
+from BendMir.Program use limits
 from BendMir.Runs use ends_with
 from BendMir.Verified use verified
 from Rattle.link.specs.Loading use file_of
 from Rattle.linux.specs.Claim use MeetsClaim
 from RattleGuarantees.Crates use link
+from RattleLanguage.Syntax use Function
 from RattleLanguage.Target use x86_64
 from RattleLinux.SystemCalls use linux_calls
 from RattleMini.Linker.Directory use Hints
@@ -15,22 +23,23 @@ from RattleMini.Program use usual_config
 from RattleMiniProof.Link.Claim use file_from
 from RattleMiniProof.Theorem use AreComputed, pieces_meet_claim
 from native.List use length
+from std.Bool use true
 from std.List use List, [], ◌∷◌
 from std.Option use some
 from std.Path use refl, ◌≡◌
 
-pub executable_is_right : (defs : List Def) (arguments : List ℕ)
-    → WellScoped defs
-    → arity defs (length defs) ≡ some (length arguments)
-    → length defs < 2 ^ 64
+pub executable_is_right : (user : Book) (name : String) (ns : List ℕ) (n capacity : ℕ) (f : Function)
+    → main_from (with_base user) (routines_of (with_base user) name (length ns)) capacity ns ≡ some f
+    → AllSmall ns
+    → n < modulus
+    → (it : Evaluates (with_base user) (spine (ref name) (numbers ns)) (u32_term n))
+    → all_fit it ≡ true
     → (hints : Hints) (pieces : List (List ℕ))
-    → AreComputed (source_of defs arguments) [] hints pieces
-    → MeetsClaim usual_config
-        (link x86_64 limits linux_calls [ crate_of defs arguments ])
-        0
-        (λ _. ends_with λ status. status ≡ meaning defs (length defs) arguments % 256)
+    → AreComputed (source_of f) [] hints pieces
+    → MeetsClaim usual_config (link x86_64 limits linux_calls [ crate_of f ]) 0
+        (λ _. ends_with λ status. status ≡ n % 256)
         (file_of (file_from pieces))
-executable_is_right defs arguments scoped known few hints pieces =
-    pieces_meet_claim (source_of defs arguments) [] hints limits [ crate_of defs arguments ]
-      (λ _. ends_with λ status. status ≡ meaning defs (length defs) arguments % 256)
-      pieces refl (verified defs arguments scoped known few)
+executable_is_right user name ns n capacity f is_compiled small_all small it fit hints pieces =
+    pieces_meet_claim (source_of f) [] hints limits [ crate_of f ]
+      (λ _. ends_with λ status. status ≡ n % 256) pieces refl
+      (verified user name ns n capacity f is_compiled small_all small it fit)
