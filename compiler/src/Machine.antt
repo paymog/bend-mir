@@ -1,0 +1,216 @@
+-- What block code does, on a heap of words and a stack of frames.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Prim.Native.String use String
+from BendMir.Bend use is_quantity, meet as lower, same
+from BendMir.Code use
+    Atom, Code, Operator, Packed, Slot, Target, Word, apart, bits, broken, call, cell, choose, close,
+    closure, code, compare, fields, function, give, in_a_cell, jump, label, minus, nat, nothing,
+    operate, pack, pair, plus, put, split, stuck, times, too_large, u32, unit_word, word
+from BendMir.Compile use modulus
+from BendMir.Env use comparison
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- ---- Words
+
+abbrev pub bit_word : ℕ → Word
+bit_word zero = (1, label "False")
+bit_word (suc _) = (1, label "True")
+
+abbrev pub unpack_atom : Atom → Option (Word × Word)
+unpack_atom (cell _) = none
+unpack_atom (code _) = none
+unpack_atom (label _) = none
+unpack_atom (u32 m) = some ((0, label "U32"), (1, bits 32 m))
+unpack_atom (nat zero) = none
+unpack_atom (nat (suc zero)) = some ((0, label "Succ"), (2, label "Zero"))
+unpack_atom (nat (suc (suc n))) = some ((0, label "Succ"), (1, nat (suc n)))
+unpack_atom (bits k m) = some ((0, label "WCon"), (0, fields k m))
+unpack_atom (fields zero _) = none
+unpack_atom (fields (suc zero) m) = some (bit_word (m % 2), (2, label "WNil"))
+unpack_atom (fields (suc (suc k)) m) = some (bit_word (m % 2), (1, bits (suc k) (m / 2)))
+
+abbrev pub unpack : Word → Option (Word × Word)
+unpack (suc depth, a) = some ((depth, a), unit_word)
+unpack (zero, a) = unpack_atom a
+
+-- ---- The heap
+
+pub data Item : Type 0 where
+  one : Word → Item
+  -- Then come this many captured words.
+  body : (captures : ℕ) → Code → Item
+
+abbrev pub Slots : Type 0
+Slots = ℕ → Word
+
+pub data Heap : Type 0 where
+  heap : (size : ℕ) → (ℕ → Option Item) → Heap
+
+abbrev pub size : Heap → ℕ
+size (heap n _) = n
+
+abbrev pub item : Heap → ℕ → Option Item
+item (heap _ f) = f
+
+abbrev pub empty : Heap
+empty = heap 1 (λ _. none)
+
+abbrev pub grow : Heap → (count : ℕ) → (ℕ → Option Item) → Heap
+grow (heap n f) count more = heap (n + count) (λ i. cond (ltb i n) (f i) (more (i - n)))
+
+abbrev pub two : Word → Word → ℕ → Option Item
+two a b zero = some (one a)
+two a b (suc zero) = some (one b)
+two a b (suc (suc _)) = none
+
+abbrev pub word_in : Option Item → Word
+word_in (some (one w)) = w
+word_in _ = nothing
+
+abbrev pub captured : Slots → List ℕ → ℕ → Option Item
+captured slots [] _ = none
+captured slots (s ∷ _) zero = some (one (slots s))
+captured slots (_ ∷ rest) (suc i) = captured slots rest i
+
+abbrev pub closed : Slots → List ℕ → Code → ℕ → Option Item
+closed slots captures c zero = some (body (length captures) c)
+closed slots captures c (suc i) = captured slots captures i
+
+-- ---- States
+
+pub data Frame : Type 0 where
+  -- Where the result goes, what its block restores, and what comes after it.
+  frame : (d : ℕ) → (saved : List ℕ) → Code → Slots → Frame
+
+pub data State : Type 0 where
+  state : Code → Slots → Heap → List Frame → State
+
+pub data Next : Type 0 where
+  goes : State → Next
+  finishes : Word → Next
+  full : Next
+  wrong : Next
+
+abbrev pub set : Slots → ℕ → Word → Slots
+set slots d w s = cond (eqb s d) w (slots s)
+
+abbrev pub in_order : List Word → Slots
+in_order [] _ = nothing
+in_order (w ∷ _) zero = w
+in_order (_ ∷ rest) (suc s) = in_order rest s
+
+abbrev pub argument : Slots → Slot → Word
+argument slots (some s) = slots s
+argument slots none = nothing
+
+abbrev pub all_arguments : Slots → List Slot → List Word
+all_arguments slots [] = []
+all_arguments slots (s ∷ rest) = argument slots s ∷ all_arguments slots rest
+
+abbrev pub all_captures : Slots → List ℕ → List Word
+all_captures slots [] = []
+all_captures slots (s ∷ rest) = slots s ∷ all_captures slots rest
+
+abbrev pub is_the_label : String → Word → Bool
+is_the_label k (zero, label j) = same j k
+is_the_label _ _ = false
+
+abbrev pub calculate : Operator → Word → Word → Option Word
+calculate plus (zero, u32 a) (zero, u32 b) = some (0, u32 ((a + b) % modulus))
+calculate minus (zero, u32 a) (zero, u32 b) = some (0, u32 ((a + (modulus - b)) % modulus))
+calculate times (zero, u32 a) (zero, u32 b) = some (0, u32 ((a * b) % modulus))
+calculate compare (zero, u32 a) (zero, u32 b) = some (1, label (comparison a b))
+calculate Operator.meet (zero, label i) (zero, label j) =
+    cond (is_quantity i && is_quantity j) (some (0, label (lower i j))) none
+calculate _ _ _ = none
+
+abbrev pub first_of : List Word → Word
+first_of [] = nothing
+first_of (w ∷ _) = w
+
+-- A closure's captured words and then its argument.
+abbrev pub in_closure : Heap → (at count : ℕ) → Word → Slots
+in_closure h at count x s = cond (ltb s count) (word_in (item h (at + suc s))) (cond (eqb s count) x nothing)
+
+abbrev pub back : Word → Heap → List Frame → Next
+back w _ [] = finishes w
+back w h (frame d _ rest slots ∷ frames) = goes (state rest (set slots d w) h frames)
+
+abbrev pub pairs : Packed → (d : ℕ) → (a b : Word) → Code → Slots → Heap → List Frame → Next
+pairs (word w) d _ _ rest slots h frames = goes (state rest (set slots d w) h frames)
+pairs too_large _ _ _ _ _ _ _ = full
+pairs in_a_cell d a b rest slots h frames =
+    goes (state rest (set slots d (0, cell (size h))) (grow h 2 (two a b)) frames)
+
+abbrev pub splits : Option (Word × Word) → (d : ℕ) → Code → Slots → Heap → List Frame → Next
+splits (some (a, b)) d rest slots h frames =
+    goes (state rest (set (set slots d a) (suc d) b) h frames)
+splits none _ _ _ _ _ = wrong
+
+abbrev pub both_items : Option Item → Option Item → Option (Word × Word)
+both_items (some (one a)) (some (one b)) = some (a, b)
+both_items _ _ = none
+
+abbrev pub fields_of : Heap → Word → Option (Word × Word)
+fields_of h (zero, cell at) = both_items (item h at) (item h (suc at))
+fields_of h (zero, code n) = unpack (0, code n)
+fields_of h (zero, u32 n) = unpack (0, u32 n)
+fields_of h (zero, nat n) = unpack (0, nat n)
+fields_of h (zero, label k) = unpack (0, label k)
+fields_of h (zero, bits k n) = unpack (0, bits k n)
+fields_of h (zero, fields k n) = unpack (0, fields k n)
+fields_of h (suc depth, a) = unpack (suc depth, a)
+
+abbrev pub puts : Option Word → (d : ℕ) → Code → Slots → Heap → List Frame → Next
+puts (some w) d rest slots h frames = goes (state rest (set slots d w) h frames)
+puts none _ _ _ _ _ = wrong
+
+mod _ (code_for : String → ℕ → Code) where
+  abbrev pub into : Option Item → (at : ℕ) → List Word → Heap → List Frame → Next
+  into (some (body count c)) at args h frames =
+      goes (state c (in_closure h at count (first_of args)) h frames)
+  into _ _ _ _ _ = wrong
+
+  abbrev pub into_word : Word → List Word → Heap → List Frame → Next
+  into_word (zero, cell at) args h frames = into (item h at) at args h frames
+  into_word _ _ _ _ = wrong
+
+  abbrev pub enters : Target → Slots → List Word → Heap → List Frame → Next
+  enters (function k n) _ args h frames = goes (state (code_for k n) (in_order args) h frames)
+  enters (closure s) slots args h frames = into_word (slots s) args h frames
+
+  abbrev pub step : State → Next
+  step (state (give s) slots h frames) = back (slots s) h frames
+  step (state stuck _ _ _) = wrong
+  step (state broken _ _ _) = wrong
+  step (state (put d w rest) slots h frames) = goes (state rest (set slots d w) h frames)
+  step (state (pair d a b rest) slots h frames) =
+      pairs (pack (slots a) (slots b)) d (slots a) (slots b) rest slots h frames
+  step (state (split d s rest) slots h frames) = splits (fields_of h (slots s)) d rest slots h frames
+  step (state (choose s k hit miss) slots h frames) =
+      goes (state (cond (is_the_label k (slots s)) hit miss) slots h frames)
+  step (state (operate o d a b rest) slots h frames) =
+      puts (calculate o (slots a) (slots b)) d rest slots h frames
+  step (state (close d captures c rest) slots h frames) =
+      goes (state rest (set slots d (0, cell (size h)))
+        (grow h (suc (length captures)) (closed slots captures c)) frames)
+  step (state (jump target args) slots h frames) =
+      enters target slots (all_arguments slots args) h frames
+  step (state (call target args d saved rest) slots h frames) =
+      enters target slots (all_arguments slots args) h (frame d saved rest slots ∷ frames)
+  step (state (apart captures args d saved c rest) slots h frames) =
+      goes (state c (in_order (all_captures slots captures ++ all_arguments slots args)) h
+        (frame d saved rest slots ∷ frames))
+
+  mod _ (last : Word) where
+    -- The state ends with this word, or it needs a larger memory.
+    pub data Ends : State → Type 0 where
+      moves : (now next : State) → step now ≡ goes next → Ends next → Ends now
+      stops : (now : State) → step now ≡ finishes last → Ends now
+      fills : (now : State) → step now ≡ full → Ends now

@@ -19,12 +19,17 @@ def base_terms():
                 for line in lines if re.match(r'\s*\[?\s*\("', line))
 
 
-def program(text, entry):
-    """The definitions that `entry` needs, and its functions with each caller before its callees."""
+def definitions(text):
     found, base = book.bodies(text), base_terms()
     for name, term in base.items():
         if name in found and book.body(found, name) != term:
             raise SystemExit(f"{name} differs from the definition that the proofs use")
+    return found, base
+
+
+def program(text, entry):
+    """The definitions that `entry` needs, and its functions with each caller before its callees."""
+    found, base = definitions(text)
     terms, order, open_names = {}, [], []
 
     def visit(name):
@@ -92,10 +97,10 @@ mir = payload (crate_of defs arguments)
 
 
 def reachable(text, entry):
-    found, terms, waiting = book.bodies(text), {}, [entry]
+    (found, base), terms, waiting = definitions(text), {}, [entry]
     while waiting:
         name = waiting.pop()
-        if name in terms:
+        if name in terms or name in base:
             continue
         if name not in found:
             raise SystemExit(f"no definition of {name}")
@@ -113,6 +118,7 @@ from BendMir.Bend use
     Book, all, ann, app, efq, enu, eql, erased, lab, lam, lett, many, mat, min, once, prj, ref, rfl,
     rwt, sig, tup, typ, var
 from BendMir.Emit use crate_of, main_from, main_of, routines_of, source_of
+from BendMir.Evaluation use with_base
 from BendMir.Mir use payload
 from std.List use List, [], ◌∷◌
 from std.Option use none, some
@@ -122,16 +128,19 @@ abbrev user : Book
 user =
     {entries}[]
 
+abbrev book : Book
+book = with_base user
+
 abbrev arguments : List ℕ
 arguments = {"".join(f"{number} ∷ " for number in numbers)}[]
 
 abbrev main : Function
-main = elim (main_from user (routines_of user "{entry}" {len(numbers)}) {CAPACITY} arguments) [
+main = elim (main_from book (routines_of book "{entry}" {len(numbers)}) {CAPACITY} arguments) [
   | some f ↦ f
   | none ↦ main_of [] [] 0 []
 ]
 
-is_compiled : main_from user (routines_of user "{entry}" {len(numbers)}) {CAPACITY} arguments ≡ some main
+is_compiled : main_from book (routines_of book "{entry}" {len(numbers)}) {CAPACITY} arguments ≡ some main
 is_compiled = refl
 
 abbrev pub value : Source

@@ -361,7 +361,7 @@ never_lands (rwt a b c) e xs it = absurd (false≢true it)
 
 -- ---- The operators
 
-by_operator : (P : String → Operator → Type 0)
+pub by_operator : (P : String → Operator → Type 0)
     → P "U32.add" plus
     → P "U32.sub" minus
     → P "U32.mul" times

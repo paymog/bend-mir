@@ -1,0 +1,352 @@
+-- Unpacking takes back what packing makes, and a `U32` value has one word.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Prim.Native.String use String
+from BendMir.Bend use same
+from BendMir.Bits use bits as binary, bits_length, one_if, worth, worth_of_bits
+from BendMir.Code use
+    Atom, Packed, Word, bit_of, bits, cell, code, fields, in_a_cell, is_unit, label, nat, nat_limit,
+    pack, pack_bits, pack_both, pack_fields, pack_pair, pack_succ, pack_u32, pack_unit, too_large,
+    u32, unit_word, word
+from BendMir.Compile use modulus
+from BendMir.Env use Value, bit_value, both, closure, junk, number, unit_value, word_value
+from BendMir.Machine use bit_word, unpack
+from BendMir.Recognize use same_is
+from native.Bool use eqb, eqb-eq-true_iff, ltb, ltb-eq-true_iff
+from native.List use length
+from std.Bool use Bool, cond, false, false≢true, true
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev the_word : Word → Packed → Word
+the_word _ (word w) = w
+the_word other _ = other
+
+abbrev is_word : Packed → Bool
+is_word (word _) = true
+is_word _ = false
+
+word_same : {v w : Word} → word v ≡ word w → v ≡ w
+word_same {v = v} is = ap (the_word v) is
+
+not_a_cell : {w : Word} → in_a_cell ≡ word w → ⊥
+not_a_cell is = false≢true (ap is_word is)
+
+not_large : {w : Word} → too_large ≡ word w → ⊥
+not_large is = false≢true (ap is_word is)
+
+abbrev Undone : Word → Word → Packed → Type 0
+Undone a b p = (w : Word) → p ≡ word w → unpack w ≡ some (a, b)
+
+undone : (a b made : Word) → unpack made ≡ some (a, b) → Undone a b (word made)
+undone a b made it w is = subst (λ w. unpack w ≡ some (a, b)) (word_same is) it
+
+no_word : (a b : Word) → Undone a b in_a_cell
+no_word a b w is = absurd (not_a_cell is)
+
+-- A choice, with what decided it.
+decide : (P : Packed → Type 0) (c : Bool) (x y : Packed)
+    → (c ≡ true → P x)
+    → (c ≡ false → P y)
+    → P (cond c x y)
+decide P true x y yes_ no_ = yes_ refl
+decide P false x y yes_ no_ = no_ refl
+
+unit_undone : (a : Word) → Undone a unit_word (pack_unit a)
+unit_undone (depth, a) =
+    decide (Undone (depth, a) unit_word) _ _ _ (λ _. undone _ _ (suc depth, a) refl) (λ _. no_word _ _)
+
+abbrev succ : Word
+succ = (0, label "Succ")
+
+succ_undone : (b : Word) → Undone succ b (pack_succ b)
+succ_undone (suc (suc zero), label k) =
+    decide (Undone succ (2, label k)) _ _ _
+      (λ is. undone _ _ (0, nat 1) (ap (λ k. some (succ, (2, label k))) (sym (same_is k "Zero" is))))
+      (λ _. no_word _ _)
+succ_undone (suc zero, nat (suc n)) =
+    decide (Undone succ (1, nat (suc n))) _ _ _ (λ _. undone _ _ (0, nat (suc (suc n))) refl)
+      (λ _ w is. absurd (not_large is))
+succ_undone (zero, cell _) = no_word _ _
+succ_undone (zero, code _) = no_word _ _
+succ_undone (zero, u32 _) = no_word _ _
+succ_undone (zero, nat _) = no_word _ _
+succ_undone (zero, label _) = no_word _ _
+succ_undone (zero, bits _ _) = no_word _ _
+succ_undone (zero, fields _ _) = no_word _ _
+succ_undone (suc zero, cell _) = no_word _ _
+succ_undone (suc zero, code _) = no_word _ _
+succ_undone (suc zero, u32 _) = no_word _ _
+succ_undone (suc zero, nat zero) = no_word _ _
+succ_undone (suc zero, label _) = no_word _ _
+succ_undone (suc zero, bits _ _) = no_word _ _
+succ_undone (suc zero, fields _ _) = no_word _ _
+succ_undone (suc (suc zero), cell _) = no_word _ _
+succ_undone (suc (suc zero), code _) = no_word _ _
+succ_undone (suc (suc zero), u32 _) = no_word _ _
+succ_undone (suc (suc zero), nat _) = no_word _ _
+succ_undone (suc (suc zero), bits _ _) = no_word _ _
+succ_undone (suc (suc zero), fields _ _) = no_word _ _
+succ_undone (suc (suc (suc _)), cell _) = no_word _ _
+succ_undone (suc (suc (suc _)), code _) = no_word _ _
+succ_undone (suc (suc (suc _)), u32 _) = no_word _ _
+succ_undone (suc (suc (suc _)), nat _) = no_word _ _
+succ_undone (suc (suc (suc _)), label _) = no_word _ _
+succ_undone (suc (suc (suc _)), bits _ _) = no_word _ _
+succ_undone (suc (suc (suc _)), fields _ _) = no_word _ _
+
+bits_undone : (b : Word) → Undone (0, label "WCon") b (pack_bits b)
+bits_undone (zero, fields k m) = undone _ _ (0, bits k m) refl
+bits_undone (zero, cell _) = no_word _ _
+bits_undone (zero, code _) = no_word _ _
+bits_undone (zero, u32 _) = no_word _ _
+bits_undone (zero, nat _) = no_word _ _
+bits_undone (zero, label _) = no_word _ _
+bits_undone (zero, bits _ _) = no_word _ _
+bits_undone (suc zero, cell _) = no_word _ _
+bits_undone (suc zero, code _) = no_word _ _
+bits_undone (suc zero, u32 _) = no_word _ _
+bits_undone (suc zero, nat _) = no_word _ _
+bits_undone (suc zero, label _) = no_word _ _
+bits_undone (suc zero, bits _ _) = no_word _ _
+bits_undone (suc zero, fields _ _) = no_word _ _
+bits_undone (suc (suc zero), cell _) = no_word _ _
+bits_undone (suc (suc zero), code _) = no_word _ _
+bits_undone (suc (suc zero), u32 _) = no_word _ _
+bits_undone (suc (suc zero), nat _) = no_word _ _
+bits_undone (suc (suc zero), label _) = no_word _ _
+bits_undone (suc (suc zero), bits _ _) = no_word _ _
+bits_undone (suc (suc zero), fields _ _) = no_word _ _
+bits_undone (suc (suc (suc _)), cell _) = no_word _ _
+bits_undone (suc (suc (suc _)), code _) = no_word _ _
+bits_undone (suc (suc (suc _)), u32 _) = no_word _ _
+bits_undone (suc (suc (suc _)), nat _) = no_word _ _
+bits_undone (suc (suc (suc _)), label _) = no_word _ _
+bits_undone (suc (suc (suc _)), bits _ _) = no_word _ _
+bits_undone (suc (suc (suc _)), fields _ _) = no_word _ _
+
+u32_undone : (b : Word) → Undone (0, label "U32") b (pack_u32 b)
+u32_undone (suc zero, bits k m) =
+    decide (Undone (0, label "U32") (1, bits k m)) _ _ _
+      (λ is. undone _ _ (0, u32 m)
+        (ap (λ k. some ((0, label "U32"), (1, bits k m))) (sym ((eqb-eq-true_iff k 32).0 is))))
+      (λ _. no_word _ _)
+u32_undone (zero, cell _) = no_word _ _
+u32_undone (zero, code _) = no_word _ _
+u32_undone (zero, u32 _) = no_word _ _
+u32_undone (zero, nat _) = no_word _ _
+u32_undone (zero, label _) = no_word _ _
+u32_undone (zero, bits _ _) = no_word _ _
+u32_undone (zero, fields _ _) = no_word _ _
+u32_undone (suc zero, cell _) = no_word _ _
+u32_undone (suc zero, code _) = no_word _ _
+u32_undone (suc zero, u32 _) = no_word _ _
+u32_undone (suc zero, nat _) = no_word _ _
+u32_undone (suc zero, label _) = no_word _ _
+u32_undone (suc zero, fields _ _) = no_word _ _
+u32_undone (suc (suc zero), cell _) = no_word _ _
+u32_undone (suc (suc zero), code _) = no_word _ _
+u32_undone (suc (suc zero), u32 _) = no_word _ _
+u32_undone (suc (suc zero), nat _) = no_word _ _
+u32_undone (suc (suc zero), label _) = no_word _ _
+u32_undone (suc (suc zero), bits _ _) = no_word _ _
+u32_undone (suc (suc zero), fields _ _) = no_word _ _
+u32_undone (suc (suc (suc _)), cell _) = no_word _ _
+u32_undone (suc (suc (suc _)), code _) = no_word _ _
+u32_undone (suc (suc (suc _)), u32 _) = no_word _ _
+u32_undone (suc (suc (suc _)), nat _) = no_word _ _
+u32_undone (suc (suc (suc _)), label _) = no_word _ _
+u32_undone (suc (suc (suc _)), bits _ _) = no_word _ _
+u32_undone (suc (suc (suc _)), fields _ _) = no_word _ _
+
+low_bit : (m bit : ℕ) → bit < 2 → (m * 2 + bit) % 2 ≡ bit
+low_bit m bit small = omega
+
+small_bit : (bit : ℕ) → bit < 2 → bit % 2 ≡ bit
+small_bit bit small = omega
+
+high_bits : (m bit : ℕ) → bit < 2 → (m * 2 + bit) / 2 ≡ m
+high_bits m bit small = omega
+
+fields_undone : (bit : ℕ) (b : Word) → bit < 2 → Undone (bit_word bit) b (pack_fields bit b)
+fields_undone bit (suc (suc zero), label k) small =
+    decide (Undone (bit_word bit) (2, label k)) _ _ _
+      (λ is. undone _ _ (0, fields 1 bit)
+        (rw (small_bit bit small)
+          (ap (λ k. some (bit_word bit, (2, label k))) (sym (same_is k "WNil" is)))))
+      (λ _. no_word _ _)
+fields_undone bit (suc zero, bits (suc k) m) small =
+    decide (Undone (bit_word bit) (1, bits (suc k) m)) _ _ _
+      (λ _. undone _ _ (0, fields (suc (suc k)) (m * 2 + bit))
+        (rw (low_bit m bit small, high_bits m bit small) refl))
+      (λ _. no_word _ _)
+fields_undone bit (zero, cell _) _ = no_word _ _
+fields_undone bit (zero, code _) _ = no_word _ _
+fields_undone bit (zero, u32 _) _ = no_word _ _
+fields_undone bit (zero, nat _) _ = no_word _ _
+fields_undone bit (zero, label _) _ = no_word _ _
+fields_undone bit (zero, bits _ _) _ = no_word _ _
+fields_undone bit (zero, fields _ _) _ = no_word _ _
+fields_undone bit (suc zero, cell _) _ = no_word _ _
+fields_undone bit (suc zero, code _) _ = no_word _ _
+fields_undone bit (suc zero, u32 _) _ = no_word _ _
+fields_undone bit (suc zero, nat _) _ = no_word _ _
+fields_undone bit (suc zero, label _) _ = no_word _ _
+fields_undone bit (suc zero, bits zero _) _ = no_word _ _
+fields_undone bit (suc zero, fields _ _) _ = no_word _ _
+fields_undone bit (suc (suc zero), cell _) _ = no_word _ _
+fields_undone bit (suc (suc zero), code _) _ = no_word _ _
+fields_undone bit (suc (suc zero), u32 _) _ = no_word _ _
+fields_undone bit (suc (suc zero), nat _) _ = no_word _ _
+fields_undone bit (suc (suc zero), bits _ _) _ = no_word _ _
+fields_undone bit (suc (suc zero), fields _ _) _ = no_word _ _
+fields_undone bit (suc (suc (suc _)), cell _) _ = no_word _ _
+fields_undone bit (suc (suc (suc _)), code _) _ = no_word _ _
+fields_undone bit (suc (suc (suc _)), u32 _) _ = no_word _ _
+fields_undone bit (suc (suc (suc _)), nat _) _ = no_word _ _
+fields_undone bit (suc (suc (suc _)), label _) _ = no_word _ _
+fields_undone bit (suc (suc (suc _)), bits _ _) _ = no_word _ _
+fields_undone bit (suc (suc (suc _)), fields _ _) _ = no_word _ _
+
+unit_is : (b : Word) → is_unit b ≡ true → b ≡ unit_word
+unit_is (zero, label k) is = ap (λ k. (0, label k)) (same_is k "()" is)
+unit_is (zero, cell _) is = absurd (false≢true is)
+unit_is (zero, code _) is = absurd (false≢true is)
+unit_is (zero, u32 _) is = absurd (false≢true is)
+unit_is (zero, nat _) is = absurd (false≢true is)
+unit_is (zero, bits _ _) is = absurd (false≢true is)
+unit_is (zero, fields _ _) is = absurd (false≢true is)
+unit_is (suc zero, cell _) is = absurd (false≢true is)
+unit_is (suc zero, code _) is = absurd (false≢true is)
+unit_is (suc zero, u32 _) is = absurd (false≢true is)
+unit_is (suc zero, nat _) is = absurd (false≢true is)
+unit_is (suc zero, label _) is = absurd (false≢true is)
+unit_is (suc zero, bits _ _) is = absurd (false≢true is)
+unit_is (suc zero, fields _ _) is = absurd (false≢true is)
+unit_is (suc (suc zero), cell _) is = absurd (false≢true is)
+unit_is (suc (suc zero), code _) is = absurd (false≢true is)
+unit_is (suc (suc zero), u32 _) is = absurd (false≢true is)
+unit_is (suc (suc zero), nat _) is = absurd (false≢true is)
+unit_is (suc (suc zero), label _) is = absurd (false≢true is)
+unit_is (suc (suc zero), bits _ _) is = absurd (false≢true is)
+unit_is (suc (suc zero), fields _ _) is = absurd (false≢true is)
+unit_is (suc (suc (suc _)), cell _) is = absurd (false≢true is)
+unit_is (suc (suc (suc _)), code _) is = absurd (false≢true is)
+unit_is (suc (suc (suc _)), u32 _) is = absurd (false≢true is)
+unit_is (suc (suc (suc _)), nat _) is = absurd (false≢true is)
+unit_is (suc (suc (suc _)), label _) is = absurd (false≢true is)
+unit_is (suc (suc (suc _)), bits _ _) is = absurd (false≢true is)
+unit_is (suc (suc (suc _)), fields _ _) is = absurd (false≢true is)
+
+bit_undone : (k : String) (b : Word) (found : Option ℕ)
+    → bit_of k ≡ found
+    → Undone (1, label k) b (elim found [ some bit ↦ pack_fields bit b | none ↦ in_a_cell ])
+bit_undone k b none _ = no_word _ _
+bit_undone k b (some bit) is = by (same k "False") (same k "True") refl refl is
+  where
+    by : (c d : Bool)
+        → same k "False" ≡ c
+        → same k "True" ≡ d
+        → cond c (some 0) (cond d (some 1) none) ≡ some bit
+        → Undone (1, label k) b (pack_fields bit b)
+    by true _ is_false _ found =
+        subst (λ bit. Undone (1, label k) b (pack_fields bit b)) (some-injective _ _ found)
+          (subst (λ k. Undone (1, label k) b (pack_fields 0 b)) (sym (same_is k "False" is_false))
+            (fields_undone 0 b omega))
+    by false true _ is_true found =
+        subst (λ bit. Undone (1, label k) b (pack_fields bit b)) (some-injective _ _ found)
+          (subst (λ k. Undone (1, label k) b (pack_fields 1 b)) (sym (same_is k "True" is_true))
+            (fields_undone 1 b omega))
+    by false false _ _ never = absurd (none-ne-some _ never)
+
+pair_undone : (a b : Word) → Undone a b (pack_pair a b)
+pair_undone (zero, label k) b =
+    let P = Undone (0, label k) b in
+    let named = λ (j : String) (p : Packed) (it : Undone (0, label j) b p) (is : same k j ≡ true).
+      subst (λ k. Undone (0, label k) b p) (sym (same_is k j is)) it in
+    decide P _ _ _ (named "Succ" _ (succ_undone b))
+      (λ _. decide P _ _ _ (named "WCon" _ (bits_undone b))
+        (λ _. decide P _ _ _ (named "U32" _ (u32_undone b)) (λ _. no_word _ _)))
+pair_undone (suc zero, label k) b = bit_undone k b (bit_of k) refl
+pair_undone (zero, cell _) _ = no_word _ _
+pair_undone (zero, code _) _ = no_word _ _
+pair_undone (zero, u32 _) _ = no_word _ _
+pair_undone (zero, nat _) _ = no_word _ _
+pair_undone (zero, bits _ _) _ = no_word _ _
+pair_undone (zero, fields _ _) _ = no_word _ _
+pair_undone (suc zero, cell _) _ = no_word _ _
+pair_undone (suc zero, code _) _ = no_word _ _
+pair_undone (suc zero, u32 _) _ = no_word _ _
+pair_undone (suc zero, nat _) _ = no_word _ _
+pair_undone (suc zero, bits _ _) _ = no_word _ _
+pair_undone (suc zero, fields _ _) _ = no_word _ _
+pair_undone (suc (suc zero), cell _) _ = no_word _ _
+pair_undone (suc (suc zero), code _) _ = no_word _ _
+pair_undone (suc (suc zero), u32 _) _ = no_word _ _
+pair_undone (suc (suc zero), nat _) _ = no_word _ _
+pair_undone (suc (suc zero), label _) _ = no_word _ _
+pair_undone (suc (suc zero), bits _ _) _ = no_word _ _
+pair_undone (suc (suc zero), fields _ _) _ = no_word _ _
+pair_undone (suc (suc (suc _)), cell _) _ = no_word _ _
+pair_undone (suc (suc (suc _)), code _) _ = no_word _ _
+pair_undone (suc (suc (suc _)), u32 _) _ = no_word _ _
+pair_undone (suc (suc (suc _)), nat _) _ = no_word _ _
+pair_undone (suc (suc (suc _)), label _) _ = no_word _ _
+pair_undone (suc (suc (suc _)), bits _ _) _ = no_word _ _
+pair_undone (suc (suc (suc _)), fields _ _) _ = no_word _ _
+
+pub pack_undone : (a b w : Word) → pack a b ≡ word w → unpack w ≡ some (a, b)
+pack_undone a b =
+    decide (Undone a b) _ _ _
+      (λ is. subst (λ b. Undone a b (pack_unit a)) (sym (unit_is b is)) (unit_undone a))
+      (λ _. pair_undone a b)
+
+-- ---- The word of a value without functions
+
+abbrev pub word_for : Value → Option Word
+word_for (Value.label k) = some (0, label k)
+word_for (both a b) = pack_both (word_for a) (word_for b)
+word_for (closure _ _) = none
+word_for junk = none
+
+bit_word_for : (b : Bool) → word_for (bit_value b) ≡ some (1, label (cond b "True" "False"))
+bit_word_for true = refl
+bit_word_for false = refl
+
+box : (V : Value) (a : Atom) → word_for V ≡ some (0, a) → word_for (both V unit_value) ≡ some (1, a)
+box V a is = rw is refl
+
+one_field : (b : Bool) (rest : List Bool) (k m : ℕ)
+    → suc (suc k) ≤ 32
+    → word_for (word_value rest) ≡ some (0, bits (suc k) m)
+    → word_for (word_value (b ∷ rest)) ≡ some (0, bits (suc (suc k)) (m * 2 + one_if b))
+one_field true rest k m room is =
+    let small : ltb (suc k) 32 ≡ true = (ltb-eq-true_iff _ _).1 (omega only room) in
+    rw (is, small) refl
+one_field false rest k m room is =
+    let small : ltb (suc k) 32 ≡ true = (ltb-eq-true_iff _ _).1 (omega only room) in
+    rw (is, small) refl
+
+word_word_for : (b : Bool) (rest : List Bool)
+    → suc (length rest) ≤ 32
+    → word_for (word_value (b ∷ rest)) ≡ some (0, bits (suc (length rest)) (worth (b ∷ rest)))
+word_word_for true [] _ = refl
+word_word_for false [] _ = refl
+word_word_for b (c ∷ rest) room =
+    one_field b (c ∷ rest) (length rest) (worth (c ∷ rest)) room
+      (word_word_for c rest (omega only room))
+    ∙ ap (λ m. some (0, bits (suc (suc (length rest))) m)) omega
+
+long_word : (xs : List Bool)
+    → length xs ≡ 32
+    → word_for (word_value xs) ≡ some (0, bits 32 (worth xs))
+long_word [] never = absurd (omega only never)
+long_word (b ∷ rest) long =
+    word_word_for b rest (omega only long) ∙ ap (λ n. some (0, bits n (worth (b ∷ rest)))) long
+
+pub number_word : (n : ℕ) → n < modulus → word_for (number n) ≡ some (0, u32 n)
+number_word n small =
+    let inside = long_word (binary n) (bits_length 32 n)
+      ∙ ap (λ m. some (0, bits 32 m)) (worth_of_bits 32 n small) in
+    rw inside refl

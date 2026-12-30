@@ -51,7 +51,8 @@ pack_unit (depth, a) = cond (ltb depth deepest) (word (suc depth, a)) in_a_cell
 
 abbrev pub pack_succ : Word → Packed
 pack_succ (suc (suc zero), label k) = cond (same k "Zero") (word (0, nat 1)) in_a_cell
-pack_succ (suc zero, nat n) = cond (ltb n nat_limit) (word (0, nat (suc n))) too_large
+pack_succ (suc zero, nat (suc n)) =
+    cond (ltb (suc n) nat_limit) (word (0, nat (suc (suc n)))) too_large
 pack_succ _ = in_a_cell
 
 abbrev pub pack_bits : Word → Packed
@@ -64,8 +65,8 @@ pack_u32 _ = in_a_cell
 
 abbrev pub pack_fields : (bit : ℕ) → Word → Packed
 pack_fields bit (suc (suc zero), label k) = cond (same k "WNil") (word (0, fields 1 bit)) in_a_cell
-pack_fields bit (suc zero, bits k m) =
-    cond (ltb k 32) (word (0, fields (suc k) (m * 2 + bit))) in_a_cell
+pack_fields bit (suc zero, bits (suc k) m) =
+    cond (ltb (suc k) 32) (word (0, fields (suc (suc k)) (m * 2 + bit))) in_a_cell
 pack_fields _ _ = in_a_cell
 
 abbrev pub is_unit : Word → Bool
@@ -454,12 +455,17 @@ mod _ (book : Book) where
       cond (live q) (x.expression scope d' (next λ s d''. more head (slots ++ [ some s ]) d''))
         (more head (slots ++ [ none ]) d')
 
+  abbrev pub with_slot : Parts → Slot → (scope pending : List Slot) → (d : ℕ) → Code
+  with_slot parts (some s) scope pending d = parts.tree scope (some s ∷ pending) d
+  with_slot parts none scope pending d = broken
+
   -- A λ-match that is applied to a variable is still in the tree.
   abbrev pub app_tree : Quantity → (function argument : Term) → Parts
       → (as_call : (scope pending : List Slot) → (d : ℕ) → Code)
       → (scope pending : List Slot) → (d : ℕ) → Code
   app_tree q f (var i) parts as_call scope pending d =
-      cond (takes f) (parts.tree scope (cond (live q) (slot_of scope i) none ∷ pending) d)
+      cond (takes f) (cond (live q) (with_slot parts (slot_of scope i) scope pending d)
+          (parts.tree scope (none ∷ pending) d))
         (as_call scope pending d)
   app_tree _ _ _ _ as_call scope pending d = as_call scope pending d
 

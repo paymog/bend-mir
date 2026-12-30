@@ -27,3 +27,7 @@ pub mod Compared
 pub mod Natives
 pub mod Recognize
 pub mod Evaluation
+pub mod Machine
+pub mod Packing
+pub mod Represents
+pub mod Follow
