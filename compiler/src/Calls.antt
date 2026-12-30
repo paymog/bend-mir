@@ -95,7 +95,7 @@ mod _ (book : Book) where
   value_spine q f x [] it = it
   value_spine q f x (y ∷ rest) it = value_spine y.0 (app q f x) y.1 rest it
 
-  partial_value : (k : String) (body : Term) (xs : List Argument)
+  pub partial_value : (k : String) (body : Term) (xs : List Argument)
       → get book k ≡ some body
       → are_values book xs ≡ true
       → is_partial (walk body [] xs) ≡ true

@@ -4,10 +4,10 @@
 
 from Prim.Native.Nat use max, suc, zero, ℕ, ◌*◌, ◌+◌
 from Prim.Native.String use String
-from BendMir.Bend use Book, get, same
+from BendMir.Bend use Book, same
 from BendMir.Code use
-    Atom, Code, Operator, Slot, Target, Word, apart, bits, call, cell, choose, close, closure, code,
-    compare, fields, function, function_code, give, jump, label, meet, minus, nat, nat_limit,
+    Atom, Code, Operator, Slot, Target, Word, all_usable, apart, bits, body_of, broken, call, cell, choose, close, closure, code,
+    compare, fields, function, function_code, give, is_sound, jump, label, meet, minus, nat, nat_limit,
     numbered, operate, pair, plus, put, split, stuck, times, u32
 from BendMir.Program use limits
 from RattleGuarantees.Crates use CrateCode, link
@@ -333,6 +333,7 @@ entry_of ((j, m, block) ∷ rest) k n = cond (same j k && eqb m n) block (entry_
 abbrev pub inner : Code → ℕ
 inner (give _) = 0
 inner stuck = 0
+inner broken = 0
 inner (put _ _ rest) = inner rest
 inner (pair _ _ _ rest) = inner rest
 inner (split _ _ rest) = inner rest
@@ -396,6 +397,7 @@ mod _ (labels : List String) (entries : Entries) (transfers : ℕ) where
   emit (give s) _ _ =
       transfer 0 ≔ operand (copy (slot s)) ⨾ block_number ≔ load (at (copy stack)) ⨾ skip
   emit stuck _ _ = abort user_abort ⨾ skip
+  emit broken _ _ = abort user_abort ⨾ skip
   emit (put d w rest) facts next =
       slot d ≔ operand (word_of (number labels w)) ⨾ emit rest ((d, is w) ∷ facts) next
   emit (pair d a b rest) facts next =
@@ -447,6 +449,7 @@ mod _ (labels : List String) (entries : Entries) (transfers : ℕ) where
   abbrev pub blocks : Code → (next : ℕ) → (after : Arms) → Arms
   blocks (give _) _ after = after
   blocks stuck _ after = after
+  blocks broken _ after = after
   blocks (put _ _ rest) next after = blocks rest next after
   blocks (pair _ _ _ rest) next after = blocks rest next after
   blocks (split _ _ rest) next after = blocks rest next after
@@ -587,7 +590,7 @@ gather zero _ _ found = found
 gather (suc steps) book [] found = found
 gather (suc steps) book ((k, n) ∷ rest) found =
     cond (is_among (k, n) found) (gather steps book rest found) (
-      let c = function_code book (get book k) n in
+      let c = function_code book (body_of book k) n in
       gather steps book (callees c ++ rest) (found ++ [ (k, n, c) ]))
 
 abbrev pub is_label : String → List String → Bool
@@ -619,15 +622,16 @@ all_among (one ∷ rest) found = is_among one found && all_among rest found
 
 abbrev pub is_closed : List Routine → List Routine → Bool
 is_closed [] _ = true
-is_closed ((_, _, c) ∷ rest) found = all_among (callees c) found && is_closed rest found
+is_closed ((_, _, c) ∷ rest) found =
+    is_sound c && (all_among (callees c) found && is_closed rest found)
 
 abbrev pub routines_of : Book → String → (arguments : ℕ) → List Routine
 routines_of book k n = gather 1000000 book [ (k, n) ] []
 
 -- The program that calls a definition with these numbers, in a memory of `capacity` words.
-abbrev pub main_from : List Routine → (capacity : ℕ) → (arguments : List ℕ) → Option Function
-main_from routines capacity arguments =
-    cond (is_closed routines routines)
+abbrev pub main_from : Book → List Routine → (capacity : ℕ) → (arguments : List ℕ) → Option Function
+main_from book routines capacity arguments =
+    cond (all_usable book && is_closed routines routines)
       (some (main_of (all_labels routines known_labels) routines capacity arguments)) none
 
 abbrev pub crate_of : Function → CrateCode

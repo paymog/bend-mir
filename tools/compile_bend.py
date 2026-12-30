@@ -126,12 +126,12 @@ abbrev arguments : List ℕ
 arguments = {"".join(f"{number} ∷ " for number in numbers)}[]
 
 abbrev main : Function
-main = elim (main_from (routines_of user "{entry}" {len(numbers)}) {CAPACITY} arguments) [
+main = elim (main_from user (routines_of user "{entry}" {len(numbers)}) {CAPACITY} arguments) [
   | some f ↦ f
   | none ↦ main_of [] [] 0 []
 ]
 
-is_compiled : main_from (routines_of user "{entry}" {len(numbers)}) {CAPACITY} arguments ≡ some main
+is_compiled : main_from user (routines_of user "{entry}" {len(numbers)}) {CAPACITY} arguments ≡ some main
 is_compiled = refl
 
 abbrev pub value : Source

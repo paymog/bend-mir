@@ -99,6 +99,7 @@ pub data Target : Type 0 where
 pub data Code : Type 0 where
   give : (slot : ℕ) → Code
   stuck : Code
+  broken : Code  -- from a live use of an erased variable, which `is_sound` refuses
   put : (d : ℕ) → Word → (rest : Code) → Code
   pair : (d first second : ℕ) → (rest : Code) → Code
   split : (d slot : ℕ) → (rest : Code) → Code  -- into `d` and the slot after it
@@ -124,6 +125,7 @@ target_slots (closure s) = [ s ]
 abbrev pub reads : Code → List ℕ
 reads (give s) = [ s ]
 reads stuck = []
+reads broken = []
 reads (put _ _ rest) = reads rest
 reads (pair _ a b rest) = a ∷ b ∷ reads rest
 reads (split _ s rest) = s ∷ reads rest
@@ -144,6 +146,20 @@ below bound [] = []
 below bound (n ∷ rest) =
     let others = below bound rest in
     cond (ltb n bound && cond (has n others) false true) (n ∷ others) others
+
+abbrev pub is_sound : Code → Bool
+is_sound (give _) = true
+is_sound stuck = true
+is_sound broken = false
+is_sound (put _ _ rest) = is_sound rest
+is_sound (pair _ _ _ rest) = is_sound rest
+is_sound (split _ _ rest) = is_sound rest
+is_sound (choose _ _ hit miss) = is_sound hit && is_sound miss
+is_sound (operate _ _ _ _ rest) = is_sound rest
+is_sound (close _ _ body rest) = is_sound body && is_sound rest
+is_sound (jump _ _) = true
+is_sound (call _ _ _ _ rest) = is_sound rest
+is_sound (apart _ _ _ _ body rest) = is_sound body && is_sound rest
 
 -- ---- Variables
 
@@ -228,6 +244,49 @@ operator_of k =
       (cond (same k "U32.sub") (some minus)
         (cond (same k "U32.mul") (some times) (cond (same k "U32.cmp") (some compare) none)))
 
+-- An operator as a function value.
+abbrev pub wrapper : String → Term
+wrapper k = lam once (lam once (app once (app once (ref k) (var 1)) (var 0)))
+
+abbrev pub body_with : Option Operator → String → Option Term → Option Term
+body_with (some _) k _ = some (wrapper k)
+body_with none _ body = body
+
+abbrev pub body_of : Book → String → Option Term
+body_of book k = body_with (operator_of k) k (get book k)
+
+abbrev pub flag_of : List Bool → ℕ → Bool
+flag_of [] _ = false
+flag_of (b ∷ _) zero = b
+flag_of (_ ∷ rest) (suc i) = flag_of rest i
+
+-- Whether the live part of a term only uses live variables.
+abbrev pub is_usable : List Bool → Term → Bool
+is_usable flags (var i) = flag_of flags i
+is_usable flags (ref _) = true
+is_usable flags (ann x _) = is_usable flags x
+is_usable flags (lam q f) = is_usable (live q ∷ flags) f
+is_usable flags (app q f x) = is_usable flags f && cond (live q) (is_usable flags x) true
+is_usable flags (tup q a b) = cond (live q) (is_usable flags a) true && is_usable flags b
+is_usable flags (prj h) = is_usable flags h
+is_usable flags (lab _) = true
+is_usable flags (mat _ h m) = is_usable flags h && is_usable flags m
+is_usable flags efq = true
+is_usable flags (lett q v f) =
+    cond (live q) (is_usable flags v) true && is_usable (live q ∷ flags) f
+is_usable flags (typ _) = true
+is_usable flags (min a b) = is_usable flags a && is_usable flags b
+is_usable flags (all _ _ _) = true
+is_usable flags (sig _ _ _) = true
+is_usable flags (enu _) = true
+is_usable flags (eql _ _ _) = true
+is_usable flags rfl = true
+is_usable flags (rwt _ _ f) = is_usable flags f
+
+abbrev pub all_usable : Book → Bool
+all_usable [] = true
+all_usable (one ∷ rest) = is_usable [] one.1 && all_usable rest
+
 -- What comes after an expression: nothing, or code that gets the result's slot and the next free one.
 pub data Rest : Type 0 where
   last : Rest
@@ -263,7 +322,7 @@ mod _ (book : Book) where
   named_constant none = none
 
   abbrev pub by_name : String → List Slot → (d : ℕ) → Rest → Code
-  by_name k [] d rest = elim (named_constant (get book k)) [
+  by_name k [] d rest = elim (named_constant (body_of book k)) [
     | some w ↦ put d w (result_in d rest)
     | none ↦ calling (function k 0) [] d rest
   ]
@@ -344,7 +403,7 @@ mod _ (book : Book) where
 
   abbrev pub in_slot : Slot → (d : ℕ) → Rest → Code
   in_slot (some s) d rest = follow rest s d
-  in_slot none _ _ = stuck
+  in_slot none _ _ = broken
 
   abbrev pub enter_lam : Quantity → Parts
       → (scope : List Slot) → Slot → (pending : List Slot) → (d : ℕ) → Code
@@ -353,13 +412,13 @@ mod _ (book : Book) where
   abbrev pub enter_prj : Parts → (scope : List Slot) → Slot → (pending : List Slot) → (d : ℕ) → Code
   enter_prj h scope (some s) pending d =
       split d s (h.tree scope (some d ∷ some (suc d) ∷ pending) (suc (suc d)))
-  enter_prj h scope none pending d = stuck
+  enter_prj h scope none pending d = broken
 
   abbrev pub enter_mat : String → Parts → Parts
       → (scope : List Slot) → Slot → (pending : List Slot) → (d : ℕ) → Code
   enter_mat k h m scope (some s) pending d =
       choose s k (h.tree scope pending d) (m.tree scope (some s ∷ pending) d)
-  enter_mat k h m scope none pending d = stuck
+  enter_mat k h m scope none pending d = broken
 
   abbrev pub app_spine : Quantity → Parts → Parts
       → (scope : List Slot) → (d : ℕ) → (Head → List Slot → ℕ → Code) → Code

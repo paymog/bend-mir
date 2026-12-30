@@ -1,0 +1,241 @@
+-- Big steps with a bound on their height, for induction. A term has at most one result.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌≤◌
+from Prim.Native.String use String
+from BendMir.Bend use
+    Argument, Book, Outcome, Quantity, Term, accepts, all, ann, app, are_values, bound, efq,
+    enu, eql, field, get, is_partial, is_partial_call, is_quantity, is_value, lab, lam, lett, live, mat,
+    meet, min, needs_more, prj, reaches, ref, rfl, rwt, same, sig, spine, stuck, substitute, tup,
+    typ, var, waits, walk
+from BendMir.Big use Big, Meets, Part, fits, if_strict, is_settled, value_of_partial
+from BendMir.Calls use both, is_reached, result_of
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ (book : Book) (strict : Bool) where
+  mutual
+    pub data Low : ℕ → Term → Term → Type 0 where
+      l_settled : (n : ℕ) (t : Term) → is_settled t ≡ true → Low (suc n) t t
+      l_partial : (n : ℕ) (k : String) → waits book (get book k) [] ≡ true → Low (suc n) (ref k) (ref k)
+      l_unfolds : (n : ℕ) (k : String) (body r v : Term)
+          → get book k ≡ some body
+          → walk body [] [] ≡ reaches r
+          → Low n r v
+          → Low (suc n) (ref k) v
+      l_annotated : (n : ℕ) (x t v : Term) → Low n x v → Low (suc n) (ann x t) v
+      l_pairs : (n : ℕ) (q : Quantity) (a b c d : Term)
+          → LowPart n q a c
+          → Low n b d
+          → Low (suc n) (tup q a b) (tup q c d)
+      l_applied : (n : ℕ) (q : Quantity) (f x g y v : Term)
+          → Low n f g
+          → LowPart n q x y
+          → LowMeets n q g y v
+          → Low (suc n) (app q f x) v
+      l_let : (n : ℕ) (q : Quantity) (v f w u : Term)
+          → LowPart n q v w
+          → accepts q q w ≡ true
+          → Low n (substitute (bound [ w ]) f) u
+          → Low (suc n) (lett q v f) u
+      l_rewrites : (n : ℕ) (e p f v : Term) → Low n f v → Low (suc n) (rwt e p f) v
+      l_least : (n : ℕ) (a b : Term) (i j : String)
+          → Low n a (lab i)
+          → Low n b (lab j)
+          → is_quantity i ≡ true
+          → is_quantity j ≡ true
+          → Low (suc n) (min a b) (lab (meet i j))
+
+    pub data LowPart : ℕ → Quantity → Term → Term → Type 0 where
+      l_alive : (n : ℕ) (q : Quantity) (x y : Term) → live q ≡ true → Low n x y → LowPart n q x y
+      l_dead : (n : ℕ) (q : Quantity) (x : Term) → live q ≡ false → LowPart n q x x
+
+    pub data LowMeets : ℕ → Quantity → (function argument result : Term) → Type 0 where
+      l_lam : (n : ℕ) (p q : Quantity) (f y v : Term)
+          → accepts p q y ≡ true
+          → Low n (substitute (bound [ y ]) f) v
+          → LowMeets (suc n) q (lam p f) y v
+      l_prj : (n : ℕ) (q r : Quantity) (h a b v : Term)
+          → live q ≡ true
+          → Low n (app q (app (field r q) h a) b) v
+          → LowMeets (suc n) q (prj h) (tup r a b) v
+      l_hit : (n : ℕ) (q : Quantity) (j k : String) (h m v : Term)
+          → live q ≡ true
+          → same j k ≡ true
+          → Low n h v
+          → LowMeets (suc n) q (mat k h m) (lab j) v
+      l_miss : (n : ℕ) (q : Quantity) (j k : String) (h m v : Term)
+          → live q ≡ true
+          → same j k ≡ false
+          → Low n (app q m (lab j)) v
+          → LowMeets (suc n) q (mat k h m) (lab j) v
+      l_more : (n : ℕ) (q : Quantity) (g y : Term)
+          → is_partial_call book g [ (q, y) ] ≡ true
+          → LowMeets (suc n) q g y (app q g y)
+      l_call : (n : ℕ) (q : Quantity) (k : String) (xs : List Argument) (g y body r v : Term)
+          → g ≡ spine (ref k) xs
+          → get book k ≡ some body
+          → if_strict strict (fits k (xs ++ [ (q, y) ])) ≡ true
+          → walk body [] (xs ++ [ (q, y) ]) ≡ reaches r
+          → Low n r v
+          → LowMeets (suc n) q g y v
+
+  mutual
+    pub up : {n : ℕ} {t v : Term} (m : ℕ) → n ≤ m → Low n t v → Low m t v
+    up zero le (l_settled _ _ _) = absurd (omega only le)
+    up zero le (l_partial _ _ _) = absurd (omega only le)
+    up zero le (l_unfolds _ _ _ _ _ _ _ _) = absurd (omega only le)
+    up zero le (l_annotated _ _ _ _ _) = absurd (omega only le)
+    up zero le (l_pairs _ _ _ _ _ _ _ _) = absurd (omega only le)
+    up zero le (l_applied _ _ _ _ _ _ _ _ _ _) = absurd (omega only le)
+    up zero le (l_let _ _ _ _ _ _ _ _ _) = absurd (omega only le)
+    up zero le (l_rewrites _ _ _ _ _ _) = absurd (omega only le)
+    up zero le (l_least _ _ _ _ _ _ _ _ _) = absurd (omega only le)
+    up (suc m) le (l_settled _ t s) = l_settled m t s
+    up (suc m) le (l_partial _ k w) = l_partial m k w
+    up (suc m) le (l_unfolds _ k b r v f w it) = l_unfolds m k b r v f w (up m (omega only le) it)
+    up (suc m) le (l_annotated _ x t v it) = l_annotated m x t v (up m (omega only le) it)
+    up (suc m) le (l_pairs _ q a b c d x y) =
+        l_pairs m q a b c d (up_part m (omega only le) x) (up m (omega only le) y)
+    up (suc m) le (l_applied _ q f x g y v a b c) =
+        l_applied m q f x g y v (up m (omega only le) a) (up_part m (omega only le) b)
+          (up_meets m (omega only le) c)
+    up (suc m) le (l_let _ q v f w u a t b) =
+        l_let m q v f w u (up_part m (omega only le) a) t (up m (omega only le) b)
+    up (suc m) le (l_rewrites _ e p f v b) = l_rewrites m e p f v (up m (omega only le) b)
+    up (suc m) le (l_least _ a b i j x y l r) =
+        l_least m a b i j (up m (omega only le) x) (up m (omega only le) y) l r
+
+    pub up_part : {n : ℕ} {q : Quantity} {x y : Term} (m : ℕ) → n ≤ m → LowPart n q x y → LowPart m q x y
+    up_part m le (l_alive _ q x y l it) = l_alive m q x y l (up m le it)
+    up_part m le (l_dead _ q x d) = l_dead m q x d
+
+    pub up_meets : {n : ℕ} {q : Quantity} {g y v : Term} (m : ℕ)
+        → n ≤ m
+        → LowMeets n q g y v
+        → LowMeets m q g y v
+    up_meets zero le (l_lam _ _ _ _ _ _ _ _) = absurd (omega only le)
+    up_meets zero le (l_prj _ _ _ _ _ _ _ _ _) = absurd (omega only le)
+    up_meets zero le (l_hit _ _ _ _ _ _ _ _ _ _) = absurd (omega only le)
+    up_meets zero le (l_miss _ _ _ _ _ _ _ _ _ _) = absurd (omega only le)
+    up_meets zero le (l_more _ _ _ _ _) = absurd (omega only le)
+    up_meets zero le (l_call _ _ _ _ _ _ _ _ _ _ _ _ _ _) = absurd (omega only le)
+    up_meets (suc m) le (l_lam _ p q f y v a it) = l_lam m p q f y v a (up m (omega only le) it)
+    up_meets (suc m) le (l_prj _ q r h a b v l it) = l_prj m q r h a b v l (up m (omega only le) it)
+    up_meets (suc m) le (l_hit _ q j k h i v l s it) = l_hit m q j k h i v l s (up m (omega only le) it)
+    up_meets (suc m) le (l_miss _ q j k h i v l s it) = l_miss m q j k h i v l s (up m (omega only le) it)
+    up_meets (suc m) le (l_more _ q g y p) = l_more m q g y p
+    up_meets (suc m) le (l_call _ q k xs g y b r v is f t w it) =
+        l_call m q k xs g y b r v is f t w (up m (omega only le) it)
+
+  mutual
+    pub low : {t v : Term} → Big book strict t v → (n : ℕ) × Low n t v
+    low (Big.settled t s) = (1, l_settled 0 t s)
+    low (Big.partial k w) = (1, l_partial 0 k w)
+    low (Big.unfolds k b r v f w it) = let i = low it in (suc i.0, l_unfolds i.0 k b r v f w i.1)
+    low (Big.annotated x t v it) = let i = low it in (suc i.0, l_annotated i.0 x t v i.1)
+    low (Big.pairs q a b c d x y) =
+        let i = low_part x in let j = low y in
+        (suc (i.0 + j.0), l_pairs (i.0 + j.0) q a b c d (up_part _ omega i.1) (up _ omega j.1))
+    low (Big.applied q f x g y v a b c) =
+        let i = low a in let j = low_part b in let k = low_meets c in
+        (suc (i.0 + (j.0 + k.0)), l_applied (i.0 + (j.0 + k.0)) q f x g y v (up _ omega i.1)
+          (up_part _ omega j.1) (up_meets _ omega k.1))
+    low (Big.let_in q v f w u a t b) =
+        let i = low_part a in let j = low b in
+        (suc (i.0 + j.0), l_let (i.0 + j.0) q v f w u (up_part _ omega i.1) t (up _ omega j.1))
+    low (Big.rewrites e p f v _ b) = let i = low b in (suc i.0, l_rewrites i.0 e p f v i.1)
+    low (Big.least a b i j x y l r) =
+        let n = low x in let m = low y in
+        (suc (n.0 + m.0), l_least (n.0 + m.0) a b i j (up _ omega n.1) (up _ omega m.1) l r)
+
+    low_part : {q : Quantity} {x y : Term} → Part book strict q x y → (n : ℕ) × LowPart n q x y
+    low_part (Part.alive q x y l it) = let i = low it in (i.0, l_alive i.0 q x y l i.1)
+    low_part (Part.dead q x d) = (0, l_dead 0 q x d)
+
+    low_meets : {q : Quantity} {g y v : Term}
+        → Meets book strict q g y v
+        → (n : ℕ) × LowMeets n q g y v
+    low_meets (Meets.a_lam p q f y v a it) = let i = low it in (suc i.0, l_lam i.0 p q f y v a i.1)
+    low_meets (Meets.a_prj q r h a b v l it) =
+        let i = low it in (suc i.0, l_prj i.0 q r h a b v l i.1)
+    low_meets (Meets.a_hit q j k h m v l s it) =
+        let i = low it in (suc i.0, l_hit i.0 q j k h m v l s i.1)
+    low_meets (Meets.a_miss q j k h m v l s it) =
+        let i = low it in (suc i.0, l_miss i.0 q j k h m v l s i.1)
+    low_meets (Meets.one_more q g y p) = (1, l_more 0 q g y p)
+    low_meets (Meets.a_call q k xs y b r v f t w it) =
+        let i = low it in (suc i.0, l_call i.0 q k xs _ y b r v refl f t w i.1)
+
+  -- ---- Values are final
+
+  pub partial_spine : (f : Term) (xs ys : List Argument)
+      → is_partial_call book (spine f xs) ys ≡ true
+      → is_partial_call book f (xs ++ ys) ≡ true
+  partial_spine f [] ys it = it
+  partial_spine f (x ∷ xs) ys it = (both _ _ (partial_spine (app x.0 f x.1) xs ys it)).1
+
+  waits_reached : (k : String) (xs : List Argument) (body r : Term)
+      → waits book (get book k) xs ≡ true
+      → get book k ≡ some body
+      → walk body [] xs ≡ reaches r
+      → ⊥
+  waits_reached k xs body r waiting found is =
+      false≢true (ap is_partial (sym is) ∙ subst (λ b. waits book b xs ≡ true) found waiting)
+
+  still_meets : {n : ℕ} (q : Quantity) (f x v : Term)
+      → is_partial_call book f [ (q, x) ] ≡ true
+      → LowMeets n q f x v
+      → v ≡ app q f x
+  still_meets q _ x v part (l_lam _ _ _ _ _ _ _ _) = absurd (false≢true part)
+  still_meets q _ _ v part (l_prj _ _ _ _ _ _ _ _ _) = absurd (false≢true part)
+  still_meets q _ _ v part (l_hit _ _ _ _ _ _ _ _ _ _) = absurd (false≢true part)
+  still_meets q _ _ v part (l_miss _ _ _ _ _ _ _ _ _ _) = absurd (false≢true part)
+  still_meets q f x _ part (l_more _ _ _ _ _) = refl
+  still_meets q f x v part (l_call _ _ k xs _ _ body r _ is found _ ends _) =
+      absurd (waits_reached k (xs ++ [ (q, x) ]) body r
+        (partial_spine (ref k) xs [ (q, x) ]
+          (subst (λ g. is_partial_call book g [ (q, x) ] ≡ true) is part)) found ends)
+
+  pub still_part : {n : ℕ} (q : Quantity) (x y : Term)
+      → cond (live q) (is_value book x) true ≡ true
+      → (is_value book x ≡ true → (w : Term) → Low n x w → w ≡ x)
+      → LowPart n q x y
+      → y ≡ x
+  still_part q x y value each (l_alive _ _ _ _ l it) =
+      each (subst (λ b. cond b (is_value book x) true ≡ true) l value) y it
+  still_part q x _ value each (l_dead _ _ _ _) = refl
+
+  pub still : {n : ℕ} (t v : Term) → is_value book t ≡ true → Low n t v → v ≡ t
+  still (var _) v value (l_settled _ _ never) = absurd (false≢true never)
+  still (ref k) _ value (l_settled _ _ never) = absurd (false≢true never)
+  still (ref k) _ value (l_partial _ _ _) = refl
+  still (ref k) v value (l_unfolds _ _ body r _ found ends _) =
+      absurd (waits_reached k [] body r value found ends)
+  still (ann _ _) v value _ = absurd (false≢true value)
+  still (app q f x) _ value (l_settled _ _ never) = absurd (false≢true never)
+  still (app q f x) v value (l_applied _ _ _ _ g y _ a b c) =
+      let own = both _ _ value in
+      let is_f = still f g (value_of_partial book strict f (q, x) own.1) a in
+      let is_x = still_part q x y own.0 (λ value w. still x w value) b in
+      still_meets q f x v own.1
+        (subst (λ g. LowMeets _ q g x v) is_f (subst (λ y. LowMeets _ q g y v) is_x c))
+  still (tup q a b) _ value (l_settled _ _ never) = absurd (false≢true never)
+  still (tup q a b) _ value (l_pairs _ _ _ _ c d x y) =
+      let own = both _ _ value in
+      rw (still_part q a c own.0 (λ value w. still a w value) x, still b d own.1 y) refl
+  still (lett _ _ _) v value _ = absurd (false≢true value)
+  still (min _ _) v value _ = absurd (false≢true value)
+  still (rwt _ _ _) v value _ = absurd (false≢true value)
+  still (lam _ _) _ value (l_settled _ _ _) = refl
+  still (prj _) _ value (l_settled _ _ _) = refl
+  still (mat _ _ _) _ value (l_settled _ _ _) = refl
+  still efq _ value (l_settled _ _ _) = refl
+  still (lab _) _ value (l_settled _ _ _) = refl
+  still (typ _) _ value (l_settled _ _ _) = refl
+  still (all _ _ _) _ value (l_settled _ _ _) = refl
+  still (sig _ _ _) _ value (l_settled _ _ _) = refl
+  still (enu _) _ value (l_settled _ _ _) = refl
+  still (eql _ _ _) _ value (l_settled _ _ _) = refl
+  still rfl _ value (l_settled _ _ _) = refl
