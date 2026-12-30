@@ -10,6 +10,7 @@ from BendMir.Bend use
     prj, reaches, ref, rfl, rwt, same, sig, spine, splits, step, stuck, substitute, takes, tup, typ,
     unannotate, var, waits, walk
 from BendMir.Calls use both, is_reached, partial_value, result_of
+from BendMir.Recognize use is_number
 from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
 from std.List use List, [], append_assoc, append-nil, ◌++◌, ◌∷◌
 from std.Option use Option, none, none-ne-some, some, some-injective
@@ -21,24 +22,6 @@ abbrev pub is_native : String → Bool
 is_native k =
     cond (same k "U32.add") true
       (cond (same k "U32.sub") true (cond (same k "U32.mul") true (same k "U32.cmp")))
-
-abbrev pub is_unit : Term → Bool
-is_unit (lab k) = same k "()"
-is_unit _ = false
-
-abbrev pub is_bit : Term → Bool
-is_bit (tup once (lab k) u) = cond (same k "False") true (same k "True") && is_unit u
-is_bit _ = false
-
-abbrev pub is_word : ℕ → Term → Bool
-is_word zero (tup once (lab k) u) = same k "WNil" && is_unit u
-is_word (suc n) (tup once (lab k) (tup once b (tup once rest u))) =
-    same k "WCon" && (is_bit b && (is_word n rest && is_unit u))
-is_word _ _ = false
-
-abbrev pub is_number : Term → Bool
-is_number (tup once (lab k) (tup once w u)) = same k "U32" && (is_word 32 w && is_unit u)
-is_number _ = false
 
 -- Bend's type checker gives this: the operations only get `U32` values.
 abbrev pub fits : String → List Argument → Bool

@@ -57,7 +57,7 @@ call_of_spine : (f : Term) (xs ys : List Argument) → call_of (spine f xs) ys �
 call_of_spine f [] ys = refl
 call_of_spine f (x ∷ xs) ys = call_of_spine (app x.0 f x.1) xs ys
 
-one_call : (k j : String) (xs ys : List Argument)
+pub one_call : (k j : String) (xs ys : List Argument)
     → spine (ref k) xs ≡ spine (ref j) ys
     → (k ≡ j) × (xs ≡ ys)
 one_call k j xs ys is =
@@ -91,7 +91,7 @@ mod _ (book : Book) where
   partial_is_called rfl xs it = absurd (false≢true it)
   partial_is_called (rwt a b c) xs it = absurd (false≢true it)
 
-  settled_value : (t : Term) → is_settled t ≡ true → is_value book t ≡ true
+  pub settled_value : (t : Term) → is_settled t ≡ true → is_value book t ≡ true
   settled_value (var i) it = absurd (false≢true it)
   settled_value (ref k) it = absurd (false≢true it)
   settled_value (ann a b) it = absurd (false≢true it)
@@ -195,7 +195,7 @@ mod _ (book : Book) where
   bit_same true = pair_same _ _ _ _ refl (Same.s_label "True") unit_same
   bit_same false = pair_same _ _ _ _ refl (Same.s_label "False") unit_same
 
-  word_is_value : (xs : List Bool) → is_value book (word_of xs) ≡ true
+  pub word_is_value : (xs : List Bool) → is_value book (word_of xs) ≡ true
   word_is_value [] = refl
   word_is_value (x ∷ xs) = rw (word_is_value xs) refl
 

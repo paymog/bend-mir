@@ -23,3 +23,6 @@ pub mod Substitution
 pub mod Low
 pub mod Same
 pub mod Simulate
+pub mod Compared
+pub mod Natives
+pub mod Recognize
