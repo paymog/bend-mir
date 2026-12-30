@@ -1,0 +1,157 @@
+-- Bend's `U32` operations, as arithmetic modulo 2 ^ 32.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌
+from Prim.Native.String use String
+from BendMir.Base use base
+from BendMir.Bend use
+    Argument, Book, Evaluates, Quantity, Term, done, erased, get, lab, live, many, once, ref, spine,
+    tup
+from BendMir.Bits use add_32, bits, mul_32, sub_32
+from BendMir.Calls use Arguments, another, called, first, no_more, second
+from BendMir.Compile use modulus
+from BendMir.Words use add_gives, multiply_gives, sub_gives, unit, width, word_of
+from std.Bool use false≢true, true
+from std.List use [], ◌∷◌
+from std.Option use some
+from std.Path use refl, subst, ◌≡◌
+
+abbrev pub u32_term : ℕ → Term
+u32_term n = tup once (lab "U32") (tup once (word_of (bits n)) unit)
+
+mod _ (book : Book)
+    (has : (k : String) (body : Term) → get base k ≡ some body → get book k ≡ some body) where
+  wrapped : {x : Term} (n : ℕ)
+      → Evaluates book x (word_of (bits n))
+      → Evaluates book (tup once (lab "U32") (tup once x unit)) (u32_term n)
+  wrapped n it = second book once (lab "U32") refl (first book once unit refl it)
+
+  abbrev work : (k : String) (q : Quantity) (a b : ℕ) → Term
+  work k q a b =
+      spine (ref k) [ (q, width 32), (once, word_of (bits a)), (once, word_of (bits b)) ]
+
+  abbrev pair : (p q : Quantity) (x y : Term) (a b : ℕ)
+      → live p ≡ true
+      → live q ≡ true
+      → Evaluates book x (u32_term a)
+      → Evaluates book y (u32_term b)
+      → Arguments book [ (p, x), (q, y) ] [ (p, u32_term a), (q, u32_term b) ]
+  pair p q x y a b live_p live_q is_a is_b =
+      another p x (u32_term a) _ _ live_p refl is_a
+        (another q y (u32_term b) _ _ live_q refl is_b no_more)
+
+  pub add_u32 : (p q : Quantity) (x y : Term) (a b : ℕ)
+      → live p ≡ true
+      → live q ≡ true
+      → a < modulus
+      → b < modulus
+      → Evaluates book x (u32_term a)
+      → Evaluates book y (u32_term b)
+      → Evaluates book (spine (ref "U32.add") [ (p, x), (q, y) ])
+          (u32_term ((a + b) % modulus))
+  add_u32 erased erased x y a b live_p live_q _ _ _ _ = absurd (false≢true live_p)
+  add_u32 erased once x y a b live_p live_q _ _ _ _ = absurd (false≢true live_p)
+  add_u32 erased many x y a b live_p live_q _ _ _ _ = absurd (false≢true live_p)
+  add_u32 once erased x y a b live_p live_q _ _ _ _ = absurd (false≢true live_q)
+  add_u32 once once x y a b live_p live_q small_a small_b is_a is_b =
+      called book "U32.add" _ (has "U32.add" _ refl)
+        (pair once once x y a b refl refl is_a is_b) refl refl
+        (wrapped ((a + b) % modulus)
+          (subst (λ w. Evaluates book (work "Word.add" once a b) (word_of w)) (add_32 a b small_a small_b)
+            (add_gives book has (bits a) (bits b) refl (done _) (done _))))
+  add_u32 once many x y a b live_p live_q small_a small_b is_a is_b =
+      called book "U32.add" _ (has "U32.add" _ refl)
+        (pair once many x y a b refl refl is_a is_b) refl refl
+        (wrapped ((a + b) % modulus)
+          (subst (λ w. Evaluates book (work "Word.add" once a b) (word_of w)) (add_32 a b small_a small_b)
+            (add_gives book has (bits a) (bits b) refl (done _) (done _))))
+  add_u32 many erased x y a b live_p live_q _ _ _ _ = absurd (false≢true live_q)
+  add_u32 many once x y a b live_p live_q small_a small_b is_a is_b =
+      called book "U32.add" _ (has "U32.add" _ refl)
+        (pair many once x y a b refl refl is_a is_b) refl refl
+        (wrapped ((a + b) % modulus)
+          (subst (λ w. Evaluates book (work "Word.add" once a b) (word_of w)) (add_32 a b small_a small_b)
+            (add_gives book has (bits a) (bits b) refl (done _) (done _))))
+  add_u32 many many x y a b live_p live_q small_a small_b is_a is_b =
+      called book "U32.add" _ (has "U32.add" _ refl)
+        (pair many many x y a b refl refl is_a is_b) refl refl
+        (wrapped ((a + b) % modulus)
+          (subst (λ w. Evaluates book (work "Word.add" once a b) (word_of w)) (add_32 a b small_a small_b)
+            (add_gives book has (bits a) (bits b) refl (done _) (done _))))
+
+  pub sub_u32 : (p q : Quantity) (x y : Term) (a b : ℕ)
+      → live p ≡ true
+      → live q ≡ true
+      → a < modulus
+      → b < modulus
+      → Evaluates book x (u32_term a)
+      → Evaluates book y (u32_term b)
+      → Evaluates book (spine (ref "U32.sub") [ (p, x), (q, y) ])
+          (u32_term ((a + (modulus - b)) % modulus))
+  sub_u32 erased erased x y a b live_p live_q _ _ _ _ = absurd (false≢true live_p)
+  sub_u32 erased once x y a b live_p live_q _ _ _ _ = absurd (false≢true live_p)
+  sub_u32 erased many x y a b live_p live_q _ _ _ _ = absurd (false≢true live_p)
+  sub_u32 once erased x y a b live_p live_q _ _ _ _ = absurd (false≢true live_q)
+  sub_u32 once once x y a b live_p live_q small_a small_b is_a is_b =
+      called book "U32.sub" _ (has "U32.sub" _ refl)
+        (pair once once x y a b refl refl is_a is_b) refl refl
+        (wrapped ((a + (modulus - b)) % modulus)
+          (subst (λ w. Evaluates book (work "Word.sub" once a b) (word_of w)) (sub_32 a b small_a small_b)
+            (sub_gives book has (bits a) (bits b) refl (done _) (done _))))
+  sub_u32 once many x y a b live_p live_q small_a small_b is_a is_b =
+      called book "U32.sub" _ (has "U32.sub" _ refl)
+        (pair once many x y a b refl refl is_a is_b) refl refl
+        (wrapped ((a + (modulus - b)) % modulus)
+          (subst (λ w. Evaluates book (work "Word.sub" once a b) (word_of w)) (sub_32 a b small_a small_b)
+            (sub_gives book has (bits a) (bits b) refl (done _) (done _))))
+  sub_u32 many erased x y a b live_p live_q _ _ _ _ = absurd (false≢true live_q)
+  sub_u32 many once x y a b live_p live_q small_a small_b is_a is_b =
+      called book "U32.sub" _ (has "U32.sub" _ refl)
+        (pair many once x y a b refl refl is_a is_b) refl refl
+        (wrapped ((a + (modulus - b)) % modulus)
+          (subst (λ w. Evaluates book (work "Word.sub" once a b) (word_of w)) (sub_32 a b small_a small_b)
+            (sub_gives book has (bits a) (bits b) refl (done _) (done _))))
+  sub_u32 many many x y a b live_p live_q small_a small_b is_a is_b =
+      called book "U32.sub" _ (has "U32.sub" _ refl)
+        (pair many many x y a b refl refl is_a is_b) refl refl
+        (wrapped ((a + (modulus - b)) % modulus)
+          (subst (λ w. Evaluates book (work "Word.sub" once a b) (word_of w)) (sub_32 a b small_a small_b)
+            (sub_gives book has (bits a) (bits b) refl (done _) (done _))))
+
+  pub mul_u32 : (p q : Quantity) (x y : Term) (a b : ℕ)
+      → live p ≡ true
+      → live q ≡ true
+      → a < modulus
+      → b < modulus
+      → Evaluates book x (u32_term a)
+      → Evaluates book y (u32_term b)
+      → Evaluates book (spine (ref "U32.mul") [ (p, x), (q, y) ])
+          (u32_term ((a * b) % modulus))
+  mul_u32 erased erased x y a b live_p live_q _ _ _ _ = absurd (false≢true live_p)
+  mul_u32 erased once x y a b live_p live_q _ _ _ _ = absurd (false≢true live_p)
+  mul_u32 erased many x y a b live_p live_q _ _ _ _ = absurd (false≢true live_p)
+  mul_u32 once erased x y a b live_p live_q _ _ _ _ = absurd (false≢true live_q)
+  mul_u32 once once x y a b live_p live_q small_a small_b is_a is_b =
+      called book "U32.mul" _ (has "U32.mul" _ refl)
+        (pair once once x y a b refl refl is_a is_b) refl refl
+        (wrapped ((a * b) % modulus)
+          (subst (λ w. Evaluates book (work "Word.mul" many a b) (word_of w)) (mul_32 a b small_a small_b)
+            (multiply_gives book has (bits a) (bits b) refl (done _) (done _))))
+  mul_u32 once many x y a b live_p live_q small_a small_b is_a is_b =
+      called book "U32.mul" _ (has "U32.mul" _ refl)
+        (pair once many x y a b refl refl is_a is_b) refl refl
+        (wrapped ((a * b) % modulus)
+          (subst (λ w. Evaluates book (work "Word.mul" many a b) (word_of w)) (mul_32 a b small_a small_b)
+            (multiply_gives book has (bits a) (bits b) refl (done _) (done _))))
+  mul_u32 many erased x y a b live_p live_q _ _ _ _ = absurd (false≢true live_q)
+  mul_u32 many once x y a b live_p live_q small_a small_b is_a is_b =
+      called book "U32.mul" _ (has "U32.mul" _ refl)
+        (pair many once x y a b refl refl is_a is_b) refl refl
+        (wrapped ((a * b) % modulus)
+          (subst (λ w. Evaluates book (work "Word.mul" many a b) (word_of w)) (mul_32 a b small_a small_b)
+            (multiply_gives book has (bits a) (bits b) refl (done _) (done _))))
+  mul_u32 many many x y a b live_p live_q small_a small_b is_a is_b =
+      called book "U32.mul" _ (has "U32.mul" _ refl)
+        (pair many many x y a b refl refl is_a is_b) refl refl
+        (wrapped ((a * b) % modulus)
+          (subst (λ w. Evaluates book (work "Word.mul" many a b) (word_of w)) (mul_32 a b small_a small_b)
+            (multiply_gives book has (bits a) (bits b) refl (done _) (done _))))

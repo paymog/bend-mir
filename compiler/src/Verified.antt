@@ -1,0 +1,39 @@
+-- Every compiled program is verified, in the one statement that Rattle's backends need.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌<◌, ◌^◌
+from BendMir.Function use Def, WellScoped, arity, meaning
+from BendMir.Program use crate_of, limits
+from BendMir.Runs use ends_with
+from BendMir.Typing use program_typed
+from BendMir.Whole use program_correct
+from RattleGuarantees.Crates use link
+from RattleGuarantees.Verified use IsVerified
+from RattleLanguage.Target use x86_64
+from RattleLinux.SystemCalls use linux_calls
+from RattleLinuxHost.Loading {0} use load_with_inputs
+from RattleLinuxInputs.Inputs use linux_loader
+from native.List use length
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+pub verified : (defs : List Def) (arguments : List ℕ)
+    → WellScoped defs
+    → arity defs (length defs) ≡ some (length arguments)
+    → length defs < 2 ^ 64
+    → IsVerified x86_64 limits linux_calls linux_loader
+        [ crate_of defs arguments ]
+        0
+        (λ _. ends_with λ status. status ≡ meaning defs (length defs) arguments % 256)
+verified defs arguments scoped known few =
+    let program = link x86_64 limits linux_calls [ crate_of defs arguments ] in
+    let loads = load_with_inputs program tt refl λ _ _. refl in
+    record {
+      typed = program_typed defs arguments scoped known few;
+      loads = loads.alone;
+      correct = record {
+        starts = loads.starts 0;
+        given = λ input it.
+            program_correct defs arguments scoped known (linux_loader.statics input) (loads.given 0 input it);
+      };
+    }

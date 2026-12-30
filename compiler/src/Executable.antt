@@ -1,0 +1,36 @@
+-- What the pieces of a compiled program make up is an executable that does what the source means.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌<◌, ◌^◌
+from BendMir.Function use Def, WellScoped, arity, meaning
+from BendMir.Program use crate_of, limits, source_of
+from BendMir.Runs use ends_with
+from BendMir.Verified use verified
+from Rattle.link.specs.Loading use file_of
+from Rattle.linux.specs.Claim use MeetsClaim
+from RattleGuarantees.Crates use link
+from RattleLanguage.Target use x86_64
+from RattleLinux.SystemCalls use linux_calls
+from RattleMini.Linker.Directory use Hints
+from RattleMini.Program use usual_config
+from RattleMiniProof.Link.Claim use file_from
+from RattleMiniProof.Theorem use AreComputed, pieces_meet_claim
+from native.List use length
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+pub executable_is_right : (defs : List Def) (arguments : List ℕ)
+    → WellScoped defs
+    → arity defs (length defs) ≡ some (length arguments)
+    → length defs < 2 ^ 64
+    → (hints : Hints) (pieces : List (List ℕ))
+    → AreComputed (source_of defs arguments) [] hints pieces
+    → MeetsClaim usual_config
+        (link x86_64 limits linux_calls [ crate_of defs arguments ])
+        0
+        (λ _. ends_with λ status. status ≡ meaning defs (length defs) arguments % 256)
+        (file_of (file_from pieces))
+executable_is_right defs arguments scoped known few hints pieces =
+    pieces_meet_claim (source_of defs arguments) [] hints limits [ crate_of defs arguments ]
+      (λ _. ends_with λ status. status ≡ meaning defs (length defs) arguments % 256)
+      pieces refl (verified defs arguments scoped known few)

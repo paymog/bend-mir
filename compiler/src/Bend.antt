@@ -1,0 +1,216 @@
+-- BendTT terms and their call-by-value evaluation, after the kernel's `Walk`, `Value` and `Eval`.
+-- The slice has no let, no type former and no proof, and each rule here is one of the kernel's.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Prim.Native.String use String, compare
+from native.Compare use is_eq
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+pub data Quantity : Type 0 where
+  erased once many : Quantity
+
+pub data Term : Type 0 where
+  var : ℕ → Term
+  ref : String → Term
+  ann : (term type : Term) → Term
+  lam : Quantity → Term → Term
+  app : Quantity → (function argument : Term) → Term
+  tup : Quantity → (first second : Term) → Term
+  prj : Term → Term
+  lab : String → Term
+  mat : String → (hit miss : Term) → Term
+  efq : Term
+
+abbrev pub Argument : Type 0
+Argument = Quantity × Term
+
+abbrev pub Book : Type 0
+Book = List (String × Term)
+
+abbrev pub same : (s t : String) → Bool
+same s t = is_eq (compare s t)
+
+abbrev pub get : Book → String → Option Term
+get [] _ = none
+get (one ∷ rest) k = cond (same one.0 k) (some one.1) (get rest k)
+
+abbrev pub live : Quantity → Bool
+live erased = false
+live once = true
+live many = true
+
+-- The quantity of a pair's first field, when the pair is used at a quantity.
+abbrev pub field : Quantity → Quantity → Quantity
+field erased _ = erased
+field once q = q
+field many _ = many
+
+abbrev pub raise : (ℕ → ℕ) → ℕ → ℕ
+raise r zero = 0
+raise r (suc i) = suc (r i)
+
+abbrev pub rename : (ℕ → ℕ) → Term → Term
+rename r (var i) = var (r i)
+rename r (ref k) = ref k
+rename r (ann x t) = ann (rename r x) (rename r t)
+rename r (lam q f) = lam q (rename (raise r) f)
+rename r (app q f x) = app q (rename r f) (rename r x)
+rename r (tup q a b) = tup q (rename r a) (rename r b)
+rename r (prj h) = prj (rename r h)
+rename r (lab k) = lab k
+rename r (mat k h m) = mat k (rename r h) (rename r m)
+rename r efq = efq
+
+abbrev pub under : (ℕ → Term) → ℕ → Term
+under s zero = var 0
+under s (suc i) = rename suc (s i)
+
+abbrev pub substitute : (ℕ → Term) → Term → Term
+substitute s (var i) = s i
+substitute s (ref k) = ref k
+substitute s (ann x t) = ann (substitute s x) (substitute s t)
+substitute s (lam q f) = lam q (substitute (under s) f)
+substitute s (app q f x) = app q (substitute s f) (substitute s x)
+substitute s (tup q a b) = tup q (substitute s a) (substitute s b)
+substitute s (prj h) = prj (substitute s h)
+substitute s (lab k) = lab k
+substitute s (mat k h m) = mat k (substitute s h) (substitute s m)
+substitute s efq = efq
+
+-- What a variable stands for in an environment, innermost first.
+abbrev pub bound : List Term → ℕ → Term
+bound [] i = var i
+bound (x ∷ _) zero = x
+bound (_ ∷ rest) (suc i) = bound rest i
+
+abbrev pub spine : Term → List Argument → Term
+spine f [] = f
+spine f (x ∷ rest) = spine (app x.0 f x.1) rest
+
+-- Whether a spine's head is a λ or a λ-match.
+abbrev pub takes : Term → Bool
+takes (app _ f _) = takes f
+takes (lam _ _) = true
+takes (prj _) = true
+takes (mat _ _ _) = true
+takes efq = true
+takes (var _) = false
+takes (ref _) = false
+takes (ann _ _) = false
+takes (tup _ _ _) = false
+takes (lab _) = false
+
+abbrev pub is_data : Term → Bool
+is_data (lab _) = true
+is_data (tup q a b) = cond (live q) (is_data a) true && is_data b
+is_data (var _) = false
+is_data (ref _) = false
+is_data (ann _ _) = false
+is_data (lam _ _) = false
+is_data (app _ _ _) = false
+is_data (prj _) = false
+is_data (mat _ _ _) = false
+is_data efq = false
+
+-- A λ and its argument are both live or both erased, and only data is copied.
+abbrev pub accepts : Quantity → Quantity → Term → Bool
+accepts erased q _ = cond (live q) false true
+accepts once q _ = live q
+accepts many q x = live q && is_data x
+
+pub data Outcome : Type 0 where
+  needs_more stuck : Outcome
+  reaches : Term → Outcome
+
+-- A definition's case tree, walked on a spine.
+abbrev pub walk : Term → (bindings : List Term) → List Argument → Outcome
+walk (lam p f) e [] = needs_more
+walk (lam p f) e (x ∷ xs) = cond (accepts p x.0 x.1) (walk f (x.1 ∷ e) xs) stuck
+walk (prj h) e [] = needs_more
+walk (prj h) e ((q, tup r a b) ∷ xs) =
+    cond (live q) (walk h e ((field r q, a) ∷ (q, b) ∷ xs)) stuck
+walk (prj h) e (_ ∷ _) = stuck
+walk (mat k h m) e [] = needs_more
+walk (mat k h m) e ((q, lab j) ∷ xs) =
+    cond (live q) (cond (same j k) (walk h e xs) (walk m e ((q, lab j) ∷ xs))) stuck
+walk (mat k h m) e (_ ∷ _) = stuck
+walk efq e [] = needs_more
+walk efq e (_ ∷ _) = stuck
+walk (app q f (var i)) e xs =
+    cond (takes f) (walk f e ((q, bound e i) ∷ xs))
+      (reaches (spine (substitute (bound e) (app q f (var i))) xs))
+walk (app q f x) e xs = reaches (spine (substitute (bound e) (app q f x)) xs)
+walk (var i) e xs = reaches (spine (bound e i) xs)
+walk (ref k) e xs = reaches (spine (ref k) xs)
+walk (ann x t) e xs = reaches (spine (substitute (bound e) (ann x t)) xs)
+walk (tup q a b) e xs = reaches (spine (substitute (bound e) (tup q a b)) xs)
+walk (lab k) e xs = reaches (spine (lab k) xs)
+
+abbrev pub is_partial : Outcome → Bool
+is_partial needs_more = true
+is_partial stuck = false
+is_partial (reaches _) = false
+
+mod _ (book : Book) where
+  abbrev pub waits : Option Term → List Argument → Bool
+  waits none _ = false
+  waits (some body) xs = is_partial (walk body [] xs)
+
+  abbrev mutual
+    pub is_value : Term → Bool
+    is_value (app q f x) = cond (live q) (is_value x) true && is_partial_call f [ (q, x) ]
+    is_value (ref k) = waits (get book k) []
+    is_value (tup q a b) = cond (live q) (is_value a) true && is_value b
+    is_value (lam _ _) = true
+    is_value (prj _) = true
+    is_value (mat _ _ _) = true
+    is_value efq = true
+    is_value (lab _) = true
+    is_value (var _) = false
+    is_value (ann _ _) = false
+
+    pub is_partial_call : Term → List Argument → Bool
+    is_partial_call (app q f x) xs =
+        cond (live q) (is_value x) true && is_partial_call f ((q, x) ∷ xs)
+    is_partial_call (ref k) xs = waits (get book k) xs
+    is_partial_call (var _) _ = false
+    is_partial_call (ann _ _) _ = false
+    is_partial_call (lam _ _) _ = false
+    is_partial_call (tup _ _ _) _ = false
+    is_partial_call (prj _) _ = false
+    is_partial_call (lab _) _ = false
+    is_partial_call (mat _ _ _) _ = false
+    is_partial_call efq _ = false
+
+  abbrev pub are_values : List Argument → Bool
+  are_values [] = true
+  are_values (x ∷ rest) = cond (live x.0) (is_value x.1) true && are_values rest
+
+  pub data Step : Term → Term → Type 0 where
+    unannotate : (x t : Term) → Step (ann x t) x
+    in_function : (q : Quantity) (f g x : Term) → Step f g → Step (app q f x) (app q g x)
+    in_argument : (q : Quantity) (f x y : Term)
+        → is_value f ≡ true
+        → live q ≡ true
+        → Step x y
+        → Step (app q f x) (app q f y)
+    calls : (k : String) (xs : List Argument) (body result : Term)
+        → get book k ≡ some body
+        → are_values xs ≡ true
+        → walk body [] xs ≡ reaches result
+        → Step (spine (ref k) xs) result
+    in_first : (q : Quantity) (a b c : Term)
+        → live q ≡ true
+        → Step a c
+        → Step (tup q a b) (tup q c b)
+    in_second : (q : Quantity) (a b c : Term)
+        → cond (live q) (is_value a) true ≡ true
+        → Step b c
+        → Step (tup q a b) (tup q a c)
+
+  pub data Evaluates : Term → Term → Type 0 where
+    done : (t : Term) → Evaluates t t
+    step : (t u v : Term) → Step t u → Evaluates u v → Evaluates t v

@@ -1,0 +1,247 @@
+-- Programs of many functions, in which each may call those defined before it.
+
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌≤◌
+from BendMir.Compile use
+    Args, Expr, FitAll, Fits, apply, below, compile, compiles, count, counts, eval, eval-lt, lit,
+    minus, modulus, next, no_args, plus, times, values, var, word, word_fits
+from BendMir.Runs use Gives, after_room, at_once
+from RattleDenotation.Context use Context, have_types, type_layout
+from RattleDenotation.Denotation use Flow, or_fault, returned_value, run_body
+from RattleDenotation.Expressions use Locals
+from RattleDenotation.Operations use Call, Invocation, Op, call, for_frame, reserve
+from RattleDenotation.Program use Program, enter
+from RattleLanguage.Options use all, is_some
+from RattleLanguage.Syntax use Body, Function, Ty, copy, int, return, skip, u32, ◌⨾◌
+from RattleLanguage.Types use scalar
+from RattleLanguage.Value use Value
+from RattleTrees.Node use op, ◌⊕◌
+from RattleTrees.Proofs.Tree use pure-bind
+from RattleTrees.Tree use Tree, node, pure, ◌>>=◌
+from native.Bool use eqb
+use native.Bool
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, true, false
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, ◌≢◌
+from std.Option use Option, none, none-ne-some, some
+from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub record Def : Type 0 where
+  pub parameters : ℕ
+  pub body : Expr
+
+abbrev pub argument : List ℕ → ℕ → ℕ
+argument [] _ = 0
+argument (n ∷ _) zero = n
+argument (_ ∷ rest) (suc i) = argument rest i
+
+-- The last definition comes first. Ids count from the first definition, which has id 1.
+abbrev pub arity : List Def → ℕ → Option ℕ
+arity [] _ = none
+arity (d ∷ rest) id = cond (eqb (suc (length rest)) id) (some d.parameters) (arity rest id)
+
+-- What each function means.
+abbrev pub meaning : List Def → ℕ → List ℕ → ℕ
+meaning [] _ _ = 0
+meaning (d ∷ rest) id arguments =
+    cond (eqb (suc (length rest)) id) (eval (meaning rest) (argument arguments) d.body)
+      (meaning rest id arguments)
+
+abbrev mutual
+  pub Scoped : (known : ℕ → Option ℕ) (parameters : ℕ) → Expr → Type 0
+  Scoped known p (lit _) = Unit
+  Scoped known p (var i) = i < p
+  Scoped known p (plus a b) = Scoped known p a × Scoped known p b
+  Scoped known p (minus a b) = Scoped known p a × Scoped known p b
+  Scoped known p (times a b) = Scoped known p a × Scoped known p b
+  Scoped known p (apply id args) = (known id ≡ some (count args)) × AllScoped known p args
+
+  pub AllScoped : (known : ℕ → Option ℕ) (parameters : ℕ) → Args → Type 0
+  AllScoped known p no_args = Unit
+  AllScoped known p (next a rest) = Scoped known p a × AllScoped known p rest
+
+-- A definition calls only earlier ones, so no program can loop.
+abbrev pub WellScoped : List Def → Type 0
+WellScoped [] = Unit
+WellScoped (d ∷ rest) = Scoped (arity rest) d.parameters d.body × WellScoped rest
+
+abbrev mutual
+  pub height : Expr → ℕ
+  height (lit _) = 1
+  height (var _) = 1
+  height (plus a b) = max (height a) (suc (height b))
+  height (minus a b) = max (height a) (suc (height b))
+  height (times a b) = max (height a) (suc (height b))
+  height (apply _ args) = max 1 (heights args)
+
+  pub heights : Args → ℕ
+  heights no_args = 0
+  heights (next a rest) = max (height a) (suc (heights rest))
+
+abbrev pub words : ℕ → List Ty
+words zero = []
+words (suc n) = int u32 ∷ words n
+
+abbrev pub compile_function : Def → Function
+compile_function d = record {
+  generics = record { parameter_count = 0; terms = [] };
+  parameters = words d.parameters;
+  result = int u32;
+  variables = words (height d.body);
+  body = compile d.body d.parameters (return (copy d.parameters) ⨾ skip);
+}
+
+abbrev pub functions_of : List Def → List (ℕ × Function)
+functions_of [] = []
+functions_of (d ∷ rest) = (suc (length rest), compile_function d) ∷ functions_of rest
+
+pub arity_small : (defs : List Def) (id n : ℕ)
+    → arity defs id ≡ some n
+    → (0 < id) × (id ≤ length defs)
+arity_small [] id n never = absurd (none-ne-some n never)
+arity_small (d ∷ rest) id n given =
+    (elim (eqb (suc (length rest)) id)
+        as (λ b.
+          eqb (suc (length rest)) id ≡ b
+          → cond b (some d.parameters) (arity rest id) ≡ some n
+          → (0 < id) × (id ≤ suc (length rest))) [
+            | true ↦ λ same _.
+                let own : suc (length rest) ≡ id = grind only same in (omega only own, omega only own)
+            | false ↦ λ _ later.
+                let it = arity_small rest id n later in (it.0, omega only it.1)
+          ])
+      refl given
+
+pub is_later : (last id : ℕ) → id ≤ last → eqb (suc last) id ≡ false
+is_later last id small =
+    let differs : suc last ≢ id = omega in (native.Bool.eqb-eq-false_iff (suc last) id).1 differs
+
+pub is_itself : (id : ℕ) → eqb id id ≡ true
+is_itself id = (native.Bool.eqb-eq-true_iff id id).1 refl
+
+declared : (p h l : ℕ) → l < p + h → get_elem? (words p ++ words h) l ≡ some (int u32)
+declared zero zero l less = absurd (omega less)
+declared zero (suc h) zero _ = refl
+declared zero (suc h) (suc l) less = declared zero h l omega
+declared (suc p) h zero _ = refl
+declared (suc p) h (suc l) less = declared p h l omega
+
+passed : (arguments : List ℕ) (i : ℕ) → i < length arguments
+    → get_elem? (values arguments) i ≡ some (word (argument arguments i % modulus))
+passed [] i less = absurd (omega less)
+passed (n ∷ rest) zero _ = refl
+passed (n ∷ rest) (suc i) less = passed rest i omega
+
+pub typed : (context : Context) (arguments : List ℕ)
+    → have_types context (values arguments) (words (length arguments)) ≡ true
+typed context [] = refl
+typed context (n ∷ rest) = rw (word_fits _ (below n), typed context rest) refl
+
+laid_out : (context : Context) (p h : ℕ)
+    → all (λ ty. is_some (type_layout context ty)) (words p ++ words h) ≡ true
+laid_out context zero zero = refl
+laid_out context zero (suc h) = laid_out context zero h
+laid_out context (suc p) h = laid_out context p h
+
+mod _ (known : ℕ → Option ℕ) (p room : ℕ) where
+  mutual
+    pub fits : (e : Expr) (d : ℕ) → Scoped known p e → d + height e ≤ room → Fits known p room e d
+    fits (lit _) d _ enough = omega
+    fits (var i) d scoped enough = (scoped, omega)
+    fits (plus a b) d scoped enough = (fits a d scoped.0 omega, fits b (suc d) scoped.1 omega)
+    fits (minus a b) d scoped enough = (fits a d scoped.0 omega, fits b (suc d) scoped.1 omega)
+    fits (times a b) d scoped enough = (fits a d scoped.0 omega, fits b (suc d) scoped.1 omega)
+    fits (apply _ args) d scoped enough = (omega, scoped.0, all_fit args d scoped.1 omega)
+
+    pub all_fit : (args : Args) (d : ℕ)
+        → AllScoped known p args
+        → d + heights args ≤ room
+        → FitAll known p room args d
+    all_fit no_args _ _ _ = tt
+    all_fit (next a rest) d scoped enough =
+        (fits a d scoped.0 omega, all_fit rest (suc d) scoped.1 omega)
+
+mod _ (program : Program) where
+  abbrev pub invocation : (id : ℕ) (arguments : List ℕ) → Invocation
+  invocation id arguments =
+      call (record { id = id; generic_args = [] }) (values arguments) (scalar (int u32))
+
+  abbrev AllGive : List Def → Type 0
+  AllGive defs =
+      (id n : ℕ)
+      → arity defs id ≡ some n
+      → (arguments : List ℕ)
+      → length arguments ≡ n
+      → Gives program (enter program (invocation id arguments))
+          (word (meaning defs id arguments % modulus))
+
+  one_gives : (d : Def) (known : ℕ → Option ℕ) (m : ℕ → List ℕ → ℕ)
+      → Scoped known d.parameters d.body
+      → ((id n : ℕ)
+        → known id ≡ some n
+        → (arguments : List ℕ)
+        → length arguments ≡ n
+        → Gives program (enter program (invocation id arguments)) (word (m id arguments % modulus)))
+      → (id : ℕ)
+      → program.functions id ≡ some (compile_function d)
+      → (arguments : List ℕ)
+      → length arguments ≡ d.parameters
+      → Gives program (enter program (invocation id arguments))
+          (word (eval m (argument arguments) d.body % modulus))
+  one_gives d known m scoped callees id is_there arguments long =
+      let p = d.parameters in
+      let h = height d.body in
+      let context : Context = record { declarations = program.declarations; environment = [] } in
+      let types = words p ++ words h in
+      let last : Body = return (copy p) ⨾ skip in
+      let locals : Locals = get_elem? (values arguments) in
+      let result = eval m (argument arguments) d.body in
+      let finish : Flow → Tree (Op ⊕ Call) Value =
+        λ flow. or_fault (returned_value context (int u32) flow) in
+      let ran =
+        compiles program context types p (p + h) known m (declared p h) callees
+          (argument arguments) d.body p last locals omega
+          (fits known p (p + h) d.body p scoped omega)
+          (λ i less. passed arguments i (omega only (less, long))) in
+      let is_typed : have_types context (values arguments) (words p) ≡ true =
+        subst (λ n. have_types context (values arguments) (words n) ≡ true) long
+          (typed context arguments) in
+      let entered : enter program (invocation id arguments)
+          ≡ node (op (inl (reserve for_frame))
+              λ _. run_body context types (compile d.body p last) locals >>= finish) =
+        rw (is_there, pure-bind context, laid_out context p h, pure-bind tt, is_typed,
+            pure-bind locals) refl in
+      let small = eval-lt m (argument arguments) d.body in
+      let returns : run_body context types last ran.0 >>= finish ≡ pure (word result) =
+        rw (ran.2, pure-bind, pure-bind, word_fits _ small) refl in
+      let given =
+        ran.3 finish (word result)
+          (subst (λ tree. Gives program tree (word result)) (sym returns) (at_once _)) in
+      subst (λ n. Gives program (enter program (invocation id arguments)) (word n))
+        {x = result} {y = result % modulus} (omega only small)
+        (subst (λ tree. Gives program tree (word result)) (sym entered) (after_room _ _ given))
+
+  -- The program has these definitions, under their own ids.
+  abbrev pub Has : List Def → Type 0
+  Has [] = Unit
+  Has (d ∷ rest) = (program.functions (suc (length rest)) ≡ some (compile_function d)) × Has rest
+
+  pub all_give : (defs : List Def) → WellScoped defs → Has defs → AllGive defs
+  all_give [] _ _ id n never _ _ = absurd (none-ne-some n never)
+  all_give (d ∷ rest) scoped has id n known arguments long =
+      (elim (eqb (suc (length rest)) id)
+          as (λ b.
+            eqb (suc (length rest)) id ≡ b
+            → cond b (some d.parameters) (arity rest id) ≡ some n
+            → Gives program (enter program (invocation id arguments))
+                (word (cond b (eval (meaning rest) (argument arguments) d.body)
+                  (meaning rest id arguments) % modulus))) [
+              | true ↦ λ same own.
+                  let is_id : suc (length rest) ≡ id = grind only same in
+                  let count_is : d.parameters ≡ n = std.Option.some-injective _ _ own in
+                  one_gives d (arity rest) (meaning rest) scoped.0 (all_give rest scoped.1 has.1) id
+                    (subst (λ k. program.functions k ≡ some (compile_function d)) is_id has.0)
+                    arguments (long ∙ sym count_is)
+              | false ↦ λ _ later. all_give rest scoped.1 has.1 id n later arguments long
+            ])
+        refl known

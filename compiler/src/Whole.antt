@@ -1,0 +1,153 @@
+-- Every compiled program is correct: it ends, with the low byte of what the source means.
+
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌<◌, ◌≤◌
+from BendMir.Compile use below, modulus, values, word, word_fits
+from BendMir.Function use
+    Def, Has, WellScoped, all_give, arity, functions_of, invocation, is_itself, is_later, meaning
+from BendMir.Program use crate_of, limits, operands
+from BendMir.Runs use Gives, after_call, after_room, at_once, ends_with, is_correct
+from RattleContracts.Link use Loads
+from RattleDenotation.Context use Context
+from RattleDenotation.Denotation use
+    Flow, and_then, finish_with, normally, or_fault, returned_value, returning, run_body
+from RattleDenotation.Expressions use Locals, read, update
+from RattleDenotation.Operations use Call, Invocation, Op, for_frame, reserve
+from RattleDenotation.Program use Program, enter
+from RattleGuarantees.Crates use link, with_id
+from RattleGuarantees.Guarantee use IsCorrect, main_call
+from RattleGuarantees.Verified use with_statics
+from RattleIntegers.Integer use pos
+from RattleLanguage.Operators use wrap
+from RattleLanguage.Options use traverse
+from RattleLanguage.Syntax use
+    Function, Static, Ty, assign, copy, int, return, skip, truncating_cast, u32, u8, ◌⨾◌
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Value use Value, fits
+from RattleLinux.SystemCalls use linux_calls
+from RattleTrees.Node use op, ◌⊕◌
+from RattleTrees.Proofs.Tree use node-bind, pure-bind, trigger-bind
+use RattleTrees.Tree
+from RattleTrees.Tree use Tree, node, pure, ◌>>=◌
+use native.Bool
+from native.Bool use eqb
+from native.List use get_elem?, length
+from std.Bool use false, true
+from std.List use List, [], append-nil, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, some
+use std.M
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+passes : (context : Context) (locals : Locals) (arguments : List ℕ)
+    → traverse (read context locals) (operands arguments) ≡ some (values arguments)
+passes context locals [] = refl
+passes context locals (n ∷ rest) =
+    rw ((native.Bool.ltb-eq-true_iff (n % modulus) modulus).1 (below n), word_fits _ (below n),
+        word_fits _ (below n), passes context locals rest)
+      refl
+
+byte_fits : (n : ℕ) → n < 256 → fits u8 (pos n) ≡ true
+byte_fits n small = grind_qf
+
+mod _ (defs : List Def) (arguments : List ℕ) (scoped : WellScoped defs)
+    (known : arity defs (length defs) ≡ some (length arguments)) (statics : List Static) where
+  abbrev pub program : Program
+  program = with_statics statics (link x86_64 limits linux_calls [ crate_of defs arguments ])
+
+  abbrev found : List Def → (id : ℕ) → Option Function
+  found part = with_id (functions_of part)
+
+  finds : (part : List Def)
+      → ((id : ℕ) → 0 < id → id ≤ length part → program.functions id ≡ found part id)
+      → Has program part
+  finds [] _ = tt
+  finds (d ∷ rest) same =
+      let last = length rest in
+      (same (suc last) omega omega ∙ rw (is_itself (suc last)) refl,
+        finds rest λ id above small.
+          same id above (omega only small) ∙ rw (is_later last id small) refl)
+
+  abbrev all_functions : List (ℕ × Function)
+  all_functions = functions_of defs
+
+  has : Has program defs
+  has = finds defs λ id above _.
+      let differs : eqb 0 id ≡ false = grind only above in
+      rw (append-nil all_functions, differs) refl
+
+  abbrev result : ℕ
+  result = meaning defs (length defs) arguments % modulus
+
+  abbrev context : Context
+  context = record { declarations = program.declarations; environment = [] }
+
+  abbrev the_call : Invocation
+  the_call = invocation program (length defs) arguments
+
+  function_gives : Gives program (enter program the_call) (word result)
+  function_gives =
+      all_give program defs scoped has (length defs) (length arguments) known arguments refl
+
+  abbrev types : List Ty
+  types = [ int u32, int u8 ]
+
+  -- What `main` does once the call has returned.
+  abbrev after_it : Value → Tree (Op ⊕ Call) Value
+  after_it value =
+      finish_with context types (get_elem? []) 0 value
+      >>= and_then (run_body context types
+        (assign 1 (truncating_cast (int u32) (int u8) (copy 0)) ⨾ (return (copy 1) ⨾ skip)))
+      >>= λ flow. or_fault (returned_value context (int u8) flow)
+
+  abbrev pub status : ℕ
+  status = result % 256
+
+  main_tree : enter program (main_call 0)
+      ≡ node (op (inl (reserve for_frame)) λ _. node (op (inr the_call) after_it))
+  main_tree =
+      rw (pure-bind context, pure-bind tt, pure-bind (get_elem? {A = Value} []),
+          passes context (get_elem? []) arguments, pure-bind, pure-bind, pure-bind, trigger-bind,
+          node-bind, node-bind)
+        refl
+
+  abbrev held : Locals
+  held = update (get_elem? []) 0 (word result)
+
+  small : status < 256
+  small = omega
+
+  truncates : wrap u8 (pos result) ≡ pos status
+  truncates = grind_qf
+
+  stores : finish_with context types held 1 (Value.int u8 (pos status))
+      ≡ pure (normally (update held 1 (Value.int u8 (pos status))))
+  stores = rw (byte_fits status small) refl
+
+  last_steps : run_body context types
+        (assign 1 (truncating_cast (int u32) (int u8) (copy 0)) ⨾ (return (copy 1) ⨾ skip)) held
+      ≡ pure (returning (Value.int u8 (pos status)))
+  unfolding ◌>>=◌ node RattleTrees.Tree.generate std.M.hold std.M.corec
+  last_steps =
+      rw (word_fits _ (below (meaning defs (length defs) arguments)), pure-bind, truncates, stores, pure-bind,
+          pure-bind) refl
+
+  ends : after_it (word result) ≡ pure (Value.int u8 (pos status))
+  ends =
+      let finishes : Flow → Tree (Op ⊕ Call) Value =
+        λ flow. or_fault (returned_value context (int u8) flow) in
+      rw (word_fits _ (below (meaning defs (length defs) arguments)), pure-bind)
+        (ap (λ (tree : Tree (Op ⊕ Call) Flow). tree >>= finishes) last_steps
+          ∙ rw (pure-bind (returning (Value.int u8 (pos status))) finishes, byte_fits status small) refl)
+
+  main_gives : Gives program (enter program (main_call 0)) (Value.int u8 (pos status))
+  main_gives =
+      subst (λ tree. Gives program tree (Value.int u8 (pos status))) (sym main_tree)
+        (after_room _ _
+          (after_call the_call after_it (word result) _ function_gives
+            (subst (λ tree. Gives program tree (Value.int u8 (pos status))) (sym ends) (at_once _))))
+
+  pub program_correct : Loads {0} program
+      → IsCorrect program 0 (ends_with λ n. n ≡ meaning defs (length defs) arguments % 256)
+  program_correct loads =
+      is_correct program (λ n. n ≡ meaning defs (length defs) arguments % 256) status omega omega 0
+        loads main_gives

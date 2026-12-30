@@ -1,0 +1,169 @@
+-- How a call in BendTT evaluates: its arguments from left to right, and then its body.
+
+from Prim.Native.String use String
+from BendMir.Bend use
+    Argument, Book, Evaluates, Outcome, Step, Term, app, are_values, calls, done, efq, get,
+    in_argument, in_first, in_function, in_second, is_partial, is_partial_call, is_value, live,
+    needs_more, reaches, ref, spine, step, stuck, tup, waits, walk
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
+from std.List use List, [], append_assoc, append-nil, ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use refl, subst, sym, ◌≡◌
+
+abbrev pub is_reached : Outcome → Bool
+is_reached needs_more = false
+is_reached stuck = false
+is_reached (reaches _) = true
+
+abbrev pub result_of : Outcome → Term
+result_of needs_more = efq
+result_of stuck = efq
+result_of (reaches t) = t
+
+reached : (o : Outcome) → is_reached o ≡ true → o ≡ reaches (result_of o)
+reached needs_more it = absurd (false≢true it)
+reached stuck it = absurd (false≢true it)
+reached (reaches _) _ = refl
+
+-- A body waits for each argument after the first ones.
+abbrev pub waits_for : (body : Term) (first rest : List Argument) → Bool
+waits_for body first [] = true
+waits_for body first (x ∷ rest) =
+    is_partial (walk body [] first) && waits_for body (first ++ [ x ]) rest
+
+pub both : (a b : Bool) → a && b ≡ true → (a ≡ true) × (b ≡ true)
+both true b it = (refl, it)
+both false b it = absurd (false≢true it)
+
+mod _ (book : Book) where
+  pub and_then : {t u v : Term} → Evaluates book t u → Evaluates book u v → Evaluates book t v
+  and_then (done _) later = later
+  and_then (step t u v one rest) later = step t u _ one (and_then rest later)
+
+  pub by_step : {t u v : Term} → Step book t u → Evaluates book u v → Evaluates book t v
+  by_step one later = step _ _ _ one later
+
+  pub function : {f g : Term} (q : _) (x : Term)
+      → Evaluates book f g
+      → Evaluates book (app q f x) (app q g x)
+  function q x (done f) = done _
+  function q x (step t u v one rest) = step _ _ _ (in_function q t u x one) (function q x rest)
+
+  pub argument : {x y : Term} (q : _) (f : Term)
+      → is_value book f ≡ true
+      → live q ≡ true
+      → Evaluates book x y
+      → Evaluates book (app q f x) (app q f y)
+  argument q f value is_live (done x) = done _
+  argument q f value is_live (step t u v one rest) =
+      step _ _ _ (in_argument q f t u value is_live one) (argument q f value is_live rest)
+
+  pub first : {a c : Term} (q : _) (b : Term)
+      → live q ≡ true
+      → Evaluates book a c
+      → Evaluates book (tup q a b) (tup q c b)
+  first q b is_live (done a) = done _
+  first q b is_live (step t u v one rest) =
+      step _ _ _ (in_first q t b u is_live one) (first q b is_live rest)
+
+  pub second : {b c : Term} (q : _) (a : Term)
+      → cond (live q) (is_value book a) true ≡ true
+      → Evaluates book b c
+      → Evaluates book (tup q a b) (tup q a c)
+  second q a value (done b) = done _
+  second q a value (step t u v one rest) =
+      step _ _ _ (in_second q a t u value one) (second q a value rest)
+
+  pub in_spine : {f g : Term} (xs : List Argument)
+      → Evaluates book f g
+      → Evaluates book (spine f xs) (spine g xs)
+  in_spine [] it = it
+  in_spine (x ∷ rest) it = in_spine rest (function x.0 x.1 it)
+
+  partial_spine : (f : Term) (xs ys : List Argument)
+      → are_values book xs ≡ true
+      → is_partial_call book f (xs ++ ys) ≡ true
+      → is_partial_call book (spine f xs) ys ≡ true
+  partial_spine f [] ys _ it = it
+  partial_spine f (x ∷ rest) ys values it =
+      let own = both _ _ values in
+      partial_spine (app x.0 f x.1) rest ys own.1 (rw (own.0) it)
+
+  value_spine : (q : _) (f x : Term) (xs : List Argument)
+      → is_partial_call book (spine (app q f x) xs) [] ≡ true
+      → is_value book (spine (app q f x) xs) ≡ true
+  value_spine q f x [] it = it
+  value_spine q f x (y ∷ rest) it = value_spine y.0 (app q f x) y.1 rest it
+
+  partial_value : (k : String) (body : Term) (xs : List Argument)
+      → get book k ≡ some body
+      → are_values book xs ≡ true
+      → is_partial (walk body [] xs) ≡ true
+      → is_value book (spine (ref k) xs) ≡ true
+  partial_value k body [] found _ it = rw found it
+  partial_value k body (x ∷ rest) found values it =
+      value_spine x.0 (ref k) x.1 rest
+        (partial_spine (ref k) (x ∷ rest) [] values (rw (append-nil (x ∷ rest), found) it))
+
+  -- Each argument is live, and evaluates to a value.
+  pub data Arguments : (given values : List Argument) → Type 0 where
+    no_more : Arguments [] []
+    another : (q : _) (x y : Term) (xs ys : List Argument)
+        → live q ≡ true
+        → is_value book y ≡ true
+        → Evaluates book x y
+        → Arguments xs ys
+        → Arguments ((q, x) ∷ xs) ((q, y) ∷ ys)
+
+  spine_joins : (f : Term) (xs ys : List Argument) → spine f (xs ++ ys) ≡ spine (spine f xs) ys
+  spine_joins f [] ys = refl
+  spine_joins f (x ∷ rest) ys = spine_joins (app x.0 f x.1) rest ys
+
+  values_join : (xs ys : List Argument)
+      → are_values book xs ≡ true
+      → are_values book ys ≡ true
+      → are_values book (xs ++ ys) ≡ true
+  values_join [] ys _ it = it
+  values_join (x ∷ rest) ys values it =
+      let own = both _ _ values in rw (own.0, values_join rest ys own.1 it) refl
+
+  pub all_values : (given values : List Argument) → Arguments given values
+      → are_values book values ≡ true
+  all_values _ _ no_more = refl
+  all_values _ _ (another q x y xs ys is_live value _ rest) =
+      rw (is_live, value, all_values xs ys rest) refl
+
+  fills : (k : String) (body : Term)
+      → get book k ≡ some body
+      → (xs ys : List Argument)
+      → Arguments xs ys
+      → (before : List Argument)
+      → are_values book before ≡ true
+      → waits_for body before ys ≡ true
+      → Evaluates book (spine (spine (ref k) before) xs) (spine (ref k) (before ++ ys))
+  fills k body found _ _ no_more before values _ =
+      subst (λ list. Evaluates book (spine (ref k) before) (spine (ref k) list))
+        (sym (append-nil before)) (done _)
+  fills k body found _ _ (another q x y xs ys is_live value it rest) before values waiting =
+      let own = both _ _ waiting in
+      let head = partial_value k body before found values own.0 in
+      let joined : are_values book (before ++ [ (q, y) ]) ≡ true =
+        values_join before [ (q, y) ] values (rw (is_live, value) refl) in
+      let later = fills k body found xs ys rest (before ++ [ (q, y) ]) joined own.1 in
+      and_then (in_spine xs (argument q (spine (ref k) before) head is_live it))
+        (subst (λ f. Evaluates book (spine f xs) (spine (ref k) (before ++ (q, y) ∷ ys)))
+          (spine_joins (ref k) before [ (q, y) ])
+          (subst (λ list. Evaluates book (spine (spine (ref k) (before ++ [ (q, y) ])) xs)
+              (spine (ref k) list)) (append_assoc before [ (q, y) ] ys) later))
+
+  pub called : (k : String) (body : Term)
+      → get book k ≡ some body
+      → {xs ys : List Argument} {v : Term}
+      → Arguments xs ys
+      → waits_for body [] ys ≡ true
+      → is_reached (walk body [] ys) ≡ true
+      → Evaluates book (result_of (walk body [] ys)) v
+      → Evaluates book (spine (ref k) xs) v
+  called k body found {xs} {ys} given waiting ends later =
+      and_then (fills k body found xs ys given [] refl waiting)
+        (by_step (calls k ys body _ found (all_values xs ys given) (reached _ ends)) later)

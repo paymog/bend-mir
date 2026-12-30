@@ -1,0 +1,267 @@
+-- What the bit lists of `Words` are worth as numbers.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌
+from BendMir.Words use
+    add_bits, added_length, carry, flipped, multiply_bits, put_bit, put_length, total, zeros
+from native.Bool use eqb
+from native.List use length
+from native.Nat use add-mul, mul-add, mul_assoc
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub one_if : Bool → ℕ
+one_if true = 1
+one_if false = 0
+
+abbrev pub worth : List Bool → ℕ
+worth [] = 0
+worth (b ∷ rest) = one_if b + 2 * worth rest
+
+abbrev pub power : ℕ → ℕ
+power zero = 1
+power (suc n) = 2 * power n
+
+abbrev pub to_bits : (width n : ℕ) → List Bool
+to_bits zero _ = []
+to_bits (suc w) n = eqb (n % 2) 1 ∷ to_bits w (n / 2)
+
+pub bits_length : (w n : ℕ) → length (to_bits w n) ≡ w
+bits_length zero _ = refl
+bits_length (suc w) n = ap suc (bits_length w (n / 2))
+
+pub worth_small : (xs : List Bool) → worth xs < power (length xs)
+worth_small [] = omega
+worth_small (true ∷ xs) = omega only (worth_small xs)
+worth_small (false ∷ xs) = omega only (worth_small xs)
+
+low_bit : (n : ℕ) → one_if (eqb (n % 2) 1) ≡ n % 2
+low_bit n =
+    (elim (n % 2) as (λ k. n % 2 ≡ k → one_if (eqb k 1) ≡ k) [
+      | zero ↦ λ _. refl
+      | suc zero ↦ λ _. refl
+      | suc (suc k) ↦ λ is. absurd (omega only is)
+    ]) refl
+
+pub worth_of_bits : (w n : ℕ) → n < power w → worth (to_bits w n) ≡ n
+worth_of_bits zero n small = omega only small
+worth_of_bits (suc w) n small =
+    let rest = worth_of_bits w (n / 2) (omega only small) in
+    omega only (rest, low_bit n)
+
+pub bits_of_worth : (xs : List Bool) → to_bits (length xs) (worth xs) ≡ xs
+bits_of_worth [] = refl
+bits_of_worth (true ∷ xs) =
+    let half : (1 + 2 * worth xs) / 2 ≡ worth xs = omega in
+    let odd : (1 + 2 * worth xs) % 2 ≡ 1 = omega in
+    rw (half, odd, bits_of_worth xs) refl
+bits_of_worth (false ∷ xs) =
+    let half : (0 + 2 * worth xs) / 2 ≡ worth xs = omega in
+    let even : (0 + 2 * worth xs) % 2 ≡ 0 = omega in
+    rw (half, even, bits_of_worth xs) refl
+
+-- Words of the same width and worth are the same.
+pub is_bits : (w n : ℕ) (xs : List Bool) → length xs ≡ w → worth xs ≡ n → xs ≡ to_bits w n
+is_bits w n xs long is = sym (bits_of_worth xs) ∙ ap (λ k. to_bits k (worth xs)) long ∙ ap (to_bits w) is
+
+abbrev last_carry : List Bool → List Bool → Bool → Bool
+last_carry [] _ c = c
+last_carry (_ ∷ _) [] c = c
+last_carry (x ∷ xs) (y ∷ ys) c = last_carry xs ys (carry x y c)
+
+abbrev part : Bool → ℕ → ℕ
+part true p = p
+part false _ = 0
+
+bit_adds : (x y c : Bool)
+    → one_if (total x y c) + 2 * one_if (carry x y c) ≡ one_if x + one_if y + one_if c
+bit_adds true true true = refl
+bit_adds true true false = refl
+bit_adds true false true = refl
+bit_adds true false false = refl
+bit_adds false true true = refl
+bit_adds false true false = refl
+bit_adds false false true = refl
+bit_adds false false false = refl
+
+part_doubles : (b : Bool) (p : ℕ) → part b (2 * p) ≡ 2 * part b p
+part_doubles true p = refl
+part_doubles false p = refl
+
+pub adds_up : (xs ys : List Bool) (c : Bool)
+    → length ys ≡ length xs
+    → worth (add_bits false xs ys c) + part (last_carry xs ys c) (power (length xs))
+      ≡ worth xs + worth ys + one_if c
+adds_up [] [] true _ = refl
+adds_up [] [] false _ = refl
+adds_up [] (y ∷ ys) c same = absurd (omega only same)
+adds_up (x ∷ xs) [] c same = absurd (omega only same)
+adds_up (x ∷ xs) (y ∷ ys) c same =
+    let rest = adds_up xs ys (carry x y c) (omega only same) in
+    omega only
+      (rest, bit_adds x y c, part_doubles (last_carry xs ys (carry x y c)) (power (length xs)))
+
+abbrev flip_all : List Bool → List Bool
+flip_all [] = []
+flip_all (y ∷ ys) = flipped true y ∷ flip_all ys
+
+flips : (xs ys : List Bool) (c : Bool) → add_bits true xs ys c ≡ add_bits false xs (flip_all ys) c
+flips [] _ _ = refl
+flips (x ∷ xs) [] c = refl
+flips (x ∷ xs) (y ∷ ys) c =
+    ap (λ rest. total x (flipped true y) c ∷ rest) (flips xs ys (carry x (flipped true y) c))
+
+flip_length : (ys : List Bool) → length (flip_all ys) ≡ length ys
+flip_length [] = refl
+flip_length (_ ∷ ys) = ap suc (flip_length ys)
+
+flip_worth : (ys : List Bool) → worth (flip_all ys) + worth ys + 1 ≡ power (length ys)
+flip_worth [] = refl
+flip_worth (true ∷ ys) = omega only (flip_worth ys)
+flip_worth (false ∷ ys) = omega only (flip_worth ys)
+
+shifts : (b : Bool) (xs : List Bool)
+    → (out : Bool) × (worth (put_bit b xs) + part out (power (length xs)) ≡ 2 * worth xs + one_if b)
+shifts true [] = (true, refl)
+shifts false [] = (false, refl)
+shifts b (x ∷ xs) =
+    let rest = shifts x xs in
+    (rest.0, omega only (rest.1, part_doubles rest.0 (power (length xs))))
+
+zero_worth : (n : ℕ) → worth (zeros n) ≡ 0
+zero_worth zero = refl
+zero_worth (suc n) = omega only (zero_worth n)
+
+part_times : (b : Bool) (p : ℕ) → part b p ≡ one_if b * p
+part_times true p = omega
+part_times false p = omega
+
+twice : (X Y Z q : ℕ) → Z + q ≡ 2 * Y + 0 → X * Z + X * q ≡ X * Y + X * Y
+twice X Y Z q doubled =
+    let split : Z + q ≡ Y + Y = omega only doubled in
+    sym (mul-add X Z q) ∙ ap (λ k. X * k) split ∙ mul-add X Y Y
+
+scaled : (b X Y : ℕ) → (b + 2 * X) * Y ≡ b * Y + (X * Y + X * Y)
+scaled b X Y =
+    let split : b + 2 * X ≡ b + (X + X) = omega in
+    ap (λ k. k * Y) split ∙ add-mul b (X + X) Y ∙ ap (λ k. b * Y + k) (add-mul X X Y)
+
+without : (X Y Z o p v K s : ℕ)
+    → Z + o * p ≡ 2 * Y + 0
+    → v + K * p ≡ s + X * Z
+    → v + (K + X * o) * p ≡ s + (0 + 2 * X) * Y
+without X Y Z o p v K s doubled rest =
+    omega only
+      (rest, twice X Y Z (o * p) doubled, scaled 0 X Y, add-mul K (X * o) p, mul_assoc X o p)
+
+with_it : (X Y Z o p v K s t a : ℕ)
+    → Z + o * p ≡ 2 * Y + 0
+    → t + a * p ≡ s + Y + 0
+    → v + K * p ≡ t + X * Z
+    → v + (K + X * o + a) * p ≡ s + (1 + 2 * X) * Y
+with_it X Y Z o p v K s t a doubled added rest =
+    omega only
+      (rest, added, twice X Y Z (o * p) doubled, scaled 1 X Y, add-mul (K + X * o) a p,
+        add-mul K (X * o) p, mul_assoc X o p)
+
+multiplies_up : (xs y sum : List Bool)
+    → length sum ≡ length y
+    → (K : ℕ)
+      × (worth (multiply_bits xs y sum) + K * power (length y) ≡ worth sum + worth xs * worth y)
+multiplies_up [] y sum _ = (0, omega)
+multiplies_up (false ∷ xs) y sum same =
+    let shifted = shifts false y in
+    let p = power (length y) in
+    let rest = multiplies_up xs (put_bit false y) sum (same ∙ sym (put_length false y)) in
+    (rest.0 + worth xs * one_if shifted.0,
+      without (worth xs) (worth y) (worth (put_bit false y)) (one_if shifted.0) p _ rest.0 (worth sum)
+        (ap (λ k. worth (put_bit false y) + k) (sym (part_times shifted.0 p)) ∙ shifted.1)
+        (subst (λ n. worth (multiply_bits xs (put_bit false y) sum) + rest.0 * power n
+          ≡ worth sum + worth xs * worth (put_bit false y)) (put_length false y) rest.1))
+multiplies_up (true ∷ xs) y sum same =
+    let shifted = shifts false y in
+    let p = power (length y) in
+    let next = add_bits false sum y false in
+    let next_length = added_length false sum y false (sym same) ∙ same in
+    let rest = multiplies_up xs (put_bit false y) next (next_length ∙ sym (put_length false y)) in
+    let over = last_carry sum y false in
+    let added : worth next + one_if over * p ≡ worth sum + worth y + 0 =
+      ap (λ k. worth next + k)
+          (sym (part_times over p) ∙ ap (λ n. part over (power n)) (sym same))
+        ∙ adds_up sum y false (sym same) in
+    (rest.0 + worth xs * one_if shifted.0 + one_if over,
+      with_it (worth xs) (worth y) (worth (put_bit false y)) (one_if shifted.0) p _ rest.0 (worth sum)
+        (worth next) (one_if over)
+        (ap (λ k. worth (put_bit false y) + k) (sym (part_times shifted.0 p)) ∙ shifted.1) added
+        (subst (λ n. worth (multiply_bits xs (put_bit false y) next) + rest.0 * power n
+          ≡ worth next + worth xs * worth (put_bit false y)) (put_length false y) rest.1))
+
+pub multiply_length : (xs y sum : List Bool)
+    → length sum ≡ length y
+    → length (multiply_bits xs y sum) ≡ length y
+multiply_length [] y sum same = same
+multiply_length (false ∷ xs) y sum same =
+    multiply_length xs (put_bit false y) sum (same ∙ sym (put_length false y))
+      ∙ put_length false y
+multiply_length (true ∷ xs) y sum same =
+    multiply_length xs (put_bit false y) (add_bits false sum y false)
+        (added_length false sum y false (sym same) ∙ same ∙ sym (put_length false y))
+      ∙ put_length false y
+
+-- ---- Words of 32 bits
+
+abbrev pub bits : ℕ → List Bool
+bits = to_bits 32
+
+part_32 : (b : Bool) → (k : ℕ) × (part b (power 32) ≡ k * 4294967296)
+part_32 true = (1, refl)
+part_32 false = (0, refl)
+
+small_32 : (xs : List Bool) → length xs ≡ 32 → worth xs < 4294967296
+small_32 xs long = subst (λ n. worth xs < power n) long (worth_small xs)
+
+pub add_32 : (a b : ℕ)
+    → a < 4294967296
+    → b < 4294967296
+    → add_bits false (bits a) (bits b) false ≡ bits ((a + b) % 4294967296)
+add_32 a b small_a small_b =
+    let same : length (bits b) ≡ length (bits a) = refl in
+    let sum = add_bits false (bits a) (bits b) false in
+    let long : length sum ≡ 32 = added_length false (bits a) (bits b) false same in
+    let over = part_32 (last_carry (bits a) (bits b) false) in
+    is_bits 32 _ sum long
+      (omega only
+        (adds_up (bits a) (bits b) false same, over.1, worth_of_bits 32 a small_a,
+          worth_of_bits 32 b small_b, small_32 sum long))
+
+pub sub_32 : (a b : ℕ)
+    → a < 4294967296
+    → b < 4294967296
+    → add_bits true (bits a) (bits b) true ≡ bits ((a + (4294967296 - b)) % 4294967296)
+sub_32 a b small_a small_b =
+    let other = flip_all (bits b) in
+    let same : length other ≡ length (bits a) = flip_length (bits b) in
+    let sum = add_bits false (bits a) other true in
+    let long : length sum ≡ 32 = added_length false (bits a) other true same in
+    let over = part_32 (last_carry (bits a) other true) in
+    flips (bits a) (bits b) true
+      ∙ is_bits 32 _ sum long
+        (omega only
+          (adds_up (bits a) other true same, over.1, worth_of_bits 32 a small_a,
+            worth_of_bits 32 b small_b, flip_worth (bits b), small_32 sum long, small_b))
+
+pub mul_32 : (a b : ℕ)
+    → a < 4294967296
+    → b < 4294967296
+    → multiply_bits (bits a) (bits b) (zeros 32) ≡ bits (a * b % 4294967296)
+mul_32 a b small_a small_b =
+    let product = multiply_bits (bits a) (bits b) (zeros 32) in
+    let long : length product ≡ 32 = multiply_length (bits a) (bits b) (zeros 32) refl in
+    let times = multiplies_up (bits a) (bits b) (zeros 32) refl in
+    let worths : worth (bits a) * worth (bits b) ≡ a * b =
+      ap (λ k. k * worth (bits b)) (worth_of_bits 32 a small_a)
+        ∙ ap (λ k. a * k) (worth_of_bits 32 b small_b) in
+    let whole : worth product + times.0 * 4294967296 ≡ worth (zeros 32) + worth (bits a) * worth (bits b) =
+      times.1 in
+    is_bits 32 _ product long
+      (omega only (whole, zero_worth 32, worths, small_32 product long))

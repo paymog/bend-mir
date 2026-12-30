@@ -1,0 +1,104 @@
+-- A Bend program's executable exits with the value that Bend's own rules give the program.
+
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌<◌, ◌^◌
+from Prim.Native.String use String
+from BendMir.Base use base
+from BendMir.Bend use Argument, Book, Evaluates, Term, get, once, ref, same, spine
+from BendMir.Compile use eval-lt, modulus
+from BendMir.Executable use executable_is_right
+from BendMir.Function use Def, argument, arity, meaning
+from BendMir.Numbers use u32_term
+from BendMir.Program use crate_of, limits, source_of
+from BendMir.Read use Gives, all_known, gives, nothing, place, read_program, same_count, well_scoped
+from BendMir.Runs use ends_with
+from Rattle.link.specs.Loading use file_of
+from Rattle.linux.specs.Claim use MeetsClaim
+from RattleGuarantees.Crates use link
+from RattleLanguage.Target use x86_64
+from RattleLinux.SystemCalls use linux_calls
+from RattleMini.Linker.Directory use Hints
+from RattleMini.Program use usual_config
+from RattleMiniProof.Link.Claim use file_from
+from RattleMiniProof.Theorem use AreComputed
+use native.Bool
+from native.Bool use eqb
+from native.List use length
+from native-text.TextPositions use compare_refl
+from std.Bool use cond, false, true
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Option use none-ne-some, some
+from std.Path use ap, refl, subst, sym, ◌≡◌
+
+abbrev pub Small : List ℕ → Type 0
+Small [] = Unit
+Small (n ∷ rest) = (n < modulus) × Small rest
+
+abbrev pub numbers : List ℕ → List Argument
+numbers = map λ n. (once, u32_term n)
+
+-- A user's definitions beside Bend's arithmetic, which they cannot replace.
+abbrev pub with_base : Book → Book
+with_base user = base ++ user
+
+found_first : (front back : Book) (k : String) (body : Term)
+    → get front k ≡ some body
+    → get (front ++ back) k ≡ some body
+found_first [] back k body is = absurd (none-ne-some _ is)
+found_first ((name, t) ∷ front) back k body is =
+    (elim (same name k)
+        as (λ b.
+          cond b (some t) (get front k) ≡ some body
+          → cond b (some t) (get (front ++ back) k) ≡ some body) [
+            | true ↦ λ here. here
+            | false ↦ λ later. found_first front back k body later
+          ]) is
+
+give_all : (book : Book)
+    (has : (k : String) (body : Term) → get base k ≡ some body → get book k ≡ some body)
+    (ns : List ℕ)
+    → Small ns
+    → Gives book has (numbers ns) ns
+give_all book has [] _ = nothing
+give_all book has (n ∷ rest) small =
+    gives once (u32_term n) n _ rest refl small.0 (BendMir.Bend.done _)
+      (give_all book has rest small.1)
+
+itself : (n : ℕ) → eqb n n ≡ true
+itself n = (native.Bool.eqb-eq-true_iff n n).1 refl
+
+meaning_small : (defs : List Def) (ns : List ℕ) → meaning defs (length defs) ns < modulus
+meaning_small [] ns = omega
+meaning_small (d ∷ rest) ns =
+    rw (itself (suc (length rest))) (eval-lt (meaning rest) (argument ns) d.body)
+
+same_itself : (k : String) → same k k ≡ true
+same_itself k = rw (compare_refl k) refl
+
+pub bend_is_right : (user : Book) (name : String) (rest : List String) (defs : List Def)
+    → read_program (with_base user) (name ∷ rest) ≡ some defs
+    → (arguments : List ℕ)
+    → Small arguments
+    → arity defs (length defs) ≡ some (length arguments)
+    → length defs < 2 ^ 64
+    → (hints : Hints) (pieces : List (List ℕ))
+    → AreComputed (source_of defs arguments) [] hints pieces
+    → (n : ℕ)
+      × Evaluates (with_base user) (spine (ref name) (numbers arguments)) (u32_term n)
+      × MeetsClaim usual_config
+          (link x86_64 limits linux_calls [ crate_of defs arguments ])
+          0
+          (λ _. ends_with λ status. status ≡ n % 256)
+          (file_of (file_from pieces))
+bend_is_right user name rest defs is arguments small known few hints pieces computed =
+    let book = with_base user in
+    let has = found_first base user in
+    let n = meaning defs (length defs) arguments in
+    let placed : place (name ∷ rest) name ≡ some (length defs) =
+      rw (same_itself name) (ap some (sym (same_count book has (name ∷ rest) defs is))) in
+    (n,
+      subst (λ value. Evaluates book (spine (ref name) (numbers arguments)) (u32_term value))
+        {x = n % modulus} {y = n} (omega only (meaning_small defs arguments))
+        (all_known book has (name ∷ rest) defs is name (length defs) (length arguments) placed known
+          (numbers arguments) arguments (give_all book has arguments small) refl),
+      executable_is_right defs arguments (well_scoped book has (name ∷ rest) defs is) known few hints
+        pieces computed)

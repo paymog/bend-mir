@@ -1,0 +1,411 @@
+-- Bend's arithmetic on words of any width, bit by bit. The lowest bit comes first.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Prim.Native.String use String
+from BendMir.Base use base
+from BendMir.Bend use
+    Argument, Book, Evaluates, Term, app, done, get, is_data, is_value, lab, many, once, ref, spine,
+    tup, unannotate
+from BendMir.Calls use Arguments, and_then, another, by_step, called, first, no_more, second
+from native.List use length
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub unit : Term
+unit = lab "()"
+
+abbrev pub bit : Bool → Term
+bit b = tup once (lab (elim b [ true ↦ "True" | false ↦ "False" ])) unit
+
+abbrev pub word_of : List Bool → Term
+word_of [] = tup once (lab "WNil") unit
+word_of (b ∷ rest) = tup once (lab "WCon") (tup once (bit b) (tup once (word_of rest) unit))
+
+abbrev pub width : ℕ → Term
+width zero = tup once (lab "Zero") unit
+width (suc n) = tup once (lab "Succ") (tup once (width n) unit)
+
+abbrev pub xor : Bool → Bool → Bool
+xor false b = b
+xor true b = not b
+
+abbrev pub total : Bool → Bool → Bool → Bool
+total false y c = xor y c
+total true y c = not (xor y c)
+
+abbrev pub carry : Bool → Bool → Bool → Bool
+carry false y c = y && c
+carry true y c = y || c
+
+abbrev pub flipped : (flip : Bool) → Bool → Bool
+flipped false y = y
+flipped true y = not y
+
+-- Adds two words and a carry, with the second word's bits flipped for a subtraction.
+abbrev pub add_bits : (flip : Bool) → List Bool → List Bool → Bool → List Bool
+add_bits flip [] _ _ = []
+add_bits flip (_ ∷ _) [] _ = []
+add_bits flip (x ∷ xs) (y ∷ ys) c =
+    total x (flipped flip y) c ∷ add_bits flip xs ys (carry x (flipped flip y) c)
+
+abbrev pub put_bit : Bool → List Bool → List Bool
+put_bit b [] = []
+put_bit b (x ∷ xs) = b ∷ put_bit x xs
+
+abbrev pub zeros : ℕ → List Bool
+zeros zero = []
+zeros (suc n) = false ∷ zeros n
+
+abbrev pub multiply_bits : List Bool → (y sum : List Bool) → List Bool
+multiply_bits [] y sum = sum
+multiply_bits (false ∷ xs) y sum = multiply_bits xs (put_bit false y) sum
+multiply_bits (true ∷ xs) y sum = multiply_bits xs (put_bit false y) (add_bits false sum y false)
+
+pub data_word : (xs : List Bool) → is_data (word_of xs) ≡ true
+data_word [] = refl
+data_word (x ∷ xs) = rw (data_word xs) refl
+
+pub data_width : (n : ℕ) → is_data (width n) ≡ true
+data_width zero = refl
+data_width (suc n) = rw (data_width n) refl
+
+pub added_length : (flip : Bool) (xs ys : List Bool) (c : Bool)
+    → length ys ≡ length xs
+    → length (add_bits flip xs ys c) ≡ length xs
+added_length flip [] _ _ _ = refl
+added_length flip (x ∷ xs) [] c same = absurd (omega only same)
+added_length flip (x ∷ xs) (y ∷ ys) c same =
+    ap suc (added_length flip xs ys (carry x (flipped flip y) c) (omega only same))
+
+pub put_length : (b : Bool) (xs : List Bool) → length (put_bit b xs) ≡ length xs
+put_length b [] = refl
+put_length b (x ∷ xs) = ap suc (put_length x xs)
+
+pub zeros_length : (n : ℕ) → length (zeros n) ≡ n
+zeros_length zero = refl
+zeros_length (suc n) = ap suc (zeros_length n)
+
+mod _ (book : Book)
+    (has : (k : String) (body : Term) → get base k ≡ some body → get book k ≡ some body) where
+  pub value_word : (xs : List Bool) → is_value book (word_of xs) ≡ true
+  value_word [] = refl
+  value_word (x ∷ xs) = rw (value_word xs) refl
+
+  pub value_width : (n : ℕ) → is_value book (width n) ≡ true
+  value_width zero = refl
+  value_width (suc n) = rw (value_width n) refl
+
+  abbrev pub one_bit : {x : Term} (q : _) (a : Bool) {xs ys : List Argument}
+      → BendMir.Bend.live q ≡ true
+      → Evaluates book x (bit a)
+      → Arguments book xs ys
+      → Arguments book ((q, x) ∷ xs) ((q, bit a) ∷ ys)
+  one_bit q a is_live it rest = another q _ (bit a) _ _ is_live refl it rest
+
+  not_gives : {x : Term} (a : Bool)
+      → Evaluates book x (bit a)
+      → Evaluates book (app once (ref "Bool.not") x) (bit (not a))
+  not_gives true x =
+      called book "Bool.not" _ (has "Bool.not" _ refl) (one_bit once true refl x no_more) refl refl
+        (done _)
+  not_gives false x =
+      called book "Bool.not" _ (has "Bool.not" _ refl) (one_bit once false refl x no_more) refl refl
+        (done _)
+
+  xor_gives : {x y : Term} (a b : Bool)
+      → Evaluates book x (bit a)
+      → Evaluates book y (bit b)
+      → Evaluates book (app once (app once (ref "Bool.xor") x) y) (bit (xor a b))
+  xor_gives false b x y =
+      called book "Bool.xor" _ (has "Bool.xor" _ refl)
+        (one_bit once false refl x (one_bit once b refl y no_more)) refl refl (done _)
+  xor_gives true b x y =
+      called book "Bool.xor" _ (has "Bool.xor" _ refl)
+        (one_bit once true refl x (one_bit once b refl y no_more)) refl refl (not_gives b (done _))
+
+  and_gives : {x y : Term} (a b : Bool)
+      → Evaluates book x (bit a)
+      → Evaluates book y (bit b)
+      → Evaluates book (app once (app once (ref "Bool.and") x) y) (bit (a && b))
+  and_gives false b x y =
+      called book "Bool.and" _ (has "Bool.and" _ refl)
+        (one_bit once false refl x (one_bit once b refl y no_more)) refl refl (done _)
+  and_gives true b x y =
+      called book "Bool.and" _ (has "Bool.and" _ refl)
+        (one_bit once true refl x (one_bit once b refl y no_more)) refl refl (done _)
+
+  or_gives : {x y : Term} (a b : Bool)
+      → Evaluates book x (bit a)
+      → Evaluates book y (bit b)
+      → Evaluates book (app once (app once (ref "Bool.or") x) y) (bit (a || b))
+  or_gives false b x y =
+      called book "Bool.or" _ (has "Bool.or" _ refl)
+        (one_bit once false refl x (one_bit once b refl y no_more)) refl refl (done _)
+  or_gives true b x y =
+      called book "Bool.or" _ (has "Bool.or" _ refl)
+        (one_bit once true refl x (one_bit once b refl y no_more)) refl refl (done _)
+
+  abbrev pair : Term → Term → Term
+  pair a b = tup once (lab "Tuple") (tup once a (tup once b unit))
+
+  -- A constructor's two fields, evaluated in order.
+  fields : (k : String) {x y : Term} (a b : Term)
+      → is_value book a ≡ true
+      → Evaluates book x a
+      → Evaluates book y b
+      → Evaluates book (tup once (lab k) (tup once x (tup once y unit)))
+          (tup once (lab k) (tup once a (tup once b unit)))
+  fields k {x} {y} a b value one two =
+      second book once (lab k) refl
+        (and_then book (first book once (tup once y unit) refl one)
+          (second book once a value (first book once unit refl two)))
+
+  full_gives : {x y z : Term} (a b c : Bool)
+      → Evaluates book x (bit a)
+      → Evaluates book y (bit b)
+      → Evaluates book z (bit c)
+      → Evaluates book (app many (app many (app once (ref "Bool.full__add") x) y) z)
+          (pair (bit (total a b c)) (bit (carry a b c)))
+  full_gives false b c x y z =
+      called book "Bool.full__add" _ (has "Bool.full__add" _ refl)
+        (one_bit once false refl x (one_bit many b refl y (one_bit many c refl z no_more))) refl refl
+        (fields "Tuple" (bit (xor b c)) (bit (b && c)) refl (xor_gives b c (done _) (done _))
+          (and_gives b c (done _) (done _)))
+  full_gives true b c x y z =
+      called book "Bool.full__add" _ (has "Bool.full__add" _ refl)
+        (one_bit once true refl x (one_bit many b refl y (one_bit many c refl z no_more))) refl refl
+        (fields "Tuple" (bit (not (xor b c))) (bit (b || c)) refl
+          (not_gives (xor b c) (xor_gives b c (done _) (done _)))
+          (or_gives b c (done _) (done _)))
+
+  abbrev adding : Term
+  adding = tup once (lab "Word.adc") unit
+
+  abbrev joining : Term
+  joining = tup once (lab "Word.adc.con") (tup once (tup once (lab "Word.adc") unit) unit)
+
+  abbrev five : (a b c d e f : Term) → Term
+  five a b c d e f =
+      spine (ref "Word.adc.group")
+        [ (once, a), (once, b), (once, c), (once, d), (once, e), (once, f) ]
+
+  abbrev settled : {x : Term} (y : Term) {xs ys : List Argument}
+      → is_value book y ≡ true
+      → Evaluates book x y
+      → Arguments book xs ys
+      → Arguments book ((once, x) ∷ xs) ((once, y) ∷ ys)
+  settled y value it rest = another once _ y _ _ refl value it rest
+
+  abbrev Six : (flip : Bool) (xs ys : List Bool) (c : Bool) (z : Term) → Type 0
+  Six flip xs ys c z =
+      Arguments book
+        [ (once, width (length xs)), (once, word_of xs), (once, word_of ys), (once, bit flip),
+          (once, adding), (once, z) ]
+        [ (once, width (length xs)), (once, word_of xs), (once, word_of ys), (once, bit flip),
+          (once, adding), (once, bit c) ]
+
+  six : (flip : Bool) (xs ys : List Bool) (c : Bool) (z : Term)
+      → Evaluates book z (bit c)
+      → Six flip xs ys c z
+  six flip xs ys c z it =
+      settled (width (length xs)) (value_width (length xs)) (done _)
+        (settled (word_of xs) (value_word xs) (done _)
+          (settled (word_of ys) (value_word ys) (done _)
+            (settled (bit flip) refl (done _)
+              (settled adding refl (done _) (settled (bit c) refl it no_more)))))
+
+  -- One bit is known, and the rest of the word follows.
+  joins : (flip : Bool) (xs ys : List Bool) (sum c : Bool) (w ending : Term)
+      → Evaluates book w (pair (bit sum) (bit c))
+      → Evaluates book
+          (five (width (length xs)) (word_of xs) (word_of ys) (bit flip) adding (bit c)) ending
+      → Evaluates book
+          (five (width (length xs)) (word_of xs) (word_of ys) (bit flip) joining w)
+          (tup once (lab "WCon") (tup once (bit sum) (tup once ending unit)))
+  joins flip xs ys sum c w ending it recursion =
+      called book "Word.adc.group" _ (has "Word.adc.group" _ refl)
+        (settled (width (length xs)) (value_width (length xs)) (done _)
+          (settled (word_of xs) (value_word xs) (done _)
+            (settled (word_of ys) (value_word ys) (done _)
+              (settled (bit flip) refl (done _)
+                (settled joining refl (done _)
+                  (settled (pair (bit sum) (bit c)) refl it no_more)))))) refl refl
+        (fields "WCon" (bit sum) ending refl (done _) (by_step book (unannotate _ _) recursion))
+
+  pub adc_gives : (flip : Bool) (xs ys : List Bool) (c : Bool) (z : Term)
+      → length ys ≡ length xs
+      → Evaluates book z (bit c)
+      → Evaluates book
+          (five (width (length xs)) (word_of xs) (word_of ys) (bit flip) adding z)
+          (word_of (add_bits flip xs ys c))
+  adc_gives flip [] ys c z same it =
+      called book "Word.adc.group" _ (has "Word.adc.group" _ refl) (six flip [] ys c z it) refl refl
+        (done _)
+  adc_gives flip (x ∷ xs) [] c z same it = absurd (omega only same)
+  adc_gives false (x ∷ xs) (y ∷ ys) c z same it =
+      called book "Word.adc.group" _ (has "Word.adc.group" _ refl)
+        (six false (x ∷ xs) (y ∷ ys) c z it)
+        refl (rw (data_width (length xs), data_word xs, data_word ys) refl)
+        (rw (data_width (length xs), data_word xs, data_word ys)
+          (by_step book (unannotate _ _)
+            (joins false xs ys (total x y c) (carry x y c) _ _
+              (full_gives x y c (done _) (done _) (done _))
+              (adc_gives false xs ys (carry x y c) _ (omega only same) (done _)))))
+  adc_gives true (x ∷ xs) (y ∷ ys) c z same it =
+      called book "Word.adc.group" _ (has "Word.adc.group" _ refl)
+        (six true (x ∷ xs) (y ∷ ys) c z it)
+        refl (rw (data_width (length xs), data_word xs, data_word ys) refl)
+        (rw (data_width (length xs), data_word xs, data_word ys)
+          (by_step book (unannotate _ _)
+            (joins true xs ys (total x (not y) c) (carry x (not y) c) _ _
+              (full_gives x (not y) c (done _) (not_gives y (done _)) (done _))
+              (adc_gives true xs ys (carry x (not y) c) _ (omega only same) (done _)))))
+
+  abbrev three : (a b c : Term) (k : String) → Term
+  three a b c k = spine (ref k) [ (once, a), (once, b), (once, c) ]
+
+  -- A word argument, given by a term that evaluates to it.
+  abbrev word_argument : {x : Term} (q : _) (w : List Bool) {xs ys : List Argument}
+      → BendMir.Bend.live q ≡ true
+      → Evaluates book x (word_of w)
+      → Arguments book xs ys
+      → Arguments book ((q, x) ∷ xs) ((q, word_of w) ∷ ys)
+  word_argument q w is_live it rest = another q _ (word_of w) _ _ is_live (value_word w) it rest
+
+  abbrev width_argument : (q : _) (n : ℕ) {xs ys : List Argument}
+      → BendMir.Bend.live q ≡ true
+      → Arguments book xs ys
+      → Arguments book ((q, width n) ∷ xs) ((q, width n) ∷ ys)
+  width_argument q n is_live rest =
+      another q _ (width n) _ _ is_live (value_width n) (done _) rest
+
+  pub add_gives : (xs ys : List Bool) {x y : Term}
+      → length ys ≡ length xs
+      → Evaluates book x (word_of xs)
+      → Evaluates book y (word_of ys)
+      → Evaluates book (three (width (length xs)) x y "Word.add")
+          (word_of (add_bits false xs ys false))
+  add_gives xs ys same x y =
+      called book "Word.add" _ (has "Word.add" _ refl)
+        (width_argument once (length xs) refl
+          (word_argument once xs refl x (word_argument once ys refl y no_more))) refl refl
+        (by_step book (unannotate _ _) (adc_gives false xs ys false _ same (done _)))
+
+  pub sub_gives : (xs ys : List Bool) {x y : Term}
+      → length ys ≡ length xs
+      → Evaluates book x (word_of xs)
+      → Evaluates book y (word_of ys)
+      → Evaluates book (three (width (length xs)) x y "Word.sub")
+          (word_of (add_bits true xs ys true))
+  sub_gives xs ys same x y =
+      called book "Word.sub" _ (has "Word.sub" _ refl)
+        (width_argument once (length xs) refl
+          (word_argument once xs refl x (word_argument once ys refl y no_more))) refl refl
+        (by_step book (unannotate _ _) (adc_gives true xs ys true _ same (done _)))
+
+  put_gives : (b : Bool) (xs : List Bool)
+      → Evaluates book
+          (spine (ref "Word.shl.put")
+            [ (once, width (length xs)), (once, bit b), (once, word_of xs) ])
+          (word_of (put_bit b xs))
+  put_gives b [] =
+      called book "Word.shl.put" _ (has "Word.shl.put" _ refl)
+        (width_argument once 0 refl
+          (one_bit once b refl (done _) (word_argument once [] refl (done _) no_more))) refl refl
+        (done _)
+  put_gives b (x ∷ xs) =
+      called book "Word.shl.put" _ (has "Word.shl.put" _ refl)
+        (width_argument once (suc (length xs)) refl
+          (one_bit once b refl (done _) (word_argument once (x ∷ xs) refl (done _) no_more)))
+        refl refl
+        (fields "WCon" (bit b) (word_of (put_bit x xs)) refl (done _) (put_gives x xs))
+
+  shift_gives : (xs : List Bool)
+      → Evaluates book
+          (app once (app once (ref "Word.shl") (width (length xs))) (word_of xs))
+          (word_of (put_bit false xs))
+  shift_gives [] =
+      called book "Word.shl" _ (has "Word.shl" _ refl)
+        (width_argument once 0 refl (word_argument once [] refl (done _) no_more)) refl refl (done _)
+  shift_gives (x ∷ xs) =
+      called book "Word.shl" _ (has "Word.shl" _ refl)
+        (width_argument once (suc (length xs)) refl
+          (word_argument once (x ∷ xs) refl (done _) no_more)) refl refl
+        (fields "WCon" (bit false) (word_of (put_bit x xs)) refl (done _) (put_gives x xs))
+
+  zero_gives : (n : ℕ)
+      → Evaluates book (app once (ref "Word.zero") (width n)) (word_of (zeros n))
+  zero_gives zero =
+      called book "Word.zero" _ (has "Word.zero" _ refl) (width_argument once 0 refl no_more)
+        refl refl (done _)
+  zero_gives (suc n) =
+      called book "Word.zero" _ (has "Word.zero" _ refl)
+        (width_argument once (suc n) refl no_more) refl refl
+        (fields "WCon" (bit false) (word_of (zeros n)) refl (done _) (zero_gives n))
+
+  abbrev looping : (n : ℕ) (xs : List Bool) (y sum : Term) → Term
+  looping n xs y sum =
+      spine (ref "Word.mul.go")
+        [ (many, width n), (once, width (length xs)), (once, word_of xs), (many, y), (once, sum) ]
+
+  loop_gives : (n : ℕ) (xs y sum : List Bool) {s t : Term}
+      → length y ≡ n
+      → length sum ≡ n
+      → Evaluates book s (word_of y)
+      → Evaluates book t (word_of sum)
+      → Evaluates book (looping n xs s t) (word_of (multiply_bits xs y sum))
+  loop_gives n [] y sum long same s t =
+      called book "Word.mul.go" _ (has "Word.mul.go" _ refl)
+        (width_argument many n refl
+          (width_argument once 0 refl
+            (word_argument once [] refl (done _)
+              (word_argument many y refl s (word_argument once sum refl t no_more)))))
+        (rw (data_width n, data_word y) refl) (rw (data_width n, data_word y) refl)
+        (rw (data_width n, data_word y) (done _))
+  loop_gives n (false ∷ xs) y sum long same s t =
+      called book "Word.mul.go" _ (has "Word.mul.go" _ refl)
+        (width_argument many n refl
+          (width_argument once (suc (length xs)) refl
+            (word_argument once (false ∷ xs) refl (done _)
+              (word_argument many y refl s (word_argument once sum refl t no_more)))))
+        (rw (data_width n, data_word y, data_width (length xs)) refl)
+        (rw (data_width n, data_word y, data_width (length xs)) refl)
+        (rw (data_width n, data_word y, data_width (length xs))
+          (loop_gives n xs (put_bit false y) sum (put_length false y ∙ long) same
+            (subst (λ k. Evaluates book (app once (app once (ref "Word.shl") (width k)) (word_of y))
+              (word_of (put_bit false y))) long (shift_gives y))
+            (done _)))
+  loop_gives n (true ∷ xs) y sum long same s t =
+      called book "Word.mul.go" _ (has "Word.mul.go" _ refl)
+        (width_argument many n refl
+          (width_argument once (suc (length xs)) refl
+            (word_argument once (true ∷ xs) refl (done _)
+              (word_argument many y refl s (word_argument once sum refl t no_more)))))
+        (rw (data_width n, data_word y, data_width (length xs)) refl)
+        (rw (data_width n, data_word y, data_width (length xs)) refl)
+        (rw (data_width n, data_word y, data_width (length xs))
+          (loop_gives n xs (put_bit false y) (add_bits false sum y false) (put_length false y ∙ long)
+            (added_length false sum y false (long ∙ sym same) ∙ same)
+            (subst (λ k. Evaluates book (app once (app once (ref "Word.shl") (width k)) (word_of y))
+              (word_of (put_bit false y))) long (shift_gives y))
+            (subst (λ k. Evaluates book (three (width k) (word_of sum) (word_of y) "Word.add")
+              (word_of (add_bits false sum y false))) same
+              (add_gives sum y (long ∙ sym same) (done _) (done _)))))
+
+  pub multiply_gives : (xs ys : List Bool) {x y : Term}
+      → length ys ≡ length xs
+      → Evaluates book x (word_of xs)
+      → Evaluates book y (word_of ys)
+      → Evaluates book
+          (spine (ref "Word.mul") [ (many, width (length xs)), (once, x), (once, y) ])
+          (word_of (multiply_bits xs ys (zeros (length xs))))
+  multiply_gives xs ys same x y =
+      called book "Word.mul" _ (has "Word.mul" _ refl)
+        (width_argument many (length xs) refl
+          (word_argument once xs refl x (word_argument once ys refl y no_more)))
+        (rw (data_width (length xs)) refl) (rw (data_width (length xs)) refl)
+        (rw (data_width (length xs))
+          (loop_gives (length xs) xs ys (zeros (length xs)) same (zeros_length (length xs)) (done _)
+            (zero_gives (length xs))))

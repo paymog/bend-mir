@@ -1,0 +1,86 @@
+-- The compiler's output in the MIR file format of Rattle's `verified`. Nothing is proved about it.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌
+from RattleGuarantees.Crates use CrateCode
+from RattleLanguage.Syntax use
+    BinaryOp, Body, Function, FunctionRef, IntTy, Operand, Rvalue, Statement, Ty, add, assign,
+    binary, call, constant, copy, function, int, mul, operand, return, seq, skip, sub,
+    truncating_cast, u32, u8, wrapping
+from native.Bool use ltb
+from native.List use length
+from std.Bool use cond
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- No byte is this large, so a form without an encoding spoils the file.
+abbrev unknown : List ℕ
+unknown = [ 256 ]
+
+abbrev little : (size : ℕ) → ℕ → List ℕ
+little zero n = []
+little (suc size) n = n % 256 ∷ little size (n / 256)
+
+abbrev small : ℕ → List ℕ
+small n = cond (ltb n 255) [ n ] (255 ∷ little 4 n)
+
+abbrev counted : List ℕ → List ℕ
+counted bytes = little 4 (length bytes) ++ bytes
+
+abbrev packed : ℕ → List ℕ → List ℕ
+packed zero _ = [ 0 ]
+packed (suc n) bytes = small (suc (suc n)) ++ counted bytes
+
+abbrev all : {A : Type 0} → (A → List ℕ) → List A → List ℕ
+all f [] = []
+all f (x ∷ rest) = f x ++ all f rest
+
+abbrev listed : {A : Type 0} → (A → List ℕ) → List A → List ℕ
+listed f xs = packed (length xs) (all f xs)
+
+abbrev type_bytes : Ty → List ℕ
+type_bytes (int u8) = [ 6, 0 ]
+type_bytes (int u32) = [ 6, 2 ]
+type_bytes _ = unknown
+
+abbrev operand_bytes : Operand → List ℕ
+operand_bytes (copy i) = 0 ∷ small i
+operand_bytes (constant t n) = 1 ∷ type_bytes t ++ little 8 n
+
+abbrev operator_bytes : BinaryOp → List ℕ
+operator_bytes (add wrapping) = [ 0, 1 ]
+operator_bytes (sub wrapping) = [ 1, 1 ]
+operator_bytes (mul wrapping) = [ 2, 1 ]
+operator_bytes _ = unknown
+
+abbrev rvalue_bytes : Rvalue → List ℕ
+rvalue_bytes (operand x) = 0 ∷ operand_bytes x
+rvalue_bytes (binary op t x y) =
+    2 ∷ operator_bytes op ++ type_bytes t ++ operand_bytes x ++ operand_bytes y
+rvalue_bytes (truncating_cast from to x) = 5 ∷ type_bytes from ++ type_bytes to ++ operand_bytes x
+rvalue_bytes _ = unknown
+
+abbrev statement_bytes : Statement → List ℕ
+statement_bytes (assign d value) = 0 ∷ small d ++ rvalue_bytes value
+statement_bytes (call d (function id []) arguments) =
+    4 ∷ small d ++ 0 ∷ little 8 id ++ 0 ∷ listed operand_bytes arguments
+statement_bytes (return x) = 13 ∷ operand_bytes x
+statement_bytes _ = unknown
+
+abbrev statements : Body → List Statement
+statements skip = []
+statements (seq first rest) = first ∷ statements rest
+
+-- No generics, and an ordinary entry.
+abbrev function_bytes : Function → List ℕ
+function_bytes f =
+    0 ∷ 0 ∷ listed type_bytes f.parameters ++ type_bytes f.result ++ listed type_bytes f.variables
+      ++ 0 ∷ listed statement_bytes (statements f.body)
+
+-- The name has one letter.
+abbrev item_bytes : (id : ℕ) → Function → List ℕ
+item_bytes id f = little 8 id ++ 1 ∷ 102 ∷ counted (function_bytes f)
+
+-- One crate, whose `main` has id 0. The optimizers' hints and the file's checksum come after this.
+abbrev pub payload : CrateCode → List ℕ
+payload crate =
+    little 4 128 ++ little 8 0 ++ 1 ∷ small (length crate.functions)
+      ++ all (λ (id, f). item_bytes id f) crate.functions ++ [ 0 ]
