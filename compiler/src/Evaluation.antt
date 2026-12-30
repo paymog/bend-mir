@@ -1,0 +1,74 @@
+-- Bend's own evaluation gives what the environment semantics gives.
+
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from BendMir.Base use base
+from BendMir.Bend use Book, Evaluates, Term, get, is_value, same
+from BendMir.Big use all_fit, in_one
+from BendMir.Calls use both
+from BendMir.Code use all_usable, is_usable
+from BendMir.Env use Gives, Value, bare, number
+from BendMir.Low use low
+from BendMir.Natives use early, early_one, enough, number_value, right
+from BendMir.Numbers use u32_term
+from BendMir.Same use Same
+from BendMir.Simulate use same_number, simulates
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use none, none-ne-some, some, some-injective
+from std.Path use refl, subst, ◌≡◌
+
+-- A user's definitions beside Bend's arithmetic, which they cannot replace.
+abbrev pub with_base : Book → Book
+with_base user = base ++ user
+
+found_first : (front back : Book) (k : String) (body : Term)
+    → get front k ≡ some body
+    → get (front ++ back) k ≡ some body
+found_first [] back k body is = absurd (none-ne-some _ is)
+found_first ((name, t) ∷ front) back k body is =
+    (elim (same name k)
+        as (λ b.
+          cond b (some t) (get front k) ≡ some body
+          → cond b (some t) (get (front ++ back) k) ≡ some body) [
+            | true ↦ λ here. here
+            | false ↦ λ later. found_first front back k body later
+          ]) is
+
+usable_body : (book : Book)
+    → all_usable book ≡ true
+    → (k : String) (body : Term)
+    → get book k ≡ some body
+    → is_usable [] body ≡ true
+usable_body [] _ k body is = absurd (none-ne-some _ is)
+usable_body ((name, t) ∷ rest) all k body is =
+    let parts = both _ _ all in
+    (elim (same name k)
+        as (λ b. cond b (some t) (get rest k) ≡ some body → is_usable [] body ≡ true) [
+          | true ↦ λ here. subst (λ t. is_usable [] t ≡ true) (some-injective _ _ here) parts.0
+          | false ↦ λ later. usable_body rest parts.1 k body later
+        ]) is
+
+mod _ (user : Book) (all : all_usable (with_base user) ≡ true) where
+  has : (k : String) (body : Term) → get base k ≡ some body → get (with_base user) k ≡ some body
+  has = found_first base user
+
+  pub gives_value : {t v : Term} (it : Evaluates (with_base user) t v)
+      → all_fit it ≡ true
+      → is_value (with_base user) v ≡ true
+      → is_usable [] t ≡ true
+      → (V : Value) × Gives (with_base user) t bare V × Same (with_base user) V v
+  gives_value {t = t} {v = v} it fit value usable =
+      let book = with_base user in
+      let found = low book true (in_one book true it fit value) in
+      simulates book (usable_body book all) (early book has) (early_one book has) (enough book has)
+        (right book has) found.0 t v usable found.1
+
+  pub gives_number : {t : Term} (n : ℕ) (it : Evaluates (with_base user) t (u32_term n))
+      → all_fit it ≡ true
+      → is_usable [] t ≡ true
+      → Gives (with_base user) t bare (number n)
+  gives_number {t = t} n it fit usable =
+      let book = with_base user in
+      let found = gives_value it fit (number_value book has n) usable in
+      subst (Gives book t bare) (same_number book n found.0 found.2) found.1

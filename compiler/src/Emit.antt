@@ -7,7 +7,7 @@ from Prim.Native.String use String
 from BendMir.Bend use Book, same
 from BendMir.Code use
     Atom, Code, Operator, Slot, Target, Word, all_usable, apart, bits, body_of, broken, call, cell, choose, close, closure, code,
-    compare, fields, function, function_code, give, is_sound, jump, label, meet, minus, nat, nat_limit,
+    compare, count_up, fields, function, function_code, give, is_sound, jump, label, meet, minus, nat, nat_limit,
     numbered, operate, pair, plus, put, split, stuck, times, u32
 from BendMir.Program use limits
 from RattleGuarantees.Crates use CrateCode, link
@@ -616,14 +616,10 @@ abbrev pub all_labels : List Routine → List String → List String
 all_labels [] labels = labels
 all_labels ((_, _, c) ∷ rest) labels = all_labels rest (labels_in c labels)
 
-abbrev pub all_among : List Name → List Routine → Bool
-all_among [] _ = true
-all_among (one ∷ rest) found = is_among one found && all_among rest found
-
 abbrev pub is_closed : List Routine → List Routine → Bool
 is_closed [] _ = true
-is_closed ((_, _, c) ∷ rest) found =
-    is_sound c && (all_among (callees c) found && is_closed rest found)
+is_closed ((_, n, c) ∷ rest) found =
+    is_sound (λ k n. is_among (k, n) found) c (count_up 0 n) && is_closed rest found
 
 abbrev pub routines_of : Book → String → (arguments : ℕ) → List Routine
 routines_of book k n = gather 1000000 book [ (k, n) ] []

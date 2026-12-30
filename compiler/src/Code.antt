@@ -147,19 +147,47 @@ below bound (n ∷ rest) =
     let others = below bound rest in
     cond (ltb n bound && cond (has n others) false true) (n ∷ others) others
 
-abbrev pub is_sound : Code → Bool
-is_sound (give _) = true
-is_sound stuck = true
-is_sound broken = false
-is_sound (put _ _ rest) = is_sound rest
-is_sound (pair _ _ _ rest) = is_sound rest
-is_sound (split _ _ rest) = is_sound rest
-is_sound (choose _ _ hit miss) = is_sound hit && is_sound miss
-is_sound (operate _ _ _ _ rest) = is_sound rest
-is_sound (close _ _ body rest) = is_sound body && is_sound rest
-is_sound (jump _ _) = true
-is_sound (call _ _ _ _ rest) = is_sound rest
-is_sound (apart _ _ _ _ body rest) = is_sound body && is_sound rest
+abbrev pub all_in : List ℕ → List ℕ → Bool
+all_in [] _ = true
+all_in (s ∷ rest) set = has s set && all_in rest set
+
+abbrev pub is_new : ℕ → List ℕ → Bool
+is_new d set = cond (has d set) false true
+
+abbrev pub count_up : (first count : ℕ) → List ℕ
+count_up _ zero = []
+count_up first (suc count) = first ∷ count_up (suc first) count
+
+abbrev pub is_reachable : (String → ℕ → Bool) → Target → List Slot → List ℕ → Bool
+is_reachable exists (function k n) slots set = exists k n && (eqb (length slots) n && all_in (used slots) set)
+is_reachable exists (closure s) slots set = eqb (length slots) 1 && (has s set && all_in (used slots) set)
+
+-- Whether code only reads slots that are set, and only calls functions that exist.
+abbrev pub is_sound : (exists : String → ℕ → Bool) → Code → (set : List ℕ) → Bool
+is_sound exists (give s) set = has s set
+is_sound exists stuck set = true
+is_sound exists broken set = false
+is_sound exists (put d _ rest) set = is_new d set && is_sound exists rest (d ∷ set)
+is_sound exists (pair d a b rest) set =
+    (has a set && has b set) && (is_new d set && is_sound exists rest (d ∷ set))
+is_sound exists (split d s rest) set =
+    has s set && ((is_new d set && is_new (suc d) set) && is_sound exists rest (d ∷ suc d ∷ set))
+is_sound exists (choose s _ hit miss) set =
+    has s set && (is_sound exists hit set && is_sound exists miss set)
+is_sound exists (operate _ d a b rest) set =
+    (has a set && has b set) && (is_new d set && is_sound exists rest (d ∷ set))
+is_sound exists (close d captures body rest) set =
+    all_in captures set
+    && (is_sound exists body (count_up 0 (suc (length captures)))
+      && (is_new d set && is_sound exists rest (d ∷ set)))
+is_sound exists (jump target slots) set = is_reachable exists target slots set
+is_sound exists (call target slots d saved rest) set =
+    is_reachable exists target slots set
+    && (all_in saved set && (is_new d saved && is_sound exists rest (d ∷ saved)))
+is_sound exists (apart captures slots d saved body rest) set =
+    (all_in captures set && all_in (used slots) set)
+    && (is_sound exists body (count_up 0 (length captures + length slots))
+      && (all_in saved set && (is_new d saved && is_sound exists rest (d ∷ saved))))
 
 -- ---- Variables
 

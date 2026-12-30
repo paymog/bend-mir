@@ -526,7 +526,7 @@ mod _ (book : Book)
   waits_one : (k : String) (o : Operator) → operator_of k ≡ some o → Waits k o
   waits_one = by_operator Waits waits_add waits_sub waits_mul waits_cmp
 
-  number_value : (n : ℕ) → is_value book (u32_term n) ≡ true
+  pub number_value : (n : ℕ) → is_value book (u32_term n) ≡ true
   number_value n = rw (word_is_value book (bits n)) refl
 
   shown_value : (o : Operator) (a b : ℕ) → is_value book (shown o a b) ≡ true
