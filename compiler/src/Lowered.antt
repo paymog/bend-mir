@@ -60,7 +60,7 @@ mod _ (transfers slots : ℕ) where
   abbrev pub types : List Ty
   types = variables transfers slots
 
-  below_all : (i : ℕ) → i < transfers + slots → get_elem? types (12 + i) ≡ some usize
+  pub below_all : (i : ℕ) → i < transfers + slots → get_elem? types (12 + i) ≡ some usize
   below_all i small =
       let is : suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc i))))))))))) ≡ 12 + i = omega in
       subst (λ n. get_elem? types n ≡ some usize) is (words_at (transfers + slots) i small)
@@ -89,7 +89,7 @@ mod _ (transfers slots : ℕ) where
           let differs = (native.Bool.eqb-eq-false_iff i j).0 is in
           differ (n + i) (n + j) λ same. differs (omega only same)
 
-  abbrev InRange : Reg → Type 0
+  abbrev pub InRange : Reg → Type 0
   InRange a = is_reg transfers slots a ≡ true
 
   mutual
@@ -799,7 +799,7 @@ mod _ (declarations : Declarations) (transfers slots capacity id : ℕ) (last : 
               (at_end Q1 (lower transfers rest tail) k
                 (λ l r m it shows small. goes rest tail l r m k Q placed good_rest shows small it after)))
 
-      goes_case : (cases : Cases) (n : ℕ) (l : Locals) (r : Regs) (m : Words) (k : Rest) (Q : Post)
+      pub goes_case : (cases : Cases) (n : ℕ) (l : Locals) (r : Regs) (m : Words) (k : Rest) (Q : Post)
           → Placed capacity address
           → are_low transfers slots cases ≡ true
           → Shows transfers slots id address l r

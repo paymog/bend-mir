@@ -516,7 +516,7 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) (fe
     no_facts : (slots : Slots) (set_ : List ℕ) → Known [] slots set_
     no_facts slots set_ s f never = absurd (none-ne-some f never)
 
-    into_arguments : (count : ℕ) (c : Code) (next : ℕ) (slots : Slots) (h : Heap) (frames : List Frame)
+    pub into_arguments : (count : ℕ) (c : Code) (next : ℕ) (slots : Slots) (h : Heap) (frames : List Frame)
         (r : Regs) (m : Memory)
         → 0 < next
         → Sound c (count_up 0 count) next

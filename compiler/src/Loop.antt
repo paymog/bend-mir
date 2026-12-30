@@ -1,0 +1,161 @@
+-- The main loop runs the block of its number, again and again, until block 0.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from BendMir.Array use Placed, limit
+from BendMir.Emit use last_block, variables
+from BendMir.Lowered use
+    After, Does, Shows, Small, after_all, after_assign, after_switch, context, goes_case, number,
+    onwards, types
+from BendMir.Paths use Fine, Stage, Words, ends, silent
+from BendMir.Registers use
+    Cases, Leads, LeadsCase, Low, Memory, Post, Regs, are_low, block, is_low, lower_cases, transfer
+from BendMir.Table use arm_of, leads_arm
+from RattleDenotation.Denotation use
+    Flow, after_iteration, and_then, normally, or_fault, returned_value, returning, run_arms, run_body
+from RattleDenotation.Expressions use Locals, update
+from RattleIntegers.Integer use pos
+from BendMir.Wide use wide_fits
+from RattleLanguage.Operators use wrap
+from RattleLanguage.Syntax use
+    Arms, Body, Statement, Ty, arm, assign, copy, int, return, skip, truncating_cast, u8, usize, ◌⨾◌
+from RattleLanguage.Types use Declarations
+from RattleLanguage.Value use Value, fits
+from RattleMachine.Thread use Computation
+from RattleDenotation.Operations use Call, Op
+from RattleTrees.Node use choose, fin, ◌⊕◌
+from RattleTrees.Proofs.Tree use again, bind_assoc, iterate_unfold, node-bind, pure-bind
+from RattleTrees.Tree use Tree, iterate, node, pure, ◌>>=◌
+use native.Bool
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, fun_ext, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (cases : Cases) (last : ℕ) where
+  abbrev pub final : Value
+  final = Value.int u8 (pos (last % 256))
+
+  -- What `main` does with the loop's result.
+  abbrev pub leaving : Flow → Computation
+  leaving flow = or_fault (returned_value (context declarations) (int u8) flow)
+
+  abbrev pub turning : Body
+  turning = Statement.switch (copy 1) (arm [ 0 ] last_block (lower_cases transfers cases)) ⨾ skip
+
+  byte_of : (n : ℕ) → wrap u8 (pos n) ≡ pos (n % 256)
+  byte_of n = grind_qf
+
+  abbrev round : Body → Locals → Tree (Op ⊕ Call) Flow
+  round body l = run_body (context declarations) (types transfers slots) body l
+
+  abbrev turn : Locals → Tree (Op ⊕ Call) (Locals ⊎ Flow)
+  turn l = round turning l >>= λ flow. pure (after_iteration flow)
+
+  mod _ (id address : ℕ) (placed : Placed capacity address) where
+    abbrev back : Flow → Computation
+    back = onwards declarations transfers slots capacity id final skip leaving
+
+    -- What is left at the start of a turn.
+    abbrev left : Locals → Computation
+    left l = iterate turn l >>= back
+
+    abbrev turned : Flow → Computation
+    turned flow = again turn (after_iteration flow) >>= back
+
+    abbrev pub Running : Post
+    Running r m =
+        (l : Locals)
+        → Shows transfers slots id address l r
+        → Small declarations transfers slots capacity id final m
+        → Fine capacity final id (some (address, m)) (left l)
+
+    one_turn : (l : Locals) → left l ≡ round turning l >>= turned
+    one_turn l =
+        ap (λ (t : _). t >>= back) (iterate_unfold turn l)
+        ∙ bind_assoc (turn l) (again turn) back
+        ∙ bind_assoc (round turning l) (λ flow. pure (after_iteration flow)) (λ it. again turn it >>= back)
+        ∙ ap (λ (next : Flow → Computation). round turning l >>= next)
+            (fun_ext λ flow. pure-bind (after_iteration flow) (λ it. again turn it >>= back))
+
+    by_arms : (l : Locals) (r : Regs) (m : Memory)
+        → Shows transfers slots id address l r
+        → Fine capacity final id (some (address, m))
+            (run_arms (context declarations) (types transfers slots)
+              (arm [ 0 ] last_block (lower_cases transfers cases)) (r block) l
+              >>= onwards declarations transfers slots capacity id final skip turned)
+        → Fine capacity final id (some (address, m)) (left l)
+    by_arms l r m shows it =
+        subst⁻¹ (Fine capacity final id (some (address, m))) (one_turn l)
+          (after_switch declarations transfers slots capacity id final block
+            (arm [ 0 ] last_block (lower_cases transfers cases)) skip address l r turned (some (address, m))
+            shows refl it)
+
+    pub enters : are_low transfers slots cases ≡ true
+        → (r : Regs) (m : Memory)
+        → 0 < r block
+        → Leads capacity (arm_of cases (r block)) r m Running
+        → Running r m
+    enters good r m positive leads l shows small =
+        by_arms l r m shows
+          (rw ((native.Bool.eqb-eq-false_iff (r block) 0).1 (omega))
+            (goes_case declarations transfers slots capacity id final address cases (r block) l r m
+              (onwards declarations transfers slots capacity id final skip turned) Running placed good shows small
+              (leads_arm capacity cases (r block) r m Running leads)
+              λ l r m it shows small.
+                after_all declarations transfers slots capacity id final l skip turned (some (address, m))
+                  (subst⁻¹ (Fine capacity final id (some (address, m)))
+                    (pure-bind (normally l) turned ∙ node-bind _ back)
+                    (silent _ _ λ _. it l shows small))))
+
+    pub stops : (n : ℕ)
+        → ltb 0 transfers ≡ true
+        → (r : Regs) (m : Memory)
+        → r block ≡ 0
+        → r (transfer 0) ≡ n
+        → n % 256 ≡ last % 256
+        → Running r m
+    stops n some_ r m at_zero is_n same_byte l shows small =
+        by_arms l r m shows
+          (subst⁻¹ (λ k. Fine capacity final id (some (address, m))
+              (run_arms (context declarations) (types transfers slots)
+                (arm [ 0 ] last_block (lower_cases transfers cases)) k l
+                >>= onwards declarations transfers slots capacity id final skip turned)) at_zero
+            (after_assign declarations transfers slots capacity id final 11 (int u8) final
+              (truncating_cast usize (int u8) (copy 12)) (return (copy 11) ⨾ skip) l
+              (onwards declarations transfers slots capacity id final skip turned) (some (address, m))
+              refl refl (rw fits_byte refl)
+              (rw (held, wide_fits (r (transfer 0)) (shows.small (transfer 0) some_), low_byte) refl)
+              (subst⁻¹ (Fine capacity final id (some (address, m))) at_last (ends (some (address, m))))))
+      where
+        byte_small : last % 256 < 256
+        byte_small = omega
+        fits_byte : fits u8 (pos (last % 256)) ≡ true
+        fits_byte = let less = byte_small in grind_qf only less
+        held : l 12 ≡ some (number (r (transfer 0)))
+        held = shows.holds (transfer 0) some_
+        low_byte : wrap u8 (pos (r (transfer 0))) ≡ pos (last % 256)
+        low_byte = byte_of (r (transfer 0)) ∙ ap pos (ap (λ k. k % 256) is_n ∙ same_byte)
+        held_last : Locals
+        held_last = update l 11 final
+        at_last : (round (return (copy 11) ⨾ skip) held_last
+            >>= onwards declarations transfers slots capacity id final skip turned) ≡ pure final
+        at_last =
+            ap (λ (t : _). t >>= onwards declarations transfers slots capacity id final skip turned)
+                (pure-bind (returning final) (and_then (round skip)))
+                ∙ pure-bind (returning final) (onwards declarations transfers slots capacity id final skip turned)
+                ∙ pure-bind (returning final) turned
+                ∙ pure-bind (returning final) back
+                ∙ pure-bind (returning final) leaving
+                ∙ rw fits_byte refl
+
+    pub loops : (l : Locals) (r : Regs) (m : Memory)
+        → Running r m
+        → Shows transfers slots id address l r
+        → Small declarations transfers slots capacity id final m
+        → Does declarations transfers slots capacity id final (Statement.loop turning ⨾ skip) l leaving
+          (some (address, m))
+    loops l r m runs shows small =
+        subst⁻¹ (Fine capacity final id (some (address, m)))
+          (bind_assoc (iterate turn l) (and_then (round skip)) leaving) (runs l shows small)
