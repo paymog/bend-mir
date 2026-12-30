@@ -1,0 +1,242 @@
+-- Packing and unpacking keep words that have numbers.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.String use String
+from BendMir.Bend use same
+from BendMir.Code use
+    Atom, Packed, Word, bit_of, bits, cell, code, fields, in_a_cell, is_unit, label, nat, nat_limit, pack,
+    pack_bits, pack_fields, pack_pair, pack_succ, pack_u32, pack_unit, too_large, u32, unit_word, word
+from BendMir.Emit use is_label, known_labels, two_to_32
+from BendMir.Encoded use Valid, at_most_32, same_itself
+from BendMir.Machine use unpack
+from BendMir.Packing use pack_undone
+from BendMir.Registers use kind
+use native.Bool
+use native.Nat
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, false≢true, true
+from std.List use List, ◌++◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) where
+  abbrev Known : String → Type 0
+  Known k = is_label k labels ≡ true
+
+  -- What a packed word must be to have a number.
+  abbrev Fit : Packed → Type 0
+  Fit (word w) = Valid labels w
+  Fit _ = Unit
+
+  on_packed : (b : Bool) (p q : Packed) → (b ≡ true → Fit p) → (b ≡ false → Fit q) → Fit (cond b p q)
+  on_packed true _ _ first _ = first refl
+  on_packed false _ _ _ second = second refl
+
+  doubled : (k m bit : ℕ) → bit < 2 → m < 2 ^ k → m * 2 + bit < 2 ^ suc k
+  doubled k m bit small less = let twice = native.Nat.two-pow-succ k in omega only (small, less, twice)
+
+  halved : (k m : ℕ) → m < 2 ^ suc k → m / 2 < 2 ^ k
+  halved k m less = let twice = native.Nat.two-pow-succ k in omega only (less, twice)
+
+  unit_fit : (w : Word) → Valid labels w → Fit (pack_unit w)
+  unit_fit (depth, a) ok =
+      on_packed (ltb depth 3) _ _
+        (λ is. let less = (native.Bool.ltb-eq-true_iff depth 3).0 is in (omega only less, ok.1)) (λ _. tt)
+
+  succ_fit : (w : Word) → Valid labels w → Fit (pack_succ w)
+  succ_fit (suc (suc zero), label k) ok =
+      on_packed (same k "Zero") _ _ (λ _. (omega, (omega, omega))) (λ _. tt)
+  succ_fit (suc zero, nat (suc n)) ok =
+      on_packed (ltb (suc n) nat_limit) _ _
+        (λ is. let less = (native.Bool.ltb-eq-true_iff (suc n) nat_limit).0 is in (omega, (omega, omega only less)))
+        (λ _. tt)
+  succ_fit (zero, cell _) ok = tt
+  succ_fit (zero, code _) ok = tt
+  succ_fit (zero, u32 _) ok = tt
+  succ_fit (zero, nat _) ok = tt
+  succ_fit (zero, label _) ok = tt
+  succ_fit (zero, bits _ _) ok = tt
+  succ_fit (zero, fields _ _) ok = tt
+  succ_fit (suc zero, cell _) ok = tt
+  succ_fit (suc zero, code _) ok = tt
+  succ_fit (suc zero, u32 _) ok = tt
+  succ_fit (suc zero, nat zero) ok = tt
+  succ_fit (suc zero, label _) ok = tt
+  succ_fit (suc zero, bits _ _) ok = tt
+  succ_fit (suc zero, fields _ _) ok = tt
+  succ_fit (suc (suc zero), cell _) ok = tt
+  succ_fit (suc (suc zero), code _) ok = tt
+  succ_fit (suc (suc zero), u32 _) ok = tt
+  succ_fit (suc (suc zero), nat _) ok = tt
+  succ_fit (suc (suc zero), bits _ _) ok = tt
+  succ_fit (suc (suc zero), fields _ _) ok = tt
+  succ_fit (suc (suc (suc _)), cell _) ok = tt
+  succ_fit (suc (suc (suc _)), code _) ok = tt
+  succ_fit (suc (suc (suc _)), u32 _) ok = tt
+  succ_fit (suc (suc (suc _)), nat _) ok = tt
+  succ_fit (suc (suc (suc _)), label _) ok = tt
+  succ_fit (suc (suc (suc _)), bits _ _) ok = tt
+  succ_fit (suc (suc (suc _)), fields _ _) ok = tt
+
+  bits_fit : (w : Word) → Valid labels w → Fit (pack_bits w)
+  bits_fit (zero, fields k m) ok = ok
+  bits_fit (zero, cell _) ok = tt
+  bits_fit (zero, code _) ok = tt
+  bits_fit (zero, u32 _) ok = tt
+  bits_fit (zero, nat _) ok = tt
+  bits_fit (zero, label _) ok = tt
+  bits_fit (zero, bits _ _) ok = tt
+  bits_fit (suc _, cell _) ok = tt
+  bits_fit (suc _, code _) ok = tt
+  bits_fit (suc _, u32 _) ok = tt
+  bits_fit (suc _, nat _) ok = tt
+  bits_fit (suc _, label _) ok = tt
+  bits_fit (suc _, bits _ _) ok = tt
+  bits_fit (suc _, fields _ _) ok = tt
+
+  u32_fit : (w : Word) → Valid labels w → Fit (pack_u32 w)
+  u32_fit (suc zero, bits k m) ok =
+      on_packed (eqb k 32) _ _ (λ _. (omega, at_most_32 k m ok.1.1 ok.1.2)) (λ _. tt)
+  u32_fit (zero, cell _) ok = tt
+  u32_fit (zero, code _) ok = tt
+  u32_fit (zero, u32 _) ok = tt
+  u32_fit (zero, nat _) ok = tt
+  u32_fit (zero, label _) ok = tt
+  u32_fit (zero, bits _ _) ok = tt
+  u32_fit (zero, fields _ _) ok = tt
+  u32_fit (suc zero, cell _) ok = tt
+  u32_fit (suc zero, code _) ok = tt
+  u32_fit (suc zero, u32 _) ok = tt
+  u32_fit (suc zero, nat _) ok = tt
+  u32_fit (suc zero, label _) ok = tt
+  u32_fit (suc zero, fields _ _) ok = tt
+  u32_fit (suc (suc _), cell _) ok = tt
+  u32_fit (suc (suc _), code _) ok = tt
+  u32_fit (suc (suc _), u32 _) ok = tt
+  u32_fit (suc (suc _), nat _) ok = tt
+  u32_fit (suc (suc _), label _) ok = tt
+  u32_fit (suc (suc _), bits _ _) ok = tt
+  u32_fit (suc (suc _), fields _ _) ok = tt
+
+  fields_fit : (bit : ℕ) → bit < 2 → (w : Word) → Valid labels w → Fit (pack_fields bit w)
+  fields_fit bit small (suc (suc zero), label k) ok =
+      on_packed (same k "WNil") _ _ (λ _. (omega, (omega, omega, small))) (λ _. tt)
+  fields_fit bit small (suc zero, bits (suc k) m) ok =
+      on_packed (ltb (suc k) 32) _ _
+        (λ is.
+          let less = (native.Bool.ltb-eq-true_iff (suc k) 32).0 is in
+          (omega, (omega, omega only less, doubled (suc k) m bit small ok.1.2)))
+        (λ _. tt)
+  fields_fit bit small (zero, cell _) ok = tt
+  fields_fit bit small (zero, code _) ok = tt
+  fields_fit bit small (zero, u32 _) ok = tt
+  fields_fit bit small (zero, nat _) ok = tt
+  fields_fit bit small (zero, label _) ok = tt
+  fields_fit bit small (zero, bits _ _) ok = tt
+  fields_fit bit small (zero, fields _ _) ok = tt
+  fields_fit bit small (suc zero, cell _) ok = tt
+  fields_fit bit small (suc zero, code _) ok = tt
+  fields_fit bit small (suc zero, u32 _) ok = tt
+  fields_fit bit small (suc zero, nat _) ok = tt
+  fields_fit bit small (suc zero, label _) ok = tt
+  fields_fit bit small (suc zero, bits zero _) ok = tt
+  fields_fit bit small (suc zero, fields _ _) ok = tt
+  fields_fit bit small (suc (suc zero), cell _) ok = tt
+  fields_fit bit small (suc (suc zero), code _) ok = tt
+  fields_fit bit small (suc (suc zero), u32 _) ok = tt
+  fields_fit bit small (suc (suc zero), nat _) ok = tt
+  fields_fit bit small (suc (suc zero), bits _ _) ok = tt
+  fields_fit bit small (suc (suc zero), fields _ _) ok = tt
+  fields_fit bit small (suc (suc (suc _)), cell _) ok = tt
+  fields_fit bit small (suc (suc (suc _)), code _) ok = tt
+  fields_fit bit small (suc (suc (suc _)), u32 _) ok = tt
+  fields_fit bit small (suc (suc (suc _)), nat _) ok = tt
+  fields_fit bit small (suc (suc (suc _)), label _) ok = tt
+  fields_fit bit small (suc (suc (suc _)), bits _ _) ok = tt
+  fields_fit bit small (suc (suc (suc _)), fields _ _) ok = tt
+
+  pair_fit : (a b : Word) → Valid labels a → Valid labels b → Fit (pack_pair a b)
+  pair_fit (zero, label k) b ok ok_b =
+      on_packed (same k "Succ") _ _ (λ _. succ_fit b ok_b)
+        (λ _. on_packed (same k "WCon") _ _ (λ _. bits_fit b ok_b)
+          (λ _. on_packed (same k "U32") _ _ (λ _. u32_fit b ok_b) (λ _. tt)))
+  pair_fit (suc zero, label k) b ok ok_b = by (same k "False") (same k "True")
+    where
+      by : (p q : Bool) → Fit (elim (cond p (some 0) (cond q (some 1) none)) [
+          | some bit ↦ pack_fields bit b
+          | none ↦ in_a_cell
+        ])
+      by true _ = fields_fit 0 omega b ok_b
+      by false true = fields_fit 1 omega b ok_b
+      by false false = tt
+  pair_fit (zero, cell _) b ok ok_b = tt
+  pair_fit (zero, code _) b ok ok_b = tt
+  pair_fit (zero, u32 _) b ok ok_b = tt
+  pair_fit (zero, nat _) b ok ok_b = tt
+  pair_fit (zero, bits _ _) b ok ok_b = tt
+  pair_fit (zero, fields _ _) b ok ok_b = tt
+  pair_fit (suc zero, cell _) b ok ok_b = tt
+  pair_fit (suc zero, code _) b ok ok_b = tt
+  pair_fit (suc zero, u32 _) b ok ok_b = tt
+  pair_fit (suc zero, nat _) b ok ok_b = tt
+  pair_fit (suc zero, bits _ _) b ok ok_b = tt
+  pair_fit (suc zero, fields _ _) b ok ok_b = tt
+  pair_fit (suc (suc _), cell _) b ok ok_b = tt
+  pair_fit (suc (suc _), code _) b ok ok_b = tt
+  pair_fit (suc (suc _), u32 _) b ok ok_b = tt
+  pair_fit (suc (suc _), nat _) b ok ok_b = tt
+  pair_fit (suc (suc _), label _) b ok ok_b = tt
+  pair_fit (suc (suc _), bits _ _) b ok ok_b = tt
+  pair_fit (suc (suc _), fields _ _) b ok ok_b = tt
+
+  pub pack_valid : (a b w : Word) → Valid labels a → Valid labels b → pack a b ≡ word w → Valid labels w
+  pack_valid a b w ok_a ok_b is =
+      subst Fit is (on_packed (is_unit b) _ _ (λ _. unit_fit a ok_a) (λ _. pair_fit a b ok_a ok_b))
+
+  -- No pair is the word of `()`.
+  pub pair_not_unit : (a b w : Word) → pack a b ≡ word w → is_unit w ≡ false
+  pair_not_unit a b w is = by w (pack_undone a b w is)
+    where
+      by : (w : Word) → unpack w ≡ some (a, b) → is_unit w ≡ false
+      by (suc _, _) _ = refl
+      by (zero, cell _) _ = refl
+      by (zero, code _) _ = refl
+      by (zero, u32 _) _ = refl
+      by (zero, nat _) _ = refl
+      by (zero, label _) never = absurd (none-ne-some _ never)
+      by (zero, bits _ _) _ = refl
+      by (zero, fields _ _) _ = refl
+
+  knows : (k : String) → is_label k (known_labels ++ more) ≡ true → Known k
+  knows k is = ap (is_label k) begins ∙ is
+
+  pub unit_valid : Valid labels unit_word
+  unit_valid = (omega, knows "()" refl)
+
+  abbrev Both : Option (Word × Word) → Type 0
+  Both none = Unit
+  Both (some (a, b)) = Valid labels a × Valid labels b
+
+  bit_valid : (n : ℕ) → Valid labels (BendMir.Machine.bit_word n)
+  bit_valid zero = (omega, knows "False" refl)
+  bit_valid (suc _) = (omega, knows "True" refl)
+
+  both_valid : (w : Word) → Valid labels w → Both (unpack w)
+  both_valid (suc depth, a) ok = let less = ok.0 in ((omega only less, ok.1), unit_valid)
+  both_valid (zero, cell _) ok = tt
+  both_valid (zero, code _) ok = tt
+  both_valid (zero, label _) ok = tt
+  both_valid (zero, u32 m) ok = ((omega, knows "U32" refl), (omega, (omega, omega, ok.1)))
+  both_valid (zero, nat zero) ok = tt
+  both_valid (zero, nat (suc zero)) ok = ((omega, knows "Succ" refl), (omega, knows "Zero" refl))
+  both_valid (zero, nat (suc (suc n))) ok =
+      let less = ok.1.1 in ((omega, knows "Succ" refl), (omega, (omega, omega only less)))
+  both_valid (zero, bits k m) ok = ((omega, knows "WCon" refl), ok)
+  both_valid (zero, fields zero _) ok = tt
+  both_valid (zero, fields (suc zero) m) ok = (bit_valid (m % 2), (omega, knows "WNil" refl))
+  both_valid (zero, fields (suc (suc k)) m) ok =
+      let few = ok.1.1 in
+      (bit_valid (m % 2), (omega, (omega, omega only few, halved (suc k) m ok.1.2)))
+
+  pub unpack_valid : (w a b : Word) → Valid labels w → unpack w ≡ some (a, b) → Valid labels a × Valid labels b
+  unpack_valid w a b ok is = subst Both is (both_valid w ok)

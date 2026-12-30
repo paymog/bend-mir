@@ -40,3 +40,5 @@ pub mod Lowered
 pub mod Encoded
 pub mod Paired
 pub mod Pieces
+pub mod Kinds
+pub mod Halves
