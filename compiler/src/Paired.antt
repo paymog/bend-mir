@@ -1,0 +1,743 @@
+-- What the code for a pair computes, on numbers, is the packed word of the pair.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.String use String
+from BendMir.Bend use same
+from BendMir.Code use
+    Atom, Packed, Word, bit_of, bits, cell, code, fields, in_a_cell, is_unit, label, nat, nat_limit, pack,
+    pack_bits, pack_fields, pack_pair, pack_succ, pack_u32, pack_unit, too_large, u32, word
+from BendMir.Emit use atom_number, index_from, is_label, known, known_labels, number, one_deep, two_to_32
+from BendMir.Encoded use Valid, ValidAtom, at_most_32, index_high, index_same
+from BendMir.Registers use kind, size
+use native.Bool
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
+from std.List use List, ◌++◌
+from std.Logic use ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+pub yes_less : (a b : ℕ) → a < b → ltb a b ≡ true
+yes_less a b = (native.Bool.ltb-eq-true_iff a b).1
+
+pub no_less : (a b : ℕ) → b ≤ a → ltb a b ≡ false
+no_less a b more = (native.Bool.ltb-eq-false_iff a b).1 more
+
+pub yes_equal : (a b : ℕ) → a ≡ b → eqb a b ≡ true
+yes_equal a b = (native.Bool.eqb-eq-true_iff a b).1
+
+pub no_equal : (a b : ℕ) → a ≢ b → eqb a b ≡ false
+no_equal a b = (native.Bool.eqb-eq-false_iff a b).1
+
+-- As the machine subtracts.
+abbrev pub less_by : (a b : ℕ) → ℕ
+less_by a b = (a + (size - b)) % size
+
+abbrev pub unit_of : ℕ → Option ℕ
+unit_of a = cond (ltb a (3 * one_deep)) (some ((a + one_deep) % size)) (some 0)
+
+abbrev pub succ_of : ℕ → Option ℕ
+succ_of b =
+    cond (eqb b (2 * one_deep + known 3)) (some (2 * kind + 1)) (
+      let x = less_by b (one_deep + 2 * kind) in
+      cond (ltb x kind) (cond (ltb x nat_limit) (some ((x + (2 * kind + 1)) % size)) none) (some 0))
+
+abbrev pub bits_of : ℕ → Option ℕ
+bits_of b = let x = less_by b (5 * kind) in cond (ltb x kind) (some ((x + 4 * kind) % size)) (some 0)
+
+abbrev pub u32_of : ℕ → Option ℕ
+u32_of b =
+    let x = less_by b (one_deep + 4 * kind + 32 * two_to_32) in
+    cond (ltb x two_to_32) (some ((x + kind) % size)) (some 0)
+
+abbrev pub fields_of : (y b : ℕ) → Option ℕ
+fields_of y b =
+    cond (eqb b (2 * one_deep + known 5)) (some ((y + (5 * kind + two_to_32)) % size)) (
+      let x = less_by b (one_deep + 4 * kind) in
+      cond (ltb x (32 * two_to_32))
+        (some ((((y + x % two_to_32) % size + x) % size + (5 * kind + two_to_32)) % size)) (some 0))
+
+abbrev pub first_of : (a b : ℕ) → Option ℕ
+first_of a b =
+    let y = less_by a (one_deep + known 1) in
+    cond (ltb y 2) (fields_of y b)
+      (cond (eqb a (known 4)) (succ_of b)
+        (cond (eqb a (known 6)) (bits_of b) (cond (eqb a (known 7)) (u32_of b) (some 0))))
+
+abbrev pub second_of : Bool → (a b : ℕ) → Option ℕ
+second_of is_plain a b =
+    cond (eqb b (known 0)) (unit_of a) (cond is_plain (some 0) (first_of a b))
+
+-- The code's result: no number for a packed word that is too large, and zero for none.
+abbrev pub outcome : List String → Packed → Option ℕ
+outcome labels (word w) = some (number labels w)
+outcome _ too_large = none
+outcome _ in_a_cell = some 0
+
+mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) (few : length labels < kind) where
+  pub label_small : (k : String) → is_label k labels ≡ true → index_from 0 labels k < kind
+  label_small k is = let less = index_high 0 labels k is in omega only (less, few)
+
+  pub tells : (j : String) (i : ℕ)
+      → is_label j (known_labels ++ more) ≡ true
+      → index_from 0 (known_labels ++ more) j ≡ i
+      → (k : String)
+      → is_label k labels ≡ true
+      → eqb (index_from 0 labels k) i ≡ same k j
+  tells j i is_j at_i k is_k =
+      ap (eqb (index_from 0 labels k)) (sym at_i ∙ ap (λ l. index_from 0 l j) (sym begins))
+      ∙ index_same labels k j is_k (ap (is_label j) begins ∙ is_j)
+
+  -- ---- Each kind of pair
+
+  succ_no : (n : ℕ)
+      → n ≢ 2 * one_deep + known 3
+      → kind ≤ less_by n (one_deep + 2 * kind)
+      → succ_of n ≡ some 0
+  succ_no n first second =
+      rw (no_equal n (2 * one_deep + known 3) first, no_less (less_by n (one_deep + 2 * kind)) kind second) refl
+
+  bits_no : (n : ℕ) → kind ≤ less_by n (5 * kind) → bits_of n ≡ some 0
+  bits_no n first = rw (no_less (less_by n (5 * kind)) kind first) refl
+
+  u32_no : (n : ℕ) → two_to_32 ≤ less_by n (one_deep + 4 * kind + 32 * two_to_32) → u32_of n ≡ some 0
+  u32_no n first = rw (no_less (less_by n (one_deep + 4 * kind + 32 * two_to_32)) two_to_32 first) refl
+
+  fields_no : (y n : ℕ)
+      → n ≢ 2 * one_deep + known 5
+      → 32 * two_to_32 ≤ less_by n (one_deep + 4 * kind)
+      → fields_of y n ≡ some 0
+  fields_no y n first second =
+      rw (no_equal n (2 * one_deep + known 5) first,
+          no_less (less_by n (one_deep + 4 * kind)) (32 * two_to_32) second) refl
+
+  pub atom_small : (a : Atom) → ValidAtom labels a → atom_number labels a < 6 * kind
+  atom_small (cell n) less = omega only less
+  atom_small (code n) never = absurd never
+  atom_small (u32 n) less = omega only less
+  atom_small (nat n) (_, less) = omega only less
+  atom_small (label k) is = let less = label_small k is in omega only less
+  atom_small (bits k m) (_, few, small) = let less = at_most_32 k m few small in omega only (few, less)
+  atom_small (fields k m) (_, few, small) = let less = at_most_32 k m few small in omega only (few, less)
+
+  pub unit_right : (w : Word) → Valid labels w → unit_of (number labels w) ≡ outcome labels (pack_unit w)
+  unit_right (depth, a) ok = by (ltb depth 3) refl (atom_small a ok.1)
+    where
+      by : (b : Bool) → ltb depth 3 ≡ b → atom_number labels a < 6 * kind
+          → unit_of (depth * one_deep + atom_number labels a) ≡ outcome labels (cond b (word (suc depth, a)) in_a_cell)
+      by true is less =
+          let shallow = (native.Bool.ltb-eq-true_iff depth 3).0 is in
+          rw (yes_less (depth * one_deep + atom_number labels a) (3 * one_deep) (omega only (shallow, less)))
+            (ap some (omega only (shallow, less)))
+      by false is less =
+          let deep = (native.Bool.ltb-eq-false_iff depth 3).0 is in
+          rw (no_less (depth * one_deep + atom_number labels a) (3 * one_deep) (omega only (deep, less))) refl
+
+  pub succ_right : (w : Word) → Valid labels w → succ_of (number labels w) ≡ outcome labels (pack_succ w)
+  succ_right (zero, cell n) ok =
+      let less = ok.1 in
+      succ_no (number labels (zero, cell n)) (omega only less) (omega only less)
+  succ_right (zero, code n) ok = absurd ok.1
+  succ_right (zero, u32 n) ok =
+      let less = ok.1 in
+      succ_no (number labels (zero, u32 n)) (omega only less) (omega only less)
+  succ_right (zero, nat n) ok =
+      let more = ok.1.0 in let less = ok.1.1 in
+      succ_no (number labels (zero, nat n)) (omega only (more, less)) (omega only (more, less))
+  succ_right (zero, label k) ok =
+      let less = label_small k ok.1 in
+      succ_no (number labels (zero, label k)) (omega only less) (omega only less)
+  succ_right (zero, bits k m) ok =
+      let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      succ_no (number labels (zero, bits k m)) (omega only (more, few, less)) (omega only (more, few, less))
+  succ_right (zero, fields k m) ok =
+      let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      succ_no (number labels (zero, fields k m)) (omega only (more, few, less)) (omega only (more, few, less))
+  succ_right (suc zero, cell n) ok =
+      let less = ok.1 in
+      succ_no (number labels (suc zero, cell n)) (omega only less) (omega only less)
+  succ_right (suc zero, code n) ok = absurd ok.1
+  succ_right (suc zero, u32 n) ok =
+      let less = ok.1 in
+      succ_no (number labels (suc zero, u32 n)) (omega only less) (omega only less)
+  succ_right (suc zero, nat zero) ok = let never = ok.1.0 in absurd (omega only never)
+  succ_right (suc zero, nat (suc n)) ok =
+      let less = ok.1.1 in
+      let first : one_deep + (2 * kind + suc n) ≢ 2 * one_deep + known 3 = omega only less in
+      let x : less_by (one_deep + (2 * kind + suc n)) (one_deep + 2 * kind) ≡ suc n = omega only less in
+      let under : suc n < kind = omega only less in
+      rw (no_equal _ _ first, x, yes_less (suc n) kind under) (by (ltb (suc n) nat_limit) less)
+    where
+      by : (b : Bool) → suc n ≤ nat_limit
+          → cond b (some ((suc n + (2 * kind + 1)) % size)) none
+            ≡ outcome labels (cond b (word (0, nat (suc (suc n)))) too_large)
+      by true less = ap some (omega only less)
+      by false _ = refl
+  succ_right (suc zero, label k) ok =
+      let less = label_small k ok.1 in
+      succ_no (number labels (suc zero, label k)) (omega only less) (omega only less)
+  succ_right (suc zero, bits k m) ok =
+      let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      succ_no (number labels (suc zero, bits k m)) (omega only (more, few, less)) (omega only (more, few, less))
+  succ_right (suc zero, fields k m) ok =
+      let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      succ_no (number labels (suc zero, fields k m)) (omega only (more, few, less)) (omega only (more, few, less))
+  succ_right (suc (suc zero), cell n) ok =
+      let less = ok.1 in
+      succ_no (number labels (suc (suc zero), cell n)) (omega only less) (omega only less)
+  succ_right (suc (suc zero), code n) ok = absurd ok.1
+  succ_right (suc (suc zero), u32 n) ok =
+      let less = ok.1 in
+      succ_no (number labels (suc (suc zero), u32 n)) (omega only less) (omega only less)
+  succ_right (suc (suc zero), nat n) ok =
+      let more = ok.1.0 in let less = ok.1.1 in
+      succ_no (number labels (suc (suc zero), nat n)) (omega only (more, less)) (omega only (more, less))
+  succ_right (suc (suc zero), label k) ok =
+      by (same k "Zero") (tells "Zero" 3 refl refl k ok.1) (label_small k ok.1)
+    where
+      by : (b : Bool) → eqb (index_from 0 labels k) 3 ≡ b → index_from 0 labels k < kind
+          → succ_of (2 * one_deep + (3 * kind + index_from 0 labels k))
+            ≡ outcome labels (cond b (word (0, nat 1)) in_a_cell)
+      by true is _ =
+          let same_index = (native.Bool.eqb-eq-true_iff (index_from 0 labels k) 3).0 is in
+          let here : 2 * one_deep + (3 * kind + index_from 0 labels k) ≡ 2 * one_deep + known 3 =
+            omega only same_index in
+          rw (yes_equal _ _ here) refl
+      by false is less =
+          let differs = (native.Bool.eqb-eq-false_iff (index_from 0 labels k) 3).0 is in
+          let first : 2 * one_deep + (3 * kind + index_from 0 labels k) ≢ 2 * one_deep + known 3 = λ equal_. differs (omega only equal_) in
+          succ_no (2 * one_deep + (3 * kind + index_from 0 labels k)) first (omega only less)
+  succ_right (suc (suc zero), bits k m) ok =
+      let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      succ_no (number labels (suc (suc zero), bits k m)) (omega only (more, few, less)) (omega only (more, few, less))
+  succ_right (suc (suc zero), fields k m) ok =
+      let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      succ_no (number labels (suc (suc zero), fields k m)) (omega only (more, few, less)) (omega only (more, few, less))
+  succ_right (suc (suc (suc depth)), cell n) ok =
+      let shallow = ok.0 in let less = ok.1 in
+      succ_no (number labels (suc (suc (suc depth)), cell n)) (omega only (shallow, less)) (omega only (shallow, less))
+  succ_right (suc (suc (suc depth)), code n) ok = absurd ok.1
+  succ_right (suc (suc (suc depth)), u32 n) ok =
+      let shallow = ok.0 in let less = ok.1 in
+      succ_no (number labels (suc (suc (suc depth)), u32 n)) (omega only (shallow, less)) (omega only (shallow, less))
+  succ_right (suc (suc (suc depth)), nat n) ok =
+      let shallow = ok.0 in let more = ok.1.0 in let less = ok.1.1 in
+      succ_no (number labels (suc (suc (suc depth)), nat n)) (omega only (shallow, more, less)) (omega only (shallow, more, less))
+  succ_right (suc (suc (suc depth)), label k) ok =
+      let shallow = ok.0 in let less = label_small k ok.1 in
+      succ_no (number labels (suc (suc (suc depth)), label k)) (omega only (shallow, less)) (omega only (shallow, less))
+  succ_right (suc (suc (suc depth)), bits k m) ok =
+      let shallow = ok.0 in let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      succ_no (number labels (suc (suc (suc depth)), bits k m)) (omega only (shallow, more, few, less)) (omega only (shallow, more, few, less))
+  succ_right (suc (suc (suc depth)), fields k m) ok =
+      let shallow = ok.0 in let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      succ_no (number labels (suc (suc (suc depth)), fields k m)) (omega only (shallow, more, few, less)) (omega only (shallow, more, few, less))
+
+  pub bits_right : (w : Word) → Valid labels w → bits_of (number labels w) ≡ outcome labels (pack_bits w)
+  bits_right (zero, cell n) ok =
+      let less = ok.1 in
+      bits_no (number labels (zero, cell n)) (omega only less)
+  bits_right (zero, code n) ok = absurd ok.1
+  bits_right (zero, u32 n) ok =
+      let less = ok.1 in
+      bits_no (number labels (zero, u32 n)) (omega only less)
+  bits_right (zero, nat n) ok =
+      let more = ok.1.0 in let less = ok.1.1 in
+      bits_no (number labels (zero, nat n)) (omega only (more, less))
+  bits_right (zero, label k) ok =
+      let less = label_small k ok.1 in
+      bits_no (number labels (zero, label k)) (omega only less)
+  bits_right (zero, bits k m) ok =
+      let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      bits_no (number labels (zero, bits k m)) (omega only (more, few, less))
+  bits_right (zero, fields k m) ok =
+      let few = ok.1.1 in
+      let less = at_most_32 k m ok.1.1 ok.1.2 in
+      let x : less_by (number labels (zero, fields k m)) (5 * kind) ≡ k * two_to_32 + m = omega only (few, less) in
+      let under : k * two_to_32 + m < kind = omega only (few, less) in
+      rw (x, yes_less _ kind under) (ap some (omega only (few, less)))
+  bits_right (suc zero, cell n) ok =
+      let less = ok.1 in
+      bits_no (number labels (suc zero, cell n)) (omega only less)
+  bits_right (suc zero, code n) ok = absurd ok.1
+  bits_right (suc zero, u32 n) ok =
+      let less = ok.1 in
+      bits_no (number labels (suc zero, u32 n)) (omega only less)
+  bits_right (suc zero, nat n) ok =
+      let more = ok.1.0 in let less = ok.1.1 in
+      bits_no (number labels (suc zero, nat n)) (omega only (more, less))
+  bits_right (suc zero, label k) ok =
+      let less = label_small k ok.1 in
+      bits_no (number labels (suc zero, label k)) (omega only less)
+  bits_right (suc zero, bits k m) ok =
+      let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      bits_no (number labels (suc zero, bits k m)) (omega only (more, few, less))
+  bits_right (suc zero, fields k m) ok =
+      let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      bits_no (number labels (suc zero, fields k m)) (omega only (more, few, less))
+  bits_right (suc (suc zero), cell n) ok =
+      let less = ok.1 in
+      bits_no (number labels (suc (suc zero), cell n)) (omega only less)
+  bits_right (suc (suc zero), code n) ok = absurd ok.1
+  bits_right (suc (suc zero), u32 n) ok =
+      let less = ok.1 in
+      bits_no (number labels (suc (suc zero), u32 n)) (omega only less)
+  bits_right (suc (suc zero), nat n) ok =
+      let more = ok.1.0 in let less = ok.1.1 in
+      bits_no (number labels (suc (suc zero), nat n)) (omega only (more, less))
+  bits_right (suc (suc zero), label k) ok =
+      let less = label_small k ok.1 in
+      bits_no (number labels (suc (suc zero), label k)) (omega only less)
+  bits_right (suc (suc zero), bits k m) ok =
+      let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      bits_no (number labels (suc (suc zero), bits k m)) (omega only (more, few, less))
+  bits_right (suc (suc zero), fields k m) ok =
+      let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      bits_no (number labels (suc (suc zero), fields k m)) (omega only (more, few, less))
+  bits_right (suc (suc (suc depth)), cell n) ok =
+      let shallow = ok.0 in let less = ok.1 in
+      bits_no (number labels (suc (suc (suc depth)), cell n)) (omega only (shallow, less))
+  bits_right (suc (suc (suc depth)), code n) ok = absurd ok.1
+  bits_right (suc (suc (suc depth)), u32 n) ok =
+      let shallow = ok.0 in let less = ok.1 in
+      bits_no (number labels (suc (suc (suc depth)), u32 n)) (omega only (shallow, less))
+  bits_right (suc (suc (suc depth)), nat n) ok =
+      let shallow = ok.0 in let more = ok.1.0 in let less = ok.1.1 in
+      bits_no (number labels (suc (suc (suc depth)), nat n)) (omega only (shallow, more, less))
+  bits_right (suc (suc (suc depth)), label k) ok =
+      let shallow = ok.0 in let less = label_small k ok.1 in
+      bits_no (number labels (suc (suc (suc depth)), label k)) (omega only (shallow, less))
+  bits_right (suc (suc (suc depth)), bits k m) ok =
+      let shallow = ok.0 in let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      bits_no (number labels (suc (suc (suc depth)), bits k m)) (omega only (shallow, more, few, less))
+  bits_right (suc (suc (suc depth)), fields k m) ok =
+      let shallow = ok.0 in let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      bits_no (number labels (suc (suc (suc depth)), fields k m)) (omega only (shallow, more, few, less))
+
+  pub u32_right : (w : Word) → Valid labels w → u32_of (number labels w) ≡ outcome labels (pack_u32 w)
+  u32_right (zero, cell n) ok =
+      let less = ok.1 in
+      u32_no (number labels (zero, cell n)) (omega only less)
+  u32_right (zero, code n) ok = absurd ok.1
+  u32_right (zero, u32 n) ok =
+      let less = ok.1 in
+      u32_no (number labels (zero, u32 n)) (omega only less)
+  u32_right (zero, nat n) ok =
+      let more = ok.1.0 in let less = ok.1.1 in
+      u32_no (number labels (zero, nat n)) (omega only (more, less))
+  u32_right (zero, label k) ok =
+      let less = label_small k ok.1 in
+      u32_no (number labels (zero, label k)) (omega only less)
+  u32_right (zero, bits k m) ok =
+      let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      u32_no (number labels (zero, bits k m)) (omega only (more, few, less))
+  u32_right (zero, fields k m) ok =
+      let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      u32_no (number labels (zero, fields k m)) (omega only (more, few, less))
+  u32_right (suc zero, cell n) ok =
+      let less = ok.1 in
+      u32_no (number labels (suc zero, cell n)) (omega only less)
+  u32_right (suc zero, code n) ok = absurd ok.1
+  u32_right (suc zero, u32 n) ok =
+      let less = ok.1 in
+      u32_no (number labels (suc zero, u32 n)) (omega only less)
+  u32_right (suc zero, nat n) ok =
+      let more = ok.1.0 in let less = ok.1.1 in
+      u32_no (number labels (suc zero, nat n)) (omega only (more, less))
+  u32_right (suc zero, label k) ok =
+      let less = label_small k ok.1 in
+      u32_no (number labels (suc zero, label k)) (omega only less)
+  u32_right (suc zero, bits k m) ok =
+      by (eqb k 32) refl ok.1.1 (at_most_32 k m ok.1.1 ok.1.2)
+    where
+      by : (b : Bool) → eqb k 32 ≡ b → k ≤ 32 → m < two_to_32
+          → u32_of (one_deep + (4 * kind + (k * two_to_32 + m)))
+            ≡ outcome labels (cond b (word (0, u32 m)) in_a_cell)
+      by true is _ less =
+          let long = (native.Bool.eqb-eq-true_iff k 32).0 is in
+          let x : less_by (one_deep + (4 * kind + (k * two_to_32 + m))) (one_deep + 4 * kind + 32 * two_to_32) ≡ m =
+            omega only (long, less) in
+          rw (x, yes_less m two_to_32 less) (ap some (omega only less))
+      by false is few less =
+          let differs = (native.Bool.eqb-eq-false_iff k 32).0 is in
+          let short : k < 32 = omega only (few, differs) in
+          u32_no _ (omega only (short, less))
+  u32_right (suc zero, fields k m) ok =
+      let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      u32_no (number labels (suc zero, fields k m)) (omega only (more, few, less))
+  u32_right (suc (suc zero), cell n) ok =
+      let less = ok.1 in
+      u32_no (number labels (suc (suc zero), cell n)) (omega only less)
+  u32_right (suc (suc zero), code n) ok = absurd ok.1
+  u32_right (suc (suc zero), u32 n) ok =
+      let less = ok.1 in
+      u32_no (number labels (suc (suc zero), u32 n)) (omega only less)
+  u32_right (suc (suc zero), nat n) ok =
+      let more = ok.1.0 in let less = ok.1.1 in
+      u32_no (number labels (suc (suc zero), nat n)) (omega only (more, less))
+  u32_right (suc (suc zero), label k) ok =
+      let less = label_small k ok.1 in
+      u32_no (number labels (suc (suc zero), label k)) (omega only less)
+  u32_right (suc (suc zero), bits k m) ok =
+      let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      u32_no (number labels (suc (suc zero), bits k m)) (omega only (more, few, less))
+  u32_right (suc (suc zero), fields k m) ok =
+      let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      u32_no (number labels (suc (suc zero), fields k m)) (omega only (more, few, less))
+  u32_right (suc (suc (suc depth)), cell n) ok =
+      let shallow = ok.0 in let less = ok.1 in
+      u32_no (number labels (suc (suc (suc depth)), cell n)) (omega only (shallow, less))
+  u32_right (suc (suc (suc depth)), code n) ok = absurd ok.1
+  u32_right (suc (suc (suc depth)), u32 n) ok =
+      let shallow = ok.0 in let less = ok.1 in
+      u32_no (number labels (suc (suc (suc depth)), u32 n)) (omega only (shallow, less))
+  u32_right (suc (suc (suc depth)), nat n) ok =
+      let shallow = ok.0 in let more = ok.1.0 in let less = ok.1.1 in
+      u32_no (number labels (suc (suc (suc depth)), nat n)) (omega only (shallow, more, less))
+  u32_right (suc (suc (suc depth)), label k) ok =
+      let shallow = ok.0 in let less = label_small k ok.1 in
+      u32_no (number labels (suc (suc (suc depth)), label k)) (omega only (shallow, less))
+  u32_right (suc (suc (suc depth)), bits k m) ok =
+      let shallow = ok.0 in let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      u32_no (number labels (suc (suc (suc depth)), bits k m)) (omega only (shallow, more, few, less))
+  u32_right (suc (suc (suc depth)), fields k m) ok =
+      let shallow = ok.0 in let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      u32_no (number labels (suc (suc (suc depth)), fields k m)) (omega only (shallow, more, few, less))
+
+  pub fields_right : (bit : ℕ) → bit < 2 → (w : Word) → Valid labels w
+      → fields_of bit (number labels w) ≡ outcome labels (pack_fields bit w)
+  fields_right bit small (zero, cell n) ok =
+      let less = ok.1 in
+      fields_no bit (number labels (zero, cell n)) (omega only less) (omega only less)
+  fields_right bit small (zero, code n) ok = absurd ok.1
+  fields_right bit small (zero, u32 n) ok =
+      let less = ok.1 in
+      fields_no bit (number labels (zero, u32 n)) (omega only less) (omega only less)
+  fields_right bit small (zero, nat n) ok =
+      let more = ok.1.0 in let less = ok.1.1 in
+      fields_no bit (number labels (zero, nat n)) (omega only (more, less)) (omega only (more, less))
+  fields_right bit small (zero, label k) ok =
+      let less = label_small k ok.1 in
+      fields_no bit (number labels (zero, label k)) (omega only less) (omega only less)
+  fields_right bit small (zero, bits k m) ok =
+      let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      fields_no bit (number labels (zero, bits k m)) (omega only (more, few, less)) (omega only (more, few, less))
+  fields_right bit small (zero, fields k m) ok =
+      let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      fields_no bit (number labels (zero, fields k m)) (omega only (more, few, less)) (omega only (more, few, less))
+  fields_right bit small (suc zero, cell n) ok =
+      let less = ok.1 in
+      fields_no bit (number labels (suc zero, cell n)) (omega only less) (omega only less)
+  fields_right bit small (suc zero, code n) ok = absurd ok.1
+  fields_right bit small (suc zero, u32 n) ok =
+      let less = ok.1 in
+      fields_no bit (number labels (suc zero, u32 n)) (omega only less) (omega only less)
+  fields_right bit small (suc zero, nat n) ok =
+      let more = ok.1.0 in let less = ok.1.1 in
+      fields_no bit (number labels (suc zero, nat n)) (omega only (more, less)) (omega only (more, less))
+  fields_right bit small (suc zero, label k) ok =
+      let less = label_small k ok.1 in
+      fields_no bit (number labels (suc zero, label k)) (omega only less) (omega only less)
+  fields_right bit small (suc zero, bits zero m) ok = let never = ok.1.0 in absurd (omega only never)
+  fields_right bit small (suc zero, bits (suc k) m) ok =
+      by (ltb (suc k) 32) refl ok.1.1 (at_most_32 (suc k) m ok.1.1 ok.1.2)
+    where
+      by : (b : Bool) → ltb (suc k) 32 ≡ b → suc k ≤ 32 → m < two_to_32
+          → fields_of bit (one_deep + (4 * kind + (suc k * two_to_32 + m)))
+            ≡ outcome labels (cond b (word (0, fields (suc (suc k)) (m * 2 + bit))) in_a_cell)
+      by true is _ less =
+          let short = (native.Bool.ltb-eq-true_iff (suc k) 32).0 is in
+          let n : ℕ = one_deep + (4 * kind + (suc k * two_to_32 + m)) in
+          let first : n ≢ 2 * one_deep + known 5 = omega only (short, less) in
+          let x : less_by n (one_deep + 4 * kind) ≡ suc k * two_to_32 + m = omega only (short, less) in
+          let under : suc k * two_to_32 + m < 32 * two_to_32 = omega only (short, less) in
+          let low : (suc k * two_to_32 + m) % two_to_32 ≡ m = omega only less in
+          rw (no_equal _ _ first, x, yes_less _ _ under, low) (ap some (omega only (short, less, small)))
+      by false is few less =
+          let long = (native.Bool.ltb-eq-false_iff (suc k) 32).0 is in
+          let k_is : suc k ≡ 32 = omega only (few, long) in
+          fields_no bit (one_deep + (4 * kind + (suc k * two_to_32 + m))) (omega only (k_is, less)) (omega only (k_is, less))
+  fields_right bit small (suc zero, fields k m) ok =
+      let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      fields_no bit (number labels (suc zero, fields k m)) (omega only (more, few, less)) (omega only (more, few, less))
+  fields_right bit small (suc (suc zero), cell n) ok =
+      let less = ok.1 in
+      fields_no bit (number labels (suc (suc zero), cell n)) (omega only less) (omega only less)
+  fields_right bit small (suc (suc zero), code n) ok = absurd ok.1
+  fields_right bit small (suc (suc zero), u32 n) ok =
+      let less = ok.1 in
+      fields_no bit (number labels (suc (suc zero), u32 n)) (omega only less) (omega only less)
+  fields_right bit small (suc (suc zero), nat n) ok =
+      let more = ok.1.0 in let less = ok.1.1 in
+      fields_no bit (number labels (suc (suc zero), nat n)) (omega only (more, less)) (omega only (more, less))
+  fields_right bit small (suc (suc zero), label k) ok =
+      by (same k "WNil") (tells "WNil" 5 refl refl k ok.1) (label_small k ok.1)
+    where
+      by : (b : Bool) → eqb (index_from 0 labels k) 5 ≡ b → index_from 0 labels k < kind
+          → fields_of bit (2 * one_deep + (3 * kind + index_from 0 labels k))
+            ≡ outcome labels (cond b (word (0, fields 1 bit)) in_a_cell)
+      by true is _ =
+          let same_index = (native.Bool.eqb-eq-true_iff (index_from 0 labels k) 5).0 is in
+          let here : 2 * one_deep + (3 * kind + index_from 0 labels k) ≡ 2 * one_deep + known 5 =
+            omega only same_index in
+          rw (yes_equal _ _ here) (ap some (omega only small))
+      by false is less =
+          let differs = (native.Bool.eqb-eq-false_iff (index_from 0 labels k) 5).0 is in
+          let first : 2 * one_deep + (3 * kind + index_from 0 labels k) ≢ 2 * one_deep + known 5 = λ equal_. differs (omega only equal_) in
+          fields_no bit (2 * one_deep + (3 * kind + index_from 0 labels k)) first (omega only less)
+  fields_right bit small (suc (suc zero), bits k m) ok =
+      let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      fields_no bit (number labels (suc (suc zero), bits k m)) (omega only (more, few, less)) (omega only (more, few, less))
+  fields_right bit small (suc (suc zero), fields k m) ok =
+      let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      fields_no bit (number labels (suc (suc zero), fields k m)) (omega only (more, few, less)) (omega only (more, few, less))
+  fields_right bit small (suc (suc (suc depth)), cell n) ok =
+      let shallow = ok.0 in let less = ok.1 in
+      fields_no bit (number labels (suc (suc (suc depth)), cell n)) (omega only (shallow, less)) (omega only (shallow, less))
+  fields_right bit small (suc (suc (suc depth)), code n) ok = absurd ok.1
+  fields_right bit small (suc (suc (suc depth)), u32 n) ok =
+      let shallow = ok.0 in let less = ok.1 in
+      fields_no bit (number labels (suc (suc (suc depth)), u32 n)) (omega only (shallow, less)) (omega only (shallow, less))
+  fields_right bit small (suc (suc (suc depth)), nat n) ok =
+      let shallow = ok.0 in let more = ok.1.0 in let less = ok.1.1 in
+      fields_no bit (number labels (suc (suc (suc depth)), nat n)) (omega only (shallow, more, less)) (omega only (shallow, more, less))
+  fields_right bit small (suc (suc (suc depth)), label k) ok =
+      let shallow = ok.0 in let less = label_small k ok.1 in
+      fields_no bit (number labels (suc (suc (suc depth)), label k)) (omega only (shallow, less)) (omega only (shallow, less))
+  fields_right bit small (suc (suc (suc depth)), bits k m) ok =
+      let shallow = ok.0 in let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      fields_no bit (number labels (suc (suc (suc depth)), bits k m)) (omega only (shallow, more, few, less)) (omega only (shallow, more, few, less))
+  fields_right bit small (suc (suc (suc depth)), fields k m) ok =
+      let shallow = ok.0 in let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      fields_no bit (number labels (suc (suc (suc depth)), fields k m)) (omega only (shallow, more, few, less)) (omega only (shallow, more, few, less))
+
+  -- ---- A pair
+
+  shifted : (i : ℕ) (k : String) → index_from 0 labels k < kind
+      → eqb (number labels (zero, label k)) (known i) ≡ eqb (index_from 0 labels k) i
+  shifted i k less = by (eqb (index_from 0 labels k) i) refl
+    where
+      by : (b : Bool) → eqb (index_from 0 labels k) i ≡ b → eqb (number labels (zero, label k)) (known i) ≡ b
+      by true is =
+          let same_index = (native.Bool.eqb-eq-true_iff (index_from 0 labels k) i).0 is in
+          yes_equal (number labels (zero, label k)) (known i) (omega only same_index)
+      by false is =
+          let differs = (native.Bool.eqb-eq-false_iff (index_from 0 labels k) i).0 is in
+          no_equal (number labels (zero, label k)) (known i) λ equal_. differs (omega only equal_)
+
+  first_no : (a b : ℕ)
+      → 2 ≤ less_by a (one_deep + known 1)
+      → a ≢ known 4
+      → a ≢ known 6
+      → a ≢ known 7
+      → first_of a b ≡ some 0
+  first_no a b bit succ_ bits_ u32_ =
+      rw (no_less (less_by a (one_deep + known 1)) 2 bit, no_equal a (known 4) succ_,
+          no_equal a (known 6) bits_, no_equal a (known 7) u32_) refl
+
+  first_right : (a b : Word) → Valid labels a → Valid labels b
+      → first_of (number labels a) (number labels b) ≡ outcome labels (pack_pair a b)
+  first_right (zero, cell n) b ok ok_b =
+      let less = ok.1 in
+      first_no (number labels (zero, cell n)) (number labels b) (omega only less) (omega only less) (omega only less) (omega only less)
+  first_right (zero, code n) b ok ok_b = absurd ok.1
+  first_right (zero, u32 n) b ok ok_b =
+      let less = ok.1 in
+      first_no (number labels (zero, u32 n)) (number labels b) (omega only less) (omega only less) (omega only less) (omega only less)
+  first_right (zero, nat n) b ok ok_b =
+      let more = ok.1.0 in let less = ok.1.1 in
+      first_no (number labels (zero, nat n)) (number labels b) (omega only (more, less)) (omega only (more, less)) (omega only (more, less)) (omega only (more, less))
+  first_right (zero, label k) b ok ok_b =
+      let less = label_small k ok.1 in
+      let bit : 2 ≤ less_by (number labels (zero, label k)) (one_deep + known 1) = omega only less in
+      rw (no_less _ 2 bit, shifted 4 k less, shifted 6 k less, shifted 7 k less,
+          tells "Succ" 4 refl refl k ok.1, tells "WCon" 6 refl refl k ok.1, tells "U32" 7 refl refl k ok.1,
+          succ_right b ok_b, bits_right b ok_b, u32_right b ok_b)
+        (by (same k "Succ") (same k "WCon") (same k "U32"))
+    where
+      by : (p q r : Bool)
+          → cond p (outcome labels (pack_succ b)) (cond q (outcome labels (pack_bits b))
+              (cond r (outcome labels (pack_u32 b)) (some 0)))
+            ≡ outcome labels (cond p (pack_succ b) (cond q (pack_bits b) (cond r (pack_u32 b) in_a_cell)))
+      by true _ _ = refl
+      by false true _ = refl
+      by false false true = refl
+      by false false false = refl
+  first_right (zero, bits k m) b ok ok_b =
+      let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      first_no (number labels (zero, bits k m)) (number labels b) (omega only (more, few, less)) (omega only (more, few, less)) (omega only (more, few, less)) (omega only (more, few, less))
+  first_right (zero, fields k m) b ok ok_b =
+      let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      first_no (number labels (zero, fields k m)) (number labels b) (omega only (more, few, less)) (omega only (more, few, less)) (omega only (more, few, less)) (omega only (more, few, less))
+  first_right (suc zero, cell n) b ok ok_b =
+      let less = ok.1 in
+      first_no (number labels (suc zero, cell n)) (number labels b) (omega only less) (omega only less) (omega only less) (omega only less)
+  first_right (suc zero, code n) b ok ok_b = absurd ok.1
+  first_right (suc zero, u32 n) b ok ok_b =
+      let less = ok.1 in
+      first_no (number labels (suc zero, u32 n)) (number labels b) (omega only less) (omega only less) (omega only less) (omega only less)
+  first_right (suc zero, nat n) b ok ok_b =
+      let more = ok.1.0 in let less = ok.1.1 in
+      first_no (number labels (suc zero, nat n)) (number labels b) (omega only (more, less)) (omega only (more, less)) (omega only (more, less)) (omega only (more, less))
+  first_right (suc zero, label k) b ok ok_b =
+      by (same k "False") (same k "True") (tells "False" 1 refl refl k ok.1) (tells "True" 2 refl refl k ok.1)
+        (label_small k ok.1)
+    where
+      by : (p q : Bool) → eqb (index_from 0 labels k) 1 ≡ p → eqb (index_from 0 labels k) 2 ≡ q
+          → index_from 0 labels k < kind
+          → first_of (one_deep + (3 * kind + index_from 0 labels k)) (number labels b)
+            ≡ outcome labels (elim (cond p (some 0) (cond q (some 1) none)) [
+              | some bit ↦ pack_fields bit b
+              | none ↦ in_a_cell
+            ])
+      by true _ is _ less =
+          let same_index = (native.Bool.eqb-eq-true_iff (index_from 0 labels k) 1).0 is in
+          let y : less_by (one_deep + (3 * kind + index_from 0 labels k)) (one_deep + known 1) ≡ 0 =
+            omega only same_index in
+          rw y (fields_right 0 omega b ok_b)
+      by false true _ is less =
+          let same_index = (native.Bool.eqb-eq-true_iff (index_from 0 labels k) 2).0 is in
+          let y : less_by (one_deep + (3 * kind + index_from 0 labels k)) (one_deep + known 1) ≡ 1 =
+            omega only same_index in
+          rw y (fields_right 1 omega b ok_b)
+      by false false one two less =
+          let not_one = (native.Bool.eqb-eq-false_iff (index_from 0 labels k) 1).0 one in
+          let not_two = (native.Bool.eqb-eq-false_iff (index_from 0 labels k) 2).0 two in
+          first_no (one_deep + (3 * kind + index_from 0 labels k)) (number labels b)
+            (omega only (not_one, not_two, less)) (omega only less) (omega only less) (omega only less)
+  first_right (suc zero, bits k m) b ok ok_b =
+      let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      first_no (number labels (suc zero, bits k m)) (number labels b) (omega only (more, few, less)) (omega only (more, few, less)) (omega only (more, few, less)) (omega only (more, few, less))
+  first_right (suc zero, fields k m) b ok ok_b =
+      let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      first_no (number labels (suc zero, fields k m)) (number labels b) (omega only (more, few, less)) (omega only (more, few, less)) (omega only (more, few, less)) (omega only (more, few, less))
+  first_right (suc (suc zero), cell n) b ok ok_b =
+      let less = ok.1 in
+      first_no (number labels (suc (suc zero), cell n)) (number labels b) (omega only less) (omega only less) (omega only less) (omega only less)
+  first_right (suc (suc zero), code n) b ok ok_b = absurd ok.1
+  first_right (suc (suc zero), u32 n) b ok ok_b =
+      let less = ok.1 in
+      first_no (number labels (suc (suc zero), u32 n)) (number labels b) (omega only less) (omega only less) (omega only less) (omega only less)
+  first_right (suc (suc zero), nat n) b ok ok_b =
+      let more = ok.1.0 in let less = ok.1.1 in
+      first_no (number labels (suc (suc zero), nat n)) (number labels b) (omega only (more, less)) (omega only (more, less)) (omega only (more, less)) (omega only (more, less))
+  first_right (suc (suc zero), label k) b ok ok_b =
+      let less = label_small k ok.1 in
+      first_no (number labels (suc (suc zero), label k)) (number labels b) (omega only less) (omega only less) (omega only less) (omega only less)
+  first_right (suc (suc zero), bits k m) b ok ok_b =
+      let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      first_no (number labels (suc (suc zero), bits k m)) (number labels b) (omega only (more, few, less)) (omega only (more, few, less)) (omega only (more, few, less)) (omega only (more, few, less))
+  first_right (suc (suc zero), fields k m) b ok ok_b =
+      let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      first_no (number labels (suc (suc zero), fields k m)) (number labels b) (omega only (more, few, less)) (omega only (more, few, less)) (omega only (more, few, less)) (omega only (more, few, less))
+  first_right (suc (suc (suc depth)), cell n) b ok ok_b =
+      let shallow = ok.0 in let less = ok.1 in
+      first_no (number labels (suc (suc (suc depth)), cell n)) (number labels b) (omega only (shallow, less)) (omega only (shallow, less)) (omega only (shallow, less)) (omega only (shallow, less))
+  first_right (suc (suc (suc depth)), code n) b ok ok_b = absurd ok.1
+  first_right (suc (suc (suc depth)), u32 n) b ok ok_b =
+      let shallow = ok.0 in let less = ok.1 in
+      first_no (number labels (suc (suc (suc depth)), u32 n)) (number labels b) (omega only (shallow, less)) (omega only (shallow, less)) (omega only (shallow, less)) (omega only (shallow, less))
+  first_right (suc (suc (suc depth)), nat n) b ok ok_b =
+      let shallow = ok.0 in let more = ok.1.0 in let less = ok.1.1 in
+      first_no (number labels (suc (suc (suc depth)), nat n)) (number labels b) (omega only (shallow, more, less)) (omega only (shallow, more, less)) (omega only (shallow, more, less)) (omega only (shallow, more, less))
+  first_right (suc (suc (suc depth)), label k) b ok ok_b =
+      let shallow = ok.0 in let less = label_small k ok.1 in
+      first_no (number labels (suc (suc (suc depth)), label k)) (number labels b) (omega only (shallow, less)) (omega only (shallow, less)) (omega only (shallow, less)) (omega only (shallow, less))
+  first_right (suc (suc (suc depth)), bits k m) b ok ok_b =
+      let shallow = ok.0 in let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      first_no (number labels (suc (suc (suc depth)), bits k m)) (number labels b) (omega only (shallow, more, few, less)) (omega only (shallow, more, few, less)) (omega only (shallow, more, few, less)) (omega only (shallow, more, few, less))
+  first_right (suc (suc (suc depth)), fields k m) b ok ok_b =
+      let shallow = ok.0 in let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      first_no (number labels (suc (suc (suc depth)), fields k m)) (number labels b) (omega only (shallow, more, few, less)) (omega only (shallow, more, few, less)) (omega only (shallow, more, few, less)) (omega only (shallow, more, few, less))
+
+  pub unit_tells : (w : Word) → Valid labels w → eqb (number labels w) (known 0) ≡ is_unit w
+  unit_tells (zero, cell n) ok =
+      let less = ok.1 in
+      no_equal (number labels (zero, cell n)) (known 0) (omega only less)
+  unit_tells (zero, code n) ok = absurd ok.1
+  unit_tells (zero, u32 n) ok =
+      let less = ok.1 in
+      no_equal (number labels (zero, u32 n)) (known 0) (omega only less)
+  unit_tells (zero, nat n) ok =
+      let more = ok.1.0 in let less = ok.1.1 in
+      no_equal (number labels (zero, nat n)) (known 0) (omega only (more, less))
+  unit_tells (zero, label k) ok = shifted 0 k (label_small k ok.1) ∙ tells "()" 0 refl refl k ok.1
+  unit_tells (zero, bits k m) ok =
+      let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      no_equal (number labels (zero, bits k m)) (known 0) (omega only (more, few, less))
+  unit_tells (zero, fields k m) ok =
+      let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      no_equal (number labels (zero, fields k m)) (known 0) (omega only (more, few, less))
+  unit_tells (suc zero, cell n) ok =
+      let less = ok.1 in
+      no_equal (number labels (suc zero, cell n)) (known 0) (omega only less)
+  unit_tells (suc zero, code n) ok = absurd ok.1
+  unit_tells (suc zero, u32 n) ok =
+      let less = ok.1 in
+      no_equal (number labels (suc zero, u32 n)) (known 0) (omega only less)
+  unit_tells (suc zero, nat n) ok =
+      let more = ok.1.0 in let less = ok.1.1 in
+      no_equal (number labels (suc zero, nat n)) (known 0) (omega only (more, less))
+  unit_tells (suc zero, label k) ok =
+      let less = label_small k ok.1 in
+      no_equal (number labels (suc zero, label k)) (known 0) (omega only less)
+  unit_tells (suc zero, bits k m) ok =
+      let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      no_equal (number labels (suc zero, bits k m)) (known 0) (omega only (more, few, less))
+  unit_tells (suc zero, fields k m) ok =
+      let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      no_equal (number labels (suc zero, fields k m)) (known 0) (omega only (more, few, less))
+  unit_tells (suc (suc zero), cell n) ok =
+      let less = ok.1 in
+      no_equal (number labels (suc (suc zero), cell n)) (known 0) (omega only less)
+  unit_tells (suc (suc zero), code n) ok = absurd ok.1
+  unit_tells (suc (suc zero), u32 n) ok =
+      let less = ok.1 in
+      no_equal (number labels (suc (suc zero), u32 n)) (known 0) (omega only less)
+  unit_tells (suc (suc zero), nat n) ok =
+      let more = ok.1.0 in let less = ok.1.1 in
+      no_equal (number labels (suc (suc zero), nat n)) (known 0) (omega only (more, less))
+  unit_tells (suc (suc zero), label k) ok =
+      let less = label_small k ok.1 in
+      no_equal (number labels (suc (suc zero), label k)) (known 0) (omega only less)
+  unit_tells (suc (suc zero), bits k m) ok =
+      let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      no_equal (number labels (suc (suc zero), bits k m)) (known 0) (omega only (more, few, less))
+  unit_tells (suc (suc zero), fields k m) ok =
+      let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      no_equal (number labels (suc (suc zero), fields k m)) (known 0) (omega only (more, few, less))
+  unit_tells (suc (suc (suc depth)), cell n) ok =
+      let shallow = ok.0 in let less = ok.1 in
+      no_equal (number labels (suc (suc (suc depth)), cell n)) (known 0) (omega only (shallow, less))
+  unit_tells (suc (suc (suc depth)), code n) ok = absurd ok.1
+  unit_tells (suc (suc (suc depth)), u32 n) ok =
+      let shallow = ok.0 in let less = ok.1 in
+      no_equal (number labels (suc (suc (suc depth)), u32 n)) (known 0) (omega only (shallow, less))
+  unit_tells (suc (suc (suc depth)), nat n) ok =
+      let shallow = ok.0 in let more = ok.1.0 in let less = ok.1.1 in
+      no_equal (number labels (suc (suc (suc depth)), nat n)) (known 0) (omega only (shallow, more, less))
+  unit_tells (suc (suc (suc depth)), label k) ok =
+      let shallow = ok.0 in let less = label_small k ok.1 in
+      no_equal (number labels (suc (suc (suc depth)), label k)) (known 0) (omega only (shallow, less))
+  unit_tells (suc (suc (suc depth)), bits k m) ok =
+      let shallow = ok.0 in let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      no_equal (number labels (suc (suc (suc depth)), bits k m)) (known 0) (omega only (shallow, more, few, less))
+  unit_tells (suc (suc (suc depth)), fields k m) ok =
+      let shallow = ok.0 in let more = ok.1.0 in let few = ok.1.1 in let less = at_most_32 k m ok.1.1 ok.1.2 in
+      no_equal (number labels (suc (suc (suc depth)), fields k m)) (known 0) (omega only (shallow, more, few, less))
+
+  pub second_right : (is_plain : Bool) (a b : Word)
+      → Valid labels a
+      → Valid labels b
+      → (is_plain ≡ true → pack_pair a b ≡ in_a_cell)
+      → second_of is_plain (number labels a) (number labels b) ≡ outcome labels (pack a b)
+  second_right is_plain a b ok_a ok_b plain =
+      rw (unit_tells b ok_b, unit_right a ok_a, first_right a b ok_a ok_b) (by (is_unit b) is_plain plain)
+    where
+      by : (u p : Bool) → (p ≡ true → pack_pair a b ≡ in_a_cell)
+          → cond u (outcome labels (pack_unit a)) (cond p (some 0) (outcome labels (pack_pair a b)))
+            ≡ outcome labels (cond u (pack_unit a) (pack_pair a b))
+      by true _ _ = refl
+      by false false _ = refl
+      by false true plain = rw (plain refl) refl

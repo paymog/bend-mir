@@ -37,3 +37,6 @@ pub mod Array
 pub mod Paths
 pub mod Wide
 pub mod Lowered
+pub mod Encoded
+pub mod Paired
+pub mod Pieces

@@ -2,7 +2,7 @@
 --
 -- Its memory is an array of words. Cells grow up from the bottom and the stack grows down from the top.
 
-from Prim.Native.Nat use max, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌^◌
 from Prim.Native.String use String
 from BendMir.Bend use Book, same
 from BendMir.Code use
@@ -40,6 +40,10 @@ abbrev pub index_from : ℕ → List String → String → ℕ
 index_from n [] _ = n
 index_from n (j ∷ rest) k = cond (same j k) n (index_from (suc n) rest k)
 
+abbrev pub is_label : String → List String → Bool
+is_label _ [] = false
+is_label k (j ∷ rest) = cond (same j k) true (is_label k rest)
+
 -- The labels that the machine code knows.
 abbrev pub known_labels : List String
 known_labels =
@@ -62,6 +66,35 @@ number labels (depth, a) = depth * one_deep + atom_number labels a
 
 abbrev pub known : (index : ℕ) → ℕ
 known index = 3 * kind + index
+
+-- Whether a word has a number.
+abbrev pub is_valid_atom : List String → Atom → Bool
+is_valid_atom _ (cell n) = ltb n kind
+is_valid_atom _ (code _) = false
+is_valid_atom _ (Atom.u32 n) = ltb n two_to_32
+is_valid_atom _ (nat n) = ltb 0 n && leb n nat_limit
+is_valid_atom labels (label k) = is_label k labels
+is_valid_atom _ (bits k m) = (ltb 0 k && leb k 32) && ltb m (2 ^ k)
+is_valid_atom _ (fields k m) = (ltb 0 k && leb k 32) && ltb m (2 ^ k)
+
+abbrev pub is_valid : List String → Word → Bool
+is_valid labels (depth, a) = leb depth 3 && is_valid_atom labels a
+
+abbrev pub all_valid : List String → Code → Bool
+all_valid labels (put _ w rest) = is_valid labels w && all_valid labels rest
+all_valid labels (pair _ _ _ rest) = all_valid labels rest
+all_valid labels (split _ _ rest) = all_valid labels rest
+all_valid labels (choose _ k hit miss) = is_label k labels && (all_valid labels hit && all_valid labels miss)
+all_valid labels (operate _ _ _ _ rest) = all_valid labels rest
+all_valid labels (close _ _ body rest) = all_valid labels body && all_valid labels rest
+all_valid labels (call _ _ _ _ rest) = all_valid labels rest
+all_valid labels (apart _ _ _ _ body rest) = all_valid labels body && all_valid labels rest
+all_valid _ _ = true
+
+abbrev pub begins_with : List String → List String → Bool
+begins_with [] _ = true
+begins_with (_ ∷ _) [] = false
+begins_with (k ∷ more) (j ∷ rest) = same k j && begins_with more rest
 
 -- ---- Pairs
 
@@ -491,10 +524,6 @@ gather (suc steps) book ((k, n) ∷ rest) found =
       let c = function_code book (body_of book k) n in
       gather steps book (callees c ++ rest) (found ++ [ (k, n, c) ]))
 
-abbrev pub is_label : String → List String → Bool
-is_label _ [] = false
-is_label k (j ∷ rest) = cond (same j k) true (is_label k rest)
-
 abbrev pub with_label : String → List String → List String
 with_label k labels = cond (is_label k labels) labels (labels ++ [ k ])
 
@@ -522,14 +551,19 @@ is_closed ((_, n, c) ∷ rest) found =
 abbrev pub routines_of : Book → String → (arguments : ℕ) → List Routine
 routines_of book k n = gather 1000000 book [ (k, n) ] []
 
+abbrev pub routines_valid : List String → List Routine → Bool
+routines_valid _ [] = true
+routines_valid labels ((_, _, c) ∷ rest) = all_valid labels c && routines_valid labels rest
+
 -- The registers exist, and the numbers fit.
 abbrev pub fits_machine : List String → List Routine → (capacity : ℕ) → (arguments : List ℕ) → Bool
 fits_machine labels routines capacity arguments =
     let transfers = transfers_of routines arguments in
     let slots = slots_of routines in
     (ltb 1 capacity && leb capacity kind)
-    && (is_low transfers slots (begin capacity arguments)
-      && are_low transfers slots (cases_of labels routines))
+    && ((begins_with known_labels labels && (ltb (length labels) kind && routines_valid labels routines))
+      && (is_low transfers slots (begin capacity arguments)
+        && are_low transfers slots (cases_of labels routines)))
 
 -- The program that calls a definition with these numbers, in a memory of `capacity` words.
 abbrev pub main_from : Book → List Routine → (capacity : ℕ) → (arguments : List ℕ) → Option Function

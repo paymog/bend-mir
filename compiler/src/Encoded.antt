@@ -1,0 +1,130 @@
+-- The numbers of words tell the words apart.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.String use String
+from BendMir.Bend use same
+from BendMir.Calls use both
+from BendMir.Code use Atom, Word, bits, cell, code, fields, label, nat, nat_limit, u32
+from BendMir.Emit use
+    atom_number, begins_with, index_from, is_label, is_valid, is_valid_atom, known_labels, label_number,
+    number, one_deep, two_to_32
+from BendMir.Recognize use same_is
+from BendMir.Registers use kind
+from native-text.TextPositions use compare_refl
+use native.Bits
+use native.Bool
+from native.Bool use eqb, leb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub same_itself : (k : String) → same k k ≡ true
+same_itself k = rw (compare_refl k) refl
+
+-- ---- Labels
+
+index_low : (n : ℕ) (labels : List String) (k : String) → n ≤ index_from n labels k
+index_low n [] k = omega
+index_low n (j ∷ rest) k = by (same j k) (index_low (suc n) rest k)
+  where
+    by : (b : Bool) → suc n ≤ index_from (suc n) rest k → n ≤ cond b n (index_from (suc n) rest k)
+    by true _ = omega
+    by false less = omega only less
+
+pub index_high : (n : ℕ) (labels : List String) (k : String)
+    → is_label k labels ≡ true
+    → index_from n labels k < n + length labels
+index_high n [] k never = absurd (false≢true never)
+index_high n (j ∷ rest) k is = by (same j k) is (index_high (suc n) rest k)
+  where
+    by : (b : Bool) → cond b true (is_label k rest) ≡ true
+        → (is_label k rest ≡ true → index_from (suc n) rest k < suc n + length rest)
+        → cond b n (index_from (suc n) rest k) < n + suc (length rest)
+    by true _ _ = omega
+    by false is later = let less = later is in omega only less
+
+index_tells : (n : ℕ) (labels : List String) (k j : String)
+    → is_label k labels ≡ true
+    → is_label j labels ≡ true
+    → index_from n labels k ≡ index_from n labels j
+    → k ≡ j
+index_tells n [] k j never _ _ = absurd (false≢true never)
+index_tells n (l ∷ rest) k j is_k is_j equal_ =
+    by (same l k) (same l j) refl refl is_k is_j equal_ (index_tells (suc n) rest k j)
+  where
+    by : (a b : Bool) → same l k ≡ a → same l j ≡ b
+        → cond a true (is_label k rest) ≡ true
+        → cond b true (is_label j rest) ≡ true
+        → cond a n (index_from (suc n) rest k) ≡ cond b n (index_from (suc n) rest j)
+        → (is_label k rest ≡ true → is_label j rest ≡ true
+          → index_from (suc n) rest k ≡ index_from (suc n) rest j → k ≡ j)
+        → k ≡ j
+    by true true first second _ _ _ _ = sym (same_is l k first) ∙ same_is l j second
+    by true false _ _ _ _ equal_ _ =
+        let less = index_low (suc n) rest j in absurd (omega only (less, equal_))
+    by false true _ _ _ _ equal_ _ =
+        let less = index_low (suc n) rest k in absurd (omega only (less, equal_))
+    by false false _ _ is_k is_j equal_ later = later is_k is_j equal_
+
+pub index_same : (labels : List String) (k j : String)
+    → is_label k labels ≡ true
+    → is_label j labels ≡ true
+    → eqb (index_from 0 labels k) (index_from 0 labels j) ≡ same k j
+index_same labels k j is_k is_j = by (same k j) refl
+  where
+    by : (b : Bool) → same k j ≡ b → eqb (index_from 0 labels k) (index_from 0 labels j) ≡ b
+    by true is = (native.Bool.eqb-eq-true_iff _ _).1 (ap (index_from 0 labels) (same_is k j is))
+    by false is = (native.Bool.eqb-eq-false_iff _ _).1 λ equal_.
+        let one = index_tells 0 labels k j is_k is_j equal_ in
+        false≢true (sym is ∙ ap (same k) (sym one) ∙ same_itself k)
+
+pub starts : (first labels : List String) → begins_with first labels ≡ true
+    → (more : List String) × (labels ≡ first ++ more)
+starts [] labels _ = (labels, refl)
+starts (_ ∷ _) [] never = absurd (false≢true never)
+starts (k ∷ more) (j ∷ rest) is =
+    let halves = both (same k j) _ is in
+    let later = starts more rest halves.1 in
+    (later.0, λ i. sym (same_is k j halves.0) i ∷ later.1 i)
+
+-- ---- Words that have numbers
+
+abbrev pub ValidAtom : List String → Atom → Type 0
+ValidAtom _ (cell n) = n < kind
+ValidAtom _ (code _) = ⊥
+ValidAtom _ (u32 n) = n < two_to_32
+ValidAtom _ (nat n) = (0 < n) × (n ≤ nat_limit)
+ValidAtom labels (label k) = is_label k labels ≡ true
+ValidAtom _ (bits k m) = (0 < k) × (k ≤ 32) × (m < 2 ^ k)
+ValidAtom _ (fields k m) = (0 < k) × (k ≤ 32) × (m < 2 ^ k)
+
+abbrev pub Valid : List String → Word → Type 0
+Valid labels (depth, a) = (depth ≤ 3) × ValidAtom labels a
+
+pub valid : (labels : List String) (w : Word) → is_valid labels w ≡ true → Valid labels w
+valid labels (depth, a) is =
+    let halves = both (leb depth 3) _ is in
+    ((native.Bool.leb-eq-true_iff depth 3).0 halves.0, atom a halves.1)
+  where
+    sized : (k m : ℕ) → (ltb 0 k && leb k 32) && ltb m (2 ^ k) ≡ true → (0 < k) × (k ≤ 32) × (m < 2 ^ k)
+    sized k m is =
+        let halves = both (ltb 0 k && leb k 32) _ is in
+        let size = both (ltb 0 k) _ halves.0 in
+        ((native.Bool.ltb-eq-true_iff 0 k).0 size.0, (native.Bool.leb-eq-true_iff k 32).0 size.1,
+          (native.Bool.ltb-eq-true_iff m (2 ^ k)).0 halves.1)
+    atom : (a : Atom) → is_valid_atom labels a ≡ true → ValidAtom labels a
+    atom (cell n) is = (native.Bool.ltb-eq-true_iff n kind).0 is
+    atom (code n) is = false≢true is
+    atom (u32 n) is = (native.Bool.ltb-eq-true_iff n two_to_32).0 is
+    atom (nat n) is =
+        let halves = both (ltb 0 n) _ is in
+        ((native.Bool.ltb-eq-true_iff 0 n).0 halves.0, (native.Bool.leb-eq-true_iff n nat_limit).0 halves.1)
+    atom (label k) is = is
+    atom (bits k m) is = sized k m is
+    atom (fields k m) is = sized k m is
+
+-- A number of at most 32 bits.
+pub at_most_32 : (k m : ℕ) → k ≤ 32 → m < 2 ^ k → m < two_to_32
+at_most_32 k m small less =
+    let most : 2 ^ k ≤ 2 ^ 32 = native.Bits.two-pow-le-two-pow k 32 small in omega only (less, most)
