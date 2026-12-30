@@ -1,0 +1,650 @@
+-- Block code as MIR: one function, whose loop runs one block each time round.
+--
+-- Its memory is an array of words. Cells grow up from the bottom and the stack grows down from the top.
+
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌*◌, ◌+◌
+from Prim.Native.String use String
+from BendMir.Bend use Book, get, same
+from BendMir.Code use
+    Atom, Code, Operator, Slot, Target, Word, apart, bits, call, cell, choose, close, closure, code,
+    compare, fields, function, function_code, give, jump, label, meet, minus, nat, nat_limit,
+    numbered, operate, pair, plus, put, split, stuck, times, u32
+from BendMir.Program use limits
+from RattleGuarantees.Crates use CrateCode, link
+from RattleLanguage.Syntax use
+    Arms, BinaryOp, Body, Function, Operand, Place, Rvalue, Statement, Ty, abort, add, addr, arm,
+    assign, binary, bit_and, bool, cast, constant, copy, deref, eq, further, heap_overflow, int,
+    intrinsic, load, lt, map_pages, mul, operand, otherwise, raw_pointer, return, shr, skip, store,
+    sub, truncating_cast, u32, u8, user_abort, usize, wrapping, ◌⨾◌
+from RattleLanguage.Target use x86_64
+from RattleLinux.SystemCalls use linux_calls
+from RattleMini.Source use Source
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- ---- Words as numbers
+
+abbrev pub kind : ℕ
+kind = 576460752303423488
+
+abbrev pub one_deep : ℕ
+one_deep = 4611686018427387904
+
+abbrev pub two_to_32 : ℕ
+two_to_32 = 4294967296
+
+abbrev pub index_from : ℕ → List String → String → ℕ
+index_from n [] _ = n
+index_from n (j ∷ rest) k = cond (same j k) n (index_from (suc n) rest k)
+
+-- The labels that the machine code knows.
+abbrev pub known_labels : List String
+known_labels =
+    [ "()", "False", "True", "Zero", "Succ", "WNil", "WCon", "U32", "Q0", "Q1", "Q2", "GT", "EQ", "LT" ]
+
+abbrev pub label_number : List String → String → ℕ
+label_number labels k = 3 * kind + index_from 0 labels k
+
+abbrev pub atom_number : List String → Atom → ℕ
+atom_number _ (cell n) = n
+atom_number _ (code n) = n
+atom_number _ (Atom.u32 n) = kind + n
+atom_number _ (nat n) = 2 * kind + n
+atom_number labels (label k) = label_number labels k
+atom_number _ (bits k m) = 4 * kind + (k * two_to_32 + m)
+atom_number _ (fields k m) = 5 * kind + (k * two_to_32 + m)
+
+abbrev pub number : List String → Word → ℕ
+number labels (depth, a) = depth * one_deep + atom_number labels a
+
+abbrev pub known : (index : ℕ) → ℕ
+known index = 3 * kind + index
+
+-- ---- Locals
+
+abbrev pub base : ℕ
+base = 0
+abbrev pub block_number : ℕ
+block_number = 1
+abbrev pub top : ℕ
+top = 2
+abbrev pub stack : ℕ
+stack = 3
+abbrev pub x : ℕ
+x = 4
+abbrev pub y : ℕ
+y = 5
+abbrev pub z : ℕ
+z = 6
+abbrev pub flag : ℕ
+flag = 7
+abbrev pub a32 : ℕ
+a32 = 8
+abbrev pub b32 : ℕ
+b32 = 9
+abbrev pub c32 : ℕ
+c32 = 10
+abbrev pub status : ℕ
+status = 11
+
+abbrev pub transfer : ℕ → ℕ
+transfer i = 12 + i
+
+abbrev pub word_of : ℕ → Operand
+word_of n = constant usize n
+
+abbrev pub at : (index : Operand) → Place
+at index = further (deref (copy base) usize) index
+
+infixr 21 ◌≔◌
+abbrev ◌≔◌ : ℕ → Rvalue → Statement
+d ≔ value = assign d value
+
+abbrev plus_word : Operand → Operand → Rvalue
+plus_word a b = binary (add wrapping) usize a b
+
+abbrev minus_word : Operand → Operand → Rvalue
+minus_word a b = binary (sub wrapping) usize a b
+
+abbrev equals : Operand → Operand → Rvalue
+equals a b = binary eq usize a b
+
+abbrev under : Operand → Operand → Rvalue
+under a b = binary lt usize a b
+
+abbrev if : (on_true on_false : Body) → Statement
+if hit miss = Statement.cond (copy flag) hit miss
+
+abbrev pub room : ℕ → Body → Body
+room n rest =
+    x ≔ minus_word (copy stack) (copy top)
+    ⨾ flag ≔ under (copy x) (word_of n)
+    ⨾ if (abort heap_overflow ⨾ skip) skip
+    ⨾ rest
+
+-- ---- Pairs
+
+abbrev pub new_cell : (d a b : ℕ) → Body
+new_cell d a b = room 2 (
+    d ≔ operand (copy top)
+    ⨾ store (at (copy top)) (copy a)
+    ⨾ top ≔ plus_word (copy top) (word_of 1)
+    ⨾ store (at (copy top)) (copy b)
+    ⨾ top ≔ plus_word (copy top) (word_of 1)
+    ⨾ skip)
+
+abbrev pub in_unit : (d a : ℕ) → Body
+in_unit d a =
+    flag ≔ under (copy a) (word_of (3 * one_deep))
+    ⨾ if (d ≔ plus_word (copy a) (word_of one_deep) ⨾ skip) skip
+    ⨾ skip
+
+abbrev pub after_succ : (d b : ℕ) → Body
+after_succ d b =
+    flag ≔ equals (copy b) (word_of (2 * one_deep + known 3))
+    ⨾ if (d ≔ operand (word_of (2 * kind + 1)) ⨾ skip) (
+        x ≔ minus_word (copy b) (word_of (one_deep + 2 * kind))
+        ⨾ flag ≔ under (copy x) (word_of kind)
+        ⨾ if (
+            flag ≔ under (copy x) (word_of nat_limit)
+            ⨾ if (d ≔ plus_word (copy x) (word_of (2 * kind + 1)) ⨾ skip) (abort heap_overflow ⨾ skip)
+            ⨾ skip) skip
+        ⨾ skip)
+    ⨾ skip
+
+abbrev pub after_bits : (d b : ℕ) → Body
+after_bits d b =
+    x ≔ minus_word (copy b) (word_of (5 * kind))
+    ⨾ flag ≔ under (copy x) (word_of kind)
+    ⨾ if (d ≔ plus_word (copy x) (word_of (4 * kind)) ⨾ skip) skip
+    ⨾ skip
+
+abbrev pub after_u32 : (d b : ℕ) → Body
+after_u32 d b =
+    x ≔ minus_word (copy b) (word_of (one_deep + 4 * kind + 32 * two_to_32))
+    ⨾ flag ≔ under (copy x) (word_of two_to_32)
+    ⨾ if (d ≔ plus_word (copy x) (word_of kind) ⨾ skip) skip
+    ⨾ skip
+
+-- The bit is in `y`.
+abbrev pub after_fields : (d b : ℕ) → Body
+after_fields d b =
+    flag ≔ equals (copy b) (word_of (2 * one_deep + known 5))
+    ⨾ if (d ≔ plus_word (copy y) (word_of (5 * kind + two_to_32)) ⨾ skip) (
+        x ≔ minus_word (copy b) (word_of (one_deep + 4 * kind))
+        ⨾ flag ≔ under (copy x) (word_of (32 * two_to_32))
+        ⨾ if (
+            z ≔ binary bit_and usize (copy x) (word_of 4294967295)
+            ⨾ y ≔ plus_word (copy y) (copy z)
+            ⨾ y ≔ plus_word (copy y) (copy x)
+            ⨾ d ≔ plus_word (copy y) (word_of (5 * kind + two_to_32))
+            ⨾ skip) skip
+        ⨾ skip)
+    ⨾ skip
+
+abbrev pub after_first : (d a b : ℕ) → Body
+after_first d a b =
+    y ≔ minus_word (copy a) (word_of (one_deep + known 1))
+    ⨾ flag ≔ under (copy y) (word_of 2)
+    ⨾ if (after_fields d b) (
+        Statement.switch (copy a) (
+          arm [ known 4 ] (after_succ d b)
+            (arm [ known 6 ] (after_bits d b)
+              (arm [ known 7 ] (after_u32 d b) (otherwise skip))))
+        ⨾ skip)
+    ⨾ skip
+
+-- What is known about a slot when its block is compiled.
+pub data Fact : Type 0 where
+  is : Word → Fact
+  is_pair : Fact
+
+abbrev pub Facts : Type 0
+Facts = List (ℕ × Fact)
+
+abbrev pub fact : Facts → ℕ → Option Fact
+fact [] _ = none
+fact ((m, f) ∷ rest) n = cond (eqb n m) (some f) (fact rest n)
+
+abbrev pub first_is_plain : Option Fact → Bool
+first_is_plain (some (is (zero, label k))) =
+    cond (same k "Succ") false (cond (same k "WCon") false (cond (same k "U32") false true))
+first_is_plain _ = false
+
+abbrev pub not_unit : Option Fact → Bool
+not_unit (some is_pair) = true
+not_unit _ = false
+
+abbrev pub is_the_unit : Option Fact → Bool
+is_the_unit (some (is (zero, label k))) = same k "()"
+is_the_unit _ = false
+
+-- No packed pair is zero, so zero stands for one that needs a cell.
+abbrev pub or_cell : (d a b : ℕ) → Statement → Body → Body
+or_cell d a b attempt rest =
+    d ≔ operand (word_of 0)
+    ⨾ attempt
+    ⨾ flag ≔ equals (copy d) (word_of 0)
+    ⨾ if (new_cell d a b) skip
+    ⨾ rest
+
+abbrev pub pair_body : Option Fact → Option Fact → (d a b : ℕ) → Body → Body
+pair_body first second d a b rest =
+    cond (is_the_unit second) (or_cell d a b (Statement.block (in_unit d a)) rest)
+      (cond (first_is_plain first && not_unit second)
+        (Statement.block (new_cell d a b) ⨾ rest)
+        (or_cell d a b
+          (Statement.block (
+            flag ≔ equals (copy b) (word_of (known 0))
+            ⨾ if (in_unit d a) (cond (first_is_plain first) skip (after_first d a b))
+            ⨾ skip))
+          rest))
+
+-- Into `d` and the next slot.
+abbrev pub split_body : (d s : ℕ) → Body → Body
+split_body d s rest =
+    flag ≔ under (copy s) (word_of kind)
+    ⨾ if (
+        d ≔ load (at (copy s))
+        ⨾ x ≔ plus_word (copy s) (word_of 1)
+        ⨾ suc d ≔ load (at (copy x))
+        ⨾ skip) (
+        flag ≔ under (copy s) (word_of one_deep)
+        ⨾ if (
+            x ≔ binary (shr wrapping) usize (copy s) (word_of 59)
+            ⨾ Statement.switch (copy x) (
+                arm [ 1 ] (
+                    d ≔ operand (word_of (known 7))
+                    ⨾ suc d ≔ plus_word (copy s) (word_of (one_deep + 3 * kind + 32 * two_to_32))
+                    ⨾ skip)
+                  (arm [ 2 ] (
+                      d ≔ operand (word_of (known 4))
+                      ⨾ flag ≔ equals (copy s) (word_of (2 * kind + 1))
+                      ⨾ if (suc d ≔ operand (word_of (2 * one_deep + known 3)) ⨾ skip)
+                          (suc d ≔ plus_word (copy s) (word_of 4611686018427387903) ⨾ skip)
+                      ⨾ skip)
+                    (arm [ 4 ] (
+                        d ≔ operand (word_of (known 6))
+                        ⨾ suc d ≔ plus_word (copy s) (word_of kind)
+                        ⨾ skip)
+                      (arm [ 5 ] (
+                          y ≔ binary bit_and usize (copy s) (word_of 1)
+                          ⨾ d ≔ plus_word (copy y) (word_of (one_deep + known 1))
+                          ⨾ x ≔ minus_word (copy s) (word_of (5 * kind + two_to_32))
+                          ⨾ flag ≔ under (copy x) (word_of two_to_32)
+                          ⨾ if (suc d ≔ operand (word_of (2 * one_deep + known 5)) ⨾ skip) (
+                              z ≔ binary bit_and usize (copy x) (word_of 4294967295)
+                              ⨾ x ≔ minus_word (copy x) (copy z)
+                              ⨾ z ≔ binary (shr wrapping) usize (copy z) (word_of 1)
+                              ⨾ x ≔ plus_word (copy x) (copy z)
+                              ⨾ suc d ≔ plus_word (copy x) (word_of (one_deep + 4 * kind))
+                              ⨾ skip)
+                          ⨾ skip)
+                        (otherwise (abort user_abort ⨾ skip))))))
+            ⨾ skip) (
+            d ≔ minus_word (copy s) (word_of one_deep)
+            ⨾ suc d ≔ operand (word_of (known 0))
+            ⨾ skip)
+        ⨾ skip)
+    ⨾ rest
+
+-- ---- Operators
+
+abbrev pub arithmetic : BinaryOp → (d a b : ℕ) → Body → Body
+arithmetic op d a b rest =
+    a32 ≔ truncating_cast usize (int u32) (copy a)
+    ⨾ b32 ≔ truncating_cast usize (int u32) (copy b)
+    ⨾ c32 ≔ binary op (int u32) (copy a32) (copy b32)
+    ⨾ d ≔ cast (int u32) usize (copy c32)
+    ⨾ d ≔ plus_word (copy d) (word_of kind)
+    ⨾ rest
+
+abbrev pub operate_body : Operator → (d a b : ℕ) → Body → Body
+operate_body plus d a b rest = arithmetic (add wrapping) d a b rest
+operate_body minus d a b rest = arithmetic (sub wrapping) d a b rest
+operate_body times d a b rest = arithmetic (mul wrapping) d a b rest
+operate_body compare d a b rest =
+    flag ≔ under (copy a) (copy b)
+    ⨾ if (d ≔ operand (word_of (one_deep + known 13)) ⨾ skip) (
+        flag ≔ under (copy b) (copy a)
+        ⨾ if (d ≔ operand (word_of (one_deep + known 11)) ⨾ skip)
+            (d ≔ operand (word_of (one_deep + known 12)) ⨾ skip)
+        ⨾ skip)
+    ⨾ rest
+operate_body meet d a b rest =
+    flag ≔ under (copy a) (copy b)
+    ⨾ if (d ≔ operand (copy a) ⨾ skip) (d ≔ operand (copy b) ⨾ skip)
+    ⨾ rest
+
+-- ---- Blocks
+
+-- A definition with a number of arguments, and the number of its block.
+abbrev pub Entries : Type 0
+Entries = List (String × ℕ × ℕ)
+
+abbrev pub entry_of : Entries → String → ℕ → ℕ
+entry_of [] _ _ = 0
+entry_of ((j, m, block) ∷ rest) k n = cond (same j k && eqb m n) block (entry_of rest k n)
+
+-- The blocks inside a block's code are numbered in the order of `blocks`.
+abbrev pub inner : Code → ℕ
+inner (give _) = 0
+inner stuck = 0
+inner (put _ _ rest) = inner rest
+inner (pair _ _ _ rest) = inner rest
+inner (split _ _ rest) = inner rest
+inner (choose _ _ hit miss) = inner hit + inner miss
+inner (operate _ _ _ _ rest) = inner rest
+inner (close _ _ body rest) = suc (inner body + inner rest)
+inner (jump _ _) = 0
+inner (call _ _ _ _ rest) = suc (inner rest)
+inner (apart _ _ _ _ body rest) = suc (inner body + suc (inner rest))
+
+abbrev pub store_all : List ℕ → Body → Body
+store_all [] rest = rest
+store_all (s ∷ more) rest =
+    store (at (copy x)) (copy s) ⨾ x ≔ plus_word (copy x) (word_of 1) ⨾ store_all more rest
+
+abbrev pub load_all : List ℕ → Body → Body
+load_all [] rest = rest
+load_all (s ∷ more) rest =
+    x ≔ plus_word (copy x) (word_of 1) ⨾ s ≔ load (at (copy x)) ⨾ load_all more rest
+
+mod _ (labels : List String) (entries : Entries) (transfers : ℕ) where
+  abbrev pub slot : ℕ → ℕ
+  slot s = 12 + (transfers + s)
+
+  abbrev pub slots : List ℕ → List ℕ
+  slots [] = []
+  slots (s ∷ rest) = slot s ∷ slots rest
+
+  abbrev pub pass : (first : ℕ) → List Slot → Body → Body
+  pass _ [] rest = rest
+  pass i (some s ∷ more) rest = transfer i ≔ operand (copy (slot s)) ⨾ pass (suc i) more rest
+  pass i (none ∷ more) rest = transfer i ≔ operand (word_of 0) ⨾ pass (suc i) more rest
+
+  abbrev pub receive : (first count : ℕ) → Body → Body
+  receive _ zero rest = rest
+  receive i (suc count) rest =
+      slot i ≔ operand (copy (transfer i)) ⨾ receive (suc i) count rest
+
+  abbrev pub go : Target → List Slot → Body
+  go (function k n) args =
+      pass 0 args (block_number ≔ operand (word_of (entry_of entries k n)) ⨾ skip)
+  go (closure s) args =
+      pass 0 args (
+          transfer 1 ≔ operand (copy (slot s))
+          ⨾ block_number ≔ load (at (copy (slot s)))
+          ⨾ skip)
+
+  -- Leaves a frame, which is a block's number and then the slots that it needs.
+  abbrev pub push : (block : ℕ) → (saved : List ℕ) → Body → Body
+  push block saved rest = room (suc (length saved)) (
+      stack ≔ minus_word (copy stack) (word_of (suc (length saved)))
+      ⨾ store (at (copy stack)) (word_of block)
+      ⨾ x ≔ plus_word (copy stack) (word_of 1)
+      ⨾ store_all (slots saved) rest)
+
+  abbrev pub somes : List ℕ → List Slot
+  somes [] = []
+  somes (s ∷ rest) = some s ∷ somes rest
+
+  abbrev pub emit : Code → Facts → (next : ℕ) → Body
+  emit (give s) _ _ =
+      transfer 0 ≔ operand (copy (slot s)) ⨾ block_number ≔ load (at (copy stack)) ⨾ skip
+  emit stuck _ _ = abort user_abort ⨾ skip
+  emit (put d w rest) facts next =
+      slot d ≔ operand (word_of (number labels w)) ⨾ emit rest ((d, is w) ∷ facts) next
+  emit (pair d a b rest) facts next =
+      pair_body (fact facts a) (fact facts b) (slot d) (slot a) (slot b)
+        (emit rest ((d, is_pair) ∷ facts) next)
+  emit (split d s rest) facts next = split_body (slot d) (slot s) (emit rest facts next)
+  emit (choose s k hit miss) facts next =
+      flag ≔ equals (copy (slot s)) (word_of (label_number labels k))
+      ⨾ if (emit hit facts next) (emit miss facts (next + inner hit))
+      ⨾ skip
+  emit (operate o d a b rest) facts next =
+      operate_body o (slot d) (slot a) (slot b) (emit rest facts next)
+  emit (close d captures body rest) facts next =
+      room (suc (length captures)) (
+        store (at (copy top)) (word_of next)
+        ⨾ slot d ≔ operand (copy top)
+        ⨾ x ≔ plus_word (copy top) (word_of 1)
+        ⨾ store_all (slots captures) (
+          top ≔ operand (copy x) ⨾ emit rest facts (suc (next + inner body))))
+  emit (jump target args) _ _ = go target args
+  emit (call target args _ saved _) _ next = push next saved (go target args)
+  emit (apart captures args _ saved body _) _ next =
+      push (suc (next + inner body)) saved (
+        pass 0 (somes captures ++ args) (block_number ≔ operand (word_of next) ⨾ skip))
+
+  -- The code from the number `next` on, each with what brings its slots in.
+  abbrev pub block_of_arguments : (count : ℕ) → Code → (next : ℕ) → Body
+  block_of_arguments count c next = receive 0 count (emit c [] next)
+
+  abbrev pub block_of_closure : (captures : ℕ) → Code → (next : ℕ) → Body
+  block_of_closure count c next =
+      x ≔ operand (copy (transfer 1))
+      ⨾ load_all (slots (up_to count)) (slot count ≔ operand (copy (transfer 0)) ⨾ emit c [] next)
+    where
+      up_from : (first count : ℕ) → List ℕ
+      up_from _ zero = []
+      up_from i (suc n) = i ∷ up_from (suc i) n
+      up_to : ℕ → List ℕ
+      up_to n = up_from 0 n
+
+  abbrev pub block_of_return : (d : ℕ) (saved : List ℕ) → Code → (next : ℕ) → Body
+  block_of_return d saved c next =
+      x ≔ operand (copy stack)
+      ⨾ load_all (slots saved) (
+        stack ≔ plus_word (copy x) (word_of 1)
+        ⨾ slot d ≔ operand (copy (transfer 0))
+        ⨾ emit c [] next)
+
+  abbrev pub blocks : Code → (next : ℕ) → (after : Arms) → Arms
+  blocks (give _) _ after = after
+  blocks stuck _ after = after
+  blocks (put _ _ rest) next after = blocks rest next after
+  blocks (pair _ _ _ rest) next after = blocks rest next after
+  blocks (split _ _ rest) next after = blocks rest next after
+  blocks (choose _ _ hit miss) next after = blocks hit next (blocks miss (next + inner hit) after)
+  blocks (operate _ _ _ _ rest) next after = blocks rest next after
+  blocks (close _ captures body rest) next after =
+      arm [ next ] (block_of_closure (length captures) body (suc next))
+        (blocks body (suc next) (blocks rest (suc (next + inner body)) after))
+  blocks (jump _ _) _ after = after
+  blocks (call _ _ d saved rest) next after =
+      arm [ next ] (block_of_return d saved rest (suc next)) (blocks rest (suc next) after)
+  blocks (apart captures args d saved body rest) next after =
+      let back = suc (next + inner body) in
+      arm [ next ] (block_of_arguments (length captures + length args) body (suc next))
+        (blocks body (suc next)
+          (arm [ back ] (block_of_return d saved rest (suc back)) (blocks rest (suc back) after)))
+
+-- ---- Whole programs
+
+-- A definition with a number of arguments, and its code.
+abbrev pub Routine : Type 0
+Routine = String × ℕ × Code
+
+abbrev pub entries_from : ℕ → List Routine → Entries
+entries_from _ [] = []
+entries_from n ((k, count, c) ∷ rest) =
+    (k, count, n) ∷ entries_from (suc (n + inner c)) rest
+
+abbrev pub all_blocks : List String → Entries → (transfers : ℕ) → List Routine → (next : ℕ) → Arms
+all_blocks labels entries transfers [] _ = otherwise (abort user_abort ⨾ skip)
+all_blocks labels entries transfers ((k, count, c) ∷ rest) next =
+    arm [ next ] (block_of_arguments labels entries transfers count c (suc next))
+      (blocks labels entries transfers c (suc next)
+        (all_blocks labels entries transfers rest (suc (next + inner c))))
+
+abbrev pub most_transfers : Code → ℕ
+most_transfers (put _ _ rest) = most_transfers rest
+most_transfers (pair _ _ _ rest) = most_transfers rest
+most_transfers (split _ _ rest) = most_transfers rest
+most_transfers (choose _ _ hit miss) = max (most_transfers hit) (most_transfers miss)
+most_transfers (operate _ _ _ _ rest) = most_transfers rest
+most_transfers (close _ _ body rest) = max (most_transfers body) (most_transfers rest)
+most_transfers (jump _ args) = length args
+most_transfers (call _ args _ _ rest) = max (length args) (most_transfers rest)
+most_transfers (apart captures args _ _ body rest) =
+    max (length captures + length args) (max (most_transfers body) (most_transfers rest))
+most_transfers _ = 0
+
+abbrev pub most_slots : Code → ℕ
+most_slots (put d _ rest) = max (suc d) (most_slots rest)
+most_slots (pair d _ _ rest) = max (suc d) (most_slots rest)
+most_slots (split d _ rest) = max (suc (suc d)) (most_slots rest)
+most_slots (choose _ _ hit miss) = max (most_slots hit) (most_slots miss)
+most_slots (operate _ d _ _ rest) = max (suc d) (most_slots rest)
+most_slots (close d captures body rest) =
+    max (max (suc d) (suc (length captures))) (max (most_slots body) (most_slots rest))
+most_slots (call _ _ d _ rest) = max (suc d) (most_slots rest)
+most_slots (apart captures args d _ body rest) =
+    max (max (suc d) (length captures + length args)) (max (most_slots body) (most_slots rest))
+most_slots _ = 0
+
+abbrev pub most : (Routine → ℕ) → List Routine → ℕ
+most f [] = 0
+most f (one ∷ rest) = max (f one) (most f rest)
+
+abbrev pub words : ℕ → List Ty
+words zero = []
+words (suc n) = usize ∷ words n
+
+abbrev pub clear : (first count : ℕ) → Body → Body
+clear _ zero rest = rest
+clear i (suc n) rest = i ≔ operand (word_of 0) ⨾ clear (suc i) n rest
+
+abbrev pub pass_numbers : (first : ℕ) → List ℕ → Body → Body
+pass_numbers _ [] rest = rest
+pass_numbers i (n ∷ more) rest =
+    transfer i ≔ operand (word_of (kind + n)) ⨾ pass_numbers (suc i) more rest
+
+-- Block 0 ends the program with the low byte of a `U32`.
+abbrev pub last_block : Body
+last_block =
+    status ≔ truncating_cast usize (int u8) (copy (transfer 0)) ⨾ return (copy status) ⨾ skip
+
+abbrev pub main_of : List String → List Routine → (capacity : ℕ) → (arguments : List ℕ) → Function
+main_of labels routines capacity arguments =
+    let entries = entries_from 1 routines in
+    let transfers = max 2 (max (length arguments) (most (λ (_, _, c). most_transfers c) routines)) in
+    let count = max 1 (most (λ (_, n, c). max n (most_slots c)) routines) in
+    record {
+      generics = record { parameter_count = 0; terms = [] };
+      parameters = [];
+      result = int u8;
+      variables =
+          raw_pointer ∷ words 6
+          ++ bool ∷ int u32 ∷ int u32 ∷ int u32 ∷ int u8 ∷ words (transfers + count);
+      body =
+          base ≔ intrinsic map_pages [ word_of (8 * capacity) ]
+          ⨾ x ≔ intrinsic addr [ copy base ]
+          ⨾ Statement.switch (copy x) (arm [ 0 ] (abort heap_overflow ⨾ skip) (otherwise skip))
+          ⨾ clear 12 (transfers + count) (
+            block_number ≔ operand (word_of 1)
+            ⨾ top ≔ operand (word_of 1)
+            ⨾ stack ≔ minus_word (word_of capacity) (word_of 1)
+            ⨾ store (at (copy stack)) (word_of 0)
+            ⨾ pass_numbers 0 arguments (
+              Statement.loop (
+                Statement.switch (copy block_number)
+                  (arm [ 0 ] last_block (all_blocks labels entries transfers routines 1))
+                ⨾ skip)
+              ⨾ skip));
+    }
+
+-- ---- What a program needs
+
+abbrev pub Name : Type 0
+Name = String × ℕ
+
+abbrev pub callees : Code → List Name
+callees (put _ _ rest) = callees rest
+callees (pair _ _ _ rest) = callees rest
+callees (split _ _ rest) = callees rest
+callees (choose _ _ hit miss) = callees hit ++ callees miss
+callees (operate _ _ _ _ rest) = callees rest
+callees (close _ _ body rest) = callees body ++ callees rest
+callees (jump (function k n) _) = [ (k, n) ]
+callees (call (function k n) _ _ _ rest) = (k, n) ∷ callees rest
+callees (call (closure _) _ _ _ rest) = callees rest
+callees (apart _ _ _ _ body rest) = callees body ++ callees rest
+callees _ = []
+
+abbrev pub is_among : Name → List Routine → Bool
+is_among _ [] = false
+is_among (k, n) ((j, m, _) ∷ rest) = cond (same j k && eqb m n) true (is_among (k, n) rest)
+
+-- Follows the calls from these names, and puts each new routine at the end.
+abbrev pub gather : (steps : ℕ) → Book → List Name → List Routine → List Routine
+gather zero _ _ found = found
+gather (suc steps) book [] found = found
+gather (suc steps) book ((k, n) ∷ rest) found =
+    cond (is_among (k, n) found) (gather steps book rest found) (
+      let c = function_code book (get book k) n in
+      gather steps book (callees c ++ rest) (found ++ [ (k, n, c) ]))
+
+abbrev pub is_label : String → List String → Bool
+is_label _ [] = false
+is_label k (j ∷ rest) = cond (same j k) true (is_label k rest)
+
+abbrev pub with_label : String → List String → List String
+with_label k labels = cond (is_label k labels) labels (labels ++ [ k ])
+
+abbrev pub labels_in : Code → List String → List String
+labels_in (put _ (_, label k) rest) labels = labels_in rest (with_label k labels)
+labels_in (put _ _ rest) labels = labels_in rest labels
+labels_in (pair _ _ _ rest) labels = labels_in rest labels
+labels_in (split _ _ rest) labels = labels_in rest labels
+labels_in (choose _ k hit miss) labels = labels_in miss (labels_in hit (with_label k labels))
+labels_in (operate _ _ _ _ rest) labels = labels_in rest labels
+labels_in (close _ _ body rest) labels = labels_in rest (labels_in body labels)
+labels_in (call _ _ _ _ rest) labels = labels_in rest labels
+labels_in (apart _ _ _ _ body rest) labels = labels_in rest (labels_in body labels)
+labels_in _ labels = labels
+
+abbrev pub all_labels : List Routine → List String → List String
+all_labels [] labels = labels
+all_labels ((_, _, c) ∷ rest) labels = all_labels rest (labels_in c labels)
+
+abbrev pub all_among : List Name → List Routine → Bool
+all_among [] _ = true
+all_among (one ∷ rest) found = is_among one found && all_among rest found
+
+abbrev pub is_closed : List Routine → List Routine → Bool
+is_closed [] _ = true
+is_closed ((_, _, c) ∷ rest) found = all_among (callees c) found && is_closed rest found
+
+abbrev pub routines_of : Book → String → (arguments : ℕ) → List Routine
+routines_of book k n = gather 1000000 book [ (k, n) ] []
+
+-- The program that calls a definition with these numbers, in a memory of `capacity` words.
+abbrev pub main_from : List Routine → (capacity : ℕ) → (arguments : List ℕ) → Option Function
+main_from routines capacity arguments =
+    cond (is_closed routines routines)
+      (some (main_of (all_labels routines known_labels) routines capacity arguments)) none
+
+abbrev pub crate_of : Function → CrateCode
+crate_of f = record {
+  types = [];
+  impls = [];
+  functions = [ (0, f) ];
+  statics = [];
+  thread_locals = [];
+}
+
+abbrev pub source_of : Function → Source
+source_of f =
+    let program = link x86_64 limits linux_calls [ crate_of f ] in
+    record {
+      declarations = program.declarations;
+      functions = program.functions;
+      statics = λ _. none;
+      main = 0;
+    }

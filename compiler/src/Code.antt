@@ -1,0 +1,441 @@
+-- Block code, and the compiler from BendTT terms to it.
+--
+-- A block's variables are numbered slots. Each is set once, so a slot never changes under a name.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌
+from Prim.Native.String use String
+from BendMir.Bend use
+    Book, Quantity, Term, all, ann, app, efq, enu, eql, get, lab, lam, lett, live, mat, min, once, prj, ref,
+    rfl, rwt, same, sig, takes, tup, typ, var
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- ---- Words
+
+-- `bits k m` is a `Word` of `k` bits, for `k` from 1 to 32, and `fields k m` is that constructor's
+-- fields. `nat` starts from 1.
+pub data Atom : Type 0 where
+  cell code u32 nat : ℕ → Atom
+  label : String → Atom
+  bits fields : (size number : ℕ) → Atom
+
+-- `(depth, a)` is `a` in that many pairs `(…, ())`.
+abbrev pub Word : Type 0
+Word = ℕ × Atom
+
+abbrev pub unit_word : Word
+unit_word = (0, label "()")
+
+abbrev pub nothing : Word
+nothing = (0, cell 0)
+
+abbrev pub deepest : ℕ
+deepest = 3
+
+abbrev pub nat_limit : ℕ
+nat_limit = 576460752303423487
+
+pub data Packed : Type 0 where
+  word : Word → Packed
+  too_large : Packed
+  in_a_cell : Packed
+
+abbrev pub bit_of : String → Option ℕ
+bit_of k = cond (same k "False") (some 0) (cond (same k "True") (some 1) none)
+
+abbrev pub pack_unit : Word → Packed
+pack_unit (depth, a) = cond (ltb depth deepest) (word (suc depth, a)) in_a_cell
+
+abbrev pub pack_succ : Word → Packed
+pack_succ (suc (suc zero), label k) = cond (same k "Zero") (word (0, nat 1)) in_a_cell
+pack_succ (suc zero, nat n) = cond (ltb n nat_limit) (word (0, nat (suc n))) too_large
+pack_succ _ = in_a_cell
+
+abbrev pub pack_bits : Word → Packed
+pack_bits (zero, fields k m) = word (0, bits k m)
+pack_bits _ = in_a_cell
+
+abbrev pub pack_u32 : Word → Packed
+pack_u32 (suc zero, bits k m) = cond (eqb k 32) (word (0, u32 m)) in_a_cell
+pack_u32 _ = in_a_cell
+
+abbrev pub pack_fields : (bit : ℕ) → Word → Packed
+pack_fields bit (suc (suc zero), label k) = cond (same k "WNil") (word (0, fields 1 bit)) in_a_cell
+pack_fields bit (suc zero, bits k m) =
+    cond (ltb k 32) (word (0, fields (suc k) (m * 2 + bit))) in_a_cell
+pack_fields _ _ = in_a_cell
+
+abbrev pub is_unit : Word → Bool
+is_unit (zero, label k) = same k "()"
+is_unit _ = false
+
+abbrev pub pack_pair : Word → Word → Packed
+pack_pair (zero, label k) b =
+    cond (same k "Succ") (pack_succ b)
+      (cond (same k "WCon") (pack_bits b) (cond (same k "U32") (pack_u32 b) in_a_cell))
+pack_pair (suc zero, label k) b = elim (bit_of k) [ some bit ↦ pack_fields bit b | none ↦ in_a_cell ]
+pack_pair _ _ = in_a_cell
+
+-- The word of a pair, if it needs no cell.
+abbrev pub pack : Word → Word → Packed
+pack a b = cond (is_unit b) (pack_unit a) (pack_pair a b)
+
+-- ---- Code
+
+pub data Operator : Type 0 where
+  plus minus times compare meet : Operator
+
+-- A slot, or `none` for a dead argument.
+abbrev pub Slot : Type 0
+Slot = Option ℕ
+
+pub data Target : Type 0 where
+  function : String → (arguments : ℕ) → Target
+  closure : (slot : ℕ) → Target
+
+pub data Code : Type 0 where
+  give : (slot : ℕ) → Code
+  stuck : Code
+  put : (d : ℕ) → Word → (rest : Code) → Code
+  pair : (d first second : ℕ) → (rest : Code) → Code
+  split : (d slot : ℕ) → (rest : Code) → Code  -- into `d` and the slot after it
+  choose : (slot : ℕ) → String → (hit miss : Code) → Code
+  operate : Operator → (d first second : ℕ) → (rest : Code) → Code
+  -- The body has the captured slots first and then its argument.
+  close : (d : ℕ) → (captures : List ℕ) → (body rest : Code) → Code
+  jump : Target → List Slot → Code
+  call : Target → List Slot → (d : ℕ) → (saved : List ℕ) → (rest : Code) → Code
+  -- The body has the captured slots first and then the arguments.
+  apart : (captures : List ℕ) → List Slot → (d : ℕ) → (saved : List ℕ) → (body rest : Code) → Code
+
+abbrev pub used : List Slot → List ℕ
+used [] = []
+used (some s ∷ rest) = s ∷ used rest
+used (none ∷ rest) = used rest
+
+abbrev pub target_slots : Target → List ℕ
+target_slots (function _ _) = []
+target_slots (closure s) = [ s ]
+
+-- The slots that code reads before it may set them.
+abbrev pub reads : Code → List ℕ
+reads (give s) = [ s ]
+reads stuck = []
+reads (put _ _ rest) = reads rest
+reads (pair _ a b rest) = a ∷ b ∷ reads rest
+reads (split _ s rest) = s ∷ reads rest
+reads (choose s _ hit miss) = s ∷ reads hit ++ reads miss
+reads (operate _ _ a b rest) = a ∷ b ∷ reads rest
+reads (close _ captures _ rest) = captures ++ reads rest
+reads (jump target slots) = target_slots target ++ used slots
+reads (call target slots _ saved _) = target_slots target ++ used slots ++ saved
+reads (apart captures slots _ saved _ _) = captures ++ used slots ++ saved
+
+abbrev pub has : ℕ → List ℕ → Bool
+has _ [] = false
+has n (m ∷ rest) = cond (eqb n m) true (has n rest)
+
+-- Those below a bound, once each.
+abbrev pub below : (bound : ℕ) → List ℕ → List ℕ
+below bound [] = []
+below bound (n ∷ rest) =
+    let others = below bound rest in
+    cond (ltb n bound && cond (has n others) false true) (n ∷ others) others
+
+-- ---- Variables
+
+abbrev pub lower : List ℕ → List ℕ
+lower [] = []
+lower (zero ∷ rest) = lower rest
+lower (suc n ∷ rest) = n ∷ lower rest
+
+abbrev pub when : Bool → List ℕ → List ℕ
+when true xs = xs
+when false _ = []
+
+-- The variables that the live part of a term uses.
+abbrev pub variables : Term → List ℕ
+variables (var i) = [ i ]
+variables (ref _) = []
+variables (ann x _) = variables x
+variables (lam _ f) = lower (variables f)
+variables (app q f x) = variables f ++ when (live q) (variables x)
+variables (tup q a b) = when (live q) (variables a) ++ variables b
+variables (prj h) = variables h
+variables (lab _) = []
+variables (mat _ h m) = variables h ++ variables m
+variables efq = []
+variables (lett q v f) = when (live q) (variables v) ++ lower (variables f)
+variables (typ _) = []
+variables (min a b) = variables a ++ variables b
+variables (all _ _ _) = []
+variables (sig _ _ _) = []
+variables (enu _) = []
+variables (eql _ _ _) = []
+variables rfl = []
+variables (rwt _ _ f) = variables f
+
+abbrev pub slot_of : List Slot → ℕ → Slot
+slot_of [] _ = none
+slot_of (s ∷ _) zero = s
+slot_of (_ ∷ rest) (suc i) = slot_of rest i
+
+abbrev pub add_slot : Slot → List ℕ → List ℕ
+add_slot none slots = slots
+add_slot (some s) slots = cond (has s slots) slots (s ∷ slots)
+
+abbrev pub slots_of : List Slot → List ℕ → List ℕ
+slots_of scope [] = []
+slots_of scope (i ∷ rest) = add_slot (slot_of scope i) (slots_of scope rest)
+
+abbrev pub place : List ℕ → (first : ℕ) → ℕ → Slot
+place [] _ _ = none
+place (m ∷ rest) first n = cond (eqb n m) (some first) (place rest (suc first) n)
+
+-- The scope in a block that has these slots first.
+abbrev pub moved : List ℕ → List Slot → List Slot
+moved captures [] = []
+moved captures (some s ∷ rest) = place captures 0 s ∷ moved captures rest
+moved captures (none ∷ rest) = none ∷ moved captures rest
+
+abbrev pub numbered : (first count : ℕ) → List Slot
+numbered _ zero = []
+numbered first (suc count) = some first ∷ numbered (suc first) count
+
+-- ---- The compiler
+
+abbrev pub if_word : Packed → Option Word
+if_word (word it) = some it
+if_word too_large = none
+if_word in_a_cell = none
+
+abbrev pub pack_both : Option Word → Option Word → Option Word
+pack_both (some x) (some y) = if_word (pack x y)
+pack_both _ _ = none
+
+-- The word of a closed term that needs no cell.
+abbrev pub constant : Term → Option Word
+constant (lab k) = some (0, label k)
+constant (tup once a b) = pack_both (constant a) (constant b)
+constant _ = none
+
+abbrev pub operator_of : String → Option Operator
+operator_of k =
+    cond (same k "U32.add") (some plus)
+      (cond (same k "U32.sub") (some minus)
+        (cond (same k "U32.mul") (some times) (cond (same k "U32.cmp") (some compare) none)))
+
+-- What comes after an expression: nothing, or code that gets the result's slot and the next free one.
+pub data Rest : Type 0 where
+  last : Rest
+  next : (ℕ → ℕ → Code) → Rest
+
+abbrev pub follow : Rest → (slot free : ℕ) → Code
+follow last s _ = give s
+follow (next more) s d = more s d
+
+pub data Head : Type 0 where
+  named : String → Head
+  held : (slot : ℕ) → Head
+  -- A tree, as code in this block and as code in a block with these captured slots.
+  written : (captures : List ℕ) → (here there : List Slot → ℕ → Code) → Head
+
+abbrev pub calling : Target → List Slot → (d : ℕ) → Rest → Code
+calling target slots d last = jump target slots
+calling target slots d (next more) =
+    let rest = more d (suc d) in call target slots d (below d (reads rest)) rest
+
+abbrev pub apply_all : (slot : ℕ) → List Slot → (d : ℕ) → Rest → Code
+apply_all s [] d rest = follow rest s d
+apply_all s (x ∷ []) d rest = calling (closure s) [ x ] d rest
+apply_all s (x ∷ y ∷ more) d rest =
+    calling (closure s) [ x ] d (next λ s' d'. apply_all s' (y ∷ more) d' rest)
+
+abbrev pub result_in : (d : ℕ) → Rest → Code
+result_in d rest = follow rest d (suc d)
+
+mod _ (book : Book) where
+  abbrev pub named_constant : Option Term → Option Word
+  named_constant (some body) = constant body
+  named_constant none = none
+
+  abbrev pub by_name : String → List Slot → (d : ℕ) → Rest → Code
+  by_name k [] d rest = elim (named_constant (get book k)) [
+    | some w ↦ put d w (result_in d rest)
+    | none ↦ calling (function k 0) [] d rest
+  ]
+  by_name k (some a ∷ some b ∷ []) d rest = elim (operator_of k) [
+    | some o ↦ operate o d a b (result_in d rest)
+    | none ↦ calling (function k 2) (some a ∷ some b ∷ []) d rest
+  ]
+  by_name k slots d rest = calling (function k (length slots)) slots d rest
+
+  abbrev pub invoke : Head → List Slot → (d : ℕ) → Rest → Code
+  invoke (named k) slots d rest = by_name k slots d rest
+  invoke (held s) slots d rest = apply_all s slots d rest
+  invoke (written _ here _) slots d last = here slots d
+  invoke (written captures _ there) slots d (next more) =
+      let rest = more d (suc d) in
+      let first = length captures in
+      apart captures slots d (below d (reads rest))
+        (there (numbered first (length slots)) (first + length slots)) rest
+
+  -- The generators of a term's code. `variables` are those that its live part uses.
+  pub record Parts : Type 0 where
+    -- As a node of a case tree that has its next argument.
+    pub enter : (scope : List Slot) → Slot → (pending : List Slot) → (d : ℕ) → Code
+    -- As a case tree, in code that ends the block.
+    pub tree : (scope pending : List Slot) → (d : ℕ) → Code
+    -- As the head and the arguments of a call, from left to right.
+    pub spine : (scope : List Slot) → (d : ℕ) → (Head → List Slot → ℕ → Code) → Code
+    pub expression : (scope : List Slot) → (d : ℕ) → Rest → Code
+
+  abbrev pub leaf : ((scope : List Slot) → (d : ℕ) → (Head → List Slot → ℕ → Code) → Code)
+      → (scope pending : List Slot) → (d : ℕ) → Code
+  leaf spine scope pending d = spine scope d λ head slots d'. invoke head (slots ++ pending) d' last
+
+  abbrev pub closing : (variables : List ℕ)
+      → (enter : (scope : List Slot) → Slot → (pending : List Slot) → (d : ℕ) → Code)
+      → (scope : List Slot) → (d : ℕ) → Rest → Code
+  closing variables enter scope d rest =
+      let captures = slots_of scope variables in
+      let first = length captures in
+      close d captures (enter (moved captures scope) (some first) [] (suc first)) (result_in d rest)
+
+  abbrev pub node_tree : (variables : List ℕ)
+      → (enter : (scope : List Slot) → Slot → (pending : List Slot) → (d : ℕ) → Code)
+      → (scope pending : List Slot) → (d : ℕ) → Code
+  node_tree variables enter scope [] d = closing variables enter scope d last
+  node_tree variables enter scope (x ∷ pending) d = enter scope x pending d
+
+  -- A λ or a λ-match.
+  abbrev pub node_parts : (variables : List ℕ)
+      → (enter : (scope : List Slot) → Slot → (pending : List Slot) → (d : ℕ) → Code) → Parts
+  node_parts variables enter = record {
+    enter = enter;
+    tree = node_tree variables enter;
+    spine = λ scope d more.
+        let captures = slots_of scope variables in
+        more (written captures (node_tree variables enter scope)
+            (node_tree variables enter (moved captures scope))) [] d;
+    expression = closing variables enter;
+  }
+
+  abbrev pub no_node : (scope : List Slot) → Slot → (pending : List Slot) → (d : ℕ) → Code
+  no_node _ _ _ _ = stuck
+
+  abbrev pub held_spine : ((scope : List Slot) → (d : ℕ) → Rest → Code)
+      → (scope : List Slot) → (d : ℕ) → (Head → List Slot → ℕ → Code) → Code
+  held_spine expression scope d more = expression scope d (next λ s d'. more (held s) [] d')
+
+  abbrev pub other_parts : ((scope : List Slot) → (d : ℕ) → Rest → Code) → Parts
+  other_parts expression = record {
+    enter = no_node;
+    tree = leaf (held_spine expression);
+    spine = held_spine expression;
+    expression = expression;
+  }
+
+  abbrev pub junk : (scope : List Slot) → (d : ℕ) → Rest → Code
+  junk _ d rest = put d nothing (result_in d rest)
+
+  abbrev pub in_slot : Slot → (d : ℕ) → Rest → Code
+  in_slot (some s) d rest = follow rest s d
+  in_slot none _ _ = stuck
+
+  abbrev pub enter_lam : Quantity → Parts
+      → (scope : List Slot) → Slot → (pending : List Slot) → (d : ℕ) → Code
+  enter_lam q f scope x pending d = f.tree (cond (live q) x none ∷ scope) pending d
+
+  abbrev pub enter_prj : Parts → (scope : List Slot) → Slot → (pending : List Slot) → (d : ℕ) → Code
+  enter_prj h scope (some s) pending d =
+      split d s (h.tree scope (some d ∷ some (suc d) ∷ pending) (suc (suc d)))
+  enter_prj h scope none pending d = stuck
+
+  abbrev pub enter_mat : String → Parts → Parts
+      → (scope : List Slot) → Slot → (pending : List Slot) → (d : ℕ) → Code
+  enter_mat k h m scope (some s) pending d =
+      choose s k (h.tree scope pending d) (m.tree scope (some s ∷ pending) d)
+  enter_mat k h m scope none pending d = stuck
+
+  abbrev pub app_spine : Quantity → Parts → Parts
+      → (scope : List Slot) → (d : ℕ) → (Head → List Slot → ℕ → Code) → Code
+  app_spine q f x scope d more = f.spine scope d λ head slots d'.
+      cond (live q) (x.expression scope d' (next λ s d''. more head (slots ++ [ some s ]) d''))
+        (more head (slots ++ [ none ]) d')
+
+  -- A λ-match that is applied to a variable is still in the tree.
+  abbrev pub app_tree : Quantity → (function argument : Term) → Parts
+      → (as_call : (scope pending : List Slot) → (d : ℕ) → Code)
+      → (scope pending : List Slot) → (d : ℕ) → Code
+  app_tree q f (var i) parts as_call scope pending d =
+      cond (takes f) (parts.tree scope (cond (live q) (slot_of scope i) none ∷ pending) d)
+        (as_call scope pending d)
+  app_tree _ _ _ _ as_call scope pending d = as_call scope pending d
+
+  abbrev pub pair_with : Quantity → Parts → Parts
+      → (scope : List Slot) → (d : ℕ) → Rest → Code
+  pair_with q a b scope d rest =
+      cond (live q)
+        (a.expression scope d (next λ s d'.
+          b.expression scope d' (next λ s' d''. pair d'' s s' (result_in d'' rest))))
+        (put d nothing (b.expression scope (suc d) (next λ s d'. pair d' d s (result_in d' rest))))
+
+  abbrev pub pair_code : Option Word → Quantity → Parts → Parts
+      → (scope : List Slot) → (d : ℕ) → Rest → Code
+  pair_code (some w) _ _ _ scope d rest = put d w (result_in d rest)
+  pair_code none q a b scope d rest = pair_with q a b scope d rest
+
+  abbrev pub let_code : Quantity → Parts → Parts → (scope : List Slot) → (d : ℕ) → Rest → Code
+  let_code q v f scope d rest =
+      cond (live q) (v.expression scope d (next λ s d'. f.expression (some s ∷ scope) d' rest))
+        (f.expression (none ∷ scope) d rest)
+
+  abbrev pub min_code : Parts → Parts → (scope : List Slot) → (d : ℕ) → Rest → Code
+  min_code a b scope d rest = a.expression scope d (next λ s d'.
+      b.expression scope d' (next λ s' d''. operate meet d'' s s' (result_in d'' rest)))
+
+  abbrev pub parts : Term → Parts
+  parts (var i) = other_parts λ scope d rest. in_slot (slot_of scope i) d rest
+  parts (ref k) =
+      let spine = λ (scope : List Slot) (d : ℕ) (more : Head → List Slot → ℕ → Code).
+        more (named k) [] d in
+      record {
+        enter = no_node;
+        tree = leaf spine;
+        spine = spine;
+        expression = λ _ d rest. by_name k [] d rest;
+      }
+  parts (ann x _) = other_parts (parts x).expression
+  parts (lam q f) = node_parts (variables (lam q f)) (enter_lam q (parts f))
+  parts (prj h) = node_parts (variables (prj h)) (enter_prj (parts h))
+  parts (mat k h m) = node_parts (variables (mat k h m)) (enter_mat k (parts h) (parts m))
+  parts efq = node_parts [] no_node
+  parts (app q f x) =
+      let own = parts f in
+      let spine = app_spine q own (parts x) in
+      record {
+        enter = no_node;
+        tree = app_tree q f x own (leaf spine);
+        spine = spine;
+        expression = λ scope d rest. spine scope d λ head slots d'. invoke head slots d' rest;
+      }
+  parts (tup q a b) = other_parts (pair_code (constant (tup q a b)) q (parts a) (parts b))
+  parts (lab k) = other_parts λ _ d rest. put d (0, label k) (result_in d rest)
+  parts (lett q v f) = other_parts (let_code q (parts v) (parts f))
+  parts (min a b) = other_parts (min_code (parts a) (parts b))
+  parts (rwt _ _ f) = other_parts (parts f).expression
+  parts (typ _) = other_parts junk
+  parts (all _ _ _) = other_parts junk
+  parts (sig _ _ _) = other_parts junk
+  parts (enu _) = other_parts junk
+  parts (eql _ _ _) = other_parts junk
+  parts rfl = other_parts junk
+
+  -- The code of a definition that is called with this many arguments.
+  abbrev pub function_code : Option Term → (arguments : ℕ) → Code
+  function_code (some body) count = (parts body).tree [] (numbered 0 count) count
+  function_code none _ = stuck

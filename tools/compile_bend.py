@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""compile_bend.py [--baseline | --default | -O3] FILE.bend OUTPUT FUNCTION NUMBER...
+"""compile_bend.py [--full] [--baseline | --default | -O3] FILE.bend OUTPUT FUNCTION NUMBER...
 
 Compiles one call with the verified compiler. AnTT checks the machine code, unless an option names one of
 the optimizers in Rattle's `verified`, whose own proofs nobody has checked here.
@@ -9,6 +9,7 @@ import pathlib, re, struct, subprocess, sys
 import book
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+CAPACITY = 2**29  # in words of 8 bytes
 LITERAL = re.compile(r"U32\.lit\d+")
 
 
@@ -90,6 +91,57 @@ mir = payload (crate_of defs arguments)
 """
 
 
+def reachable(text, entry):
+    found, terms, waiting = book.bodies(text), {}, [entry]
+    while waiting:
+        name = waiting.pop()
+        if name in terms:
+            continue
+        if name not in found:
+            raise SystemExit(f"no definition of {name}")
+        terms[name] = book.body(found, name)
+        waiting += re.findall(r'\(ref "([^"]+)"\)', terms[name])
+    return terms
+
+
+def full_module(terms, entry, numbers):
+    entries = "".join(f'("{name}", {term}) ∷\n    ' for name, term in terms.items())
+    return f"""from Prim.Native.Nat use ℕ
+from RattleLanguage.Syntax use Function
+from RattleMini.Source use Source
+from BendMir.Bend use
+    Book, all, ann, app, efq, enu, eql, erased, lab, lam, lett, many, mat, min, once, prj, ref, rfl,
+    rwt, sig, tup, typ, var
+from BendMir.Emit use crate_of, main_from, main_of, routines_of, source_of
+from BendMir.Mir use payload
+from std.List use List, [], ◌∷◌
+from std.Option use none, some
+from std.Path use refl, ◌≡◌
+
+abbrev user : Book
+user =
+    {entries}[]
+
+abbrev arguments : List ℕ
+arguments = {"".join(f"{number} ∷ " for number in numbers)}[]
+
+abbrev main : Function
+main = elim (main_from (routines_of user "{entry}" {len(numbers)}) {CAPACITY} arguments) [
+  | some f ↦ f
+  | none ↦ main_of [] [] 0 []
+]
+
+is_compiled : main_from (routines_of user "{entry}" {len(numbers)}) {CAPACITY} arguments ≡ some main
+is_compiled = refl
+
+abbrev pub value : Source
+value = source_of main
+
+abbrev pub mir : List ℕ
+mir = payload (crate_of main)
+"""
+
+
 def checksum(data):
     """`hash_of` in Rattle's `encoding/specs/Checksum.antt`."""
     mask, for_word, for_state = 2**64 - 1, 0xD6B14C937E25A8F7, 0x8F3AD52C69E41B7D
@@ -113,13 +165,18 @@ def container(*command, **options):
 
 
 def main():
-    options = [word for word in sys.argv[1:] if word in ("--baseline", "--default", "-O3")]
+    options = [word for word in sys.argv[1:] if word in ("--full", "--baseline", "--default", "-O3")]
     source, output, entry, *numbers = [word for word in sys.argv[1:] if word not in options]
     if any(int(number) not in range(2**32) for number in numbers):
         raise SystemExit("an argument does not fit U32")
     export = ROOT / "build/program.bendtt"
     subprocess.run(["bend", source, "-o", str(export)], check=True)
-    text = module(*program(export.read_text(encoding="utf8"), entry), numbers)
+    export = export.read_text(encoding="utf8")
+    if "--full" in options:
+        options.remove("--full")
+        text = full_module(reachable(export, entry), entry, numbers)
+    else:
+        text = module(*program(export, entry), numbers)
     (ROOT / "build/program.antt").write_text(text, encoding="utf8")
     assemble = ["bend-mir", "bash", "/work/tools/assemble.sh", "/work/build/program.antt"]
     if not options:
