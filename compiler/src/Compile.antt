@@ -147,11 +147,11 @@ kept : (locals : Locals) (d : ℕ) (v : Value) (i : ℕ) → i < d → update lo
 kept locals d v i less =
     let differs : i ≢ d = omega in rw ((native.Bool.eqb-eq-false_iff i d).1 differs) refl
 
-reads_back : (n : ℕ) → n < modulus → from_bits u32 n ≡ pos n
+pub reads_back : (n : ℕ) → n < modulus → from_bits u32 n ≡ pos n
 reads_back n small = rw (word_fits n small) refl
 
 -- MIR's wrapping subtraction, on natural numbers.
-wraps : (a b : ℕ)
+pub wraps : (a b : ℕ)
     → a < modulus
     → b < modulus
     → wrap u32 (pos a -ℤ pos b) ≡ pos ((a + (modulus - b)) % modulus)
