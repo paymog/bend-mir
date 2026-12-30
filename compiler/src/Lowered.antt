@@ -5,11 +5,14 @@ from BendMir.Array use Placed, bytes_of, limit
 from BendMir.Emit use variables, words
 from BendMir.Calls use both
 from BendMir.Paths use Fine, Stage, Words, loads, overflows, stores
+from BendMir.Compile use modulus
 from BendMir.Registers use
-    Expr, Reg, Regs, Source, Test, at, block, change, difference, equal, from, high_bits, holds, is_expr, is_reg,
+    Arithmetic, Cases, Expr, Leads, LeadsCase, Low, Post, Reg, Regs, Source, Test, adds, at, block,
+    calculate, change, computed, done, fetch, inside, kind, lower, lower_cases, multiplies, on, operator,
+    others, overflow, select, set, subtracts, when, write, wrong, is_low, are_low, difference, equal, from, high_bits, holds, is_expr, is_reg,
     is_source, is_test, local, low_bits, put, reg, result, rvalue, same_reg, slot, stack, sum, tested,
     top, transfer, under, value, word, worth, x, y, z
-from BendMir.Wide use less_test, reads_word, same_test, wide_back, wide_difference, wide_fits, wide_masks, wide_sum
+from BendMir.Wide use half_fits, half_result, less_test, narrow, reads_word, same_test, wide_back, wide_difference, wide_fits, wide_masks, wide_sum
 from RattleDenotation.Denotation use
     Flow, after_block, and_then, finish_with, normally, or_fault, run_arms, run_body, run_rvalue
 from RattleDenotation.Operations use Call, Op, abort, on_memory
@@ -21,7 +24,8 @@ from RattleDenotation.Context use Context, has_type
 from RattleDenotation.Expressions use Locals, evaluate, read, update
 from RattleIntegers.Integer use pos
 from RattleLanguage.Syntax use
-    Arms, Body, Rvalue, Statement, Ty, abort, assign, copy, heap_overflow, load, skip, store, u64, usize, ◌⨾◌
+    Arms, Body, Rvalue, Statement, Ty, abort, add, arm, assign, binary, bool, cast, constant, copy,
+    heap_overflow, int, load, skip, store, truncating_cast, u32, u64, usize, wrapping, ◌⨾◌
 from RattleLanguage.Target use x86_64
 from RattleLanguage.Types use Declarations
 from RattleLanguage.Value use Value, from_bits, no_provenance, ptr
@@ -174,8 +178,8 @@ mod _ (transfers slots : ℕ) where
       → Shows id address (update l (local transfers d) (number n)) (put d n r)
   shows_put id address l r d n here less shows = record {
     array = rw (not_array d) shows.array;
-    holds = λ a inside. by_reg a inside (same_reg a d) refl;
-    small = λ a inside. smaller a inside (same_reg a d);
+    holds = λ a within. by_reg a within (same_reg a d) refl;
+    small = λ a within. smaller a within (same_reg a d);
   }
     where
       not_array : (d : Reg) → eqb 0 (local transfers d) ≡ false
@@ -186,12 +190,12 @@ mod _ (transfers slots : ℕ) where
       by_reg : (a : Reg) → InRange a → (b : Bool) → same_reg a d ≡ b
           → cond (eqb (local transfers a) (local transfers d)) (some (number n)) (l (local transfers a))
             ≡ some (number (cond (same_reg a d) n (r a)))
-      by_reg a inside true is = rw (same_local a d inside here, is) refl
-      by_reg a inside false is = rw (same_local a d inside here, is) (shows.holds a inside)
+      by_reg a within true is = rw (same_local a d within here, is) refl
+      by_reg a within false is = rw (same_local a d within here, is) (shows.holds a within)
 
       smaller : (a : Reg) → InRange a → (b : Bool) → cond b n (r a) < limit
-      smaller a inside true = less
-      smaller a inside false = shows.small a inside
+      smaller a within true = less
+      smaller a within false = shows.small a within
 
   -- Locals 7 to 11 hold no register.
   pub shows_other : (id address : ℕ) (l : Locals) (r : Regs) (d : ℕ) (v : Value)
@@ -201,7 +205,7 @@ mod _ (transfers slots : ℕ) where
       → Shows id address (update l d v) r
   shows_other id address l r d v above beneath shows = record {
     array = rw (differ 0 d (omega only above)) shows.array;
-    holds = λ a inside. rw (apart a) (shows.holds a inside);
+    holds = λ a within. rw (apart a) (shows.holds a within);
     small = shows.small;
   }
     where
@@ -230,11 +234,11 @@ mod _ (declarations : Declarations) where
     Good v = is_source transfers slots v ≡ true
 
     pub worth_small : (v : Source) → Good v → worth r v < limit
-    worth_small (reg a) inside = shows.small a inside
+    worth_small (reg a) within = shows.small a within
     worth_small (word n) small = (native.Bool.ltb-eq-true_iff n limit).0 small
 
     pub reads : (v : Source) → Good v → read context l (from transfers v) ≡ some (number (worth r v))
-    reads (reg a) inside = shows.holds a inside
+    reads (reg a) within = shows.holds a within
     reads (word n) small =
         let less = (native.Bool.ltb-eq-true_iff n limit).0 small in
         rw (small, wide_back n less, wide_fits n less) refl
@@ -269,21 +273,21 @@ mod _ (declarations : Declarations) where
             wide_difference (worth r a) (worth r b) (worth_small a good_a) (worth_small b good_b))
           refl
     evaluates (low_bits k a) good =
-        let (small_k, inside) = both _ _ good in
+        let (small_k, within) = both _ _ good in
         let less_k = (native.Bool.ltb-eq-true_iff k 64).0 small_k in
         let mask : 2 ^ k - 1 < limit = (
             let less : 2 ^ k < limit = native.Bits.two-pow-lt-two-pow k 64 less_k in omega only less) in
-        rw (shows.holds a inside, (native.Bool.ltb-eq-true_iff (2 ^ k - 1) limit).1 mask,
-            wide_back (2 ^ k - 1) mask, wide_fits (2 ^ k - 1) mask, wide_fits (r a) (shows.small a inside),
-            wide_masks k (r a) less_k (shows.small a inside))
+        rw (shows.holds a within, (native.Bool.ltb-eq-true_iff (2 ^ k - 1) limit).1 mask,
+            wide_back (2 ^ k - 1) mask, wide_fits (2 ^ k - 1) mask, wide_fits (r a) (shows.small a within),
+            wide_masks k (r a) less_k (shows.small a within))
           refl
     evaluates (high_bits k a) good =
-        let (small_k, inside) = both _ _ good in
+        let (small_k, within) = both _ _ good in
         let less_k = (native.Bool.ltb-eq-true_iff k 64).0 small_k in
         let small : k < limit = omega only less_k in
         let same : k % 64 ≡ k = omega only less_k in
-        rw (shows.holds a inside, (native.Bool.ltb-eq-true_iff k limit).1 small,
-            wide_back k small, wide_fits k small, wide_fits (r a) (shows.small a inside), same)
+        rw (shows.holds a within, (native.Bool.ltb-eq-true_iff k limit).1 small,
+            wide_back k small, wide_fits k small, wide_fits (r a) (shows.small a within), same)
           refl
 
     pub tests : (t : Test) → is_test transfers slots t ≡ true
@@ -337,8 +341,8 @@ mod _ (declarations : Declarations) (transfers slots capacity id : ℕ) (last : 
   -- An address in the array.
   spot : (address i : ℕ) → Placed capacity address → i < capacity
       → (address + i * 8) % limit ≡ address + 8 * i
-  spot address i placed inside =
-      let ends_low = placed.2 in omega only (ends_low, inside)
+  spot address i placed within =
+      let ends_low = placed.2 in omega only (ends_low, within)
 
   abbrev loading : (d : Reg) (rest : Body) (l : Locals) (k : Rest) → Bytes → Computation
   loading d rest l k bytes =
@@ -352,8 +356,8 @@ mod _ (declarations : Declarations) (transfers slots capacity id : ℕ) (last : 
       → r a < capacity
       → run_body here kinds (assign (local transfers d) (load (at transfers a)) ⨾ rest) l >>= k
         ≡ node (op (inl (on_memory (load (pointer_into id (address + 8 * r a)) 8 8))) (loading d rest l k))
-  load_is d a address rest l r k placed shows good inside =
-      rw (shows.array, shows.holds a good, spot address (r a) placed inside, node-bind, node-bind, node-bind) refl
+  load_is d a address rest l r k placed shows good within =
+      rw (shows.array, shows.holds a good, spot address (r a) placed within, node-bind, node-bind, node-bind) refl
 
   decoded : (d : Reg) (rest : Body) (l : Locals) (k : Rest) (bytes : Bytes) (n : ℕ)
       → is_reg transfers slots d ≡ true
@@ -384,10 +388,10 @@ mod _ (declarations : Declarations) (transfers slots capacity id : ℕ) (last : 
       → m (r a) < limit
       → Does rest (update l (local transfers d) (number (m (r a)))) k (some (address, m))
       → Does (assign (local transfers d) (load (at transfers a)) ⨾ rest) l k (some (address, m))
-  after_load d a address rest l r k m placed shows good_d good_a inside small later =
+  after_load d a address rest l r k m placed shows good_d good_a within small later =
       subst⁻¹ (Fine capacity last id (some (address, m)))
-        (load_is d a address rest l r k placed shows good_a inside)
-        (loads address (r a) m (loading d rest l k) inside
+        (load_is d a address rest l r k placed shows good_a within)
+        (loads address (r a) m (loading d rest l k) within
           (subst⁻¹ (Fine capacity last id (some (address, m)))
             (loaded_is d rest l k (m (r a)) good_d small) later))
 
@@ -404,11 +408,11 @@ mod _ (declarations : Declarations) (transfers slots capacity id : ℕ) (last : 
       → run_body here kinds (store (at transfers a) (from transfers v) ⨾ rest) l >>= k
         ≡ node (op (inl (on_memory (store (pointer_into id (address + 8 * r a)) 8 8
             (digits (worth r v) no_provenance)))) (storing rest l k))
-  store_is a v address rest l r k placed shows good_a good_v inside =
+  store_is a v address rest l r k placed shows good_a good_v within =
       let small = worth_small declarations transfers slots id address l r shows v good_v in
       let same : worth r v % limit ≡ worth r v = omega only small in
       rw (reads declarations transfers slots id address l r shows v good_v, pure-bind {A = ℕ} 0, shows.array,
-          shows.holds a good_a, spot address (r a) placed inside, wide_fits (worth r v) small, same,
+          shows.holds a good_a, spot address (r a) placed within, wide_fits (worth r v) small, same,
           node-bind, node-bind, node-bind)
         refl
 
@@ -425,10 +429,10 @@ mod _ (declarations : Declarations) (transfers slots capacity id : ℕ) (last : 
       → r a < capacity
       → Does rest l k (some (address, change m (r a) (worth r v)))
       → Does (store (at transfers a) (from transfers v) ⨾ rest) l k (some (address, m))
-  after_store a v address rest l r k m placed shows good_a good_v inside later =
+  after_store a v address rest l r k m placed shows good_a good_v within later =
       subst⁻¹ (Fine capacity last id (some (address, m)))
-        (store_is a v address rest l r k placed shows good_a good_v inside)
-        (stores address (r a) (worth r v) m (storing rest l k) inside
+        (store_is a v address rest l r k placed shows good_a good_v within)
+        (stores address (r a) (worth r v) m (storing rest l k) within
           (subst⁻¹ (Fine capacity last id (some (address, change m (r a) (worth r v))))
             (stored_is rest l k) later))
 
@@ -482,3 +486,334 @@ mod _ (declarations : Declarations) (transfers slots capacity id : ℕ) (last : 
   at_abort rest l k s =
       subst⁻¹ (Fine capacity last id s) (ap (λ (t : _). t >>= k) (node-bind _ _) ∙ node-bind _ _)
         (overflows s _)
+
+  -- ---- A whole piece
+
+  abbrev pub Small : Words → Type 0
+  Small m = (i : ℕ) → m i < limit
+
+  small_change : (m : Words) (at n : ℕ) → n < limit → Small m → Small (change m at n)
+  small_change m at n less small i = by (eqb i at)
+    where
+      by : (b : Bool) → cond b n (m i) < limit
+      by true = less
+      by false = small i
+
+  shows_same : (address : ℕ) (l : Locals) (r r' : Regs)
+      → ((a : Reg) → r a ≡ r' a)
+      → Shows transfers slots id address l r
+      → Shows transfers slots id address l r'
+  shows_same address l r r' same shows = record {
+    array = shows.array;
+    holds = λ a within. shows.holds a within ∙ ap (λ n. some (number n)) (same a);
+    small = λ a within. subst (λ n. n < limit) (same a) (shows.small a within);
+  }
+
+  mod _ (address : ℕ) where
+    -- What must hold after a piece for the rest of the machine to go well.
+    abbrev pub After : Post → Body → Rest → Type 0
+    After Q tail k =
+        (l : Locals) (r : Regs) (m : Words)
+        → Q r m
+        → Shows transfers slots id address l r
+        → Small m
+        → Does tail l k (some (address, m))
+
+    at_end : (Q : Post) (rest : Body) (k : Rest) → After Q rest k → After Q skip (onwards rest k)
+    at_end Q rest k after l r m it shows small =
+        after_all l rest k (some (address, m)) (after l r m it shows small)
+
+    at_inner_end : (Q : Post) (rest : Body) (k : Rest)
+        → After Q rest k
+        → After Q skip (λ flow. onwards rest k (after_block flow))
+    at_inner_end Q rest k after l r m it shows small =
+        subst⁻¹ (Fine capacity last id (some (address, m)))
+          (pure-bind (normally l) (λ flow. onwards rest k (after_block flow)))
+          (after l r m it shows small)
+
+    wide_typed : (n : ℕ) → n < limit → has_type here (number n) usize ≡ true
+    wide_typed n small = rw (wide_fits n small) refl
+
+    half_typed : (n : ℕ) → n < modulus → has_type here (Value.int u32 (pos n)) (int u32) ≡ true
+    half_typed n small = rw (half_fits n small) refl
+
+    mod _ (o : Arithmetic) (d a b : Reg) (l : Locals) (r : Regs)
+        (good_d : is_reg transfers slots d ≡ true)
+        (good_a : is_reg transfers slots a ≡ true)
+        (good_b : is_reg transfers slots b ≡ true)
+        (shows : Shows transfers slots id address l r) where
+      abbrev half_word : ℕ → Value
+      half_word n = Value.int u32 (pos n)
+
+      abbrev na : ℕ
+      na = r a % modulus
+
+      abbrev nb : ℕ
+      nb = r b % modulus
+
+      abbrev c : ℕ
+      c = computed o na nb
+
+      abbrev total : ℕ
+      total = kind + c
+
+      small_a : na < modulus
+      small_a = omega
+
+      small_b : nb < modulus
+      small_b = omega
+
+      small_c : c < modulus
+      small_c = by o
+        where
+          by : (o : Arithmetic) → computed o na nb < modulus
+          by adds = omega
+          by subtracts = omega
+          by multiplies = native.Nat.mod-lt (na * nb) (omega)
+
+      wide_c : c < limit
+      wide_c = let less = small_c in omega only less
+
+      wide_total : total < limit
+      wide_total = let less = small_c in omega only less
+
+      abbrev l1 : Locals
+      l1 = update l 8 (half_word na)
+
+      abbrev l2 : Locals
+      l2 = update l1 9 (half_word nb)
+
+      abbrev l3 : Locals
+      l3 = update l2 10 (half_word c)
+
+      abbrev l4 : Locals
+      l4 = update l3 (local transfers d) (number c)
+
+      abbrev l5 : Locals
+      l5 = update l4 (local transfers d) (number total)
+
+      shows1 : Shows transfers slots id address l1 r
+      shows1 = shows_other transfers slots id address l r 8 (half_word na) omega omega shows
+
+      shows3 : Shows transfers slots id address l3 r
+      shows3 =
+          shows_other transfers slots id address l2 r 10 (half_word c) omega omega
+            (shows_other transfers slots id address l1 r 9 (half_word nb) omega omega shows1)
+
+      shows4 : Shows transfers slots id address l4 (put d c r)
+      shows4 = shows_put transfers slots id address l3 r d c good_d wide_c shows3
+
+      shows5 : Shows transfers slots id address l5 (put d total r)
+      shows5 =
+          shows_same address l5 (put d total (put d c r)) (put d total r) (λ e. twice (same_reg e d) (r e))
+            (shows_put transfers slots id address l4 (put d c r) d total good_d wide_total shows4)
+        where
+          twice : (is : Bool) (old : ℕ) → cond is total (cond is c old) ≡ cond is total old
+          twice true _ = refl
+          twice false _ = refl
+
+      abbrev Yields : Locals → Rvalue → Value → Type 0
+      Yields l code v = run_rvalue x86_64 code (evaluate here l code) ≡ pure v
+
+      gives_a : Yields l (truncating_cast usize (int u32) (copy (local transfers a))) (half_word na)
+      gives_a = rw (shows.holds a good_a, wide_fits (r a) (shows.small a good_a), narrow (r a)) refl
+
+      gives_b : Yields l1 (truncating_cast usize (int u32) (copy (local transfers b))) (half_word nb)
+      gives_b = rw (shows1.holds b good_b, wide_fits (r b) (shows.small b good_b), narrow (r b)) refl
+
+      gives_c : Yields l2 (binary (operator transfers o) (int u32) (copy 8) (copy 9)) (half_word c)
+      gives_c = by o
+        where
+          by : (o : Arithmetic)
+              → Yields l2 (binary (operator transfers o) (int u32) (copy 8) (copy 9))
+                  (half_word (computed o na nb))
+          by adds = rw (half_fits na small_a, half_result adds na nb small_a small_b) refl
+          by subtracts = rw (half_fits na small_a, half_result subtracts na nb small_a small_b) refl
+          by multiplies = rw (half_fits na small_a, half_result multiplies na nb small_a small_b) refl
+
+      gives_wide : Yields l3 (cast (int u32) usize (copy 10)) (number c)
+      gives_wide = rw (half_fits c small_c, wide_fits c wide_c) refl
+
+      same_d : same_reg d d ≡ true
+      same_d = sym (same_local transfers slots d d good_d good_d) ∙ (native.Bool.eqb-eq-true_iff _ _).1 refl
+
+      abbrev adding : Expr
+      adding = sum (reg d) (word kind)
+
+      gives_total : Yields l4 (rvalue transfers adding) (number total)
+      gives_total =
+          let less = small_c in
+          evaluates declarations transfers slots id address l4 (put d c r) shows4 adding (rw good_d refl)
+          ∙ rw same_d (ap (λ n. pure (number n)) {x = (c + kind) % limit} {y = kind + c} (omega only less))
+
+      abbrev code_a : Rvalue
+      code_a = truncating_cast usize (int u32) (copy (local transfers a))
+
+      abbrev code_b : Rvalue
+      code_b = truncating_cast usize (int u32) (copy (local transfers b))
+
+      abbrev code_c : Rvalue
+      code_c = binary (operator transfers o) (int u32) (copy 8) (copy 9)
+
+      abbrev code_wide : Rvalue
+      code_wide = cast (int u32) usize (copy 10)
+
+      calculates : (rest : Body) (k : Rest) (m : Words)
+          → Does rest l5 k (some (address, m))
+          → Does (assign 8 code_a ⨾ assign 9 code_b ⨾ assign 10 code_c
+              ⨾ assign (local transfers d) code_wide ⨾ assign (local transfers d) (rvalue transfers adding)
+              ⨾ rest) l k (some (address, m))
+      calculates rest k m later =
+          let s : Stage = some (address, m) in
+          let e = local transfers d in
+          let body5 = assign e (rvalue transfers adding) ⨾ rest in
+          let body4 = assign e code_wide ⨾ body5 in
+          let body3 = assign 10 code_c ⨾ body4 in
+          let body2 = assign 9 code_b ⨾ body3 in
+          after_assign 8 (int u32) (half_word na) code_a body2 l k s refl refl (half_typed na small_a) gives_a
+            (after_assign 9 (int u32) (half_word nb) code_b body3 l1 k s refl refl (half_typed nb small_b) gives_b
+              (after_assign 10 (int u32) (half_word c) code_c body4 l2 k s (plain_operator o) refl
+                (half_typed c small_c) gives_c
+                (after_assign e usize (number c) code_wide body5 l3 k s refl
+                  (typed transfers slots d good_d) (wide_typed c wide_c) gives_wide
+                  (after_assign e usize (number total) (rvalue transfers adding) rest l4 k s refl
+                    (typed transfers slots d good_d) (wide_typed total wide_total) gives_total later))))
+        where
+          plain_operator : (o : Arithmetic)
+              → late_method (assign 10 (binary (operator transfers o) (int u32) (copy 8) (copy 9))) ≡ none
+          plain_operator adds = refl
+          plain_operator subtracts = refl
+          plain_operator multiplies = refl
+
+    plain_expr : (d : ℕ) (e : Expr) → late_method (assign d (rvalue transfers e)) ≡ none
+    plain_expr d (value _) = refl
+    plain_expr d (sum _ _) = refl
+    plain_expr d (difference _ _) = refl
+    plain_expr d (low_bits _ _) = refl
+    plain_expr d (high_bits _ _) = refl
+
+    plain_test : (t : Test) → late_method (assign 7 (tested transfers t)) ≡ none
+    plain_test (equal _ _) = refl
+    plain_test (under _ _) = refl
+
+    choose : (b : Bool) (hit miss : Body) (l : Locals) (k : Rest) (s : Stage)
+        → (b ≡ true → Does hit l k s)
+        → (b ≡ false → Does miss l k s)
+        → Does (cond b hit miss) l k s
+    choose true hit miss l k s one _ = one refl
+    choose false hit miss l k s _ two = two refl
+
+    pick : (b : Bool) (key n : ℕ) (body : Body) (more : Arms) (l : Locals) (k : Rest) (s : Stage)
+        → eqb n key ≡ b
+        → (b ≡ true → Does body l k s)
+        → (b ≡ false → Fine capacity last id s (run_arms here kinds more n l >>= k))
+        → Fine capacity last id s (run_arms here kinds (arm [ key ] body more) n l >>= k)
+    pick true key n body more l k s is one _ = rw is (one refl)
+    pick false key n body more l k s is _ two = rw is (two refl)
+
+    mutual
+      pub goes : (low : Low) (tail : Body) (l : Locals) (r : Regs) (m : Words) (k : Rest) (Q : Post)
+          → Placed capacity address
+          → is_low transfers slots low ≡ true
+          → Shows transfers slots id address l r
+          → Small m
+          → Leads capacity low r m Q
+          → After Q tail k
+          → Does (lower transfers low tail) l k (some (address, m))
+      goes done tail l r m k Q placed _ shows small leads after = after l r m leads shows small
+      goes overflow tail l r m k Q placed _ shows small leads after = at_abort skip l k (some (address, m))
+      goes wrong tail l r m k Q placed _ shows small leads after = absurd leads
+      goes (set d e rest) tail l r m k Q placed good shows small leads after =
+          let (these, good_rest) = both _ _ good in
+          let (good_d, good_e) = both _ _ these in
+          let less = result_small declarations transfers slots id address l r shows e good_e in
+          after_assign (local transfers d) usize (number (result r e)) (rvalue transfers e)
+            (lower transfers rest tail) l k (some (address, m)) (plain_expr (local transfers d) e) (typed transfers slots d good_d)
+            (wide_typed (result r e) less)
+            (evaluates declarations transfers slots id address l r shows e good_e)
+            (goes rest tail (update l (local transfers d) (number (result r e))) (put d (result r e) r) m k Q
+              placed good_rest (shows_put transfers slots id address l r d (result r e) good_d less shows)
+              small leads after)
+      goes (fetch d a rest) tail l r m k Q placed good shows small (within, leads) after =
+          let (these, good_rest) = both _ _ good in
+          let (good_d, good_a) = both _ _ these in
+          after_load d a address (lower transfers rest tail) l r k m placed shows good_d good_a within
+            (small (r a))
+            (goes rest tail (update l (local transfers d) (number (m (r a)))) (put d (m (r a)) r) m k Q
+              placed good_rest (shows_put transfers slots id address l r d (m (r a)) good_d (small (r a)) shows)
+              small leads after)
+      goes (write a v rest) tail l r m k Q placed good shows small (within, leads) after =
+          let (these, good_rest) = both _ _ good in
+          let (good_a, good_v) = both _ _ these in
+          after_store a v address (lower transfers rest tail) l r k m placed shows good_a good_v within
+            (goes rest tail l r (change m (r a) (worth r v)) k Q placed good_rest shows
+              (small_change m (r a) (worth r v)
+                (worth_small declarations transfers slots id address l r shows v good_v) small)
+              leads after)
+      goes (when t hit miss rest) tail l r m k Q placed good shows small leads after =
+          let (good_t, others_good) = both _ _ good in
+          let (branches, good_rest) = both _ _ others_good in
+          let (good_hit, good_miss) = both _ _ branches in
+          let l1 = update l 7 (Value.bool (holds r t)) in
+          let flagged = shows_other transfers slots id address l r 7 (Value.bool (holds r t)) omega omega shows in
+          let Q1 : Post = λ r m. Leads capacity rest r m Q in
+          let later : After Q1 skip (onwards (lower transfers rest tail) k) =
+              at_end Q1 (lower transfers rest tail) k
+                (λ l r m it shows small. goes rest tail l r m k Q placed good_rest shows small it after) in
+          after_assign 7 bool (Value.bool (holds r t)) (tested transfers t)
+            (Statement.cond (copy 7) (lower transfers hit skip) (lower transfers miss skip) ⨾ lower transfers rest tail)
+            l k (some (address, m))
+            (plain_test t) refl refl (tests declarations transfers slots id address l r shows t good_t)
+            (after_cond 7 (holds r t) (lower transfers hit skip) (lower transfers miss skip)
+              (lower transfers rest tail) l1 k (some (address, m)) refl
+              (choose (holds r t) (lower transfers hit skip) (lower transfers miss skip) l1
+                (onwards (lower transfers rest tail) k) (some (address, m))
+                (λ is. goes hit skip l1 r m (onwards (lower transfers rest tail) k) Q1 placed good_hit flagged small
+                  (subst (λ b. cond b (Leads capacity hit r m Q1) (Leads capacity miss r m Q1)) is leads) later)
+                (λ is. goes miss skip l1 r m (onwards (lower transfers rest tail) k) Q1 placed good_miss flagged small
+                  (subst (λ b. cond b (Leads capacity hit r m Q1) (Leads capacity miss r m Q1)) is leads) later)))
+      goes (inside first rest) tail l r m k Q placed good shows small leads after =
+          let (good_first, good_rest) = both _ _ good in
+          let Q1 : Post = λ r m. Leads capacity rest r m Q in
+          after_block_of (lower transfers first skip) (lower transfers rest tail) l k (some (address, m))
+            (goes first skip l r m (λ flow. onwards (lower transfers rest tail) k (after_block flow)) Q1 placed
+              good_first shows small leads
+              (at_inner_end Q1 (lower transfers rest tail) k
+                (λ l r m it shows small. goes rest tail l r m k Q placed good_rest shows small it after)))
+      goes (calculate o d a b rest) tail l r m k Q placed good shows small leads after =
+          let (these, good_rest) = both _ _ good in
+          let (good_d, sources) = both _ _ these in
+          let (good_a, good_b) = both _ _ sources in
+          calculates o d a b l r good_d good_a good_b shows (lower transfers rest tail) k m
+            (goes rest tail (l5 o d a b l r good_d good_a good_b shows)
+              (put d (kind + computed o (r a % modulus) (r b % modulus)) r) m k Q placed good_rest
+              (shows5 o d a b l r good_d good_a good_b shows) small leads after)
+      goes (select a cases rest) tail l r m k Q placed good shows small leads after =
+          let (good_a, these) = both _ _ good in
+          let (good_cases, good_rest) = both _ _ these in
+          let Q1 : Post = λ r m. Leads capacity rest r m Q in
+          after_switch a (lower_cases transfers cases) (lower transfers rest tail) address l r k (some (address, m))
+            shows good_a
+            (goes_case cases (r a) l r m (onwards (lower transfers rest tail) k) Q1 placed good_cases shows small
+              leads
+              (at_end Q1 (lower transfers rest tail) k
+                (λ l r m it shows small. goes rest tail l r m k Q placed good_rest shows small it after)))
+
+      goes_case : (cases : Cases) (n : ℕ) (l : Locals) (r : Regs) (m : Words) (k : Rest) (Q : Post)
+          → Placed capacity address
+          → are_low transfers slots cases ≡ true
+          → Shows transfers slots id address l r
+          → Small m
+          → LeadsCase capacity cases n r m Q
+          → After Q skip k
+          → Fine capacity last id (some (address, m)) (run_arms here kinds (lower_cases transfers cases) n l >>= k)
+      goes_case (others c) n l r m k Q placed good shows small leads after =
+          goes c skip l r m k Q placed good shows small leads after
+      goes_case (on key c more) n l r m k Q placed good shows small leads after =
+          let (_, these) = both _ _ good in
+          let (good_c, good_more) = both _ _ these in
+          pick (eqb n key) key n (lower transfers c skip) (lower_cases transfers more) l k (some (address, m)) refl
+            (λ is. goes c skip l r m k Q placed good_c shows small
+              (subst (λ b. cond b (Leads capacity c r m Q) (LeadsCase capacity more n r m Q)) is leads) after)
+            (λ is. goes_case more n l r m k Q placed good_more shows small
+              (subst (λ b. cond b (Leads capacity c r m Q) (LeadsCase capacity more n r m Q)) is leads) after)

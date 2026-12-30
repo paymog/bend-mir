@@ -2,8 +2,9 @@
 
 from Prim.Native.Nat use bit_and, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from BendMir.Array use bytes_of, limit
-from BendMir.Compile use modulus, reads_back
-from RattleIntegers.Integer use floor_div, ltb_ℤ, eqb_ℤ, negsuc, pos, ◌+ℤ◌, ◌-ℤ◌, ◌/ℤ◌
+from BendMir.Compile use modulus, reads_back, wraps
+from BendMir.Registers use Arithmetic, adds, computed, multiplies, subtracts
+from RattleIntegers.Integer use eqb_ℤ, ltb_ℤ, negsuc, pos, ℤ, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌
 from RattleLanguage.Bytes use Bytes, digits, read_digits
 from RattleLanguage.Operators use bitwise, wrap
 from RattleLanguage.Syntax use u32, u64
@@ -116,3 +117,17 @@ less_test a b =
     let left : a + 0 ≡ a = omega in
     let right : b + 0 ≡ b = omega in
     ap (λ n. ltb n (b + 0)) left ∙ ap (ltb a) right
+
+pub half_fits : (n : ℕ) → n < modulus → fits u32 (pos n) ≡ true
+half_fits n small = grind_qf
+
+abbrev pub half : Arithmetic → (a b : ℤ) → ℤ
+half adds a b = wrap u32 (a +ℤ b)
+half subtracts a b = wrap u32 (a -ℤ b)
+half multiplies a b = wrap u32 (a *ℤ b)
+
+pub half_result : (o : Arithmetic) (a b : ℕ) → a < modulus → b < modulus
+    → half o (pos a) (pos b) ≡ pos (computed o a b)
+half_result adds a b _ _ = narrow (a + b)
+half_result subtracts a b small_a small_b = wraps a b small_a small_b
+half_result multiplies a b _ _ = narrow (a * b)
