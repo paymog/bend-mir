@@ -1,0 +1,104 @@
+-- Bend's `U32`, copied clause by clause from the definitions in pinned.bendtt.
+-- A `Word` holds its lowest bit first. `Word.adc.con` is inlined into `adc`.
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌
+from Rattle.CRATE.types use Cmp, EQ, GT, LT
+from std.Bool use Bool, false, true
+
+pub data Word : ℕ → Type 0 where
+  wnil : Word zero
+  wcon : {p : ℕ} → Bool → Word p → Word (suc p)
+
+abbrev pub flip : Bool → Bool
+flip false = true
+flip true = false
+
+abbrev pub xor : Bool → Bool → Bool
+xor false b = b
+xor true b = flip b
+
+abbrev pub and : Bool → Bool → Bool
+and false _ = false
+and true b = b
+
+abbrev pub or : Bool → Bool → Bool
+or false b = b
+or true _ = true
+
+abbrev pub sum_bit : Bool → Bool → Bool → Bool
+sum_bit false b c = xor b c
+sum_bit true b c = flip (xor b c)
+
+abbrev pub carry_bit : Bool → Bool → Bool → Bool
+carry_bit false b c = and b c
+carry_bit true b c = or b c
+
+abbrev pub adc : {n : ℕ} → Word n → Word n → (f c : Bool) → Word n
+adc wnil wnil _ _ = wnil
+adc (wcon a at) (wcon b bt) false c = wcon (sum_bit a b c) (adc at bt false (carry_bit a b c))
+adc (wcon a at) (wcon b bt) true c =
+    wcon (sum_bit a (flip b) c) (adc at bt true (carry_bit a (flip b) c))
+
+abbrev pub add : {n : ℕ} → Word n → Word n → Word n
+add a b = adc a b false false
+
+abbrev pub shl_put : {n : ℕ} → Bool → Word n → Word n
+shl_put _ wnil = wnil
+shl_put c (wcon b t) = wcon c (shl_put b t)
+
+abbrev pub shl : {n : ℕ} → Word n → Word n
+shl wnil = wnil
+shl (wcon b t) = wcon false (shl_put b t)
+
+abbrev pub zeros : (n : ℕ) → Word n
+zeros zero = wnil
+zeros (suc p) = wcon false (zeros p)
+
+abbrev pub mul_go : {n m : ℕ} → Word m → Word n → Word n → Word n
+mul_go wnil _ acc = acc
+mul_go (wcon false at) b acc = mul_go at (shl b) acc
+mul_go (wcon true at) b acc = mul_go at (shl b) (add acc b)
+
+abbrev pub mul : {n : ℕ} → Word n → Word n → Word n
+mul {n} a b = mul_go a b (zeros n)
+
+abbrev pub U32 : Type 0
+U32 = Word 32
+
+abbrev pub sub : {n : ℕ} → Word n → Word n → Word n
+sub a b = adc a b true true
+
+abbrev pub bool_cmp : Bool → Bool → Cmp
+bool_cmp false false = EQ
+bool_cmp false true = LT
+bool_cmp true false = GT
+bool_cmp true true = EQ
+
+abbrev pub cmp_fin : Bool → Bool → Cmp → Cmp
+cmp_fin _ _ LT = LT
+cmp_fin a b EQ = bool_cmp a b
+cmp_fin _ _ GT = GT
+
+abbrev pub cmp : {n : ℕ} → Word n → Word n → Cmp
+cmp wnil wnil = EQ
+cmp (wcon a at) (wcon b bt) = cmp_fin a b (cmp at bt)
+
+abbrev pub u32_add : U32 → U32 → U32
+u32_add a b = add a b
+
+abbrev pub u32_sub : U32 → U32 → U32
+u32_sub a b = sub a b
+
+abbrev pub u32_mul : U32 → U32 → U32
+u32_mul a b = mul a b
+
+abbrev pub u32_cmp : U32 → U32 → Cmp
+u32_cmp a b = cmp a b
+
+-- `Word.to_nat`
+abbrev pub bit : Bool → ℕ
+bit false = 0
+bit true = 1
+
+abbrev pub value : {n : ℕ} → Word n → ℕ
+value wnil = 0
+value (wcon b t) = bit b + 2 * value t

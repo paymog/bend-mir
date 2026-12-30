@@ -1,0 +1,159 @@
+-- Bend's bitwise `U32` arithmetic is arithmetic modulo 2 ^ 32.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.CRATE.specs.Words use
+    U32, Word, adc, add, and, bit, bool_cmp, carry_bit, cmp, cmp_fin, flip, mul, mul_go, or, shl, shl_put, sub,
+    sum_bit, u32_add, u32_cmp, u32_mul, u32_sub, value, wcon, wnil, xor, zeros
+use Rattle.CRATE.specs as specs
+from Rattle.CRATE.types use Cmp, EQ, GT, LT
+from native.Nat use add-mul-mod_self_right, mod-eq_of_lt, pow-suc, pow-zero
+from std.Bool use Bool, false, true
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+bit_small : (b : Bool) → bit b < 2
+bit_small false = omega
+bit_small true = omega
+
+double_power : (n : ℕ) → 2 ^ suc n ≡ 2 * 2 ^ n
+double_power n = omega (pow-suc 2 n)
+
+value_small : {n : ℕ} (w : Word n) → value w < 2 ^ n
+value_small wnil = rw (pow-zero 2) omega
+value_small (wcon {p} b t) = omega (value_small t, bit_small b, double_power p)
+
+-- A total that differs from a word by a multiple of 2 ^ n has the word as its remainder.
+wraps : {n : ℕ} (w : Word n) (k total : ℕ) → value w + k * 2 ^ n ≡ total → value w ≡ total % 2 ^ n
+wraps {n} w k total is =
+    sym (mod-eq_of_lt (value_small w))
+    ∙ sym (add-mul-mod_self_right (value w) k (2 ^ n))
+    ∙ ap (◌% 2 ^ n) is
+
+full_add : (a b c : Bool) → bit (sum_bit a b c) + 2 * bit (carry_bit a b c) ≡ bit a + bit b + bit c
+full_add false false false = refl
+full_add false false true = refl
+full_add false true false = refl
+full_add false true true = refl
+full_add true false false = refl
+full_add true false true = refl
+full_add true true false = refl
+full_add true true true = refl
+
+shift_out : (k n : ℕ) → k * 2 ^ suc n ≡ 2 * (k * 2 ^ n)
+shift_out k n = ap (k *◌) (double_power n) ∙ omega
+
+adc_value : {n : ℕ} (a b : Word n) (c : Bool)
+    → (k : ℕ) × (value (adc a b false c) + k * 2 ^ n ≡ value a + value b + bit c)
+adc_value wnil wnil c = (bit c, rw (pow-zero 2) omega)
+adc_value (wcon {p} a at) (wcon b bt) c =
+    let rest = adc_value at bt (carry_bit a b c) in
+    (rest.0, omega (rest.1, full_add a b c, shift_out rest.0 p))
+
+add_value : {n : ℕ} (a b : Word n) → (k : ℕ) × (value (add a b) + k * 2 ^ n ≡ value a + value b)
+add_value a b = let it = adc_value a b false in (it.0, omega (it.1))
+
+shl_put_value : {n : ℕ} (c : Bool) (w : Word n)
+    → (k : ℕ) × (value (shl_put c w) + k * 2 ^ n ≡ bit c + 2 * value w)
+shl_put_value c wnil = (bit c, rw (pow-zero 2) omega)
+shl_put_value c (wcon {p} b t) =
+    let rest = shl_put_value b t in (rest.0, omega (rest.1, shift_out rest.0 p))
+
+shl_value : {n : ℕ} (w : Word n) → (k : ℕ) × (value (shl w) + k * 2 ^ n ≡ 2 * value w)
+shl_value wnil = (0, omega)
+shl_value (wcon {p} b t) =
+    let rest = shl_put_value b t in (rest.0, omega (rest.1, shift_out rest.0 p))
+
+zeros_value : (n : ℕ) → value (zeros n) ≡ 0
+zeros_value zero = refl
+zeros_value (suc p) = omega (zeros_value p)
+
+-- With P = 2 ^ n: from r + k * P = s + a * b' and b' + j * P = 2 * b.
+one_step : (a b b' j k r s P : ℕ)
+    → r + k * P ≡ s + a * b'
+    → b' + j * P ≡ 2 * b
+    → r + (k + a * j) * P ≡ s + 2 * a * b
+one_step a b b' j k r s P went shifted =
+    let scaled : a * (b' + j * P) ≡ a * (2 * b) = ap (a *◌) shifted in omega (went, scaled)
+
+mul_go_value : {n m : ℕ} (a : Word m) (b acc : Word n)
+    → (k : ℕ) × (value (mul_go a b acc) + k * 2 ^ n ≡ value acc + value a * value b)
+mul_go_value wnil b acc = (0, omega)
+mul_go_value {n} (wcon false at) b acc =
+    let rest = mul_go_value at (shl b) acc in
+    let shifted = shl_value b in
+    (rest.0 + value at * shifted.0,
+      one_step (value at) (value b) (value (shl b)) shifted.0 rest.0 _ (value acc) (2 ^ n)
+          rest.1 shifted.1
+        ∙ omega)
+mul_go_value {n} (wcon true at) b acc =
+    let rest = mul_go_value at (shl b) (add acc b) in
+    let shifted = shl_value b in
+    let summed = add_value acc b in
+    let step = one_step (value at) (value b) (value (shl b)) shifted.0 rest.0 _
+          (value (add acc b)) (2 ^ n) rest.1 shifted.1 in
+    (rest.0 + value at * shifted.0 + summed.0, omega (step, summed.1))
+
+pub add_is : {n : ℕ} (a b : Word n) → value (add a b) ≡ (value a + value b) % 2 ^ n
+add_is a b = let it = add_value a b in wraps (add a b) it.0 _ it.1
+
+pub mul_is : {n : ℕ} (a b : Word n) → value (mul a b) ≡ value a * value b % 2 ^ n
+mul_is {n} a b =
+    let it = mul_go_value a b (zeros n) in
+    wraps (mul a b) it.0 _ (it.1 ∙ ap (◌+ value a * value b) (zeros_value n) ∙ omega)
+
+flip_bit : (b : Bool) → bit (flip b) + bit b ≡ 1
+flip_bit false = refl
+flip_bit true = refl
+
+-- Bend subtracts by adding the flipped bits and one.
+adc_flipped : {n : ℕ} (a b : Word n) (c : Bool)
+    → (k : ℕ) × (value (adc a b true c) + value b + 1 + k * 2 ^ n ≡ value a + 2 ^ n + bit c)
+adc_flipped wnil wnil c = (bit c, rw (pow-zero 2) omega)
+adc_flipped (wcon {p} a at) (wcon b bt) c =
+    let rest = adc_flipped at bt (carry_bit a (flip b) c) in
+    (rest.0, omega (rest.1, full_add a (flip b) c, flip_bit b, shift_out rest.0 p, double_power p))
+
+pub sub_is : {n : ℕ} (a b : Word n) → value (sub a b) ≡ (value a + 2 ^ n - value b) % 2 ^ n
+sub_is {n} a b =
+    let it = adc_flipped a b true in
+    wraps (sub a b) it.0 _
+        (let sum : value (sub a b) + it.0 * 2 ^ n ≡ value a + 2 ^ n - value b = omega (it.1) in sum)
+
+fin_order : (a b : Bool) (x y : ℕ)
+    → cmp_fin a b (specs.u32_cmp x y) ≡ specs.u32_cmp (bit a + 2 * x) (bit b + 2 * y)
+fin_order false false x y = grind
+fin_order false true x y = grind
+fin_order true false x y = grind
+fin_order true true x y = grind
+
+pub cmp_is : {n : ℕ} (a b : Word n) → cmp a b ≡ specs.u32_cmp (value a) (value b)
+cmp_is wnil wnil = refl
+cmp_is (wcon a at) (wcon b bt) =
+    ap (cmp_fin a b) (cmp_is at bt) ∙ fin_order a b (value at) (value bt)
+
+pub u32_add_agrees : (a b : U32) → value (u32_add a b) ≡ specs.u32_add (value a) (value b)
+u32_add_agrees a b = add_is a b
+
+pub u32_sub_agrees : (a b : U32) → value (u32_sub a b) ≡ specs.u32_sub (value a) (value b)
+u32_sub_agrees a b = sub_is a b
+
+pub u32_mul_agrees : (a b : U32) → value (u32_mul a b) ≡ specs.u32_mul (value a) (value b)
+u32_mul_agrees a b = mul_is a b
+
+pub u32_cmp_agrees : (a b : U32) → u32_cmp a b ≡ specs.u32_cmp (value a) (value b)
+u32_cmp_agrees a b = cmp_is a b
+
+-- Each machine integer is a Bend word, so a claim about all words is about all integers.
+low_bit : (n : ℕ) → (b : Bool) × (half : ℕ) × (n ≡ bit b + 2 * half)
+low_bit zero = (false, 0, refl)
+low_bit (suc n) = let split = low_bit n in next split.0 split.1 split.2
+  where
+    next : (b : Bool) (half : ℕ) → n ≡ bit b + 2 * half
+        → (b : Bool) × (half : ℕ) × (suc n ≡ bit b + 2 * half)
+    next false half is = (true, half, omega is)
+    next true half is = (false, suc half, omega is)
+
+pub word_of : (n x : ℕ) → x < 2 ^ n → (w : Word n) × (value w ≡ x)
+word_of zero x small = (wnil, omega (small, pow-zero 2))
+word_of (suc p) x small =
+    let split = low_bit x in
+    let rest = word_of p split.1 (omega (small, split.2, double_power p)) in
+    (wcon split.0 rest.0, omega (rest.1, split.2))
