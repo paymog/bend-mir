@@ -21,3 +21,5 @@ pub mod Big
 pub mod Env
 pub mod Substitution
 pub mod Low
+pub mod Same
+pub mod Simulate
