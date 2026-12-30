@@ -1,0 +1,156 @@
+-- Lowered code passes MIR's type checker.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌
+from BendMir.Array use limit
+from BendMir.Calls use both
+from BendMir.Registers use
+    Arithmetic, Cases, Expr, adds, multiplies, subtracts, Low, Reg, Source, Test, are_low, at, calculate, difference, done, equal, fetch,
+    from, high_bits, inside, is_expr, is_low, is_reg, is_source, is_test, local, low_bits, lower,
+    lower_cases, on, others, overflow, reg, rvalue, select, set, sum, tested, under, value, when, word,
+    write, wrong
+from RattleLanguage.Syntax use Arms, Body, Local, Operand, bool, skip, int, raw_pointer, u32, u8, usize
+from RattleTypeCheck.Bodies use arms_by, body_by
+from RattleTypeCheck.OpenTerms use Open, Site, scalar
+from RattleTypeCheck.Reports use arms_reports_ok, reports_ok
+from RattleTypeCheck.Rvalues use operand_has, operand_type, rvalue_has
+use native.Bits
+use native.Bool
+from native.Bool use ltb
+from std.Bool use Bool, true, ◌&&◌
+from std.List use List, []
+from std.Option use Option, some
+from std.Path use refl, ◌∙◌, ◌≡◌
+
+abbrev W : Open
+W = scalar usize
+
+mod _ (site : Site) (result : Open) (locals : List Open) (found : Local → Option Open) (transfers slots : ℕ)
+    (is_x86 : site.declarations.target ≡ RattleLanguage.Target.x86_64)
+    (array : found 0 ≡ some (scalar raw_pointer))
+    (register : (a : Reg) → is_reg transfers slots a ≡ true → found (local transfers a) ≡ some W)
+    (flag : found 7 ≡ some (scalar bool))
+    (halves : (found 8 ≡ some (scalar (int u32))) × (found 9 ≡ some (scalar (int u32))) × (found 10 ≡ some (scalar (int u32)))) where
+  abbrev Typed : ℕ → Body → Type 0
+  Typed depth body = body_by site result [] locals found depth body ≡ true
+
+  source_type : (v : Source) → is_source transfers slots v ≡ true
+      → operand_type site [] found (from transfers v) ≡ some W
+  source_type (reg a) good = register a good
+  source_type (word n) good = rw (is_x86, good) refl
+
+  expr_typed : (e : Expr) → is_expr transfers slots e ≡ true
+      → rvalue_has site [] found W (rvalue transfers e) ≡ true
+  expr_typed (value a) good = rw (source_type a good) refl
+  expr_typed (sum a b) good =
+      let two = both (is_source transfers slots a) (is_source transfers slots b) good in
+      rw (source_type a two.0, source_type b two.1) refl
+  expr_typed (difference a b) good =
+      let two = both (is_source transfers slots a) (is_source transfers slots b) good in
+      rw (source_type a two.0, source_type b two.1) refl
+  expr_typed (low_bits k a) good =
+      let two = both (ltb k 64) (is_reg transfers slots a) good in
+      let less_k = (native.Bool.ltb-eq-true_iff k 64).0 two.0 in
+      let mask : 2 ^ k - 1 < limit = (
+          let less : 2 ^ k < limit = native.Bits.two-pow-lt-two-pow k 64 less_k in omega only less) in
+      rw (register a two.1, is_x86, (native.Bool.ltb-eq-true_iff (2 ^ k - 1) limit).1 mask) refl
+  expr_typed (high_bits k a) good =
+      let two = both (ltb k 64) (is_reg transfers slots a) good in
+      let less_k = (native.Bool.ltb-eq-true_iff k 64).0 two.0 in
+      rw (register a two.1, is_x86, (native.Bool.ltb-eq-true_iff k limit).1 (omega only less_k)) refl
+
+  test_typed : (t : Test) → is_test transfers slots t ≡ true
+      → rvalue_has site [] found (scalar bool) (tested transfers t) ≡ true
+  test_typed (equal a b) good =
+      let two = both (is_source transfers slots a) (is_source transfers slots b) good in
+      rw (source_type a two.0, source_type b two.1) refl
+  test_typed (under a b) good =
+      let two = both (is_source transfers slots a) (is_source transfers slots b) good in
+      rw (source_type a two.0, source_type b two.1) refl
+
+  mutual
+    pub low_typed : (low : Low) (depth : ℕ) (tail : Body)
+        → is_low transfers slots low ≡ true
+        → Typed depth tail
+        → Typed depth (lower transfers low tail)
+    low_typed done depth tail _ later = later
+    low_typed overflow depth tail _ later = refl
+    low_typed wrong depth tail _ later = refl
+    low_typed (set d e rest) depth tail good later =
+        let these = both (is_reg transfers slots d && is_expr transfers slots e) (is_low transfers slots rest) good in
+        let two = both (is_reg transfers slots d) (is_expr transfers slots e) these.0 in
+        rw (register d two.0, expr_typed e two.1, low_typed rest depth tail these.1 later) refl
+    low_typed (fetch d a rest) depth tail good later =
+        let these = both (is_reg transfers slots d && is_reg transfers slots a) (is_low transfers slots rest) good in
+        let two = both (is_reg transfers slots d) (is_reg transfers slots a) these.0 in
+        rw (register d two.0, register a two.1, array, low_typed rest depth tail these.1 later) refl
+    low_typed (write a v rest) depth tail good later =
+        let these = both (is_reg transfers slots a && is_source transfers slots v) (is_low transfers slots rest) good in
+        let two = both (is_reg transfers slots a) (is_source transfers slots v) these.0 in
+        rw (register a two.0, array, source_type v two.1, low_typed rest depth tail these.1 later) refl
+    low_typed (when t hit miss rest) depth tail good later =
+        let these = both (is_test transfers slots t) ((is_low transfers slots hit && is_low transfers slots miss) && is_low transfers slots rest) good in
+        let others_ = both (is_low transfers slots hit && is_low transfers slots miss) (is_low transfers slots rest) these.1 in
+        let two = both (is_low transfers slots hit) (is_low transfers slots miss) others_.0 in
+        rw (flag, test_typed t these.0, low_typed hit depth skip two.0 refl, low_typed miss depth skip two.1 refl,
+            low_typed rest depth tail others_.1 later) refl
+    low_typed (inside first rest) depth tail good later =
+        let two = both (is_low transfers slots first) (is_low transfers slots rest) good in
+        rw (low_typed first (suc depth) skip two.0 refl, low_typed rest depth tail two.1 later) refl
+    low_typed (calculate o d a b rest) depth tail good later =
+        let these = both (is_reg transfers slots d && (is_reg transfers slots a && is_reg transfers slots b))
+          (is_low transfers slots rest) good in
+        let regs = both (is_reg transfers slots d) (is_reg transfers slots a && is_reg transfers slots b) these.0 in
+        let two = both (is_reg transfers slots a) (is_reg transfers slots b) regs.1 in
+        by o (low_typed rest depth tail these.1 later) regs.0 two.0 two.1
+      where
+        by : (o : Arithmetic)
+            → Typed depth (lower transfers rest tail)
+            → is_reg transfers slots d ≡ true → is_reg transfers slots a ≡ true → is_reg transfers slots b ≡ true
+            → Typed depth (lower transfers (calculate o d a b rest) tail)
+        by adds later good_d good_a good_b =
+            rw (register d good_d, register a good_a, register b good_b, halves.0, halves.1, halves.2, later, is_x86) refl
+        by subtracts later good_d good_a good_b =
+            rw (register d good_d, register a good_a, register b good_b, halves.0, halves.1, halves.2, later, is_x86) refl
+        by multiplies later good_d good_a good_b =
+            rw (register d good_d, register a good_a, register b good_b, halves.0, halves.1, halves.2, later, is_x86) refl
+    low_typed (select a cases rest) depth tail good later =
+        let these = both (is_reg transfers slots a) (are_low transfers slots cases && is_low transfers slots rest) good in
+        let two = both (are_low transfers slots cases) (is_low transfers slots rest) these.1 in
+        rw (register a these.0, cases_typed cases depth two.0, low_typed rest depth tail two.1 later) refl
+
+    pub cases_typed : (cases : Cases) (depth : ℕ)
+        → are_low transfers slots cases ≡ true
+        → arms_by site result [] locals found depth (lower_cases transfers cases) ≡ true
+    cases_typed (others c) depth good = low_typed c depth skip good refl
+    cases_typed (on key c more) depth good =
+        let these = both (ltb key limit) (is_low transfers slots c && are_low transfers slots more) good in
+        let two = both (is_low transfers slots c) (are_low transfers slots more) these.1 in
+        rw (low_typed c depth skip two.0 refl, cases_typed more depth two.1) refl
+
+mutual
+  pub low_reports : (transfers : ℕ) (low : Low) (tail : Body)
+      → reports_ok tail ≡ true
+      → reports_ok (lower transfers low tail) ≡ true
+  low_reports t done tail ok = ok
+  low_reports t overflow tail ok = refl
+  low_reports t wrong tail ok = refl
+  low_reports t (set d (value _) rest) tail ok = low_reports t rest tail ok
+  low_reports t (set d (sum _ _) rest) tail ok = low_reports t rest tail ok
+  low_reports t (set d (difference _ _) rest) tail ok = low_reports t rest tail ok
+  low_reports t (set d (low_bits _ _) rest) tail ok = low_reports t rest tail ok
+  low_reports t (set d (high_bits _ _) rest) tail ok = low_reports t rest tail ok
+  low_reports t (fetch d a rest) tail ok = low_reports t rest tail ok
+  low_reports t (write a v rest) tail ok = low_reports t rest tail ok
+  low_reports t (when (equal _ _) hit miss rest) tail ok =
+      rw (low_reports t hit skip refl, low_reports t miss skip refl) (low_reports t rest tail ok)
+  low_reports t (when (under _ _) hit miss rest) tail ok =
+      rw (low_reports t hit skip refl, low_reports t miss skip refl) (low_reports t rest tail ok)
+  low_reports t (inside first rest) tail ok = rw (low_reports t first skip refl) (low_reports t rest tail ok)
+  low_reports t (calculate adds d a b rest) tail ok = low_reports t rest tail ok
+  low_reports t (calculate subtracts d a b rest) tail ok = low_reports t rest tail ok
+  low_reports t (calculate multiplies d a b rest) tail ok = low_reports t rest tail ok
+  low_reports t (select a cases rest) tail ok = rw (cases_report t cases) (low_reports t rest tail ok)
+
+  pub cases_report : (transfers : ℕ) (cases : Cases) → arms_reports_ok (lower_cases transfers cases) ≡ true
+  cases_report t (others c) = low_reports t c skip refl
+  cases_report t (on key c more) = rw (low_reports t c skip refl) (cases_report t more)
