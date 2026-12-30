@@ -80,7 +80,7 @@ loaded capacity start contents m i holds inside = fun_ext λ j. by j (in_range (
         rw is (holds i (j - 0) inside small)
     by j false is = rw is refl
 
-stored : (capacity start : ℕ) (contents : ℕ → RattleLanguage.Value.Byte) (m : Memory) (i n : ℕ)
+pub stored : (capacity start : ℕ) (contents : ℕ → RattleLanguage.Value.Byte) (m : Memory) (i n : ℕ)
     → Holds capacity start contents m
     → Holds capacity start (overwrite (range (start + 8 * i) 8) (digits n no_provenance) contents) (change m i n)
 stored capacity start contents m i n holds k j inside small = by (eqb k i) refl
@@ -122,14 +122,14 @@ length_more : {A : Type 0} (l : List A) (a : A) → length (l ++ [ a ]) ≡ suc 
 length_more [] a = refl
 length_more (_ ∷ rest) a = ap suc (length_more rest a)
 
-abbrev extended : Access → History → History
+abbrev pub extended : Access → History → History
 extended new history = learn 0 (eqb (length history.accesses)) (record history {
   accesses = history.accesses ++ [ new ];
   messages = λ other.
       cond (new.writes && RattleMachine.History.collide other new.location) [] (history.messages other);
 })
 
-recorded : (new : Access) (history : History)
+pub recorded : (new : Access) (history : History)
     → SeesAll history
     → (record_access 0 new history ≡ done (extended new history)) × SeesAll (extended new history)
 recorded new history sees =
@@ -143,3 +143,51 @@ recorded new history sees =
     by i false is small =
         let differs : ¬ (length history.accesses ≡ i) = (native.Bool.eqb-eq-false_iff _ i).0 is in
         sees i (omega only (differs, small))
+
+-- ---- Loads, stores and the mapping
+
+abbrev pub limit : ℕ
+limit = 18446744073709551616
+
+abbrev pub Placed : (capacity start : ℕ) → Type 0
+Placed capacity start = (0 < start) × (start % 4096 ≡ 0) × (start + 8 * capacity < limit)
+
+accesses_array : (capacity start i : ℕ) (contents : ℕ → RattleLanguage.Value.Byte) (statics : Blocks)
+    → i < capacity
+    → RattleMemory.Memory.access (statics ++ [ array_block capacity start contents ])
+        (pointer_into (length statics) (start + 8 * i)) 8
+      ≡ done (length statics, array_block capacity start contents)
+accesses_array capacity start i contents statics small =
+    let above : leb start (start + 8 * i) ≡ true = (native.Bool.leb-eq-true_iff _ _).1 omega in
+    let below : leb (start + 8 * i + 8) (start + 8 * capacity) ≡ true =
+      (native.Bool.leb-eq-true_iff _ _).1 (omega only small) in
+    rw (get_last statics (array_block capacity start contents), above, below) refl
+
+aligned : (capacity start i : ℕ) → Placed capacity start → eqb ((start + 8 * i) % 8) 0 ≡ true
+aligned capacity start i placed =
+    let page : start % 4096 ≡ 0 = placed.1 in
+    (native.Bool.eqb-eq-true_iff ((start + 8 * i) % 8) 0).1 (omega only page)
+
+pub array_loads : (capacity start i : ℕ) (contents : ℕ → RattleLanguage.Value.Byte) (m : Memory)
+    (statics : Blocks)
+    → Placed capacity start
+    → i < capacity
+    → Holds capacity start contents m
+    → RattleMemory.Memory.load_bytes (statics ++ [ array_block capacity start contents ])
+        (pointer_into (length statics) (start + 8 * i)) 8 8
+      ≡ done (bytes_of (m i))
+array_loads capacity start i contents m statics placed small holds =
+    rw (aligned capacity start i placed, accesses_array capacity start i contents statics small)
+      (ap done (loaded capacity start contents m i holds small))
+
+pub array_stores : (capacity start i : ℕ) (contents : ℕ → RattleLanguage.Value.Byte) (bytes : Bytes)
+    (statics : Blocks)
+    → Placed capacity start
+    → i < capacity
+    → RattleMemory.Memory.store_bytes (statics ++ [ array_block capacity start contents ])
+        (pointer_into (length statics) (start + 8 * i)) 8 8 bytes
+      ≡ done (statics
+        ++ [ array_block capacity start (overwrite (range (start + 8 * i) 8) bytes contents) ])
+array_stores capacity start i contents bytes statics placed small =
+    rw (aligned capacity start i placed, accesses_array capacity start i contents statics small)
+      (ap done (set_last statics _ _))
