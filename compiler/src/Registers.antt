@@ -1,0 +1,223 @@
+-- A small machine language: named registers of 64 bits and one array of words. It lowers to MIR.
+--
+-- `Leads` says what a piece of it does, by computation.
+
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from BendMir.Compile use modulus
+from RattleLanguage.Syntax use
+    Arms, BinaryOp, Body, Local, Operand, Place, Rvalue, Statement, abort, add, arm, assign, binary,
+    bit_and, cast, constant, copy, deref, eq, further, heap_overflow, int, load, lt, mul, operand,
+    otherwise, shr, skip, store, sub, truncating_cast, u32, user_abort, usize, wrapping, ◌⨾◌
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use [], ◌∷◌
+
+pub data Reg : Type 0 where
+  block top stack x y z : Reg
+  transfer slot : ℕ → Reg
+
+pub data Source : Type 0 where
+  reg : Reg → Source
+  word : ℕ → Source
+
+pub data Expr : Type 0 where
+  value : Source → Expr
+  sum difference : (a b : Source) → Expr
+  low_bits high_bits : (k : ℕ) → Reg → Expr  -- below bit `k`, and from it on
+
+pub data Test : Type 0 where
+  equal under : (a b : Source) → Test
+
+pub data Arithmetic : Type 0 where
+  adds subtracts multiplies : Arithmetic
+
+mutual
+  pub data Low : Type 0 where
+    done overflow wrong : Low
+    set : (d : Reg) → Expr → Low → Low
+    fetch : (d at : Reg) → Low → Low
+    write : (at : Reg) → Source → Low → Low
+    when : Test → (hit miss rest : Low) → Low
+    inside : (first rest : Low) → Low
+    calculate : Arithmetic → (d a b : Reg) → Low → Low
+    select : Reg → Cases → Low → Low
+
+  pub data Cases : Type 0 where
+    others : Low → Cases
+    on : (key : ℕ) → Low → Cases → Cases
+
+abbrev pub size : ℕ
+size = 18446744073709551616
+
+abbrev pub kind : ℕ
+kind = 576460752303423488
+
+-- ---- What it does
+
+abbrev pub Regs : Type 0
+Regs = Reg → ℕ
+
+abbrev pub Memory : Type 0
+Memory = ℕ → ℕ
+
+abbrev pub same_reg : Reg → Reg → Bool
+same_reg block block = true
+same_reg top top = true
+same_reg stack stack = true
+same_reg x x = true
+same_reg y y = true
+same_reg z z = true
+same_reg (transfer i) (transfer j) = eqb i j
+same_reg (slot i) (slot j) = eqb i j
+same_reg _ _ = false
+
+abbrev pub put : Reg → ℕ → Regs → Regs
+put d n r a = cond (same_reg a d) n (r a)
+
+abbrev pub change : Memory → (at n : ℕ) → Memory
+change m at n i = cond (eqb i at) n (m i)
+
+abbrev pub worth : Regs → Source → ℕ
+worth r (reg a) = r a
+worth r (word n) = n
+
+abbrev pub result : Regs → Expr → ℕ
+result r (value a) = worth r a
+result r (sum a b) = (worth r a + worth r b) % size
+result r (difference a b) = (worth r a + (size - worth r b)) % size
+result r (low_bits k a) = r a % 2 ^ k
+result r (high_bits k a) = r a / 2 ^ k
+
+abbrev pub holds : Regs → Test → Bool
+holds r (equal a b) = eqb (worth r a) (worth r b)
+holds r (under a b) = ltb (worth r a) (worth r b)
+
+abbrev pub computed : Arithmetic → (a b : ℕ) → ℕ
+computed adds a b = (a + b) % modulus
+computed subtracts a b = (a + (modulus - b)) % modulus
+computed multiplies a b = a * b % modulus
+
+abbrev pub Post : Type 1
+Post = Regs → Memory → Type 0
+
+mod _ (capacity : ℕ) where
+  abbrev mutual
+    pub Leads : Low → Regs → Memory → Post → Type 0
+    Leads done r m Q = Q r m
+    Leads overflow r m Q = Unit
+    Leads wrong r m Q = ⊥
+    Leads (set d e rest) r m Q = Leads rest (put d (result r e) r) m Q
+    Leads (fetch d a rest) r m Q = (r a < capacity) × Leads rest (put d (m (r a)) r) m Q
+    Leads (write a v rest) r m Q = (r a < capacity) × Leads rest r (change m (r a) (worth r v)) Q
+    Leads (when t hit miss rest) r m Q =
+        cond (holds r t) (Leads hit r m λ r m. Leads rest r m Q) (Leads miss r m λ r m. Leads rest r m Q)
+    Leads (inside first rest) r m Q = Leads first r m λ r m. Leads rest r m Q
+    Leads (calculate o d a b rest) r m Q =
+        Leads rest (put d (kind + computed o (r a % modulus) (r b % modulus)) r) m Q
+    Leads (select a cases rest) r m Q = LeadsCase cases (r a) r m λ r m. Leads rest r m Q
+
+    pub LeadsCase : Cases → ℕ → Regs → Memory → Post → Type 0
+    LeadsCase (others c) n r m Q = Leads c r m Q
+    LeadsCase (on key c more) n r m Q = cond (eqb n key) (Leads c r m Q) (LeadsCase more n r m Q)
+
+-- ---- Its MIR
+
+-- A pointer to the array is in local 0. Local 7 is a Boolean, 8 to 10 are `u32`s, and 11 is a `u8`.
+mod _ (transfers : ℕ) where
+  abbrev pub local : Reg → Local
+  local block = 1
+  local top = 2
+  local stack = 3
+  local x = 4
+  local y = 5
+  local z = 6
+  local (transfer i) = 12 + i
+  local (slot i) = 12 + (transfers + i)
+
+  abbrev pub from : Source → Operand
+  from (reg a) = copy (local a)
+  from (word n) = constant usize n
+
+  abbrev pub at : Reg → Place
+  at a = further (deref (copy 0) usize) (copy (local a))
+
+  abbrev pub rvalue : Expr → Rvalue
+  rvalue (value a) = operand (from a)
+  rvalue (sum a b) = binary (add wrapping) usize (from a) (from b)
+  rvalue (difference a b) = binary (sub wrapping) usize (from a) (from b)
+  rvalue (low_bits k a) = binary bit_and usize (copy (local a)) (constant usize (2 ^ k - 1))
+  rvalue (high_bits k a) = binary (shr wrapping) usize (copy (local a)) (constant usize k)
+
+  abbrev pub tested : Test → Rvalue
+  tested (equal a b) = binary eq usize (from a) (from b)
+  tested (under a b) = binary lt usize (from a) (from b)
+
+  abbrev pub operator : Arithmetic → BinaryOp
+  operator adds = add wrapping
+  operator subtracts = sub wrapping
+  operator multiplies = mul wrapping
+
+  abbrev mutual
+    pub lower : Low → (tail : Body) → Body
+    lower done tail = tail
+    lower overflow _ = abort heap_overflow ⨾ skip
+    lower wrong _ = abort user_abort ⨾ skip
+    lower (set d e rest) tail = assign (local d) (rvalue e) ⨾ lower rest tail
+    lower (fetch d a rest) tail = assign (local d) (load (at a)) ⨾ lower rest tail
+    lower (write a v rest) tail = store (at a) (from v) ⨾ lower rest tail
+    lower (when t hit miss rest) tail =
+        assign 7 (tested t) ⨾ Statement.cond (copy 7) (lower hit skip) (lower miss skip) ⨾ lower rest tail
+    lower (inside first rest) tail = Statement.block (lower first skip) ⨾ lower rest tail
+    lower (calculate o d a b rest) tail =
+        assign 8 (truncating_cast usize (int u32) (copy (local a)))
+        ⨾ assign 9 (truncating_cast usize (int u32) (copy (local b)))
+        ⨾ assign 10 (binary (operator o) (int u32) (copy 8) (copy 9))
+        ⨾ assign (local d) (cast (int u32) usize (copy 10))
+        ⨾ assign (local d) (binary (add wrapping) usize (copy (local d)) (constant usize kind))
+        ⨾ lower rest tail
+    lower (select a cases rest) tail =
+        Statement.switch (copy (local a)) (lower_cases cases) ⨾ lower rest tail
+
+    pub lower_cases : Cases → Arms
+    lower_cases (others c) = otherwise (lower c skip)
+    lower_cases (on key c more) = arm [ key ] (lower c skip) (lower_cases more)
+
+-- ---- Whether it uses only registers that exist, and numbers of 64 bits
+
+mod _ (transfers slots : ℕ) where
+  abbrev pub is_reg : Reg → Bool
+  is_reg (transfer i) = ltb i transfers
+  is_reg (slot i) = ltb i slots
+  is_reg _ = true
+
+  abbrev pub is_source : Source → Bool
+  is_source (reg a) = is_reg a
+  is_source (word n) = ltb n size
+
+  abbrev pub is_expr : Expr → Bool
+  is_expr (value a) = is_source a
+  is_expr (sum a b) = is_source a && is_source b
+  is_expr (difference a b) = is_source a && is_source b
+  is_expr (low_bits k a) = ltb k 64 && is_reg a
+  is_expr (high_bits k a) = ltb k 64 && is_reg a
+
+  abbrev pub is_test : Test → Bool
+  is_test (equal a b) = is_source a && is_source b
+  is_test (under a b) = is_source a && is_source b
+
+  abbrev mutual
+    pub is_low : Low → Bool
+    is_low done = true
+    is_low overflow = true
+    is_low wrong = true
+    is_low (set d e rest) = (is_reg d && is_expr e) && is_low rest
+    is_low (fetch d a rest) = (is_reg d && is_reg a) && is_low rest
+    is_low (write a v rest) = (is_reg a && is_source v) && is_low rest
+    is_low (when t hit miss rest) = is_test t && ((is_low hit && is_low miss) && is_low rest)
+    is_low (inside first rest) = is_low first && is_low rest
+    is_low (calculate o d a b rest) = (is_reg d && (is_reg a && is_reg b)) && is_low rest
+    is_low (select a cases rest) = is_reg a && (are_low cases && is_low rest)
+
+    pub are_low : Cases → Bool
+    are_low (others c) = is_low c
+    are_low (on key c more) = ltb key size && (is_low c && are_low more)

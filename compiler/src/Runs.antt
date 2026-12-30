@@ -145,7 +145,7 @@ none_to_free (block ∷ rest) (suc index) id quiet = none_to_free rest index id 
 
 -- ---- The memory at the start
 
-abbrev IfDone : {A : Type 0} → (A → Type 0) → Result A → Type 0
+abbrev pub IfDone : {A : Type 0} → (A → Type 0) → Result A → Type 0
 IfDone P (done a) = P a
 IfDone _ _ = Unit
 
@@ -165,7 +165,7 @@ any_done _ (done a) _ each = each a
 any_done _ undefined _ _ = tt
 any_done _ impossible _ _ = tt
 
-abbrev AreStatic : Memory → Type 0
+abbrev pub AreStatic : Memory → Type 0
 AreStatic memory = all is_static memory ≡ true
 
 one_more : (memory : Memory) (new : Block)
@@ -239,7 +239,7 @@ mod _ (program : Program) (placement : Placement program.declarations.target)
       then_done AreStatic AreStatic (add_static program placement contents item memory) _
         (adds_static item memory holds) λ larger. adds_statics rest larger
 
-starts_static : (program : Program) (placement : Placement program.declarations.target)
+pub starts_static : (program : Program) (placement : Placement program.declarations.target)
     → IfDone AreStatic (initial_memory program placement)
 starts_static program placement =
     let contents : Static → Context → Layout → Option Bytes = λ item context layout.

@@ -1,0 +1,145 @@
+-- One block of pages as an array of 64-bit words, for one thread.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from BendMir.Calls use both as split_and
+from BendMir.Registers use Memory, change
+from BendMir.Runs use AreStatic, is_static
+from RattleDenotation.Operations use on_memory, plain
+from RattleDenotation.Platform use Event, calls_in, map_refused
+from RattleLanguage.Bytes use Bytes, digits, in_range, overwrite, range
+from RattleLanguage.MemoryOp use load, map_pages, store
+from RattleLanguage.Options use bind, without
+from RattleLanguage.Target use Target, x86_64
+from RattleLanguage.Value use Pointer, byte, no_provenance, uninit
+from RattleMachine.History use Access, History, conflict, learn, record_access, sees_conflicts
+from RattleMachine.World use World, perform, plain_access
+use RattleMemory.Memory
+from RattleMemory.Memory use Block, new_block, pages, pointer_into
+from RattleMemory.Result use Result, done, impossible, undefined
+from RattleMemory.ThreadLocals use cleanup
+use native.Bool
+from native.Bool use eqb, leb, ltb
+from native.List use get_elem?, length, set
+from std.Bool use Bool, cond, false, false≢true, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, fun_ext, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev Blocks : Type 0
+Blocks = RattleMemory.Memory.Memory
+
+abbrev pub bytes_of : ℕ → Bytes
+bytes_of n = overwrite (range 0 8) (digits n no_provenance) λ _. uninit
+
+abbrev pub Holds : (capacity start : ℕ) → (address : ℕ → RattleLanguage.Value.Byte) → Memory → Type 0
+Holds capacity start contents m =
+    (i j : ℕ) → i < capacity → j < 8 → contents (start + 8 * i + j) ≡ digits (m i) no_provenance j
+
+abbrev pub array_block : (capacity start : ℕ) → (ℕ → RattleLanguage.Value.Byte) → Block
+array_block capacity start contents = new_block pages (range start (8 * capacity)) contents
+
+-- ---- Lists
+
+get_last : {A : Type 0} (l : List A) (a : A) → get_elem? (l ++ [ a ]) (length l) ≡ some a
+get_last [] a = refl
+get_last (_ ∷ rest) a = get_last rest a
+
+set_last : {A : Type 0} (l : List A) (a b : A) → set (l ++ [ a ]) (length l) b ≡ l ++ [ b ]
+set_last [] a b = refl
+set_last (c ∷ rest) a b = ap (λ l. c ∷ l) (set_last rest a b)
+
+-- ---- Bytes
+
+within : (start size i : ℕ) → start ≤ i → i < start + size → in_range (range start size) i ≡ true
+within start size i above below =
+    rw ((native.Bool.leb-eq-true_iff start i).1 above, (native.Bool.ltb-eq-true_iff i (start + size)).1 below)
+      refl
+
+outside : (start size i : ℕ) → ¬ ((start ≤ i) × (i < start + size)) → in_range (range start size) i ≡ false
+outside start size i never = by (in_range (range start size) i) refl
+  where
+    by : (b : Bool) → in_range (range start size) i ≡ b → b ≡ false
+    by false _ = refl
+    by true is =
+        let parts = split_and _ _ is in
+        absurd (never ((native.Bool.leb-eq-true_iff start i).0 parts.0,
+          (native.Bool.ltb-eq-true_iff i (start + size)).0 parts.1))
+
+loaded : (capacity start : ℕ) (contents : ℕ → RattleLanguage.Value.Byte) (m : Memory) (i : ℕ)
+    → Holds capacity start contents m
+    → i < capacity
+    → overwrite (range 0 8) (λ j. contents (start + 8 * i + j)) (λ _. uninit) ≡ bytes_of (m i)
+loaded capacity start contents m i holds inside = fun_ext λ j. by j (in_range (range 0 8) j) refl
+  where
+    by : (j : ℕ) (b : Bool) → in_range (range 0 8) j ≡ b
+        → overwrite (range 0 8) (λ j. contents (start + 8 * i + j)) (λ _. uninit) j ≡ bytes_of (m i) j
+    by j true is =
+        let parts = split_and (leb 0 j) (ltb j (0 + 8)) is in
+        let less : j < 0 + 8 = (native.Bool.ltb-eq-true_iff j (0 + 8)).0 parts.1 in
+        let small : j - 0 < 8 = omega only less in
+        rw is (holds i (j - 0) inside small)
+    by j false is = rw is refl
+
+stored : (capacity start : ℕ) (contents : ℕ → RattleLanguage.Value.Byte) (m : Memory) (i n : ℕ)
+    → Holds capacity start contents m
+    → Holds capacity start (overwrite (range (start + 8 * i) 8) (digits n no_provenance) contents) (change m i n)
+stored capacity start contents m i n holds k j inside small = by (eqb k i) refl
+  where
+    by : (b : Bool) → eqb k i ≡ b
+        → overwrite (range (start + 8 * i) 8) (digits n no_provenance) contents (start + 8 * k + j)
+          ≡ digits (cond b n (m k)) no_provenance j
+    by true is =
+        let same : k ≡ i = (native.Bool.eqb-eq-true_iff k i).0 is in
+        let here : in_range (range (start + 8 * i) 8) (start + 8 * k + j) ≡ true =
+          within (start + 8 * i) 8 _ (omega (same, small)) (omega (same, small)) in
+        let offset : start + 8 * k + j - (start + 8 * i) ≡ j = omega only same in
+        rw here (ap (digits n no_provenance) offset)
+    by false is =
+        let differs : ¬ (k ≡ i) = (native.Bool.eqb-eq-false_iff k i).0 is in
+        rw (outside (start + 8 * i) 8 (start + 8 * k + j) λ it. differs (omega only (it.0, it.1, small)))
+          (holds k j inside small)
+
+-- ---- The history of one thread
+
+abbrev pub SeesAll : History → Type 0
+SeesAll history = (i : ℕ) → i < length history.accesses → history.views 0 i ≡ true
+
+no_race : (view : ℕ → Bool) (new : Access) (first : ℕ) (old : List Access)
+    → ((i : ℕ) → i < length old → view (first + i) ≡ true)
+    → sees_conflicts view new first old ≡ true
+no_race view new first [] _ = refl
+no_race view new first (one ∷ rest) sees =
+    let here : view first ≡ true = let is : first ≡ first + 0 = omega in ap view is ∙ sees 0 omega in
+    let later = no_race view new (first + 1) rest λ i small.
+      let is : first + 1 + i ≡ first + suc i = omega in ap view is ∙ sees (suc i) omega in
+    rw (here, later) (or_true (not (conflict one new)))
+  where
+    or_true : (b : Bool) → ((b || true) && true) ≡ true
+    or_true true = refl
+    or_true false = refl
+
+length_more : {A : Type 0} (l : List A) (a : A) → length (l ++ [ a ]) ≡ suc (length l)
+length_more [] a = refl
+length_more (_ ∷ rest) a = ap suc (length_more rest a)
+
+abbrev extended : Access → History → History
+extended new history = learn 0 (eqb (length history.accesses)) (record history {
+  accesses = history.accesses ++ [ new ];
+  messages = λ other.
+      cond (new.writes && RattleMachine.History.collide other new.location) [] (history.messages other);
+})
+
+recorded : (new : Access) (history : History)
+    → SeesAll history
+    → (record_access 0 new history ≡ done (extended new history)) × SeesAll (extended new history)
+recorded new history sees =
+    (rw (no_race (history.views 0) new 0 history.accesses λ i small.
+        let is : 0 + i ≡ i = omega in ap (history.views 0) is ∙ sees i small) refl,
+      λ i small. by i (eqb (length history.accesses) i) refl (subst (λ n. i < n) (length_more history.accesses new) small))
+  where
+    by : (i : ℕ) (b : Bool) → eqb (length history.accesses) i ≡ b → i < suc (length history.accesses)
+        → (b || history.views 0 i) ≡ true
+    by i true _ _ = refl
+    by i false is small =
+        let differs : ¬ (length history.accesses ≡ i) = (native.Bool.eqb-eq-false_iff _ i).0 is in
+        sees i (omega only (differs, small))

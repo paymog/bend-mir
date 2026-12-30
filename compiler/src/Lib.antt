@@ -1,5 +1,6 @@
 pub mod Code
 pub mod Emit
+pub mod Registers
 pub mod Compile
 pub mod Function
 pub mod Program
@@ -32,3 +33,4 @@ pub mod Packing
 pub mod Represents
 pub mod Follow
 pub mod Blocks
+pub mod Array

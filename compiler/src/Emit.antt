@@ -2,33 +2,33 @@
 --
 -- Its memory is an array of words. Cells grow up from the bottom and the stack grows down from the top.
 
-from Prim.Native.Nat use max, suc, zero, ℕ, ◌*◌, ◌+◌
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌
 from Prim.Native.String use String
 from BendMir.Bend use Book, same
 from BendMir.Code use
-    Atom, Code, Operator, Slot, Target, Word, all_usable, apart, bits, body_of, broken, call, cell, choose, close, closure, code,
-    compare, count_up, fields, function, function_code, give, is_sound, jump, label, meet, minus, nat, nat_limit,
-    numbered, operate, pair, plus, put, split, stuck, times, u32
+    Atom, Code, Operator, Slot, Target, Word, all_usable, apart, bits, body_of, broken, call, cell,
+    choose, close, closure, code, compare, count_up, fields, function, function_code, give, is_sound,
+    jump, label, meet, minus, nat, nat_limit, operate, pair, plus, put, split, stuck, times, u32
 from BendMir.Program use limits
+from BendMir.Registers use
+    Cases, Low, Reg, adds, are_low, block, calculate, difference, done, equal, fetch, high_bits,
+    inside, is_low, kind, low_bits, lower, lower_cases, multiplies, on, others, overflow, reg, select,
+    set, slot, stack, subtracts, sum, top, transfer, under, value, when, word, write, wrong, x, y, z
 from RattleGuarantees.Crates use CrateCode, link
 from RattleLanguage.Syntax use
-    Arms, BinaryOp, Body, Function, Operand, Place, Rvalue, Statement, Ty, abort, add, addr, arm,
-    assign, binary, bit_and, bool, cast, constant, copy, deref, eq, further, heap_overflow, int,
-    intrinsic, load, lt, map_pages, mul, operand, otherwise, raw_pointer, return, shr, skip, store,
-    sub, truncating_cast, u32, u8, user_abort, usize, wrapping, ◌⨾◌
+    Body, Function, Statement, Ty, abort, addr, arm, assign, bool, constant, copy, heap_overflow, int,
+    intrinsic, map_pages, operand, otherwise, raw_pointer, return, skip, truncating_cast, u32, u8,
+    usize, ◌⨾◌
 from RattleLanguage.Target use x86_64
 from RattleLinux.SystemCalls use linux_calls
 from RattleMini.Source use Source
-from native.Bool use eqb
+from native.Bool use eqb, leb, ltb
 from native.List use length
 from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 
 -- ---- Words as numbers
-
-abbrev pub kind : ℕ
-kind = 576460752303423488
 
 abbrev pub one_deep : ℕ
 one_deep = 4611686018427387904
@@ -63,139 +63,65 @@ number labels (depth, a) = depth * one_deep + atom_number labels a
 abbrev pub known : (index : ℕ) → ℕ
 known index = 3 * kind + index
 
--- ---- Locals
-
-abbrev pub base : ℕ
-base = 0
-abbrev pub block_number : ℕ
-block_number = 1
-abbrev pub top : ℕ
-top = 2
-abbrev pub stack : ℕ
-stack = 3
-abbrev pub x : ℕ
-x = 4
-abbrev pub y : ℕ
-y = 5
-abbrev pub z : ℕ
-z = 6
-abbrev pub flag : ℕ
-flag = 7
-abbrev pub a32 : ℕ
-a32 = 8
-abbrev pub b32 : ℕ
-b32 = 9
-abbrev pub c32 : ℕ
-c32 = 10
-abbrev pub status : ℕ
-status = 11
-
-abbrev pub transfer : ℕ → ℕ
-transfer i = 12 + i
-
-abbrev pub word_of : ℕ → Operand
-word_of n = constant usize n
-
-abbrev pub at : (index : Operand) → Place
-at index = further (deref (copy base) usize) index
-
-infixr 21 ◌≔◌
-abbrev ◌≔◌ : ℕ → Rvalue → Statement
-d ≔ value = assign d value
-
-abbrev plus_word : Operand → Operand → Rvalue
-plus_word a b = binary (add wrapping) usize a b
-
-abbrev minus_word : Operand → Operand → Rvalue
-minus_word a b = binary (sub wrapping) usize a b
-
-abbrev equals : Operand → Operand → Rvalue
-equals a b = binary eq usize a b
-
-abbrev under : Operand → Operand → Rvalue
-under a b = binary lt usize a b
-
-abbrev if : (on_true on_false : Body) → Statement
-if hit miss = Statement.cond (copy flag) hit miss
-
-abbrev pub room : ℕ → Body → Body
-room n rest =
-    x ≔ minus_word (copy stack) (copy top)
-    ⨾ flag ≔ under (copy x) (word_of n)
-    ⨾ if (abort heap_overflow ⨾ skip) skip
-    ⨾ rest
-
 -- ---- Pairs
 
-abbrev pub new_cell : (d a b : ℕ) → Body
+abbrev pub room : ℕ → Low → Low
+room n rest =
+    set x (difference (reg stack) (reg top)) (when (under (reg x) (word n)) overflow done rest)
+
+abbrev pub new_cell : (d a b : Reg) → Low
 new_cell d a b = room 2 (
-    d ≔ operand (copy top)
-    ⨾ store (at (copy top)) (copy a)
-    ⨾ top ≔ plus_word (copy top) (word_of 1)
-    ⨾ store (at (copy top)) (copy b)
-    ⨾ top ≔ plus_word (copy top) (word_of 1)
-    ⨾ skip)
+    set d (value (reg top)) (
+      write top (reg a) (
+        set top (sum (reg top) (word 1)) (
+          write top (reg b) (
+            set top (sum (reg top) (word 1)) done)))))
 
-abbrev pub in_unit : (d a : ℕ) → Body
+abbrev pub in_unit : (d a : Reg) → Low
 in_unit d a =
-    flag ≔ under (copy a) (word_of (3 * one_deep))
-    ⨾ if (d ≔ plus_word (copy a) (word_of one_deep) ⨾ skip) skip
-    ⨾ skip
+    when (under (reg a) (word (3 * one_deep))) (set d (sum (reg a) (word one_deep)) done) done done
 
-abbrev pub after_succ : (d b : ℕ) → Body
+abbrev pub after_succ : (d b : Reg) → Low
 after_succ d b =
-    flag ≔ equals (copy b) (word_of (2 * one_deep + known 3))
-    ⨾ if (d ≔ operand (word_of (2 * kind + 1)) ⨾ skip) (
-        x ≔ minus_word (copy b) (word_of (one_deep + 2 * kind))
-        ⨾ flag ≔ under (copy x) (word_of kind)
-        ⨾ if (
-            flag ≔ under (copy x) (word_of nat_limit)
-            ⨾ if (d ≔ plus_word (copy x) (word_of (2 * kind + 1)) ⨾ skip) (abort heap_overflow ⨾ skip)
-            ⨾ skip) skip
-        ⨾ skip)
-    ⨾ skip
+    when (equal (reg b) (word (2 * one_deep + known 3))) (set d (value (word (2 * kind + 1))) done)
+      (set x (difference (reg b) (word (one_deep + 2 * kind))) (
+        when (under (reg x) (word kind))
+          (when (under (reg x) (word nat_limit)) (set d (sum (reg x) (word (2 * kind + 1))) done) overflow done)
+          done done))
+      done
 
-abbrev pub after_bits : (d b : ℕ) → Body
+abbrev pub after_bits : (d b : Reg) → Low
 after_bits d b =
-    x ≔ minus_word (copy b) (word_of (5 * kind))
-    ⨾ flag ≔ under (copy x) (word_of kind)
-    ⨾ if (d ≔ plus_word (copy x) (word_of (4 * kind)) ⨾ skip) skip
-    ⨾ skip
+    set x (difference (reg b) (word (5 * kind))) (
+      when (under (reg x) (word kind)) (set d (sum (reg x) (word (4 * kind))) done) done done)
 
-abbrev pub after_u32 : (d b : ℕ) → Body
+abbrev pub after_u32 : (d b : Reg) → Low
 after_u32 d b =
-    x ≔ minus_word (copy b) (word_of (one_deep + 4 * kind + 32 * two_to_32))
-    ⨾ flag ≔ under (copy x) (word_of two_to_32)
-    ⨾ if (d ≔ plus_word (copy x) (word_of kind) ⨾ skip) skip
-    ⨾ skip
+    set x (difference (reg b) (word (one_deep + 4 * kind + 32 * two_to_32))) (
+      when (under (reg x) (word two_to_32)) (set d (sum (reg x) (word kind)) done) done done)
 
 -- The bit is in `y`.
-abbrev pub after_fields : (d b : ℕ) → Body
+abbrev pub after_fields : (d b : Reg) → Low
 after_fields d b =
-    flag ≔ equals (copy b) (word_of (2 * one_deep + known 5))
-    ⨾ if (d ≔ plus_word (copy y) (word_of (5 * kind + two_to_32)) ⨾ skip) (
-        x ≔ minus_word (copy b) (word_of (one_deep + 4 * kind))
-        ⨾ flag ≔ under (copy x) (word_of (32 * two_to_32))
-        ⨾ if (
-            z ≔ binary bit_and usize (copy x) (word_of 4294967295)
-            ⨾ y ≔ plus_word (copy y) (copy z)
-            ⨾ y ≔ plus_word (copy y) (copy x)
-            ⨾ d ≔ plus_word (copy y) (word_of (5 * kind + two_to_32))
-            ⨾ skip) skip
-        ⨾ skip)
-    ⨾ skip
+    when (equal (reg b) (word (2 * one_deep + known 5)))
+      (set d (sum (reg y) (word (5 * kind + two_to_32))) done)
+      (set x (difference (reg b) (word (one_deep + 4 * kind))) (
+        when (under (reg x) (word (32 * two_to_32)))
+          (set z (low_bits 32 x) (
+            set y (sum (reg y) (reg z)) (
+              set y (sum (reg y) (reg x)) (
+                set d (sum (reg y) (word (5 * kind + two_to_32))) done))))
+          done done))
+      done
 
-abbrev pub after_first : (d a b : ℕ) → Body
+abbrev pub after_first : (d a b : Reg) → Low
 after_first d a b =
-    y ≔ minus_word (copy a) (word_of (one_deep + known 1))
-    ⨾ flag ≔ under (copy y) (word_of 2)
-    ⨾ if (after_fields d b) (
-        Statement.switch (copy a) (
-          arm [ known 4 ] (after_succ d b)
-            (arm [ known 6 ] (after_bits d b)
-              (arm [ known 7 ] (after_u32 d b) (otherwise skip))))
-        ⨾ skip)
-    ⨾ skip
+    set y (difference (reg a) (word (one_deep + known 1))) (
+      when (under (reg y) (word 2)) (after_fields d b)
+        (select a (
+          on (known 4) (after_succ d b)
+            (on (known 6) (after_bits d b) (on (known 7) (after_u32 d b) (others done)))) done)
+        done)
 
 -- What is known about a slot when its block is compiled.
 pub data Fact : Type 0 where
@@ -223,101 +149,77 @@ is_the_unit (some (is (zero, label k))) = same k "()"
 is_the_unit _ = false
 
 -- No packed pair is zero, so zero stands for one that needs a cell.
-abbrev pub or_cell : (d a b : ℕ) → Statement → Body → Body
+abbrev pub or_cell : (d a b : Reg) → (attempt rest : Low) → Low
 or_cell d a b attempt rest =
-    d ≔ operand (word_of 0)
-    ⨾ attempt
-    ⨾ flag ≔ equals (copy d) (word_of 0)
-    ⨾ if (new_cell d a b) skip
-    ⨾ rest
+    set d (value (word 0)) (
+      inside attempt (when (equal (reg d) (word 0)) (new_cell d a b) done rest))
 
-abbrev pub pair_body : Option Fact → Option Fact → (d a b : ℕ) → Body → Body
+abbrev pub by_second : (is_plain : Bool) → (d a b : Reg) → Low
+by_second is_plain d a b =
+    when (equal (reg b) (word (known 0))) (in_unit d a) (cond is_plain done (after_first d a b)) done
+
+abbrev pub pair_body : Option Fact → Option Fact → (d a b : Reg) → Low → Low
 pair_body first second d a b rest =
-    cond (is_the_unit second) (or_cell d a b (Statement.block (in_unit d a)) rest)
-      (cond (first_is_plain first && not_unit second)
-        (Statement.block (new_cell d a b) ⨾ rest)
-        (or_cell d a b
-          (Statement.block (
-            flag ≔ equals (copy b) (word_of (known 0))
-            ⨾ if (in_unit d a) (cond (first_is_plain first) skip (after_first d a b))
-            ⨾ skip))
-          rest))
+    cond (is_the_unit second) (or_cell d a b (in_unit d a) rest)
+      (cond (first_is_plain first && not_unit second) (inside (new_cell d a b) rest)
+        (or_cell d a b (by_second (first_is_plain first) d a b) rest))
 
--- Into `d` and the next slot.
-abbrev pub split_body : (d s : ℕ) → Body → Body
-split_body d s rest =
-    flag ≔ under (copy s) (word_of kind)
-    ⨾ if (
-        d ≔ load (at (copy s))
-        ⨾ x ≔ plus_word (copy s) (word_of 1)
-        ⨾ suc d ≔ load (at (copy x))
-        ⨾ skip) (
-        flag ≔ under (copy s) (word_of one_deep)
-        ⨾ if (
-            x ≔ binary (shr wrapping) usize (copy s) (word_of 59)
-            ⨾ Statement.switch (copy x) (
-                arm [ 1 ] (
-                    d ≔ operand (word_of (known 7))
-                    ⨾ suc d ≔ plus_word (copy s) (word_of (one_deep + 3 * kind + 32 * two_to_32))
-                    ⨾ skip)
-                  (arm [ 2 ] (
-                      d ≔ operand (word_of (known 4))
-                      ⨾ flag ≔ equals (copy s) (word_of (2 * kind + 1))
-                      ⨾ if (suc d ≔ operand (word_of (2 * one_deep + known 3)) ⨾ skip)
-                          (suc d ≔ plus_word (copy s) (word_of 4611686018427387903) ⨾ skip)
-                      ⨾ skip)
-                    (arm [ 4 ] (
-                        d ≔ operand (word_of (known 6))
-                        ⨾ suc d ≔ plus_word (copy s) (word_of kind)
-                        ⨾ skip)
-                      (arm [ 5 ] (
-                          y ≔ binary bit_and usize (copy s) (word_of 1)
-                          ⨾ d ≔ plus_word (copy y) (word_of (one_deep + known 1))
-                          ⨾ x ≔ minus_word (copy s) (word_of (5 * kind + two_to_32))
-                          ⨾ flag ≔ under (copy x) (word_of two_to_32)
-                          ⨾ if (suc d ≔ operand (word_of (2 * one_deep + known 5)) ⨾ skip) (
-                              z ≔ binary bit_and usize (copy x) (word_of 4294967295)
-                              ⨾ x ≔ minus_word (copy x) (copy z)
-                              ⨾ z ≔ binary (shr wrapping) usize (copy z) (word_of 1)
-                              ⨾ x ≔ plus_word (copy x) (copy z)
-                              ⨾ suc d ≔ plus_word (copy x) (word_of (one_deep + 4 * kind))
-                              ⨾ skip)
-                          ⨾ skip)
-                        (otherwise (abort user_abort ⨾ skip))))))
-            ⨾ skip) (
-            d ≔ minus_word (copy s) (word_of one_deep)
-            ⨾ suc d ≔ operand (word_of (known 0))
-            ⨾ skip)
-        ⨾ skip)
-    ⨾ rest
+abbrev pub split_cell : (d e s : Reg) → Low
+split_cell d e s = fetch d s (set x (sum (reg s) (word 1)) (fetch e x done))
+
+abbrev pub split_u32 : (d e s : Reg) → Low
+split_u32 d e s =
+    set d (value (word (known 7))) (
+      set e (sum (reg s) (word (one_deep + 3 * kind + 32 * two_to_32))) done)
+
+abbrev pub split_nat : (d e s : Reg) → Low
+split_nat d e s =
+    set d (value (word (known 4))) (
+      when (equal (reg s) (word (2 * kind + 1))) (set e (value (word (2 * one_deep + known 3))) done)
+        (set e (sum (reg s) (word 4611686018427387903)) done) done)
+
+abbrev pub split_bits : (d e s : Reg) → Low
+split_bits d e s = set d (value (word (known 6))) (set e (sum (reg s) (word kind)) done)
+
+abbrev pub split_fields : (d e s : Reg) → Low
+split_fields d e s =
+    set y (low_bits 1 s) (
+      set d (sum (reg y) (word (one_deep + known 1))) (
+        set x (difference (reg s) (word (5 * kind + two_to_32))) (
+          when (under (reg x) (word two_to_32)) (set e (value (word (2 * one_deep + known 5))) done)
+            (set z (low_bits 32 x) (
+              set x (difference (reg x) (reg z)) (
+                set z (high_bits 1 z) (
+                  set x (sum (reg x) (reg z)) (
+                    set e (sum (reg x) (word (one_deep + 4 * kind))) done)))))
+            done)))
+
+-- Into `d` and `e`, which are not `s`.
+abbrev pub split_body : (d e s : Reg) → Low → Low
+split_body d e s rest =
+    when (under (reg s) (word kind)) (split_cell d e s)
+      (when (under (reg s) (word one_deep))
+        (set x (high_bits 59 s) (
+          select x (
+            on 1 (split_u32 d e s)
+              (on 2 (split_nat d e s)
+                (on 4 (split_bits d e s) (on 5 (split_fields d e s) (others wrong))))) done))
+        (set d (difference (reg s) (word one_deep)) (set e (value (word (known 0))) done)) done)
+      rest
 
 -- ---- Operators
 
-abbrev pub arithmetic : BinaryOp → (d a b : ℕ) → Body → Body
-arithmetic op d a b rest =
-    a32 ≔ truncating_cast usize (int u32) (copy a)
-    ⨾ b32 ≔ truncating_cast usize (int u32) (copy b)
-    ⨾ c32 ≔ binary op (int u32) (copy a32) (copy b32)
-    ⨾ d ≔ cast (int u32) usize (copy c32)
-    ⨾ d ≔ plus_word (copy d) (word_of kind)
-    ⨾ rest
-
-abbrev pub operate_body : Operator → (d a b : ℕ) → Body → Body
-operate_body plus d a b rest = arithmetic (add wrapping) d a b rest
-operate_body minus d a b rest = arithmetic (sub wrapping) d a b rest
-operate_body times d a b rest = arithmetic (mul wrapping) d a b rest
+abbrev pub operate_body : Operator → (d a b : Reg) → Low → Low
+operate_body plus d a b rest = calculate adds d a b rest
+operate_body minus d a b rest = calculate subtracts d a b rest
+operate_body times d a b rest = calculate multiplies d a b rest
 operate_body compare d a b rest =
-    flag ≔ under (copy a) (copy b)
-    ⨾ if (d ≔ operand (word_of (one_deep + known 13)) ⨾ skip) (
-        flag ≔ under (copy b) (copy a)
-        ⨾ if (d ≔ operand (word_of (one_deep + known 11)) ⨾ skip)
-            (d ≔ operand (word_of (one_deep + known 12)) ⨾ skip)
-        ⨾ skip)
-    ⨾ rest
+    when (under (reg a) (reg b)) (set d (value (word (one_deep + known 13))) done)
+      (when (under (reg b) (reg a)) (set d (value (word (one_deep + known 11))) done)
+        (set d (value (word (one_deep + known 12))) done) done)
+      rest
 operate_body meet d a b rest =
-    flag ≔ under (copy a) (copy b)
-    ⨾ if (d ≔ operand (copy a) ⨾ skip) (d ≔ operand (copy b) ⨾ skip)
-    ⨾ rest
+    when (under (reg a) (reg b)) (set d (value (reg a)) done) (set d (value (reg b)) done) rest
 
 -- ---- Blocks
 
@@ -327,7 +229,7 @@ Entries = List (String × ℕ × ℕ)
 
 abbrev pub entry_of : Entries → String → ℕ → ℕ
 entry_of [] _ _ = 0
-entry_of ((j, m, block) ∷ rest) k n = cond (same j k && eqb m n) block (entry_of rest k n)
+entry_of ((j, m, first) ∷ rest) k n = cond (same j k && eqb m n) first (entry_of rest k n)
 
 -- The blocks inside a block's code are numbered in the order of `blocks`.
 abbrev pub inner : Code → ℕ
@@ -344,109 +246,88 @@ inner (jump _ _) = 0
 inner (call _ _ _ _ rest) = suc (inner rest)
 inner (apart _ _ _ _ body rest) = suc (inner body + suc (inner rest))
 
-abbrev pub store_all : List ℕ → Body → Body
+abbrev pub store_all : List ℕ → Low → Low
 store_all [] rest = rest
 store_all (s ∷ more) rest =
-    store (at (copy x)) (copy s) ⨾ x ≔ plus_word (copy x) (word_of 1) ⨾ store_all more rest
+    write x (reg (slot s)) (set x (sum (reg x) (word 1)) (store_all more rest))
 
-abbrev pub load_all : List ℕ → Body → Body
+abbrev pub load_all : List ℕ → Low → Low
 load_all [] rest = rest
-load_all (s ∷ more) rest =
-    x ≔ plus_word (copy x) (word_of 1) ⨾ s ≔ load (at (copy x)) ⨾ load_all more rest
+load_all (s ∷ more) rest = set x (sum (reg x) (word 1)) (fetch (slot s) x (load_all more rest))
 
-mod _ (labels : List String) (entries : Entries) (transfers : ℕ) where
-  abbrev pub slot : ℕ → ℕ
-  slot s = 12 + (transfers + s)
+abbrev pub pass : (first : ℕ) → List Slot → Low → Low
+pass _ [] rest = rest
+pass i (some s ∷ more) rest = set (transfer i) (value (reg (slot s))) (pass (suc i) more rest)
+pass i (none ∷ more) rest = set (transfer i) (value (word 0)) (pass (suc i) more rest)
 
-  abbrev pub slots : List ℕ → List ℕ
-  slots [] = []
-  slots (s ∷ rest) = slot s ∷ slots rest
+abbrev pub receive : (first count : ℕ) → Low → Low
+receive _ zero rest = rest
+receive i (suc count) rest =
+    set (slot i) (value (reg (transfer i))) (receive (suc i) count rest)
 
-  abbrev pub pass : (first : ℕ) → List Slot → Body → Body
-  pass _ [] rest = rest
-  pass i (some s ∷ more) rest = transfer i ≔ operand (copy (slot s)) ⨾ pass (suc i) more rest
-  pass i (none ∷ more) rest = transfer i ≔ operand (word_of 0) ⨾ pass (suc i) more rest
+abbrev pub somes : List ℕ → List Slot
+somes [] = []
+somes (s ∷ rest) = some s ∷ somes rest
 
-  abbrev pub receive : (first count : ℕ) → Body → Body
-  receive _ zero rest = rest
-  receive i (suc count) rest =
-      slot i ≔ operand (copy (transfer i)) ⨾ receive (suc i) count rest
+-- Leaves a frame, which is a block's number and then the slots that it needs.
+abbrev pub push : (block : ℕ) → (saved : List ℕ) → Low → Low
+push number saved rest = room (suc (length saved)) (
+    set stack (difference (reg stack) (word (suc (length saved)))) (
+      write stack (word number) (
+        set x (sum (reg stack) (word 1)) (store_all saved rest))))
 
-  abbrev pub go : Target → List Slot → Body
-  go (function k n) args =
-      pass 0 args (block_number ≔ operand (word_of (entry_of entries k n)) ⨾ skip)
+mod _ (labels : List String) (entries : Entries) where
+  abbrev pub go : Target → List Slot → Low
+  go (function k n) args = pass 0 args (set block (value (word (entry_of entries k n))) done)
   go (closure s) args =
-      pass 0 args (
-          transfer 1 ≔ operand (copy (slot s))
-          ⨾ block_number ≔ load (at (copy (slot s)))
-          ⨾ skip)
+      pass 0 args (set (transfer 1) (value (reg (slot s))) (fetch block (slot s) done))
 
-  -- Leaves a frame, which is a block's number and then the slots that it needs.
-  abbrev pub push : (block : ℕ) → (saved : List ℕ) → Body → Body
-  push block saved rest = room (suc (length saved)) (
-      stack ≔ minus_word (copy stack) (word_of (suc (length saved)))
-      ⨾ store (at (copy stack)) (word_of block)
-      ⨾ x ≔ plus_word (copy stack) (word_of 1)
-      ⨾ store_all (slots saved) rest)
-
-  abbrev pub somes : List ℕ → List Slot
-  somes [] = []
-  somes (s ∷ rest) = some s ∷ somes rest
-
-  abbrev pub emit : Code → Facts → (next : ℕ) → Body
-  emit (give s) _ _ =
-      transfer 0 ≔ operand (copy (slot s)) ⨾ block_number ≔ load (at (copy stack)) ⨾ skip
-  emit stuck _ _ = abort user_abort ⨾ skip
-  emit broken _ _ = abort user_abort ⨾ skip
+  abbrev pub emit : Code → Facts → (next : ℕ) → Low
+  emit (give s) _ _ = set (transfer 0) (value (reg (slot s))) (fetch block stack done)
+  emit stuck _ _ = wrong
+  emit broken _ _ = wrong
   emit (put d w rest) facts next =
-      slot d ≔ operand (word_of (number labels w)) ⨾ emit rest ((d, is w) ∷ facts) next
+      set (slot d) (value (word (number labels w))) (emit rest ((d, is w) ∷ facts) next)
   emit (pair d a b rest) facts next =
       pair_body (fact facts a) (fact facts b) (slot d) (slot a) (slot b)
         (emit rest ((d, is_pair) ∷ facts) next)
-  emit (split d s rest) facts next = split_body (slot d) (slot s) (emit rest facts next)
+  emit (split d s rest) facts next =
+      split_body (slot d) (slot (suc d)) (slot s) (emit rest facts next)
   emit (choose s k hit miss) facts next =
-      flag ≔ equals (copy (slot s)) (word_of (label_number labels k))
-      ⨾ if (emit hit facts next) (emit miss facts (next + inner hit))
-      ⨾ skip
+      when (equal (reg (slot s)) (word (label_number labels k))) (emit hit facts next)
+        (emit miss facts (next + inner hit)) done
   emit (operate o d a b rest) facts next =
       operate_body o (slot d) (slot a) (slot b) (emit rest facts next)
   emit (close d captures body rest) facts next =
       room (suc (length captures)) (
-        store (at (copy top)) (word_of next)
-        ⨾ slot d ≔ operand (copy top)
-        ⨾ x ≔ plus_word (copy top) (word_of 1)
-        ⨾ store_all (slots captures) (
-          top ≔ operand (copy x) ⨾ emit rest facts (suc (next + inner body))))
+        write top (word next) (
+          set (slot d) (value (reg top)) (
+            set x (sum (reg top) (word 1)) (
+              store_all captures (
+                set top (value (reg x)) (emit rest facts (suc (next + inner body))))))))
   emit (jump target args) _ _ = go target args
   emit (call target args _ saved _) _ next = push next saved (go target args)
   emit (apart captures args _ saved body _) _ next =
       push (suc (next + inner body)) saved (
-        pass 0 (somes captures ++ args) (block_number ≔ operand (word_of next) ⨾ skip))
+        pass 0 (somes captures ++ args) (set block (value (word next)) done))
 
   -- The code from the number `next` on, each with what brings its slots in.
-  abbrev pub block_of_arguments : (count : ℕ) → Code → (next : ℕ) → Body
+  abbrev pub block_of_arguments : (count : ℕ) → Code → (next : ℕ) → Low
   block_of_arguments count c next = receive 0 count (emit c [] next)
 
-  abbrev pub block_of_closure : (captures : ℕ) → Code → (next : ℕ) → Body
+  abbrev pub block_of_closure : (captures : ℕ) → Code → (next : ℕ) → Low
   block_of_closure count c next =
-      x ≔ operand (copy (transfer 1))
-      ⨾ load_all (slots (up_to count)) (slot count ≔ operand (copy (transfer 0)) ⨾ emit c [] next)
-    where
-      up_from : (first count : ℕ) → List ℕ
-      up_from _ zero = []
-      up_from i (suc n) = i ∷ up_from (suc i) n
-      up_to : ℕ → List ℕ
-      up_to n = up_from 0 n
+      set x (value (reg (transfer 1))) (
+        load_all (count_up 0 count) (set (slot count) (value (reg (transfer 0))) (emit c [] next)))
 
-  abbrev pub block_of_return : (d : ℕ) (saved : List ℕ) → Code → (next : ℕ) → Body
+  abbrev pub block_of_return : (d : ℕ) (saved : List ℕ) → Code → (next : ℕ) → Low
   block_of_return d saved c next =
-      x ≔ operand (copy stack)
-      ⨾ load_all (slots saved) (
-        stack ≔ plus_word (copy x) (word_of 1)
-        ⨾ slot d ≔ operand (copy (transfer 0))
-        ⨾ emit c [] next)
+      set x (value (reg stack)) (
+        load_all saved (
+          set stack (sum (reg x) (word 1)) (
+            set (slot d) (value (reg (transfer 0))) (emit c [] next))))
 
-  abbrev pub blocks : Code → (next : ℕ) → (after : Arms) → Arms
+  abbrev pub blocks : Code → (next : ℕ) → (after : Cases) → Cases
   blocks (give _) _ after = after
   blocks stuck _ after = after
   blocks broken _ after = after
@@ -456,16 +337,16 @@ mod _ (labels : List String) (entries : Entries) (transfers : ℕ) where
   blocks (choose _ _ hit miss) next after = blocks hit next (blocks miss (next + inner hit) after)
   blocks (operate _ _ _ _ rest) next after = blocks rest next after
   blocks (close _ captures body rest) next after =
-      arm [ next ] (block_of_closure (length captures) body (suc next))
+      on next (block_of_closure (length captures) body (suc next))
         (blocks body (suc next) (blocks rest (suc (next + inner body)) after))
   blocks (jump _ _) _ after = after
   blocks (call _ _ d saved rest) next after =
-      arm [ next ] (block_of_return d saved rest (suc next)) (blocks rest (suc next) after)
+      on next (block_of_return d saved rest (suc next)) (blocks rest (suc next) after)
   blocks (apart captures args d saved body rest) next after =
       let back = suc (next + inner body) in
-      arm [ next ] (block_of_arguments (length captures + length args) body (suc next))
+      on next (block_of_arguments (length captures + length args) body (suc next))
         (blocks body (suc next)
-          (arm [ back ] (block_of_return d saved rest (suc back)) (blocks rest (suc back) after)))
+          (on back (block_of_return d saved rest (suc back)) (blocks rest (suc back) after)))
 
 -- ---- Whole programs
 
@@ -478,12 +359,11 @@ entries_from _ [] = []
 entries_from n ((k, count, c) ∷ rest) =
     (k, count, n) ∷ entries_from (suc (n + inner c)) rest
 
-abbrev pub all_blocks : List String → Entries → (transfers : ℕ) → List Routine → (next : ℕ) → Arms
-all_blocks labels entries transfers [] _ = otherwise (abort user_abort ⨾ skip)
-all_blocks labels entries transfers ((k, count, c) ∷ rest) next =
-    arm [ next ] (block_of_arguments labels entries transfers count c (suc next))
-      (blocks labels entries transfers c (suc next)
-        (all_blocks labels entries transfers rest (suc (next + inner c))))
+abbrev pub all_blocks : List String → Entries → List Routine → (next : ℕ) → Cases
+all_blocks labels entries [] _ = others wrong
+all_blocks labels entries ((k, count, c) ∷ rest) next =
+    on next (block_of_arguments labels entries count c (suc next))
+      (blocks labels entries c (suc next) (all_blocks labels entries rest (suc (next + inner c))))
 
 abbrev pub most_transfers : Code → ℕ
 most_transfers (put _ _ rest) = most_transfers rest
@@ -521,46 +401,64 @@ words (suc n) = usize ∷ words n
 
 abbrev pub clear : (first count : ℕ) → Body → Body
 clear _ zero rest = rest
-clear i (suc n) rest = i ≔ operand (word_of 0) ⨾ clear (suc i) n rest
+clear i (suc n) rest = assign i (operand (constant usize 0)) ⨾ clear (suc i) n rest
 
-abbrev pub pass_numbers : (first : ℕ) → List ℕ → Body → Body
-pass_numbers _ [] rest = rest
-pass_numbers i (n ∷ more) rest =
-    transfer i ≔ operand (word_of (kind + n)) ⨾ pass_numbers (suc i) more rest
+abbrev pub pass_numbers : (first : ℕ) → List ℕ → Low
+pass_numbers _ [] = done
+pass_numbers i (n ∷ more) = set (transfer i) (value (word (kind + n))) (pass_numbers (suc i) more)
+
+abbrev pub begin : (capacity : ℕ) → (arguments : List ℕ) → Low
+begin capacity arguments =
+    set block (value (word 1)) (
+      set top (value (word 1)) (
+        set stack (value (word (capacity - 1))) (
+          write stack (word 0) (pass_numbers 0 arguments))))
 
 -- Block 0 ends the program with the low byte of a `U32`.
 abbrev pub last_block : Body
 last_block =
-    status ≔ truncating_cast usize (int u8) (copy (transfer 0)) ⨾ return (copy status) ⨾ skip
+    assign 11 (truncating_cast usize (int u8) (copy 12)) ⨾ return (copy 11) ⨾ skip
+
+abbrev pub variables : (transfers slots : ℕ) → List Ty
+variables transfers slots =
+    raw_pointer ∷ words 6 ++ bool ∷ int u32 ∷ int u32 ∷ int u32 ∷ int u8 ∷ words (transfers + slots)
+
+-- Every register is set at the start.
+abbrev pub program_body : (transfers slots capacity : ℕ) → (start : Low) → Cases → Body
+program_body transfers slots capacity start cases =
+    assign 0 (intrinsic map_pages [ constant usize (8 * capacity) ])
+    ⨾ assign 4 (intrinsic addr [ copy 0 ])
+    ⨾ Statement.switch (copy 4) (arm [ 0 ] (abort heap_overflow ⨾ skip) (otherwise skip))
+    ⨾ clear 1 6 (
+      clear 12 (transfers + slots) (
+        lower transfers start (
+          Statement.loop (
+            Statement.switch (copy 1) (arm [ 0 ] last_block (lower_cases transfers cases)) ⨾ skip)
+          ⨾ skip)))
+
+abbrev pub function_of : (transfers slots capacity : ℕ) → (start : Low) → Cases → Function
+function_of transfers slots capacity start cases = record {
+  generics = record { parameter_count = 0; terms = [] };
+  parameters = [];
+  result = int u8;
+  variables = variables transfers slots;
+  body = program_body transfers slots capacity start cases;
+}
+
+abbrev pub transfers_of : List Routine → (arguments : List ℕ) → ℕ
+transfers_of routines arguments =
+    max 2 (max (length arguments) (most (λ (_, _, c). most_transfers c) routines))
+
+abbrev pub slots_of : List Routine → ℕ
+slots_of routines = max 1 (most (λ (_, n, c). max n (most_slots c)) routines)
+
+abbrev pub cases_of : List String → List Routine → Cases
+cases_of labels routines = all_blocks labels (entries_from 1 routines) routines 1
 
 abbrev pub main_of : List String → List Routine → (capacity : ℕ) → (arguments : List ℕ) → Function
 main_of labels routines capacity arguments =
-    let entries = entries_from 1 routines in
-    let transfers = max 2 (max (length arguments) (most (λ (_, _, c). most_transfers c) routines)) in
-    let count = max 1 (most (λ (_, n, c). max n (most_slots c)) routines) in
-    record {
-      generics = record { parameter_count = 0; terms = [] };
-      parameters = [];
-      result = int u8;
-      variables =
-          raw_pointer ∷ words 6
-          ++ bool ∷ int u32 ∷ int u32 ∷ int u32 ∷ int u8 ∷ words (transfers + count);
-      body =
-          base ≔ intrinsic map_pages [ word_of (8 * capacity) ]
-          ⨾ x ≔ intrinsic addr [ copy base ]
-          ⨾ Statement.switch (copy x) (arm [ 0 ] (abort heap_overflow ⨾ skip) (otherwise skip))
-          ⨾ clear 12 (transfers + count) (
-            block_number ≔ operand (word_of 1)
-            ⨾ top ≔ operand (word_of 1)
-            ⨾ stack ≔ minus_word (word_of capacity) (word_of 1)
-            ⨾ store (at (copy stack)) (word_of 0)
-            ⨾ pass_numbers 0 arguments (
-              Statement.loop (
-                Statement.switch (copy block_number)
-                  (arm [ 0 ] last_block (all_blocks labels entries transfers routines 1))
-                ⨾ skip)
-              ⨾ skip));
-    }
+    function_of (transfers_of routines arguments) (slots_of routines) capacity (begin capacity arguments)
+      (cases_of labels routines)
 
 -- ---- What a program needs
 
@@ -624,11 +522,21 @@ is_closed ((_, n, c) ∷ rest) found =
 abbrev pub routines_of : Book → String → (arguments : ℕ) → List Routine
 routines_of book k n = gather 1000000 book [ (k, n) ] []
 
+-- The registers exist, and the numbers fit.
+abbrev pub fits_machine : List String → List Routine → (capacity : ℕ) → (arguments : List ℕ) → Bool
+fits_machine labels routines capacity arguments =
+    let transfers = transfers_of routines arguments in
+    let slots = slots_of routines in
+    (ltb 1 capacity && leb capacity kind)
+    && (is_low transfers slots (begin capacity arguments)
+      && are_low transfers slots (cases_of labels routines))
+
 -- The program that calls a definition with these numbers, in a memory of `capacity` words.
 abbrev pub main_from : Book → List Routine → (capacity : ℕ) → (arguments : List ℕ) → Option Function
 main_from book routines capacity arguments =
-    cond (all_usable book && is_closed routines routines)
-      (some (main_of (all_labels routines known_labels) routines capacity arguments)) none
+    let labels = all_labels routines known_labels in
+    cond (all_usable book && (is_closed routines routines && fits_machine labels routines capacity arguments))
+      (some (main_of labels routines capacity arguments)) none
 
 abbrev pub crate_of : Function → CrateCode
 crate_of f = record {
