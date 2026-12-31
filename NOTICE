@@ -1,0 +1,5 @@
+bend-mir
+Copyright 2026 Paymahn Moghadasian
+
+lib/pinned.bendtt, lib/WordSpecs.antt, compiler/src/Base.antt and compiler/src/Bend.antt are derived from
+Bend (https://github.com/bendlang/bend), Copyright 2026 HigherOrderCO, under the Apache License 2.0.
