@@ -2,7 +2,7 @@
 --
 -- Its memory is an array of words. Cells grow up from the bottom and the stack grows down from the top.
 
-from Prim.Native.Nat use max, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌^◌
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
 from Prim.Native.String use String
 from BendMir.Bend use Book, same
 from BendMir.Code use
@@ -10,7 +10,7 @@ from BendMir.Code use
     choose, close, closure, code, compare, count_up, fields, function, function_code, give, is_sound,
     jump, label, meet, minus, nat, nat_limit, operate, pair, plus, put, split, stuck, times, u32
 from BendMir.Registers use
-    ands, ors, xors, Cases, Low, Reg, adds, are_low, block, calculate, difference, done, equal, fetch, high_bits,
+    limit, ands, ors, xors, Cases, Low, Reg, adds, are_low, block, calculate, difference, done, equal, fetch, high_bits,
     inside, is_low, kind, low_bits, lower, lower_cases, multiplies, on, others, overflow, reg, select,
     set, slot, stack, subtracts, sum, top, transfer, under, value, when, word, write, wrong, x, y, z, Source as Operand_,
     leave, read_clock, send, shifted
@@ -55,7 +55,7 @@ label_number labels k = 3 * kind + index_from 0 labels k
 
 abbrev pub atom_number : List String → Atom → ℕ
 atom_number _ (cell n) = n
-atom_number _ (code n) = n
+atom_number _ (code n) = 6 * kind + n
 atom_number _ (Atom.u32 n) = kind + n
 atom_number _ (nat n) = 2 * kind + n
 atom_number labels (label k) = label_number labels k
@@ -64,6 +64,10 @@ atom_number _ (fields k m) = 5 * kind + (k * two_to_32 + m)
 
 abbrev pub number : List String → Word → ℕ
 number labels (depth, a) = depth * one_deep + atom_number labels a
+
+-- What a closure and a stack frame begin with: how many words follow, and a block's number.
+abbrev pub header : (count number : ℕ) → ℕ
+header count number = 6 * kind + (count * two_to_32 + number)
 
 abbrev pub known : (index : ℕ) → ℕ
 known index = 3 * kind + index
@@ -99,17 +103,14 @@ begins_with (k ∷ more) (j ∷ rest) = same k j && begins_with more rest
 
 -- ---- Pairs
 
-abbrev pub room : ℕ → Low → Low
-room n rest =
-    set x (difference (reg stack) (reg top)) (when (under (reg x) (word n)) overflow done rest)
-
+-- A block makes sure of its room when it starts.
 abbrev pub new_cell : (d a b : Reg) → Low
-new_cell d a b = room 2 (
+new_cell d a b =
     set d (value (reg top)) (
       write top (reg a) (
         set top (sum (reg top) (word 1)) (
           write top (reg b) (
-            set top (sum (reg top) (word 1)) done)))))
+            set top (sum (reg top) (word 1)) done))))
 
 abbrev pub in_unit : (d a : Reg) → Low
 in_unit d a =
@@ -309,20 +310,49 @@ somes [] = []
 somes (s ∷ rest) = some s ∷ somes rest
 
 -- Leaves a frame, which is a block's number and then the slots that it needs.
-abbrev pub push : (block : ℕ) → (saved : List ℕ) → Low → Low
-push number saved rest = room (suc (length saved)) (
-    set stack (difference (reg stack) (word (suc (length saved)))) (
-      write stack (word number) (
-        set x (sum (reg stack) (word 1)) (store_all saved rest))))
+abbrev pub push : (floor block : ℕ) → (saved : List ℕ) → Low → Low
+push floor number saved rest =
+    when (under (reg stack) (word (floor + suc (length saved)))) overflow done (
+      set stack (difference (reg stack) (word (suc (length saved)))) (
+        write stack (word (header (length saved) number)) (
+          set x (sum (reg stack) (word 1)) (store_all saved rest))))
 
-mod _ (labels : List String) (entries : Entries) where
+-- Goes on with the block whose header is at this address.
+abbrev pub enter : Reg → Low
+enter at = fetch block at (set block (low_bits 32 block) done)
+
+-- The most words that a block takes from the heap.
+abbrev pub needs : Code → ℕ
+needs (put _ _ rest) = needs rest
+needs (pair _ _ _ rest) = 2 + needs rest
+needs (split _ _ rest) = needs rest
+needs (choose _ _ hit miss) = max (needs hit) (needs miss)
+needs (operate _ _ _ _ rest) = needs rest
+needs (close _ captures _ rest) = suc (length captures) + needs rest
+needs _ = 0
+
+abbrev pub collector : ℕ
+collector = 4
+
+-- Collects first if the heap has too little room, and then starts block `number` again, which gets
+-- `count` transfers.
+abbrev pub with_room : (need count number : ℕ) → Low → Low
+with_room zero _ _ rest = rest
+with_room (suc need) count number rest =
+    set x (sum (reg top) (word (suc need))) (
+      when (under (reg limit) (reg x))
+        (set y (value (word number)) (
+          set z (value (word count)) (set block (value (word collector)) done)))
+        rest done)
+
+mod _ (floor : ℕ) (labels : List String) (entries : Entries) where
   abbrev pub go : Target → List Slot → Low
   go (function k n) args = pass 0 args (set block (value (word (entry_of entries k n))) done)
   go (closure s) args =
-      pass 0 args (set (transfer 1) (value (reg (slot s))) (fetch block (slot s) done))
+      pass 0 args (set (transfer 1) (value (reg (slot s))) (enter (slot s)))
 
   abbrev pub emit : Code → Facts → (next : ℕ) → Low
-  emit (give s) _ _ = set (transfer 0) (value (reg (slot s))) (fetch block stack done)
+  emit (give s) _ _ = set (transfer 0) (value (reg (slot s))) (enter stack)
   emit stuck _ _ = wrong
   emit broken _ _ = wrong
   emit (put d w rest) facts next =
@@ -338,33 +368,35 @@ mod _ (labels : List String) (entries : Entries) where
   emit (operate o d a b rest) facts next =
       operate_body o (slot d) (slot a) (slot b) (emit rest facts next)
   emit (close d captures body rest) facts next =
-      room (suc (length captures)) (
-        write top (word next) (
-          set (slot d) (value (reg top)) (
-            set x (sum (reg top) (word 1)) (
-              store_all captures (
-                set top (value (reg x)) (emit rest facts (suc (next + inner body))))))))
+      write top (word (header (length captures) next)) (
+        set (slot d) (value (reg top)) (
+          set x (sum (reg top) (word 1)) (
+            store_all captures (
+              set top (value (reg x)) (emit rest facts (suc (next + inner body)))))))
   emit (jump target args) _ _ = go target args
-  emit (call target args _ saved _) _ next = push next saved (go target args)
+  emit (call target args _ saved _) _ next = push floor next saved (go target args)
   emit (apart captures args _ saved body _) _ next =
-      push (suc (next + inner body)) saved (
+      push floor (suc (next + inner body)) saved (
         pass 0 (somes captures ++ args) (set block (value (word next)) done))
 
   -- The code from the number `next` on, each with what brings its slots in.
   abbrev pub block_of_arguments : (count : ℕ) → Code → (next : ℕ) → Low
-  block_of_arguments count c next = receive 0 count (emit c [] next)
+  block_of_arguments count c next =
+      with_room (needs c) count (next - 1) (receive 0 count (emit c [] next))
 
   abbrev pub block_of_closure : (captures : ℕ) → Code → (next : ℕ) → Low
   block_of_closure count c next =
-      set x (value (reg (transfer 1))) (
-        load_all (count_up 0 count) (set (slot count) (value (reg (transfer 0))) (emit c [] next)))
+      with_room (needs c) 2 (next - 1) (
+        set x (value (reg (transfer 1))) (
+          load_all (count_up 0 count) (set (slot count) (value (reg (transfer 0))) (emit c [] next))))
 
   abbrev pub block_of_return : (d : ℕ) (saved : List ℕ) → Code → (next : ℕ) → Low
   block_of_return d saved c next =
-      set x (value (reg stack)) (
-        load_all saved (
-          set stack (sum (reg x) (word 1)) (
-            set (slot d) (value (reg (transfer 0))) (emit c [] next))))
+      with_room (needs c) 1 (next - 1) (
+        set x (value (reg stack)) (
+          load_all saved (
+            set stack (sum (reg x) (word 1)) (
+              set (slot d) (value (reg (transfer 0))) (emit c [] next)))))
 
   abbrev pub blocks : Code → (next : ℕ) → (after : Cases) → Cases
   blocks (give _) _ after = after
@@ -392,12 +424,31 @@ mod _ (labels : List String) (entries : Entries) where
 -- Block 0 gets the value of the whole program, which asks for one effect, and goes on with its result.
 
 abbrev pub first_routine : ℕ
-first_routine = 4
+first_routine = 8
 
 abbrev pub driver_slots : ℕ
 driver_slots = 10
 
-mod _ (labels : List String) where
+-- ---- The memory: two spaces, of which one is in use, and then the stack
+
+mod _ (capacity : ℕ) where
+  abbrev pub space : ℕ
+  space = capacity * 3 / 8
+
+  abbrev pub first_space : ℕ
+  first_space = 1
+
+  abbrev pub second_space : ℕ
+  second_space = 1 + space
+
+  abbrev pub stack_floor : ℕ
+  stack_floor = 1 + 2 * space
+
+-- How much the heap grows before the next collection, beside what is live.
+abbrev pub least_growth : ℕ
+least_growth = 262144
+
+mod _ (labels : List String) (transfers capacity : ℕ) where
   abbrev pub its_label : Reg
   its_label = slot 0
 
@@ -434,7 +485,7 @@ mod _ (labels : List String) where
   abbrev pub continue_with : Operand_ → Low
   continue_with result =
       set (transfer 0) (value result) (
-        set (transfer 1) (value (reg continuation)) (fetch block continuation done))
+        set (transfer 1) (value (reg continuation)) (enter continuation))
 
   abbrev pub fail : Low
   fail = set x (value (word 1)) (leave x)
@@ -456,7 +507,7 @@ mod _ (labels : List String) where
   begin_clock =
       split_body descriptor spare its_rest (
         split_body continuation its_rest spare (
-          room 2 (
+          inside done (
             set y (shifted 3 top) (
               read_clock x descriptor y (
                 when (equal (reg x) (word 0)) done fail (
@@ -474,13 +525,17 @@ mod _ (labels : List String) where
                                         (continue_with (reg padded))))))))))))))))))
 
   abbrev pub dispatch : Low
-  dispatch = split_body its_label its_rest (transfer 0) (
+  dispatch = with_room 4 1 0 (split_body its_label its_rest (transfer 0) (
       is_labelled "Exit" begin_exit
-        (is_labelled "io.write" begin_write (is_labelled "io.clock" begin_clock wrong)))
+        (is_labelled "io.write" begin_write (is_labelled "io.clock" begin_clock wrong))))
 
   -- Eight bytes make a word, from its low end up.
   abbrev pub push_word : Low
-  push_word = room 1 (write top (reg gathered) (set top (sum (reg top) (word 1)) done))
+  push_word =
+      set y (value (word (first_space capacity + space capacity))) (
+        when (under (reg start) (reg y)) done (set y (value (word (second_space capacity + space capacity))) done) (
+          when (under (reg top) (reg y)) done overflow (
+            write top (reg gathered) (set top (sum (reg top) (word 1)) done))))
 
   abbrev pub gather_bytes : Low
   gather_bytes = split_body its_label its_rest bytes (
@@ -518,8 +573,148 @@ mod _ (labels : List String) where
             done))
         done
 
+  -- ---- The collector
+  --
+  -- It copies what the stack reaches into the other space, and scans the copies for more. A copied
+  -- object's first word gives way to its new address.
+
+  abbrev pub save_from : (i left : ℕ) → Low → Low
+  save_from _ zero rest = rest
+  save_from i (suc left) rest =
+      set x (sum (reg x) (word 1)) (
+        when (under (word i) (reg z)) (write x (reg (transfer i)) done) (write x (word 0) done)
+          (save_from (suc i) left rest))
+
+  abbrev pub restore_from : (i left : ℕ) → Low → Low
+  restore_from _ zero rest = rest
+  restore_from i (suc left) rest =
+      set x (sum (reg x) (word 1)) (fetch (transfer i) x (restore_from (suc i) left rest))
+
+  abbrev pub new_start : Reg
+  new_start = slot 0
+
+  abbrev pub scan : Reg
+  scan = slot 1
+
+  abbrev pub scanned : Reg
+  scanned = slot 2
+
+  abbrev pub old : Reg
+  old = slot 3
+
+  abbrev pub left_over : Reg
+  left_over = slot 4
+
+  abbrev pub from_there : Reg
+  from_there = slot 5
+
+  abbrev pub new : Reg
+  new = slot 6
+
+  abbrev pub save_transfers : Low
+  save_transfers =
+      when (under (reg stack) (word (stack_floor capacity + suc transfers))) overflow done (
+        set stack (difference (reg stack) (word (suc transfers))) (
+          set y (sum (reg y) (word (header transfers 0))) (
+            write stack (reg y) (
+              set x (value (reg stack)) (
+                save_from 0 transfers (
+                  when (under (reg top) (word (second_space capacity)))
+                    (set new_start (value (word (second_space capacity))) done)
+                    (set new_start (value (word (first_space capacity))) done) (
+                      set top (value (reg new_start)) (
+                        set scan (value (reg stack)) (set block (value (word 5)) done)))))))))
+
+  abbrev pub next_word : Low
+  next_word = set scan (sum (reg scan) (word 1)) done
+
+  -- The word at `scan` keeps its depth, and names the cell's new address.
+  abbrev pub move_there : Reg → Low → Low
+  move_there at rest =
+      set x (sum (reg at) (word (7 * kind))) (
+        write old (reg x) (
+          set scanned (sum (reg scanned) (reg at)) (write scan (reg scanned) rest)))
+
+  -- The first word is in `y`.
+  abbrev pub copy_pair : Low
+  copy_pair =
+      set new (value (reg top)) (
+        write top (reg y) (
+          set x (sum (reg old) (word 1)) (
+            fetch y x (
+              set top (sum (reg top) (word 1)) (
+                write top (reg y) (
+                  set top (sum (reg top) (word 1)) (move_there new next_word)))))))
+
+  -- The header is in `z`.
+  abbrev pub copy_closure : Low
+  copy_closure =
+      set new (value (reg top)) (
+        set from_there (value (reg old)) (
+          set left_over (high_bits 32 z) (
+            set left_over (difference (reg left_over) (word 805306367)) (
+              set block (value (word 6)) done))))
+
+  abbrev pub follow_copied : Low
+  follow_copied =
+      set z (difference (reg z) (word (7 * kind))) (
+        set scanned (sum (reg scanned) (reg z)) (write scan (reg scanned) next_word))
+
+  -- `x` is the word without its depth.
+  abbrev pub scan_cell : Low
+  scan_cell =
+      set old (value (reg x)) (
+        set scanned (difference (reg scanned) (reg x)) (
+          fetch y old (
+            set z (low_bits 62 y) (
+              when (under (reg z) (word (6 * kind))) copy_pair
+                (when (under (reg z) (word (7 * kind))) copy_closure follow_copied done) done))))
+
+  -- Zero is no cell.
+  abbrev pub scan_word : Low
+  scan_word =
+      fetch scanned scan (
+        set x (low_bits 62 scanned) (
+          when (equal (reg x) (word 0)) next_word
+            (when (under (reg x) (word kind)) scan_cell next_word done) done))
+
+  abbrev pub scan_block : Low
+  scan_block =
+      when (equal (reg scan) (word capacity)) (set scan (value (reg new_start)) done) (
+        when (equal (reg scan) (reg top)) (set block (value (word 7)) done) scan_word done)
+        done
+
+  abbrev pub copy_word : Low
+  copy_word =
+      when (equal (reg left_over) (word 0))
+        (move_there new (set block (value (word 5)) next_word))
+        (fetch y from_there (
+          write top (reg y) (
+            set from_there (sum (reg from_there) (word 1)) (
+              set top (sum (reg top) (word 1)) (
+                set left_over (difference (reg left_over) (word 1)) done)))))
+        done
+
+  abbrev pub finish : Low
+  finish =
+      set y (sum (reg new_start) (word (space capacity))) (
+        set x (difference (reg y) (reg top)) (
+          when (under (reg x) (word least_growth)) overflow done (
+            set z (difference (reg top) (reg new_start)) (
+              set limit (sum (reg z) (word (capacity + least_growth))) (
+                set limit (difference (reg limit) (reg stack)) (
+                  when (under (reg limit) (reg x)) (set limit (sum (reg limit) (reg top)) done)
+                    (set limit (value (reg y)) done) (
+                      set x (value (reg stack)) (
+                        restore_from 0 transfers (
+                          fetch block stack (
+                            set block (low_bits 32 block) (
+                              set stack (sum (reg x) (word 1)) done)))))))))))
+
   abbrev pub driver : (routines : Cases) → Cases
-  driver routines = on 0 dispatch (on 1 gather_bytes (on 2 pad_word (on 3 send_bytes routines)))
+  driver routines =
+      on 0 dispatch (on 1 gather_bytes (on 2 pad_word (on 3 send_bytes
+        (on 4 save_transfers (on 5 scan_block (on 6 copy_word (on 7 finish routines)))))))
 
 -- ---- Whole programs
 
@@ -532,11 +727,11 @@ entries_from _ [] = []
 entries_from n ((k, count, c) ∷ rest) =
     (k, count, n) ∷ entries_from (suc (n + inner c)) rest
 
-abbrev pub all_blocks : List String → Entries → List Routine → (next : ℕ) → Cases
-all_blocks labels entries [] _ = others wrong
-all_blocks labels entries ((k, count, c) ∷ rest) next =
-    on next (block_of_arguments labels entries count c (suc next))
-      (blocks labels entries c (suc next) (all_blocks labels entries rest (suc (next + inner c))))
+abbrev pub all_blocks : (floor : ℕ) → List String → Entries → List Routine → (next : ℕ) → Cases
+all_blocks floor labels entries [] _ = others wrong
+all_blocks floor labels entries ((k, count, c) ∷ rest) next =
+    on next (block_of_arguments floor labels entries count c (suc next))
+      (blocks floor labels entries c (suc next) (all_blocks floor labels entries rest (suc (next + inner c))))
 
 abbrev pub most_transfers : Code → ℕ
 most_transfers (put _ _ rest) = most_transfers rest
@@ -580,12 +775,14 @@ abbrev pub begin : (capacity : ℕ) → Low
 begin capacity =
     set block (value (word first_routine)) (
       set top (value (word 1)) (
-        set stack (value (word (capacity - 1))) (write stack (word 0) done)))
+        set stack (value (word (capacity - 1))) (
+          write stack (word (header 0 0)) (
+            set limit (value (word (1 + least_growth))) done))))
 
 abbrev pub variables : (transfers slots : ℕ) → List Ty
 variables transfers slots =
     raw_pointer ∷ words 6
-    ++ bool ∷ int u32 ∷ int u32 ∷ int u32 ∷ int u8 ∷ raw_pointer ∷ int u64 ∷ isize ∷ words (transfers + slots)
+    ++ bool ∷ int u32 ∷ int u32 ∷ int u32 ∷ int u8 ∷ raw_pointer ∷ int u64 ∷ isize ∷ words (suc (transfers + slots))
 
 -- Every register is set at the start.
 abbrev pub program_body : (transfers slots capacity : ℕ) → (start : Low) → Cases → Body
@@ -594,7 +791,7 @@ program_body transfers slots capacity start cases =
     ⨾ assign 4 (intrinsic addr [ copy 0 ])
     ⨾ Statement.switch (copy 4) (arm [ 0 ] (abort heap_overflow ⨾ skip) (otherwise skip))
     ⨾ clear 1 6 (
-      clear 15 (transfers + slots) (
+      clear 15 (suc (transfers + slots)) (
         lower transfers start (
           Statement.loop (
             Statement.switch (copy 1) (lower_cases transfers cases) ⨾ skip)
@@ -615,14 +812,14 @@ transfers_of routines = max 2 (most (λ (_, _, c). most_transfers c) routines)
 abbrev pub slots_of : List Routine → ℕ
 slots_of routines = max driver_slots (most (λ (_, n, c). max n (most_slots c)) routines)
 
-abbrev pub cases_of : List String → List Routine → Cases
-cases_of labels routines =
-    driver labels (all_blocks labels (entries_from first_routine routines) routines first_routine)
+abbrev pub cases_of : List String → List Routine → (capacity : ℕ) → Cases
+cases_of labels routines capacity =
+    driver labels (transfers_of routines) capacity (all_blocks (stack_floor capacity) labels (entries_from first_routine routines) routines first_routine)
 
 abbrev pub main_of : List String → List Routine → (capacity : ℕ) → Function
 main_of labels routines capacity =
     function_of (transfers_of routines) (slots_of routines) capacity (begin capacity)
-      (cases_of labels routines)
+      (cases_of labels routines capacity)
 
 -- ---- What a program needs
 
@@ -686,15 +883,33 @@ abbrev pub routines_valid : List String → List Routine → Bool
 routines_valid _ [] = true
 routines_valid labels ((_, _, c) ∷ rest) = all_valid labels c && routines_valid labels rest
 
+-- No block takes more than the heap has after a collection.
+abbrev pub most_needs : Code → ℕ
+most_needs (put _ _ rest) = most_needs rest
+most_needs (pair _ _ _ rest) = most_needs rest
+most_needs (split _ _ rest) = most_needs rest
+most_needs (choose _ _ hit miss) = max (most_needs hit) (most_needs miss)
+most_needs (operate _ _ _ _ rest) = most_needs rest
+most_needs (close _ _ body rest) = max (max (needs body) (most_needs body)) (most_needs rest)
+most_needs (call _ _ _ _ rest) = max (needs rest) (most_needs rest)
+most_needs (apart _ _ _ _ body rest) =
+    max (max (needs body) (most_needs body)) (max (needs rest) (most_needs rest))
+most_needs _ = 0
+
+abbrev pub all_small : List Routine → Bool
+all_small [] = true
+all_small ((_, _, c) ∷ rest) =
+    (leb (needs c) least_growth && leb (most_needs c) least_growth) && all_small rest
+
 -- The registers exist, and the numbers fit.
 abbrev pub fits_machine : List String → List Routine → (capacity : ℕ) → Bool
 fits_machine labels routines capacity =
     let transfers = transfers_of routines in
     let slots = slots_of routines in
-    (ltb 1 capacity && leb capacity kind)
+    ((leb 1048576 capacity && leb capacity kind) && all_small routines)
     && ((begins_with known_labels labels && (ltb (length labels) kind && routines_valid labels routines))
       && (is_low transfers slots (begin capacity)
-        && are_low transfers slots (cases_of labels routines)))
+        && are_low transfers slots (cases_of labels routines capacity)))
 
 -- The program that runs the first routine, in a memory of `capacity` words.
 abbrev pub main_from : Book → List Routine → (capacity : ℕ) → Option Function

@@ -14,7 +14,7 @@ from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use [], ◌∷◌
 
 pub data Reg : Type 0 where
-  block top stack x y z : Reg
+  block top stack limit x y z : Reg
   transfer slot : ℕ → Reg
 
 pub data Source : Type 0 where
@@ -73,6 +73,7 @@ abbrev pub same_reg : Reg → Reg → Bool
 same_reg block block = true
 same_reg top top = true
 same_reg stack stack = true
+same_reg limit limit = true
 same_reg x x = true
 same_reg y y = true
 same_reg z z = true
@@ -148,8 +149,9 @@ mod _ (transfers : ℕ) where
   local x = 4
   local y = 5
   local z = 6
-  local (transfer i) = 15 + i
-  local (slot i) = 15 + (transfers + i)
+  local limit = 15
+  local (transfer i) = 16 + i
+  local (slot i) = 16 + (transfers + i)
 
   abbrev pub from : Source → Operand
   from (reg a) = copy (local a)
