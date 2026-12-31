@@ -1,7 +1,8 @@
 -- Bend's effects as requests to the driver, and what they use. `tools/effects.py` wrote this file.
 
 from BendMir.Bend use Book, app, efq, enu, erased, lab, lam, many, mat, once, prj, ref, sig, tup, var
-from std.List use [], ◌∷◌
+from BendMir.Base use base
+from std.List use [], ◌++◌, ◌∷◌
 
 abbrev pub effects : Book
 effects =
@@ -83,3 +84,6 @@ effects =
     ("Word.shr.pad", (prj (mat "Zero" (mat "()" (lam once (tup once (lab "WCon") (tup once (tup once (lab "False") (lab "()")) (tup once (var 0) (lab "()"))))) efq) (mat "Succ" (prj (lam once (mat "()" (prj (mat "WCon" (prj (lam once (prj (lam once (mat "()" (tup once (lab "WCon") (tup once (var 1) (tup once (app once (app once (ref "Word.shr.pad") (var 2)) (var 0)) (lab "()")))) efq))))) efq)) efq))) efq)))) ∷
     ("Bool", (sig once (enu ["False", "True"]) (app once (ref "Bool.arms") (var 0)))) ∷
     ("Bool.arms", (mat "False" (enu ["()"]) (mat "True" (enu ["()"]) efq))) ∷ []
+
+abbrev pub with_base : (user : Book) → Book
+with_base user = base ++ (effects ++ user)

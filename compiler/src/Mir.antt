@@ -6,13 +6,13 @@ from BendMir.Bend use same
 from RattleGuarantees.Crates use CrateCode
 from RattleLanguage.Syntax use
     AbortKind, Arms, BinaryOp, Body, Function, Operand, Place, Rvalue, Statement, Ty, abort, add,
-    addr, address_of, arm, assign, binary, bit_and, block, bool, call, cast, cond, constant, copy, deref, eq,
+    addr, address_of, arm, assign, binary, bit_and, bit_or, bit_xor, block, bool, call, cast, cond, constant, copy, deref, eq,
     function, further, heap_overflow, int, intrinsic, isize, load, loop, lt, map_pages, mul, operand,
     otherwise, raw_pointer, return, seq, shl, shr, skip, store, sub, switch, system_call, truncating_cast,
     u32, u64, u8,
     user_abort, usize, wrapping
 from native.Bool use ltb
-from native.List use length
+from native.List use drop, length, take
 from std.Bool use cond as pick
 from std.List use List, [], ◌++◌, ◌∷◌
 
@@ -60,6 +60,8 @@ operator_bytes (add wrapping) = [ 0, 1 ]
 operator_bytes (sub wrapping) = [ 1, 1 ]
 operator_bytes (mul wrapping) = [ 2, 1 ]
 operator_bytes bit_and = [ 10 ]
+operator_bytes bit_or = [ 11 ]
+operator_bytes bit_xor = [ 12 ]
 operator_bytes (shl wrapping) = [ 14, 1 ]
 operator_bytes (shr wrapping) = [ 15, 1 ]
 operator_bytes eq = [ 21 ]
@@ -153,3 +155,11 @@ abbrev pub payload : CrateCode → List ℕ
 payload crate =
     little 4 128 ++ little 8 0 ++ 1 ∷ small (length crate.functions)
       ++ all (λ (id, f). item_bytes id f) crate.functions ++ [ 0 ]
+
+abbrev pages : (count : ℕ) → List ℕ → List (List ℕ)
+pages zero _ = []
+pages (suc count) bytes = take 4096 bytes ∷ pages count (drop 4096 bytes)
+
+-- The same bytes, for AnTT's printer, which nests as deep as a list is long.
+abbrev pub paged : List ℕ → List (List ℕ)
+paged bytes = pages (suc (length bytes / 4096)) bytes

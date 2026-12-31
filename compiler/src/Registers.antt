@@ -3,9 +3,10 @@
 -- `Leads` says what a piece of it does, by computation.
 
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+use Prim.Native.Nat as Nat
 from RattleLanguage.Syntax use
     Arms, BinaryOp, Body, Local, Operand, Place, Rvalue, Statement, abort, add, address_of, arm, assign,
-    binary, bit_and, cast, constant, copy, deref, eq, further, heap_overflow, int, intrinsic, isize, load,
+    binary, bit_and, bit_or, bit_xor, cast, constant, copy, deref, eq, further, heap_overflow, int, intrinsic, isize, load,
     lt, mul, operand, otherwise, return, shl, shr, skip, store, sub, system_call, truncating_cast, u32, u64,
     u8, user_abort, usize, wrapping, ◌⨾◌
 from native.Bool use eqb, ltb
@@ -30,7 +31,7 @@ pub data Test : Type 0 where
   equal under : (a b : Source) → Test
 
 pub data Arithmetic : Type 0 where
-  adds subtracts multiplies : Arithmetic
+  adds subtracts multiplies ands ors xors : Arithmetic
 
 mutual
   pub data Low : Type 0 where
@@ -105,6 +106,9 @@ abbrev pub computed : Arithmetic → (a b : ℕ) → ℕ
 computed adds a b = (a + b) % modulus
 computed subtracts a b = (a + (modulus - b)) % modulus
 computed multiplies a b = a * b % modulus
+computed ands a b = Nat.bit_and a b
+computed ors a b = Nat.bit_or a b
+computed xors a b = Nat.bit_xor a b
 
 abbrev pub Post : Type 1
 Post = Regs → Memory → Type 0
@@ -173,6 +177,9 @@ mod _ (transfers : ℕ) where
   operator adds = add wrapping
   operator subtracts = sub wrapping
   operator multiplies = mul wrapping
+  operator ands = bit_and
+  operator ors = bit_or
+  operator xors = bit_xor
 
   abbrev mutual
     pub lower : Low → (tail : Body) → Body

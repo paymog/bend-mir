@@ -47,11 +47,15 @@ def main():
     (ROOT / "compiler/src/Effects.antt").write_text(f"""-- Bend's effects as requests to the driver, and what they use. `tools/effects.py` wrote this file.
 
 from BendMir.Bend use Book, {", ".join(used)}
-from std.List use [], ◌∷◌
+from BendMir.Base use base
+from std.List use [], ◌++◌, ◌∷◌
 
 abbrev pub effects : Book
 effects =
 {lines} ∷ []
+
+abbrev pub with_base : (user : Book) → Book
+with_base user = base ++ (effects ++ user)
 """, encoding="utf8")
 
 

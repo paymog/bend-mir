@@ -6,11 +6,11 @@ from Prim.Native.Nat use max, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌^◌
 from Prim.Native.String use String
 from BendMir.Bend use Book, same
 from BendMir.Code use
-    Atom, Code, Operator, Slot, Target, Word, all_usable, apart, bits, body_of, broken, call, cell,
+    both_bits, either_bits, halve, other_bits, Atom, Code, Operator, Slot, Target, Word, all_usable, apart, bits, body_of, broken, call, cell,
     choose, close, closure, code, compare, count_up, fields, function, function_code, give, is_sound,
     jump, label, meet, minus, nat, nat_limit, operate, pair, plus, put, split, stuck, times, u32
 from BendMir.Registers use
-    Cases, Low, Reg, adds, are_low, block, calculate, difference, done, equal, fetch, high_bits,
+    ands, ors, xors, Cases, Low, Reg, adds, are_low, block, calculate, difference, done, equal, fetch, high_bits,
     inside, is_low, kind, low_bits, lower, lower_cases, multiplies, on, others, overflow, reg, select,
     set, slot, stack, subtracts, sum, top, transfer, under, value, when, word, write, wrong, x, y, z, Source as Operand_,
     leave, read_clock, send, shifted
@@ -254,6 +254,11 @@ operate_body compare d a b rest =
       rest
 operate_body meet d a b rest =
     when (under (reg a) (reg b)) (set d (value (reg a)) done) (set d (value (reg b)) done) rest
+operate_body both_bits d a b rest = calculate ands d a b rest
+operate_body either_bits d a b rest = calculate ors d a b rest
+operate_body other_bits d a b rest = calculate xors d a b rest
+operate_body halve d a b rest =
+    set x (low_bits 32 a) (set x (high_bits 1 x) (set d (sum (reg x) (word kind)) rest))
 
 -- ---- Blocks
 

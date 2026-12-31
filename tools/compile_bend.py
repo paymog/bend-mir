@@ -72,9 +72,9 @@ from RattleMini.Source use Source
 from BendMir.Bend use
     Book, all, ann, app, efq, enu, eql, erased, lab, lam, lett, many, mat, min, once, prj, ref, rfl,
     rwt, sig, tup, typ, var
+from BendMir.Effects use with_base
 from BendMir.Emit use crate_of, main_from, main_of, routines_of, source_of
-from BendMir.Evaluation use with_base
-from BendMir.Mir use payload
+from BendMir.Mir use paged, payload
 from BendMir.Numbers use u32_term
 from std.List use List, [], ◌∷◌
 from std.Option use none, some
@@ -99,8 +99,8 @@ is_compiled = refl
 abbrev pub value : Source
 value = source_of main
 
-abbrev pub mir : List ℕ
-mir = payload (crate_of main)
+abbrev pub mir : List (List ℕ)
+mir = paged (payload (crate_of main))
 """
 
 

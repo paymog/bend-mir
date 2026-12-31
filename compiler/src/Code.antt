@@ -87,7 +87,7 @@ pack a b = cond (is_unit b) (pack_unit a) (pack_pair a b)
 -- ---- Code
 
 pub data Operator : Type 0 where
-  plus minus times compare meet : Operator
+  plus minus times compare meet both_bits either_bits other_bits halve : Operator
 
 -- A slot, or `none` for a dead argument.
 abbrev pub Slot : Type 0
@@ -271,18 +271,32 @@ abbrev pub operator_of : String → Option Operator
 operator_of k =
     cond (same k "U32.add") (some plus)
       (cond (same k "U32.sub") (some minus)
-        (cond (same k "U32.mul") (some times) (cond (same k "U32.cmp") (some compare) none)))
+        (cond (same k "U32.mul") (some times)
+          (cond (same k "U32.cmp") (some compare)
+            (cond (same k "U32.and") (some both_bits)
+              (cond (same k "U32.or") (some either_bits)
+                (cond (same k "U32.xor") (some other_bits) none))))))
+
+-- An operator on one number, which gets it twice.
+abbrev pub unary_of : String → Option Operator
+unary_of k = cond (same k "U32.shl") (some plus) (cond (same k "U32.shr") (some halve) none)
 
 -- An operator as a function value.
 abbrev pub wrapper : String → Term
 wrapper k = lam once (lam once (app once (app once (ref k) (var 1)) (var 0)))
+
+abbrev pub unary_wrapper : String → Term
+unary_wrapper k = lam once (app once (ref k) (var 0))
 
 abbrev pub body_with : Option Operator → String → Option Term → Option Term
 body_with (some _) k _ = some (wrapper k)
 body_with none _ body = body
 
 abbrev pub body_of : Book → String → Option Term
-body_of book k = body_with (operator_of k) k (get book k)
+body_of book k = elim (unary_of k) [
+  | some _ ↦ some (unary_wrapper k)
+  | none ↦ body_with (operator_of k) k (get book k)
+]
 
 abbrev pub flag_of : List Bool → ℕ → Bool
 flag_of [] _ = false
@@ -354,6 +368,10 @@ mod _ (book : Book) where
   by_name k [] d rest = elim (named_constant (body_of book k)) [
     | some w ↦ put d w (result_in d rest)
     | none ↦ calling (function k 0) [] d rest
+  ]
+  by_name k (some a ∷ []) d rest = elim (unary_of k) [
+    | some o ↦ operate o d a a (result_in d rest)
+    | none ↦ calling (function k 1) [ some a ] d rest
   ]
   by_name k (some a ∷ some b ∷ []) d rest = elim (operator_of k) [
     | some o ↦ operate o d a b (result_in d rest)
