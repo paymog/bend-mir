@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""compile_bend.py [--baseline | --default | -O3] FILE.bend OUTPUT FUNCTION NUMBER...
+"""compile_bend.py [--baseline | --default | -O3] FILE.bend OUTPUT [FUNCTION NUMBER...]
 
-Compiles one call with the verified compiler. AnTT checks the machine code, unless an option names one of
+Compiles `main`, or a program whose exit status is the low byte of a call. AnTT checks the machine code, unless an option names one of
 the optimizers in Rattle's `verified`, whose own proofs nobody has checked here.
 """
 import pathlib, re, struct, subprocess, sys
@@ -12,26 +12,40 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 CAPACITY = 2**29  # in words of 8 bytes
 
 
+# The foreign definitions that `Effects.antt` has a body for, by the end of the name and the type.
+CLOCKS = {"mono.raw": "io.monotonic", "wall.raw": "io.wall"}
+CLOCK = "(IO -(Pair -U32 -(Pair -U32 -U32)))"
+
+
+def terms_in(file):
+    lines = (ROOT / "compiler/src" / file).read_text(encoding="utf8").splitlines()
+    return dict(re.match(r'\s*\("([^"]+)", (.*)\) ∷', line).groups()
+                for line in lines if re.match(r'\s*\("', line))
+
+
 def base_terms():
-    lines = (ROOT / "compiler/src/Base.antt").read_text().splitlines()
-    return dict(re.match(r'\s*\[?\s*\("([^"]+)", (.*)\)', line).groups()
-                for line in lines if re.match(r'\s*\[?\s*\("', line))
-
-
-def definitions(text):
-    found, base = book.bodies(text), base_terms()
-    for name, term in base.items():
-        if name in found and book.body(found, name) != term:
-            raise SystemExit(f"{name} differs from the definition that the proofs use")
-    return found, base
+    return terms_in("Base.antt")
 
 
 def reachable(text, entry):
-    (found, base), terms, waiting = definitions(text), {}, [entry]
+    found, foreign, ours = book.bodies(text), book.opaque(text), base_terms() | terms_in("Effects.antt")
+    if entry == "main" and not re.search(r"(?m)^main : \(IO ", text):
+        raise SystemExit("`main` isn't an IO program, so name a function to call")
+    terms, waiting = {}, [entry]
     while waiting:
         name = waiting.pop()
-        if name in terms or name in base:
+        if name in terms:
             continue
+        clock = CLOCKS.get(name.rpartition("_3a_")[2])
+        if name in foreign and clock and foreign[name] == CLOCK:
+            terms[name] = f'(ref "{clock}")'
+            continue
+        if name in ours:
+            if name in found and name not in foreign and book.body(found, name) != ours[name]:
+                raise SystemExit(f"{name} differs from the definition that the proofs use")
+            continue
+        if name in foreign:
+            raise SystemExit(f"{name} is foreign code, which this compiler doesn't have")
         if name not in found:
             raise SystemExit(f"no definition of {name}")
         terms[name] = book.body(found, name)
@@ -39,7 +53,18 @@ def reachable(text, entry):
     return terms
 
 
+def start_term(entry, numbers):
+    """The program: `main`, or a call whose `U32` is the exit status."""
+    if entry is None:
+        return '(app once (ref "io.finish") (app once (app erased (ref "main") (lab "()")) (ref "io.emit")))'
+    call = f'(ref "{entry}")'
+    for number in numbers:
+        call = f"(app once {call} (u32_term {number}))"
+    return f'(tup once (lab "Exit") (tup once {call} (lab "()")))'
+
+
 def module(terms, entry, numbers):
+    terms = {"io.start": start_term(entry, numbers)} | terms
     entries = "".join(f'("{name}", {term}) ∷\n    ' for name, term in terms.items())
     return f"""from Prim.Native.Nat use ℕ
 from RattleLanguage.Syntax use Function
@@ -50,6 +75,7 @@ from BendMir.Bend use
 from BendMir.Emit use crate_of, main_from, main_of, routines_of, source_of
 from BendMir.Evaluation use with_base
 from BendMir.Mir use payload
+from BendMir.Numbers use u32_term
 from std.List use List, [], ◌∷◌
 from std.Option use none, some
 from std.Path use refl, ◌≡◌
@@ -61,16 +87,13 @@ user =
 abbrev book : Book
 book = with_base user
 
-abbrev arguments : List ℕ
-arguments = {"".join(f"{number} ∷ " for number in numbers)}[]
-
 abbrev main : Function
-main = elim (main_from book (routines_of book "{entry}" {len(numbers)}) {CAPACITY} arguments) [
+main = elim (main_from book (routines_of book "io.start") {CAPACITY}) [
   | some f ↦ f
-  | none ↦ main_of [] [] 0 []
+  | none ↦ main_of [] [] 0
 ]
 
-is_compiled : main_from book (routines_of book "{entry}" {len(numbers)}) {CAPACITY} arguments ≡ some main
+is_compiled : main_from book (routines_of book "io.start") {CAPACITY} ≡ some main
 is_compiled = refl
 
 abbrev pub value : Source
@@ -105,13 +128,14 @@ def container(*command, **options):
 
 def main():
     options = [word for word in sys.argv[1:] if word in ("--baseline", "--default", "-O3")]
-    source, output, entry, *numbers = [word for word in sys.argv[1:] if word not in options]
+    source, output, *call = [word for word in sys.argv[1:] if word not in options]
+    entry, numbers = (call[0], call[1:]) if call else (None, [])
     if any(int(number) not in range(2**32) for number in numbers):
         raise SystemExit("an argument does not fit U32")
     export = ROOT / "build/program.bendtt"
     subprocess.run(["bend", source, "-o", str(export)], check=True)
     export = export.read_text(encoding="utf8")
-    text = module(reachable(export, entry), entry, numbers)
+    text = module(reachable(export, entry or "main"), entry, numbers)
     (ROOT / "build/program.antt").write_text(text, encoding="utf8")
     assemble = ["bend-mir", "bash", "/work/tools/assemble.sh", "/work/build/program.antt"]
     if not options:

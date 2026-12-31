@@ -1,12 +1,15 @@
 -- The compiler's output in the MIR file format of Rattle's `verified`. Nothing is proved about it.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌/◌
+from Prim.Native.String use String
+from BendMir.Bend use same
 from RattleGuarantees.Crates use CrateCode
 from RattleLanguage.Syntax use
     AbortKind, Arms, BinaryOp, Body, Function, Operand, Place, Rvalue, Statement, Ty, abort, add,
-    addr, arm, assign, binary, bit_and, block, bool, call, cast, cond, constant, copy, deref, eq,
-    function, further, heap_overflow, int, intrinsic, load, loop, lt, map_pages, mul, operand,
-    otherwise, raw_pointer, return, seq, shr, skip, store, sub, switch, truncating_cast, u32, u8,
+    addr, address_of, arm, assign, binary, bit_and, block, bool, call, cast, cond, constant, copy, deref, eq,
+    function, further, heap_overflow, int, intrinsic, isize, load, loop, lt, map_pages, mul, operand,
+    otherwise, raw_pointer, return, seq, shl, shr, skip, store, sub, switch, system_call, truncating_cast,
+    u32, u64, u8,
     user_abort, usize, wrapping
 from native.Bool use ltb
 from native.List use length
@@ -41,9 +44,11 @@ listed f xs = packed (length xs) (all f xs)
 abbrev type_bytes : Ty → List ℕ
 type_bytes bool = [ 1 ]
 type_bytes usize = [ 2 ]
+type_bytes isize = [ 3 ]
 type_bytes raw_pointer = [ 4 ]
 type_bytes (int u8) = [ 6, 0 ]
 type_bytes (int u32) = [ 6, 2 ]
+type_bytes (int u64) = [ 6, 3 ]
 type_bytes _ = unknown
 
 abbrev operand_bytes : Operand → List ℕ
@@ -55,6 +60,7 @@ operator_bytes (add wrapping) = [ 0, 1 ]
 operator_bytes (sub wrapping) = [ 1, 1 ]
 operator_bytes (mul wrapping) = [ 2, 1 ]
 operator_bytes bit_and = [ 10 ]
+operator_bytes (shl wrapping) = [ 14, 1 ]
 operator_bytes (shr wrapping) = [ 15, 1 ]
 operator_bytes eq = [ 21 ]
 operator_bytes lt = [ 23 ]
@@ -67,6 +73,12 @@ place_bytes (further (deref p t) n) =
     operand_bytes p ++ type_bytes t ++ packed 1 (2 ∷ operand_bytes n)
 place_bytes _ = unknown
 
+-- `Prim.Native.String` has no list of a string's letters that computes here, so these are written out.
+abbrev text_bytes : String → List ℕ
+text_bytes name =
+    pick (same name "write") [ 119, 114, 105, 116, 101 ]
+      (pick (same name "clock_gettime") [ 99, 108, 111, 99, 107, 95, 103, 101, 116, 116, 105, 109, 101 ] unknown)
+
 abbrev rvalue_bytes : Rvalue → List ℕ
 rvalue_bytes (operand x) = 0 ∷ operand_bytes x
 rvalue_bytes (binary op t x y) =
@@ -74,8 +86,10 @@ rvalue_bytes (binary op t x y) =
 rvalue_bytes (cast from to x) = 4 ∷ type_bytes from ++ type_bytes to ++ operand_bytes x
 rvalue_bytes (truncating_cast from to x) = 5 ∷ type_bytes from ++ type_bytes to ++ operand_bytes x
 rvalue_bytes (load p) = 13 ∷ place_bytes p
+rvalue_bytes (address_of p) = 14 ∷ place_bytes p
 rvalue_bytes (intrinsic addr xs) = 27 ∷ 11 ∷ listed operand_bytes xs
 rvalue_bytes (intrinsic map_pages xs) = 27 ∷ 15 ∷ listed operand_bytes xs
+rvalue_bytes (intrinsic (system_call name) xs) = 27 ∷ 26 ∷ counted (text_bytes name) ++ listed operand_bytes xs
 rvalue_bytes _ = unknown
 
 abbrev abort_bytes : AbortKind → List ℕ

@@ -7,6 +7,7 @@ from BendMir.Bend use Book, Evaluates, Term, get, is_value, same
 from BendMir.Big use all_fit, in_one
 from BendMir.Calls use both
 from BendMir.Code use all_usable, is_usable
+from BendMir.Effects use effects
 from BendMir.Env use Gives, Value, bare, number
 from BendMir.Low use low
 from BendMir.Natives use early, early_one, enough, number_value, right
@@ -20,7 +21,7 @@ from std.Path use subst, ◌≡◌
 
 -- A user's definitions beside Bend's arithmetic, which they cannot replace.
 abbrev pub with_base : Book → Book
-with_base user = base ++ user
+with_base user = base ++ (effects ++ user)
 
 found_first : (front back : Book) (k : String) (body : Term)
     → get front k ≡ some body
@@ -51,7 +52,7 @@ usable_body ((name, t) ∷ rest) all k body is =
 
 mod _ (user : Book) (all : all_usable (with_base user) ≡ true) where
   has : (k : String) (body : Term) → get base k ≡ some body → get (with_base user) k ≡ some body
-  has = found_first base user
+  has = found_first base (effects ++ user)
 
   pub gives_value : {t v : Term} (it : Evaluates (with_base user) t v)
       → all_fit it ≡ true

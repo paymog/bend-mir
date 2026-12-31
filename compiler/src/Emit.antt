@@ -12,13 +12,13 @@ from BendMir.Code use
 from BendMir.Registers use
     Cases, Low, Reg, adds, are_low, block, calculate, difference, done, equal, fetch, high_bits,
     inside, is_low, kind, low_bits, lower, lower_cases, multiplies, on, others, overflow, reg, select,
-    set, slot, stack, subtracts, sum, top, transfer, under, value, when, word, write, wrong, x, y, z
+    set, slot, stack, subtracts, sum, top, transfer, under, value, when, word, write, wrong, x, y, z, Source as Operand_,
+    leave, read_clock, send, shifted
 from RattleGuarantees.Crates use CrateCode, link
 from RattleLanguage.Limits use CompilationConfig
 from RattleLanguage.Syntax use
     Body, Function, Statement, Ty, abort, addr, arm, assign, bool, constant, copy, heap_overflow, int,
-    intrinsic, map_pages, operand, otherwise, raw_pointer, return, skip, truncating_cast, u32, u8,
-    usize, ◌⨾◌
+    intrinsic, isize, map_pages, operand, otherwise, raw_pointer, skip, u32, u64, u8, usize, ◌⨾◌
 from RattleLanguage.Target use x86_64
 from RattleLinux.SystemCalls use linux_calls
 from RattleMini.Source use Source
@@ -47,7 +47,8 @@ is_label k (j ∷ rest) = cond (same j k) true (is_label k rest)
 -- The labels that the machine code knows.
 abbrev pub known_labels : List String
 known_labels =
-    [ "()", "False", "True", "Zero", "Succ", "WNil", "WCon", "U32", "Q0", "Q1", "Q2", "GT", "EQ", "LT" ]
+    [ "()", "False", "True", "Zero", "Succ", "WNil", "WCon", "U32", "Q0", "Q1", "Q2", "GT", "EQ", "LT", "Nil", "Con",
+      "Exit", "io.write", "io.clock" ]
 
 abbrev pub label_number : List String → String → ℕ
 label_number labels k = 3 * kind + index_from 0 labels k
@@ -381,6 +382,140 @@ mod _ (labels : List String) (entries : Entries) where
         (blocks body (suc next)
           (on back (block_of_return d saved rest (suc back)) (blocks rest (suc back) after)))
 
+-- ---- The driver
+--
+-- Block 0 gets the value of the whole program, which asks for one effect, and goes on with its result.
+
+abbrev pub first_routine : ℕ
+first_routine = 4
+
+abbrev pub driver_slots : ℕ
+driver_slots = 10
+
+mod _ (labels : List String) where
+  abbrev pub its_label : Reg
+  its_label = slot 0
+
+  abbrev pub its_rest : Reg
+  its_rest = slot 1
+
+  abbrev pub spare : Reg
+  spare = slot 2
+
+  abbrev pub continuation : Reg
+  continuation = slot 3
+
+  abbrev pub descriptor : Reg
+  descriptor = slot 4
+
+  abbrev pub bytes : Reg
+  bytes = slot 5
+
+  abbrev pub gathered : Reg
+  gathered = slot 6
+
+  abbrev pub count : Reg
+  count = slot 7
+
+  abbrev pub start : Reg
+  start = slot 8
+
+  abbrev pub padded : Reg
+  padded = slot 9
+
+  abbrev pub is_labelled : (k : String) → (hit miss : Low) → Low
+  is_labelled k hit miss = when (equal (reg its_label) (word (label_number labels k))) hit miss done
+
+  abbrev pub continue_with : Operand_ → Low
+  continue_with result =
+      set (transfer 0) (value result) (
+        set (transfer 1) (value (reg continuation)) (fetch block continuation done))
+
+  abbrev pub fail : Low
+  fail = set x (value (word 1)) (leave x)
+
+  abbrev pub begin_exit : Low
+  begin_exit = split_body descriptor spare its_rest (leave descriptor)
+
+  abbrev pub begin_write : Low
+  begin_write =
+      split_body descriptor spare its_rest (
+        split_body bytes its_rest spare (
+          split_body continuation spare its_rest (
+            set gathered (value (word 0)) (
+              set count (value (word 0)) (
+                set start (value (reg top)) (set block (value (word 1)) done))))))
+
+  -- Linux writes the seconds and then the nanoseconds, each as a word.
+  abbrev pub begin_clock : Low
+  begin_clock =
+      split_body descriptor spare its_rest (
+        split_body continuation its_rest spare (
+          room 2 (
+            set y (shifted 3 top) (
+              read_clock x descriptor y (
+                when (equal (reg x) (word 0)) done fail (
+                  fetch y top (
+                    set x (sum (reg top) (word 1)) (
+                      fetch z x (
+                        set x (high_bits 32 y) (
+                          set bytes (sum (reg x) (word kind)) (
+                            set x (low_bits 32 y) (
+                              set gathered (sum (reg x) (word kind)) (
+                                set x (low_bits 32 z) (
+                                  set count (sum (reg x) (word kind)) (
+                                    inside (new_cell start gathered count) (
+                                      inside (new_cell padded bytes start)
+                                        (continue_with (reg padded))))))))))))))))))
+
+  abbrev pub dispatch : Low
+  dispatch = split_body its_label its_rest (transfer 0) (
+      is_labelled "Exit" begin_exit
+        (is_labelled "io.write" begin_write (is_labelled "io.clock" begin_clock wrong)))
+
+  -- Eight bytes make a word, from its low end up.
+  abbrev pub push_word : Low
+  push_word = room 1 (write top (reg gathered) (set top (sum (reg top) (word 1)) done))
+
+  abbrev pub gather_bytes : Low
+  gather_bytes = split_body its_label its_rest bytes (
+      is_labelled "Con"
+        (split_body spare bytes its_rest (
+          split_body its_rest its_label bytes (
+            set bytes (value (reg its_rest)) (
+              set gathered (high_bits 8 gathered) (
+                set spare (shifted 56 spare) (
+                  set gathered (sum (reg gathered) (reg spare)) (
+                    set count (sum (reg count) (word 1)) (
+                      set x (low_bits 3 count) (
+                        when (equal (reg x) (word 0))
+                          (inside push_word (set gathered (value (word 0)) done)) done done)))))))))
+        (set padded (value (reg count)) (set block (value (word 2)) done)))
+
+  abbrev pub pad_word : Low
+  pad_word = set x (low_bits 3 padded) (
+      when (equal (reg x) (word 0))
+        (when (equal (reg padded) (reg count)) done push_word (
+          set padded (value (reg start)) (
+            set start (shifted 3 start) (set block (value (word 3)) done))))
+        (set gathered (high_bits 8 gathered) (set padded (sum (reg padded) (word 1)) done))
+        done)
+
+  -- Linux may take only a part. The memory of the bytes is free again after the last one.
+  abbrev pub send_bytes : Low
+  send_bytes =
+      when (equal (reg count) (word 0))
+        (set top (value (reg padded)) (continue_with (word (known 0))))
+        (send x descriptor start count (
+          when (equal (reg x) (word 0)) fail (
+            when (under (reg count) (reg x)) fail (
+              set start (sum (reg start) (reg x)) (set count (difference (reg count) (reg x)) done)) done)
+            done))
+        done
+
+  abbrev pub driver : (routines : Cases) → Cases
+  driver routines = on 0 dispatch (on 1 gather_bytes (on 2 pad_word (on 3 send_bytes routines)))
+
 -- ---- Whole programs
 
 -- A definition with a number of arguments, and its code.
@@ -436,25 +571,16 @@ abbrev pub clear : (first count : ℕ) → Body → Body
 clear _ zero rest = rest
 clear i (suc n) rest = assign i (operand (constant usize 0)) ⨾ clear (suc i) n rest
 
-abbrev pub pass_numbers : (first : ℕ) → List ℕ → Low
-pass_numbers _ [] = done
-pass_numbers i (n ∷ more) = set (transfer i) (value (word (kind + n))) (pass_numbers (suc i) more)
-
-abbrev pub begin : (capacity : ℕ) → (arguments : List ℕ) → Low
-begin capacity arguments =
-    set block (value (word 1)) (
+abbrev pub begin : (capacity : ℕ) → Low
+begin capacity =
+    set block (value (word first_routine)) (
       set top (value (word 1)) (
-        set stack (value (word (capacity - 1))) (
-          write stack (word 0) (pass_numbers 0 arguments))))
-
--- Block 0 ends the program with the low byte of a `U32`.
-abbrev pub last_block : Body
-last_block =
-    assign 11 (truncating_cast usize (int u8) (copy 12)) ⨾ return (copy 11) ⨾ skip
+        set stack (value (word (capacity - 1))) (write stack (word 0) done)))
 
 abbrev pub variables : (transfers slots : ℕ) → List Ty
 variables transfers slots =
-    raw_pointer ∷ words 6 ++ bool ∷ int u32 ∷ int u32 ∷ int u32 ∷ int u8 ∷ words (transfers + slots)
+    raw_pointer ∷ words 6
+    ++ bool ∷ int u32 ∷ int u32 ∷ int u32 ∷ int u8 ∷ raw_pointer ∷ int u64 ∷ isize ∷ words (transfers + slots)
 
 -- Every register is set at the start.
 abbrev pub program_body : (transfers slots capacity : ℕ) → (start : Low) → Cases → Body
@@ -463,10 +589,10 @@ program_body transfers slots capacity start cases =
     ⨾ assign 4 (intrinsic addr [ copy 0 ])
     ⨾ Statement.switch (copy 4) (arm [ 0 ] (abort heap_overflow ⨾ skip) (otherwise skip))
     ⨾ clear 1 6 (
-      clear 12 (transfers + slots) (
+      clear 15 (transfers + slots) (
         lower transfers start (
           Statement.loop (
-            Statement.switch (copy 1) (arm [ 0 ] last_block (lower_cases transfers cases)) ⨾ skip)
+            Statement.switch (copy 1) (lower_cases transfers cases) ⨾ skip)
           ⨾ skip)))
 
 abbrev pub function_of : (transfers slots capacity : ℕ) → (start : Low) → Cases → Function
@@ -478,19 +604,19 @@ function_of transfers slots capacity start cases = record {
   body = program_body transfers slots capacity start cases;
 }
 
-abbrev pub transfers_of : List Routine → (arguments : List ℕ) → ℕ
-transfers_of routines arguments =
-    max 2 (max (length arguments) (most (λ (_, _, c). most_transfers c) routines))
+abbrev pub transfers_of : List Routine → ℕ
+transfers_of routines = max 2 (most (λ (_, _, c). most_transfers c) routines)
 
 abbrev pub slots_of : List Routine → ℕ
-slots_of routines = max 1 (most (λ (_, n, c). max n (most_slots c)) routines)
+slots_of routines = max driver_slots (most (λ (_, n, c). max n (most_slots c)) routines)
 
 abbrev pub cases_of : List String → List Routine → Cases
-cases_of labels routines = all_blocks labels (entries_from 1 routines) routines 1
+cases_of labels routines =
+    driver labels (all_blocks labels (entries_from first_routine routines) routines first_routine)
 
-abbrev pub main_of : List String → List Routine → (capacity : ℕ) → (arguments : List ℕ) → Function
-main_of labels routines capacity arguments =
-    function_of (transfers_of routines arguments) (slots_of routines) capacity (begin capacity arguments)
+abbrev pub main_of : List String → List Routine → (capacity : ℕ) → Function
+main_of labels routines capacity =
+    function_of (transfers_of routines) (slots_of routines) capacity (begin capacity)
       (cases_of labels routines)
 
 -- ---- What a program needs
@@ -548,29 +674,29 @@ is_closed [] _ = true
 is_closed ((_, n, c) ∷ rest) found =
     is_sound (λ k n. is_among (k, n) found) c (count_up 0 n) && is_closed rest found
 
-abbrev pub routines_of : Book → String → (arguments : ℕ) → List Routine
-routines_of book k n = gather 1000000 book [ (k, n) ] []
+abbrev pub routines_of : Book → String → List Routine
+routines_of book k = gather 1000000 book [ (k, 0) ] []
 
 abbrev pub routines_valid : List String → List Routine → Bool
 routines_valid _ [] = true
 routines_valid labels ((_, _, c) ∷ rest) = all_valid labels c && routines_valid labels rest
 
 -- The registers exist, and the numbers fit.
-abbrev pub fits_machine : List String → List Routine → (capacity : ℕ) → (arguments : List ℕ) → Bool
-fits_machine labels routines capacity arguments =
-    let transfers = transfers_of routines arguments in
+abbrev pub fits_machine : List String → List Routine → (capacity : ℕ) → Bool
+fits_machine labels routines capacity =
+    let transfers = transfers_of routines in
     let slots = slots_of routines in
     (ltb 1 capacity && leb capacity kind)
     && ((begins_with known_labels labels && (ltb (length labels) kind && routines_valid labels routines))
-      && (is_low transfers slots (begin capacity arguments)
+      && (is_low transfers slots (begin capacity)
         && are_low transfers slots (cases_of labels routines)))
 
--- The program that calls a definition with these numbers, in a memory of `capacity` words.
-abbrev pub main_from : Book → List Routine → (capacity : ℕ) → (arguments : List ℕ) → Option Function
-main_from book routines capacity arguments =
+-- The program that runs the first routine, in a memory of `capacity` words.
+abbrev pub main_from : Book → List Routine → (capacity : ℕ) → Option Function
+main_from book routines capacity =
     let labels = all_labels routines known_labels in
-    cond (all_usable book && (is_closed routines routines && fits_machine labels routines capacity arguments))
-      (some (main_of labels routines capacity arguments)) none
+    cond (all_usable book && (is_closed routines routines && fits_machine labels routines capacity))
+      (some (main_of labels routines capacity)) none
 
 abbrev pub limits : CompilationConfig
 limits = record { max_type_depth = 128 }

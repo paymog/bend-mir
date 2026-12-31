@@ -27,7 +27,7 @@ cp "$module" src/Whole.antt
 echo 'pub mod Whole' > src/Lib.antt
 if [ "${3:-}" = mir ]; then
   "$ANTT" check src/Whole.antt
-  "$ANTT" nf src/Whole.antt mir > "$output"
+  "$ANTT" nf --whole src/Whole.antt mir > "$output"
 else
   : > statics
   "$root/bootstrap/assemble.sh" "$output"

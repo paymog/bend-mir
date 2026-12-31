@@ -137,13 +137,20 @@ class Parser:
         raise SystemExit(f"an unknown form: {token!r}")
 
 
-def bodies(text):
-    found = {}
+def entries(text):
     for entry in re.split(r"\n\s*\n", text):
-        head = re.match(r"(opaque )?(\S+) : .* =\n  (.*)", entry.strip(), re.S)
+        head = re.match(r"(opaque )?(\S+) : (.*?) =\n  (.*)", entry.strip(), re.S)
         if head:
-            found[head[2]] = head[3]
-    return found
+            yield head[2], head[1] is not None, head[3], head[4]
+
+
+def bodies(text):
+    return {name: body for name, _, _, body in entries(text)}
+
+
+def opaque(text):
+    """The types of the definitions whose bodies Bend doesn't give, such as C effects."""
+    return {name: kind for name, is_opaque, kind, _ in entries(text) if is_opaque}
 
 
 def body(found, name):

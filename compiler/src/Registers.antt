@@ -4,9 +4,10 @@
 
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
 from RattleLanguage.Syntax use
-    Arms, BinaryOp, Body, Local, Operand, Place, Rvalue, Statement, abort, add, arm, assign, binary,
-    bit_and, cast, constant, copy, deref, eq, further, heap_overflow, int, load, lt, mul, operand,
-    otherwise, shr, skip, store, sub, truncating_cast, u32, user_abort, usize, wrapping, ◌⨾◌
+    Arms, BinaryOp, Body, Local, Operand, Place, Rvalue, Statement, abort, add, address_of, arm, assign,
+    binary, bit_and, cast, constant, copy, deref, eq, further, heap_overflow, int, intrinsic, isize, load,
+    lt, mul, operand, otherwise, return, shl, shr, skip, store, sub, system_call, truncating_cast, u32, u64,
+    u8, user_abort, usize, wrapping, ◌⨾◌
 from native.Bool use eqb, ltb
 from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use [], ◌∷◌
@@ -23,6 +24,7 @@ pub data Expr : Type 0 where
   value : Source → Expr
   sum difference : (a b : Source) → Expr
   low_bits high_bits : (k : ℕ) → Reg → Expr  -- below bit `k`, and from it on
+  shifted : (k : ℕ) → Reg → Expr
 
 pub data Test : Type 0 where
   equal under : (a b : Source) → Test
@@ -40,6 +42,10 @@ mutual
     inside : (first rest : Low) → Low
     calculate : Arithmetic → (d a b : Reg) → Low → Low
     select : Reg → Cases → Low → Low
+    leave : Reg → Low  -- ends the program with this low byte as its status
+    -- These take the address of a byte, and give Linux's result.
+    send : (d descriptor at count : Reg) → Low → Low
+    read_clock : (d clock at : Reg) → Low → Low
 
   pub data Cases : Type 0 where
     others : Low → Cases
@@ -89,6 +95,7 @@ result r (sum a b) = (worth r a + worth r b) % size
 result r (difference a b) = (worth r a + (size - worth r b)) % size
 result r (low_bits k a) = r a % 2 ^ k
 result r (high_bits k a) = r a / 2 ^ k
+result r (shifted k a) = r a * 2 ^ k % size
 
 abbrev pub holds : Regs → Test → Bool
 holds r (equal a b) = eqb (worth r a) (worth r b)
@@ -117,6 +124,9 @@ mod _ (capacity : ℕ) where
     Leads (calculate o d a b rest) r m Q =
         Leads rest (put d (kind + computed o (r a % modulus) (r b % modulus)) r) m Q
     Leads (select a cases rest) r m Q = LeadsCase cases (r a) r m λ r m. Leads rest r m Q
+    Leads (leave _) _ _ _ = ⊥
+    Leads (send _ _ _ _ _) _ _ _ = ⊥
+    Leads (read_clock _ _ _ _) _ _ _ = ⊥
 
     pub LeadsCase : Cases → ℕ → Regs → Memory → Post → Type 0
     LeadsCase (others c) n r m Q = Leads c r m Q
@@ -124,7 +134,8 @@ mod _ (capacity : ℕ) where
 
 -- ---- Its MIR
 
--- A pointer to the array is in local 0. Local 7 is a Boolean, 8 to 10 are `u32`s, and 11 is a `u8`.
+-- A pointer to the array is in local 0. Local 7 is a Boolean, 8 to 10 are `u32`s, and 11 is a `u8`. The
+-- others are for system calls: a pointer in 12, a `u64` in 13 and an `isize` in 14.
 mod _ (transfers : ℕ) where
   abbrev pub local : Reg → Local
   local block = 1
@@ -133,8 +144,8 @@ mod _ (transfers : ℕ) where
   local x = 4
   local y = 5
   local z = 6
-  local (transfer i) = 12 + i
-  local (slot i) = 12 + (transfers + i)
+  local (transfer i) = 15 + i
+  local (slot i) = 15 + (transfers + i)
 
   abbrev pub from : Source → Operand
   from (reg a) = copy (local a)
@@ -143,12 +154,16 @@ mod _ (transfers : ℕ) where
   abbrev pub at : Reg → Place
   at a = further (deref (copy 0) usize) (copy (local a))
 
+  abbrev pub byte_at : Reg → Place
+  byte_at a = further (deref (copy 0) (int u8)) (copy (local a))
+
   abbrev pub rvalue : Expr → Rvalue
   rvalue (value a) = operand (from a)
   rvalue (sum a b) = binary (add wrapping) usize (from a) (from b)
   rvalue (difference a b) = binary (sub wrapping) usize (from a) (from b)
   rvalue (low_bits k a) = binary bit_and usize (copy (local a)) (constant usize (2 ^ k - 1))
   rvalue (high_bits k a) = binary (shr wrapping) usize (copy (local a)) (constant usize k)
+  rvalue (shifted k a) = binary (shl wrapping) usize (copy (local a)) (constant usize k)
 
   abbrev pub tested : Test → Rvalue
   tested (equal a b) = binary eq usize (from a) (from b)
@@ -179,6 +194,21 @@ mod _ (transfers : ℕ) where
         ⨾ lower rest tail
     lower (select a cases rest) tail =
         Statement.switch (copy (local a)) (lower_cases cases) ⨾ lower rest tail
+    lower (leave a) _ =
+        assign 11 (truncating_cast usize (int u8) (copy (local a))) ⨾ return (copy 11) ⨾ skip
+    lower (send d descriptor a count rest) tail =
+        assign 8 (truncating_cast usize (int u32) (copy (local descriptor)))
+        ⨾ assign 12 (address_of (byte_at a))
+        ⨾ assign 13 (truncating_cast usize (int u64) (copy (local count)))
+        ⨾ assign 14 (intrinsic (system_call "write") [ copy 8, copy 12, copy 13 ])
+        ⨾ assign (local d) (truncating_cast isize usize (copy 14))
+        ⨾ lower rest tail
+    lower (read_clock d clock a rest) tail =
+        assign 8 (truncating_cast usize (int u32) (copy (local clock)))
+        ⨾ assign 12 (address_of (byte_at a))
+        ⨾ assign 14 (intrinsic (system_call "clock_gettime") [ copy 8, copy 12 ])
+        ⨾ assign (local d) (truncating_cast isize usize (copy 14))
+        ⨾ lower rest tail
 
     pub lower_cases : Cases → Arms
     lower_cases (others c) = otherwise (lower c skip)
@@ -202,6 +232,7 @@ mod _ (transfers slots : ℕ) where
   is_expr (difference a b) = is_source a && is_source b
   is_expr (low_bits k a) = ltb k 64 && is_reg a
   is_expr (high_bits k a) = ltb k 64 && is_reg a
+  is_expr (shifted k a) = ltb k 64 && is_reg a
 
   abbrev pub is_test : Test → Bool
   is_test (equal a b) = is_source a && is_source b
@@ -219,6 +250,10 @@ mod _ (transfers slots : ℕ) where
     is_low (inside first rest) = is_low first && is_low rest
     is_low (calculate o d a b rest) = (is_reg d && (is_reg a && is_reg b)) && is_low rest
     is_low (select a cases rest) = is_reg a && (are_low cases && is_low rest)
+    is_low (leave a) = is_reg a
+    is_low (send d descriptor a count rest) =
+        ((is_reg d && is_reg descriptor) && (is_reg a && is_reg count)) && is_low rest
+    is_low (read_clock d clock a rest) = (is_reg d && (is_reg clock && is_reg a)) && is_low rest
 
     pub are_low : Cases → Bool
     are_low (others c) = is_low c
