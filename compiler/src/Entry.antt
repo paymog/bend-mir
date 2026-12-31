@@ -1,0 +1,201 @@
+-- From the first instruction to the last: the program's body runs well.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.String use String
+from BendMir.Array use Placed
+from BendMir.Bend use Book
+from BendMir.Blocks use AllRight, AllSmall, code_of, number_words
+from BendMir.Calls use both
+from BendMir.Code use count_up, u32
+from BendMir.Emit use
+    Entries, Routine, begin, begins_with, block_of_arguments, cases_of, entries_from, entry_of, fits_machine,
+    is_among, is_closed, known_labels, pass_numbers, program_body, routines_valid, slots_of, transfers_of
+from BendMir.Encoded use Valid, same_itself, starts
+from BendMir.Lowered use Does
+from BendMir.Loop use Running, enters, final, leaving, stops
+from BendMir.Machine use Ends, empty, in_order, state
+from BendMir.Registers use
+    Cases, Leads, Low, Memory, Post, are_low, Regs, block, change, is_low, kind, stack, top,
+    transfer
+from BendMir.Simulation use Sound, into_arguments, simulates
+from BendMir.Start use begins, cleared
+from BendMir.Table use arm_of, finds
+from RattleDenotation.Expressions use Locals
+from RattleLanguage.Types use Declarations
+use native.Bool
+from native.Bool use eqb, leb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use none, none-ne-some
+from std.Path use ap, refl, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+numbers_valid : (labels : List String) (ns : List ℕ) → AllSmall ns
+    → (i : ℕ) → Valid labels (in_order (number_words ns) i)
+numbers_valid labels [] _ i = (omega, omega)
+numbers_valid labels (n ∷ _) small zero = let less = small.0 in (omega, omega only less)
+numbers_valid labels (_ ∷ rest) small (suc i) = numbers_valid labels rest small.1 i
+
+-- The transfers from `i` on get the numbers of these words.
+passes_numbers : (labels : List String) (capacity : ℕ) (ns : List ℕ) (i : ℕ) (r : Regs) (m : Memory) (Q : Post)
+    → ((r' : Regs)
+      → ((j : ℕ) → j < length ns → r' (transfer (i + j)) ≡ BendMir.Emit.number labels (in_order (number_words ns) j))
+      → ((j : ℕ) → j < i → r' (transfer j) ≡ r (transfer j))
+      → (r' block ≡ r block) × (r' top ≡ r top) × (r' stack ≡ r stack)
+      → Q r' m)
+    → Leads capacity (pass_numbers i ns) r m Q
+passes_numbers labels capacity [] i r m Q runs =
+    runs r (λ j never. absurd (omega only never)) (λ _ _. refl) (refl, refl, refl)
+passes_numbers labels capacity (n ∷ rest) i r m Q runs =
+    passes_numbers labels capacity rest (suc i) (BendMir.Registers.put (transfer i) (kind + n) r) m Q
+      λ r' got kept others_.
+        runs r'
+          (at_each r' got (kept i (omega) ∙ rw ((native.Bool.eqb-eq-true_iff i i).1 refl) refl))
+          (λ j less. kept j (omega only less)
+            ∙ rw ((native.Bool.eqb-eq-false_iff j i).1 (omega only less)) refl)
+          others_
+  where
+    at_each : (r' : Regs)
+        → ((j : ℕ) → j < length rest
+          → r' (transfer (suc i + j)) ≡ BendMir.Emit.number labels (in_order (number_words rest) j))
+        → r' (transfer i) ≡ kind + n
+        → (j : ℕ) → j < suc (length rest)
+        → r' (transfer (i + j)) ≡ BendMir.Emit.number labels (in_order (number_words (n ∷ rest)) j)
+    at_each r' got first zero _ =
+        ap (λ k. r' (transfer k)) (let is : i + 0 ≡ i = omega in is) ∙ first ∙ omega
+    at_each r' got first (suc j) less =
+        ap (λ k. r' (transfer k)) (let is : i + suc j ≡ suc i + j = omega in is) ∙ got j (omega only less)
+
+mod _ (book : Book) (routines : List Routine) (labels : List String) (name : String) (ns : List ℕ) (n capacity : ℕ)
+    (declarations : Declarations)
+    (first : (more : List Routine) × (routines ≡ (name, length ns, code_of book name (length ns)) ∷ more))
+    (right_ : AllRight book routines)
+    (closed : is_closed routines routines ≡ true)
+    (small_all : AllSmall ns)
+    (fits_ : fits_machine labels routines capacity ns ≡ true)
+    (runs : Ends (code_of book) (0, u32 n)
+      (state (code_of book name (length ns)) (in_order (number_words ns)) empty [])) where
+  abbrev transfers : ℕ
+  transfers = transfers_of routines ns
+
+  abbrev slots : ℕ
+  slots = slots_of routines
+
+  abbrev cases : Cases
+  cases = cases_of labels routines
+
+  abbrev entries : Entries
+  entries = entries_from 1 routines
+
+  abbrev exists : String → ℕ → Bool
+  exists k n = is_among (k, n) routines
+
+  abbrev labels_fit : Bool
+  labels_fit = begins_with known_labels labels && (ltb (length labels) kind && routines_valid labels routines)
+
+  abbrev code_fits : Bool
+  code_fits = is_low transfers slots (begin capacity ns) && are_low transfers slots cases
+
+  halves : (ltb 1 capacity && leb capacity kind ≡ true) × (labels_fit && code_fits ≡ true)
+  halves = both (ltb 1 capacity && leb capacity kind) (labels_fit && code_fits) fits_
+
+  pub sizes : (1 < capacity) × (capacity ≤ kind)
+  sizes =
+      let it = both (ltb 1 capacity) _ halves.0 in
+      ((native.Bool.ltb-eq-true_iff 1 capacity).0 it.0, (native.Bool.leb-eq-true_iff capacity kind).0 it.1)
+
+  among : is_among (name, length ns) routines ≡ true
+  among =
+      subst⁻¹ (λ (rs : List Routine). is_among (name, length ns) rs ≡ true) first.1
+        (rw (same_itself name, (native.Bool.eqb-eq-true_iff (length ns) (length ns)).1 refl) refl)
+
+  at_one : entry_of entries name (length ns) ≡ 1
+  at_one =
+      ap (λ (rs : List Routine). entry_of (entries_from 1 rs) name (length ns)) first.1
+      ∙ rw (same_itself name, (native.Bool.eqb-eq-true_iff (length ns) (length ns)).1 refl) refl
+
+  parts : (labels_fit ≡ true) × (code_fits ≡ true)
+  parts = both labels_fit code_fits halves.1
+
+  labels_begin : (more : List String) × (labels ≡ known_labels ++ more)
+  labels_begin = starts known_labels labels (both (begins_with known_labels labels) _ parts.0).0
+
+  few : (length labels < kind) × (routines_valid labels routines ≡ true)
+  few =
+      let it = both (ltb (length labels) kind) _ (both (begins_with known_labels labels) _ parts.0).1 in
+      ((native.Bool.ltb-eq-true_iff (length labels) kind).0 it.0, it.1)
+
+  pub low : (is_low transfers slots (begin capacity ns) ≡ true) × (are_low transfers slots cases ≡ true)
+  low = both (is_low transfers slots (begin capacity ns)) _ parts.1
+
+  mod _ (id : ℕ) where
+    mod _ (address : ℕ) (placed : Placed capacity address) where
+      abbrev Runs : Post
+      Runs = Running declarations transfers slots capacity cases n id address placed
+
+      abbrev entering : (r : Regs) (m : Memory) → 0 < r block → Leads capacity (arm_of cases (r block)) r m Runs → Runs r m
+      entering = enters declarations transfers slots capacity cases n id address placed low.1
+
+      abbrev stopping : (r : Regs) (m : Memory) → r block ≡ 0
+          → r (transfer 0) ≡ BendMir.Emit.number labels (0, u32 n) → Runs r m
+      stopping r m at_zero is_n =
+          stops declarations transfers slots capacity cases n id address placed
+            (BendMir.Emit.number labels (0, u32 n)) some_transfer r m at_zero is_n (omega)
+        where
+          some_transfer : ltb 0 transfers ≡ true
+          some_transfer = (native.Bool.ltb-eq-true_iff 0 transfers).1 (omega)
+
+      found : (k : String) (c : ℕ) → exists k c ≡ true
+          → (0 < entry_of entries k c)
+            × (arm_of cases (entry_of entries k c)
+              ≡ block_of_arguments labels entries c (code_of book k c) (suc (entry_of entries k c)))
+            × Sound labels labels_begin.0 labels_begin.1 few.0 capacity sizes.1 entries (code_of book) exists
+              (arm_of cases) (code_of book k c) (count_up 0 c) (suc (entry_of entries k c))
+      found k c it =
+        finds labels labels_begin.0 labels_begin.1 few.0 capacity sizes.1 entries (code_of book) exists (arm_of cases)
+          book routines routines 1 k c (λ _ _. refl) (λ _ _. refl) (omega) (λ _ _. refl) closed few.1 right_ it
+
+      runs_well : Leads capacity (begin capacity ns) (cleared declarations transfers slots capacity cases n id) (λ _. 0) Runs
+      runs_well =
+          (omega only two,
+            passes_numbers labels capacity ns 0 started first_memory Runs λ r' got _ others_.
+              let one : r' block ≡ 1 = others_.0 in
+              let begun = found name (length ns) among in
+              entering r' first_memory (omega only one)
+                (subst⁻¹ (λ b. Leads capacity (arm_of cases b) r' first_memory Runs) (one ∙ sym at_one)
+                  (subst⁻¹ (λ (low : Low). Leads capacity low r' first_memory Runs) begun.1
+                    (into_arguments labels labels_begin.0 labels_begin.1 few.0 capacity sizes.1 entries (code_of book)
+                      exists (arm_of cases) (0, u32 n) Runs entering stopping found
+                      (length ns) (code_of book name (length ns)) (suc (entry_of entries name (length ns)))
+                      (in_order (number_words ns)) empty [] r' first_memory (omega) begun.2 
+                      (λ i less. ap (λ k. r' (transfer k)) (let is : i ≡ 0 + i = omega in is) ∙ got i less)
+                      (numbers_valid labels ns small_all)
+                      (record {
+                        cells = λ i it never. absurd (none-ne-some it never);
+                        at_top = others_.1;
+                        below = subst⁻¹ (λ p. 1 ≤ p) others_.2 (omega only two);
+                        frames_there = subst⁻¹ (λ p. (first_memory p ≡ 0) × (p < capacity)) others_.2
+                          (zero_at (eqb (capacity - 1) (capacity - 1)), omega only two);
+                      })
+                      (simulates labels labels_begin.0 labels_begin.1 few.0 capacity sizes.1 entries (code_of book)
+                        exists (arm_of cases) (0, u32 n) Runs entering stopping found
+                        (state (code_of book name (length ns)) (in_order (number_words ns)) empty []) runs)))))
+        where
+          two : 1 < capacity
+          two = sizes.0
+          first_memory : Memory
+          first_memory = change (λ _. 0) (capacity - 1) 0
+          started : Regs
+          started =
+              BendMir.Registers.put stack (capacity - 1) (BendMir.Registers.put top 1
+                (BendMir.Registers.put block 1 (cleared declarations transfers slots capacity cases n id)))
+          zero_at : (b : Bool) → ◌≡◌ {A = ℕ} (cond b 0 0) 0
+          zero_at true = refl
+          zero_at false = refl
+
+    pub main_runs : (l : Locals)
+        → Does declarations transfers slots capacity id (final declarations transfers slots capacity cases n)
+          (program_body transfers slots capacity (begin capacity ns) cases) l
+          (leaving declarations transfers slots capacity cases n) none
+    main_runs l =
+        begins declarations transfers slots capacity cases n id (begin capacity ns) l low.0 sizes.1 runs_well

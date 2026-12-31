@@ -1,0 +1,233 @@
+-- The start: map the memory, set every register, and enter the loop.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from BendMir.Array use Placed, limit
+from BendMir.Emit use clear, program_body
+from BendMir.Loop use Running, final, leaving, loops, turning
+from BendMir.Lowered use
+    Does, InRange, Shows, after_all, after_assign, at_abort, below_all, context, goes, number, onwards, types
+from BendMir.Paths use Fine, Stage, maps
+from BendMir.Registers use
+    Cases, Leads, Low, Reg, Regs, block, is_low, kind, local, lower, slot, stack, top, transfer, x,
+    y, z
+from BendMir.Wide use wide_back, wide_fits
+from RattleDenotation.Context use has_type
+from RattleDenotation.Denotation use Flow, and_then, finish_with, or_fault, run_arms, run_body
+from RattleDenotation.Operations use Call, Op, on_memory
+from RattleDenotation.Intrinsics use null
+from RattleDenotation.Expressions use Locals, update
+from RattleLanguage.Syntax use
+    Arms, Body, Statement, abort, addr, arm, assign, constant, copy, heap_overflow, intrinsic,
+    map_pages, operand, otherwise, raw_pointer, skip, usize, ◌⨾◌
+from RattleLanguage.Types use Declarations
+from RattleLanguage.Value use Pointer, ptr
+from RattleMachine.Thread use Computation
+from RattleMemory.Memory use pointer_into
+from RattleTrees.Node use op, ◌⊕◌
+from RattleTrees.Proofs.Tree use bind_assoc, node-bind, pure-bind
+from RattleTrees.Tree use Tree, node, ◌>>=◌
+use RattleLanguage.MemoryOp
+use native.Bool
+from native.Bool use eqb
+from native.List use get_elem?
+from std.Bool use false, true
+from std.List use [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (cases : Cases) (last id : ℕ) where
+  abbrev DoesHere : Body → Locals → (Flow → Computation) → Stage → Type 0
+  DoesHere = Does declarations transfers slots capacity id (final declarations transfers slots capacity cases last)
+
+  -- These locals are set to zero, and the others are as they were.
+  abbrev Zeroed : (i n : ℕ) → Locals → Locals → Type 0
+  Zeroed i n l l' =
+      ((j : ℕ) → j < n → l' (i + j) ≡ some (number 0))
+      × ((j : ℕ) → (j < i) → l' j ≡ l j)
+      × ((j : ℕ) → (i + n ≤ j) → l' j ≡ l j)
+
+  clears : (n i : ℕ) (rest : Body) (l : Locals) (k : Flow → Computation) (s : Stage)
+      → ((j : ℕ) → j < n → get_elem? (types transfers slots) (i + j) ≡ some usize)
+      → ((l' : Locals) → Zeroed i n l l' → DoesHere rest l' k s)
+      → DoesHere (clear i n rest) l k s
+  clears zero i rest l k s typed_ later =
+      later l ((λ j never. absurd (omega only never)), (λ _ _. refl), λ _ _. refl)
+  clears (suc n) i rest l k s typed_ later =
+      after_assign declarations transfers slots capacity id _ i usize (number 0)
+        (operand (constant usize 0)) (clear (suc i) n rest) l k s refl
+        (subst (λ j. get_elem? (types transfers slots) j ≡ some usize) (let is : i + 0 ≡ i = omega in is)
+          (typed_ 0 (omega)))
+        refl refl
+        (clears n (suc i) rest (update l i (number 0)) k s
+          (λ j less. subst (λ j. get_elem? (types transfers slots) j ≡ some usize)
+            (let is : i + suc j ≡ suc i + j = omega in is) (typed_ (suc j) (omega only less)))
+          λ l' (are, before, after).
+            later l' (at_each l' are before, (λ j less. before j (omega only less) ∙ rw (no j (omega only less)) refl),
+              λ j more_. after j (omega only more_) ∙ rw (no j (omega only more_)) refl))
+    where
+      no : (j : ℕ) → j ≢ i → eqb j i ≡ false
+      no j = (native.Bool.eqb-eq-false_iff j i).1
+      at_each : (l' : Locals)
+          → ((j : ℕ) → j < n → l' (suc i + j) ≡ some (number 0))
+          → ((j : ℕ) → j < suc i → l' j ≡ update l i (number 0) j)
+          → (j : ℕ) → j < suc n → l' (i + j) ≡ some (number 0)
+      at_each l' are before zero _ =
+          before (i + 0) (omega) ∙ rw ((native.Bool.eqb-eq-true_iff (i + 0) i).1 (omega)) refl
+      at_each l' are before (suc j) less =
+          ap l' (let is : i + suc j ≡ suc i + j = omega in is) ∙ are j (omega only less)
+
+  abbrev pub cleared : Regs
+  cleared _ = 0
+
+  shows_cleared : (address : ℕ) (l1 l2 l3 : Locals)
+      → l1 0 ≡ some (ptr (pointer_into id address))
+      → Zeroed 1 6 l1 l2
+      → Zeroed 12 (transfers + slots) l2 l3
+      → Shows transfers slots id address l3 cleared
+  shows_cleared address l1 l2 l3 is_array first second = record {
+    array = second.1 0 (omega) ∙ first.1 0 (omega) ∙ is_array;
+    holds = held;
+    small = λ _ _. omega;
+  }
+    where
+      held : (a : Reg) → InRange transfers slots a → l3 (local transfers a) ≡ some (number 0)
+      held block _ = second.1 1 (omega) ∙ first.0 0 (omega)
+      held top _ = second.1 2 (omega) ∙ first.0 1 (omega)
+      held stack _ = second.1 3 (omega) ∙ first.0 2 (omega)
+      held x _ = second.1 4 (omega) ∙ first.0 3 (omega)
+      held y _ = second.1 5 (omega) ∙ first.0 4 (omega)
+      held z _ = second.1 6 (omega) ∙ first.0 5 (omega)
+      held (transfer i) small =
+          let less = (native.Bool.ltb-eq-true_iff i transfers).0 small in second.0 i (omega only less)
+      held (slot i) small =
+          let less = (native.Bool.ltb-eq-true_iff i slots).0 small in second.0 (transfers + i) (omega only less)
+
+  abbrev the_end : Flow → Computation
+  the_end = leaving declarations transfers slots capacity cases last
+
+  abbrev null_test : Arms
+  null_test = arm [ 0 ] (abort heap_overflow ⨾ skip) (otherwise skip)
+
+  abbrev run : Body → Locals → Tree (Op ⊕ Call) Flow
+  run body l = run_body (context declarations) (types transfers slots) body l
+
+  abbrev mapped : Body → Locals → Option Pointer → Computation
+  mapped rest l answer =
+      or_fault (elim answer [ some pointer ↦ some (ptr pointer) | none ↦ some (ptr null) ])
+      >>= finish_with (context declarations) (types transfers slots) l 0 >>= and_then (run rest) >>= the_end
+
+  map_is : (rest : Body) (l : Locals)
+      → 8 * capacity < limit
+      → run (assign 0 (intrinsic map_pages [ constant usize (8 * capacity) ]) ⨾ rest) l >>= the_end
+        ≡ node (op (inl (on_memory (RattleLanguage.MemoryOp.MemoryOp.map_pages (8 * capacity)))) (mapped rest l))
+  map_is rest l small =
+      rw ((native.Bool.ltb-eq-true_iff (8 * capacity) limit).1 small, wide_back (8 * capacity) small,
+          wide_fits (8 * capacity) small, node-bind, node-bind, node-bind) refl
+
+  switch_is : (rest : Body) (l : Locals) (k : Flow → Computation) (a : ℕ)
+      → l 4 ≡ some (number a)
+      → a < limit
+      → run (Statement.switch (copy 4) null_test ⨾ rest) l >>= k
+        ≡ run_arms (context declarations) (types transfers slots) null_test a l
+          >>= onwards declarations transfers slots capacity id
+            (final declarations transfers slots capacity cases last) rest k
+  switch_is rest l k a held small =
+      let same : a % limit ≡ a = omega only small in
+      rw (held, pure-bind (a % limit), same) (bind_assoc _ _ k)
+
+  first_typed : (j : ℕ) → j < 6 → get_elem? (types transfers slots) (1 + j) ≡ some usize
+  first_typed zero _ = refl
+  first_typed (suc zero) _ = refl
+  first_typed (suc (suc zero)) _ = refl
+  first_typed (suc (suc (suc zero))) _ = refl
+  first_typed (suc (suc (suc (suc zero)))) _ = refl
+  first_typed (suc (suc (suc (suc (suc zero))))) _ = refl
+  first_typed (suc (suc (suc (suc (suc (suc _)))))) never = absurd (omega only never)
+
+  after_map : (start : Low)
+      → is_low transfers slots start ≡ true
+      → ((address : ℕ) (placed : Placed capacity address)
+        → Leads capacity start cleared (λ _. 0)
+          (Running declarations transfers slots capacity cases last id address placed))
+      → (l : Locals) (p : Pointer) (s : Stage) (a : ℕ)
+      → a < limit
+      → p.address ≡ a
+      → l 0 ≡ some (ptr p)
+      → ((p ≡ pointer_into id a) × (0 < a) × Placed capacity a × (s ≡ some (a, λ _. 0))) ⊎ (a ≡ 0)
+      → DoesHere (assign 4 (intrinsic addr [ copy 0 ])
+          ⨾ Statement.switch (copy 4) null_test
+          ⨾ clear 1 6 (clear 12 (transfers + slots)
+            (lower transfers start (Statement.loop (turning declarations transfers slots capacity cases last) ⨾ skip))))
+        l the_end s
+  after_map start good runs l p s a small is_a held which =
+      after_assign declarations transfers slots capacity id _ 4 usize (number a) (intrinsic addr [ copy 0 ])
+        (Statement.switch (copy 4) null_test ⨾ clear 1 6 (clear 12 (transfers + slots) tail)) l the_end s refl refl
+        (rw (wide_fits a small) refl)
+        (rw (held, is_a) refl)
+        (subst⁻¹ (Fine capacity (final declarations transfers slots capacity cases last) id s)
+          (switch_is (clear 1 6 (clear 12 (transfers + slots) tail)) (update l 4 (number a)) the_end a refl small)
+          (by which))
+    where
+      l4 : Locals
+      l4 = update l 4 (number a)
+      loop_ : Body
+      loop_ = Statement.loop (turning declarations transfers slots capacity cases last) ⨾ skip
+      tail : Body
+      tail = lower transfers start loop_
+      by : ((p ≡ pointer_into id a) × (0 < a) × Placed capacity a × (s ≡ some (a, λ _. 0))) ⊎ (a ≡ 0)
+          → Fine capacity (final declarations transfers slots capacity cases last) id s
+            (run_arms (context declarations) (types transfers slots) null_test a l4
+              >>= onwards declarations transfers slots capacity id
+                (final declarations transfers slots capacity cases last)
+                (clear 1 6 (clear 12 (transfers + slots) tail)) the_end)
+      by (inr zero_) =
+          rw zero_ (at_abort declarations transfers slots capacity id _ skip l4 _ s)
+      by (inl (is_p, positive, placed, is_s)) =
+          rw ((native.Bool.eqb-eq-false_iff a 0).1 (omega only positive))
+            (after_all declarations transfers slots capacity id _ l4 (clear 1 6 (clear 12 (transfers + slots) tail))
+              the_end s
+              (clears 6 1 (clear 12 (transfers + slots) tail) l4 the_end s first_typed λ l2 first.
+                clears (transfers + slots) 12 tail l2 the_end s (below_all transfers slots) λ l3 second.
+                  subst (λ s. DoesHere tail l3 the_end s) (sym is_s)
+                    (goes declarations transfers slots capacity id _ a start loop_ l3 cleared (λ _. 0) the_end
+                      (Running declarations transfers slots capacity cases last id a placed) placed good
+                      (shows_cleared a l4 l2 l3 (held ∙ ap (λ p. some (ptr p)) is_p) first second)
+                      (λ _. omega) (runs a placed)
+                      λ l r m it shows small.
+                        loops declarations transfers slots capacity cases last id a placed l r m it shows small)))
+
+  mapped_is : (rest : Body) (l : Locals) (p : Pointer) (answer : Option Pointer)
+      → (elim answer [ some pointer ↦ some (ptr pointer) | none ↦ some (ptr null) ]) ≡ some (ptr p)
+      → has_type (context declarations) (ptr p) raw_pointer ≡ true
+      → mapped rest l answer ≡ run rest (update l 0 (ptr p)) >>= the_end
+  mapped_is rest l p answer is good = rw (is, pure-bind (ptr p), good, pure-bind) refl
+
+  pub begins : (start : Low) (l : Locals)
+      → is_low transfers slots start ≡ true
+      → capacity ≤ kind
+      → ((address : ℕ) (placed : Placed capacity address)
+        → Leads capacity start cleared (λ _. 0)
+          (Running declarations transfers slots capacity cases last id address placed))
+      → DoesHere (program_body transfers slots capacity start cases) l
+        (leaving declarations transfers slots capacity cases last) none
+  begins start l good small runs =
+      let rest : Body =
+        assign 4 (intrinsic addr [ copy 0 ])
+        ⨾ Statement.switch (copy 4) null_test
+        ⨾ clear 1 6 (clear 12 (transfers + slots)
+          (lower transfers start (Statement.loop (turning declarations transfers slots capacity cases last) ⨾ skip))) in
+      subst⁻¹ (Fine capacity (final declarations transfers slots capacity cases last) id none)
+        (map_is rest l (omega only small))
+        (maps (mapped rest l)
+          (subst⁻¹ (Fine capacity (final declarations transfers slots capacity cases last) id none)
+            (mapped_is rest l null none refl refl)
+            (after_map start good runs (update l 0 (ptr null)) null none 0 omega refl refl (inr refl)))
+          λ address placed.
+            subst⁻¹ (Fine capacity (final declarations transfers slots capacity cases last) id (some (address, λ _. 0)))
+              (mapped_is rest l (pointer_into id address) (some (pointer_into id address)) refl
+                (let below = placed.2 in rw ((native.Bool.ltb-eq-true_iff address limit).1 (omega only below), (native.Bool.leb-eq-true_iff 0 address).1 (omega)) refl))
+              (let below = placed.2 in
+                after_map start good runs (update l 0 (ptr (pointer_into id address))) (pointer_into id address)
+                  (some (address, λ _. 0)) address (omega only below) refl refl
+                  (inl (refl, placed.0, placed, refl))))

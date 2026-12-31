@@ -4,11 +4,10 @@ from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌
 from Prim.Native.String use String
 from BendMir.Base use base
 from BendMir.Bend use
-    Argument, Book, Evaluates, Quantity, Term, done, erased, get, lab, live, many, once, ref, spine,
-    tup
+    Book, Evaluates, Quantity, Term, done, erased, get, lab, live, many, once, ref, spine, tup
 from BendMir.Bits use add_32, bits, mul_32, sub_32
 from BendMir.Calls use Arguments, another, called, first, no_more, second
-from BendMir.Compile use modulus
+from BendMir.Registers use modulus
 from BendMir.Words use add_gives, multiply_gives, sub_gives, unit, width, word_of
 from std.Bool use false≢true, true
 from std.List use [], ◌∷◌

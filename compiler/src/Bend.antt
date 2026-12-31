@@ -1,5 +1,4 @@
 -- BendTT terms and their call-by-value evaluation, after the kernel's `Walk`, `Value` and `Eval`.
--- The slice has no let, no type former and no proof, and each rule here is one of the kernel's.
 
 from Prim.Native.Nat use suc, zero, ℕ
 from Prim.Native.String use String, compare
@@ -23,6 +22,14 @@ pub data Term : Type 0 where
   lab : String → Term
   mat : String → (hit miss : Term) → Term
   efq : Term
+  lett : Quantity → (value body : Term) → Term
+  typ : (quantity : Term) → Term
+  min : (first second : Term) → Term
+  all sig : Quantity → (domain codomain : Term) → Term
+  enu : List String → Term
+  eql : (left right type : Term) → Term
+  rfl : Term
+  rwt : (proof motive body : Term) → Term
 
 abbrev pub Argument : Type 0
 Argument = Quantity × Term
@@ -63,6 +70,15 @@ rename r (prj h) = prj (rename r h)
 rename r (lab k) = lab k
 rename r (mat k h m) = mat k (rename r h) (rename r m)
 rename r efq = efq
+rename r (lett q v f) = lett q (rename r v) (rename (raise r) f)
+rename r (typ q) = typ (rename r q)
+rename r (min a b) = min (rename r a) (rename r b)
+rename r (all q a b) = all q (rename r a) (rename (raise r) b)
+rename r (sig q a b) = sig q (rename r a) (rename (raise r) b)
+rename r (enu ks) = enu ks
+rename r (eql a b t) = eql (rename r a) (rename r b) (rename r t)
+rename r rfl = rfl
+rename r (rwt e p f) = rwt (rename r e) (rename (raise (raise r)) p) (rename r f)
 
 abbrev pub under : (ℕ → Term) → ℕ → Term
 under s zero = var 0
@@ -79,6 +95,15 @@ substitute s (prj h) = prj (substitute s h)
 substitute s (lab k) = lab k
 substitute s (mat k h m) = mat k (substitute s h) (substitute s m)
 substitute s efq = efq
+substitute s (lett q v f) = lett q (substitute s v) (substitute (under s) f)
+substitute s (typ q) = typ (substitute s q)
+substitute s (min a b) = min (substitute s a) (substitute s b)
+substitute s (all q a b) = all q (substitute s a) (substitute (under s) b)
+substitute s (sig q a b) = sig q (substitute s a) (substitute (under s) b)
+substitute s (enu ks) = enu ks
+substitute s (eql a b t) = eql (substitute s a) (substitute s b) (substitute s t)
+substitute s rfl = rfl
+substitute s (rwt e p f) = rwt (substitute s e) (substitute (under (under s)) p) (substitute s f)
 
 -- What a variable stands for in an environment, innermost first.
 abbrev pub bound : List Term → ℕ → Term
@@ -102,6 +127,15 @@ takes (ref _) = false
 takes (ann _ _) = false
 takes (tup _ _ _) = false
 takes (lab _) = false
+takes (lett _ _ _) = false
+takes (typ _) = false
+takes (min _ _) = false
+takes (all _ _ _) = false
+takes (sig _ _ _) = false
+takes (enu _) = false
+takes (eql _ _ _) = false
+takes rfl = false
+takes (rwt _ _ _) = false
 
 abbrev pub is_data : Term → Bool
 is_data (lab _) = true
@@ -114,6 +148,15 @@ is_data (app _ _ _) = false
 is_data (prj _) = false
 is_data (mat _ _ _) = false
 is_data efq = false
+is_data (lett _ _ _) = false
+is_data (typ _) = false
+is_data (min _ _) = false
+is_data (all _ _ _) = false
+is_data (sig _ _ _) = false
+is_data (enu _) = false
+is_data (eql _ _ _) = false
+is_data rfl = true
+is_data (rwt _ _ _) = false
 
 -- A λ and its argument are both live or both erased, and only data is copied.
 abbrev pub accepts : Quantity → Quantity → Term → Bool
@@ -124,6 +167,14 @@ accepts many q x = live q && is_data x
 pub data Outcome : Type 0 where
   needs_more stuck : Outcome
   reaches : Term → Outcome
+
+-- The meet of two quantities, of which `Q2` is the identity and `Q0` absorbs.
+abbrev pub meet : (i j : String) → String
+meet i j =
+    cond (same i "Q2") j (cond (same j "Q2") i (cond (same i "Q0") i (cond (same j "Q0") j i)))
+
+abbrev pub is_quantity : String → Bool
+is_quantity k = cond (same k "Q0") true (cond (same k "Q1") true (same k "Q2"))
 
 -- A definition's case tree, walked on a spine.
 abbrev pub walk : Term → (bindings : List Term) → List Argument → Outcome
@@ -148,6 +199,15 @@ walk (ref k) e xs = reaches (spine (ref k) xs)
 walk (ann x t) e xs = reaches (spine (substitute (bound e) (ann x t)) xs)
 walk (tup q a b) e xs = reaches (spine (substitute (bound e) (tup q a b)) xs)
 walk (lab k) e xs = reaches (spine (lab k) xs)
+walk (lett q v f) e xs = reaches (spine (substitute (bound e) (lett q v f)) xs)
+walk (typ q) e xs = reaches (spine (substitute (bound e) (typ q)) xs)
+walk (min a b) e xs = reaches (spine (substitute (bound e) (min a b)) xs)
+walk (all q a b) e xs = reaches (spine (substitute (bound e) (all q a b)) xs)
+walk (sig q a b) e xs = reaches (spine (substitute (bound e) (sig q a b)) xs)
+walk (enu ks) e xs = reaches (spine (substitute (bound e) (enu ks)) xs)
+walk (eql a b t) e xs = reaches (spine (substitute (bound e) (eql a b t)) xs)
+walk rfl e xs = reaches (spine (substitute (bound e) rfl) xs)
+walk (rwt p m f) e xs = reaches (spine (substitute (bound e) (rwt p m f)) xs)
 
 abbrev pub is_partial : Outcome → Bool
 is_partial needs_more = true
@@ -171,6 +231,15 @@ mod _ (book : Book) where
     is_value (lab _) = true
     is_value (var _) = false
     is_value (ann _ _) = false
+    is_value (lett _ _ _) = false
+    is_value (typ _) = true
+    is_value (min _ _) = false
+    is_value (all _ _ _) = true
+    is_value (sig _ _ _) = true
+    is_value (enu _) = true
+    is_value (eql _ _ _) = true
+    is_value rfl = true
+    is_value (rwt _ _ _) = false
 
     pub is_partial_call : Term → List Argument → Bool
     is_partial_call (app q f x) xs =
@@ -184,6 +253,15 @@ mod _ (book : Book) where
     is_partial_call (lab _) _ = false
     is_partial_call (mat _ _ _) _ = false
     is_partial_call efq _ = false
+    is_partial_call (lett _ _ _) _ = false
+    is_partial_call (typ _) _ = false
+    is_partial_call (min _ _) _ = false
+    is_partial_call (all _ _ _) _ = false
+    is_partial_call (sig _ _ _) _ = false
+    is_partial_call (enu _) _ = false
+    is_partial_call (eql _ _ _) _ = false
+    is_partial_call rfl _ = false
+    is_partial_call (rwt _ _ _) _ = false
 
   abbrev pub are_values : List Argument → Bool
   are_values [] = true
@@ -210,6 +288,38 @@ mod _ (book : Book) where
         → cond (live q) (is_value a) true ≡ true
         → Step b c
         → Step (tup q a b) (tup q a c)
+    applies : (p q : Quantity) (f x : Term)
+        → cond (live q) (is_value x) true ≡ true
+        → accepts p q x ≡ true
+        → Step (app q (lam p f) x) (substitute (bound [ x ]) f)
+    splits : (q r : Quantity) (h a b : Term)
+        → live q ≡ true
+        → is_value (tup r a b) ≡ true
+        → Step (app q (prj h) (tup r a b)) (app q (app (field r q) h a) b)
+    hits : (q : Quantity) (j k : String) (h m : Term)
+        → live q ≡ true
+        → same j k ≡ true
+        → Step (app q (mat k h m) (lab j)) h
+    misses : (q : Quantity) (j k : String) (h m : Term)
+        → live q ≡ true
+        → same j k ≡ false
+        → Step (app q (mat k h m) (lab j)) (app q m (lab j))
+    in_let : (q : Quantity) (v w f : Term)
+        → live q ≡ true
+        → Step v w
+        → Step (lett q v f) (lett q w f)
+    lets : (q : Quantity) (v f : Term)
+        → cond (live q) (is_value v) true ≡ true
+        → accepts q q v ≡ true
+        → Step (lett q v f) (substitute (bound [ v ]) f)
+    in_proof : (e d p f : Term) → Step e d → Step (rwt e p f) (rwt d p f)
+    casts : (p f : Term) → Step (rwt rfl p f) f
+    in_left : (a b c : Term) → Step a c → Step (min a b) (min c b)
+    in_right : (a b c : Term) → is_value a ≡ true → Step b c → Step (min a b) (min a c)
+    meets : (i j : String)
+        → is_quantity i ≡ true
+        → is_quantity j ≡ true
+        → Step (min (lab i) (lab j)) (lab (meet i j))
 
   pub data Evaluates : Term → Term → Type 0 where
     done : (t : Term) → Evaluates t t

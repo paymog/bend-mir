@@ -1,14 +1,16 @@
 -- The compiler's output in the MIR file format of Rattle's `verified`. Nothing is proved about it.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌/◌
 from RattleGuarantees.Crates use CrateCode
 from RattleLanguage.Syntax use
-    BinaryOp, Body, Function, FunctionRef, IntTy, Operand, Rvalue, Statement, Ty, add, assign,
-    binary, call, constant, copy, function, int, mul, operand, return, seq, skip, sub,
-    truncating_cast, u32, u8, wrapping
+    AbortKind, Arms, BinaryOp, Body, Function, Operand, Place, Rvalue, Statement, Ty, abort, add,
+    addr, arm, assign, binary, bit_and, block, bool, call, cast, cond, constant, copy, deref, eq,
+    function, further, heap_overflow, int, intrinsic, load, loop, lt, map_pages, mul, operand,
+    otherwise, raw_pointer, return, seq, shr, skip, store, sub, switch, truncating_cast, u32, u8,
+    user_abort, usize, wrapping
 from native.Bool use ltb
 from native.List use length
-from std.Bool use cond
+from std.Bool use cond as pick
 from std.List use List, [], ◌++◌, ◌∷◌
 
 -- No byte is this large, so a form without an encoding spoils the file.
@@ -20,7 +22,7 @@ little zero n = []
 little (suc size) n = n % 256 ∷ little size (n / 256)
 
 abbrev small : ℕ → List ℕ
-small n = cond (ltb n 255) [ n ] (255 ∷ little 4 n)
+small n = pick (ltb n 255) [ n ] (255 ∷ little 4 n)
 
 abbrev counted : List ℕ → List ℕ
 counted bytes = little 4 (length bytes) ++ bytes
@@ -37,6 +39,9 @@ abbrev listed : {A : Type 0} → (A → List ℕ) → List A → List ℕ
 listed f xs = packed (length xs) (all f xs)
 
 abbrev type_bytes : Ty → List ℕ
+type_bytes bool = [ 1 ]
+type_bytes usize = [ 2 ]
+type_bytes raw_pointer = [ 4 ]
 type_bytes (int u8) = [ 6, 0 ]
 type_bytes (int u32) = [ 6, 2 ]
 type_bytes _ = unknown
@@ -49,31 +54,81 @@ abbrev operator_bytes : BinaryOp → List ℕ
 operator_bytes (add wrapping) = [ 0, 1 ]
 operator_bytes (sub wrapping) = [ 1, 1 ]
 operator_bytes (mul wrapping) = [ 2, 1 ]
+operator_bytes bit_and = [ 10 ]
+operator_bytes (shr wrapping) = [ 15, 1 ]
+operator_bytes eq = [ 21 ]
+operator_bytes lt = [ 23 ]
 operator_bytes _ = unknown
+
+-- A pointer, a type and how many of that type further on.
+abbrev place_bytes : Place → List ℕ
+place_bytes (deref p t) = operand_bytes p ++ type_bytes t ++ [ 0 ]
+place_bytes (further (deref p t) n) =
+    operand_bytes p ++ type_bytes t ++ packed 1 (2 ∷ operand_bytes n)
+place_bytes _ = unknown
 
 abbrev rvalue_bytes : Rvalue → List ℕ
 rvalue_bytes (operand x) = 0 ∷ operand_bytes x
 rvalue_bytes (binary op t x y) =
     2 ∷ operator_bytes op ++ type_bytes t ++ operand_bytes x ++ operand_bytes y
+rvalue_bytes (cast from to x) = 4 ∷ type_bytes from ++ type_bytes to ++ operand_bytes x
 rvalue_bytes (truncating_cast from to x) = 5 ∷ type_bytes from ++ type_bytes to ++ operand_bytes x
+rvalue_bytes (load p) = 13 ∷ place_bytes p
+rvalue_bytes (intrinsic addr xs) = 27 ∷ 11 ∷ listed operand_bytes xs
+rvalue_bytes (intrinsic map_pages xs) = 27 ∷ 15 ∷ listed operand_bytes xs
 rvalue_bytes _ = unknown
 
-abbrev statement_bytes : Statement → List ℕ
-statement_bytes (assign d value) = 0 ∷ small d ++ rvalue_bytes value
-statement_bytes (call d (function id []) arguments) =
-    4 ∷ small d ++ 0 ∷ little 8 id ++ 0 ∷ listed operand_bytes arguments
-statement_bytes (return x) = 13 ∷ operand_bytes x
-statement_bytes _ = unknown
+abbrev abort_bytes : AbortKind → List ℕ
+abort_bytes user_abort = [ 0 ]
+abort_bytes heap_overflow = [ 2 ]
+abort_bytes _ = unknown
 
-abbrev statements : Body → List Statement
-statements skip = []
-statements (seq first rest) = first ∷ statements rest
+abbrev key_bytes : ℕ → List ℕ
+key_bytes n = 1 ∷ little 8 n
+
+abbrev count_statements : Body → ℕ
+count_statements skip = 0
+count_statements (seq _ rest) = suc (count_statements rest)
+
+abbrev count_arms : Arms → ℕ
+count_arms (otherwise _) = 0
+count_arms (arm _ _ rest) = suc (count_arms rest)
+
+abbrev mutual
+  statement_bytes : Statement → List ℕ
+  statement_bytes (assign d value) = 0 ∷ small d ++ rvalue_bytes value
+  statement_bytes (store p x) = 1 ∷ place_bytes p ++ operand_bytes x
+  statement_bytes (call d (function id []) arguments) =
+      4 ∷ small d ++ 0 ∷ little 8 id ++ 0 ∷ listed operand_bytes arguments
+  statement_bytes (cond x hit miss) =
+      8 ∷ operand_bytes x ++ packed (count_statements hit) (body_bytes hit)
+        ++ packed (count_statements miss) (body_bytes miss)
+  statement_bytes (switch x arms) =
+      9 ∷ operand_bytes x ++ packed (count_arms arms) (arms_bytes arms) ++ default_bytes arms
+  statement_bytes (block body) = 10 ∷ packed (count_statements body) (body_bytes body)
+  statement_bytes (loop body) = 11 ∷ packed (count_statements body) (body_bytes body)
+  statement_bytes (return x) = 13 ∷ operand_bytes x
+  statement_bytes (abort kind) = 15 ∷ abort_bytes kind
+  statement_bytes _ = unknown
+
+  body_bytes : Body → List ℕ
+  body_bytes skip = []
+  body_bytes (seq first rest) = statement_bytes first ++ body_bytes rest
+
+  arms_bytes : Arms → List ℕ
+  arms_bytes (otherwise _) = []
+  arms_bytes (arm keys body rest) =
+      listed key_bytes keys ++ packed (count_statements body) (body_bytes body) ++ arms_bytes rest
+
+  default_bytes : Arms → List ℕ
+  default_bytes (otherwise body) = packed (count_statements body) (body_bytes body)
+  default_bytes (arm _ _ rest) = default_bytes rest
 
 -- No generics, and an ordinary entry.
 abbrev function_bytes : Function → List ℕ
 function_bytes f =
     0 ∷ 0 ∷ listed type_bytes f.parameters ++ type_bytes f.result ++ listed type_bytes f.variables
-      ++ 0 ∷ listed statement_bytes (statements f.body)
+      ++ 0 ∷ packed (count_statements f.body) (body_bytes f.body)
 
 -- The name has one letter.
 abbrev item_bytes : (id : ℕ) → Function → List ℕ

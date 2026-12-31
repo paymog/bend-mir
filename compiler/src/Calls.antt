@@ -4,7 +4,7 @@ from Prim.Native.String use String
 from BendMir.Bend use
     Argument, Book, Evaluates, Outcome, Step, Term, app, are_values, calls, done, efq, get,
     in_argument, in_first, in_function, in_second, is_partial, is_partial_call, is_value, live,
-    needs_more, reaches, ref, spine, step, stuck, tup, waits, walk
+    needs_more, reaches, ref, spine, step, stuck, tup, walk
 from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
 from std.List use List, [], append_assoc, append-nil, ◌++◌, ◌∷◌
 from std.Option use some
@@ -95,7 +95,7 @@ mod _ (book : Book) where
   value_spine q f x [] it = it
   value_spine q f x (y ∷ rest) it = value_spine y.0 (app q f x) y.1 rest it
 
-  partial_value : (k : String) (body : Term) (xs : List Argument)
+  pub partial_value : (k : String) (body : Term) (xs : List Argument)
       → get book k ≡ some body
       → are_values book xs ≡ true
       → is_partial (walk body [] xs) ≡ true

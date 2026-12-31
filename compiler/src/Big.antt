@@ -1,0 +1,509 @@
+-- Big steps on terms. Every small-step evaluation to a value gives one.
+
+from Prim.Native.String use String
+from BendMir.Bend use
+    Argument, Book, Evaluates, Outcome, Quantity, Step, Term, accepts, all, ann, app, applies, erased,
+    are_values, bound, calls, casts, done, efq, enu, eql, field, get, hits, in_argument, in_first,
+    in_function, in_left, in_let, in_proof, in_right, in_second, is_partial, is_partial_call,
+    is_quantity, is_value, lab, lam, lett, lets, live, many, mat, meet, meets, min, misses, needs_more, once,
+    prj, reaches, ref, rfl, rwt, same, sig, spine, splits, step, stuck, substitute, takes, tup, typ,
+    unannotate, var, waits, walk
+from BendMir.Calls use both, is_reached, partial_value, result_of
+from BendMir.Recognize use is_number
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- The type of `U32`'s operations
+
+abbrev pub is_native : String → Bool
+is_native k =
+    cond (same k "U32.add") true
+      (cond (same k "U32.sub") true (cond (same k "U32.mul") true (same k "U32.cmp")))
+
+-- Bend's type checker gives this: the operations only get `U32` values.
+abbrev pub fits : String → List Argument → Bool
+fits k (x ∷ y ∷ _) = cond (is_native k) (is_number x.1 && is_number y.1) true
+fits _ _ = true
+
+abbrev pub step_fits : {book : Book} {t u : Term} → Step book t u → Bool
+step_fits (calls k xs _ _ _ _ _) = fits k xs
+step_fits (in_function _ _ _ _ it) = step_fits it
+step_fits (in_argument _ _ _ _ _ _ it) = step_fits it
+step_fits (in_first _ _ _ _ _ it) = step_fits it
+step_fits (in_second _ _ _ _ _ it) = step_fits it
+step_fits (in_let _ _ _ _ _ it) = step_fits it
+step_fits (in_proof _ _ _ _ it) = step_fits it
+step_fits (in_left _ _ _ it) = step_fits it
+step_fits (in_right _ _ _ _ it) = step_fits it
+step_fits _ = true
+
+abbrev pub all_fit : {book : Book} {t v : Term} → Evaluates book t v → Bool
+all_fit (done _) = true
+all_fit (step _ _ _ one rest) = step_fits one && all_fit rest
+
+abbrev pub if_strict : (strict : Bool) → Bool → Bool
+if_strict strict it = cond strict it true
+
+-- ---- The relation
+
+abbrev pub is_settled : Term → Bool
+is_settled (lam _ _) = true
+is_settled (prj _) = true
+is_settled (mat _ _ _) = true
+is_settled efq = true
+is_settled (lab _) = true
+is_settled (typ _) = true
+is_settled (all _ _ _) = true
+is_settled (sig _ _ _) = true
+is_settled (enu _) = true
+is_settled (eql _ _ _) = true
+is_settled rfl = true
+is_settled _ = false
+
+mod _ (book : Book) (strict : Bool) where
+  mutual
+    pub data Big : Term → Term → Type 0 where
+      settled : (t : Term) → is_settled t ≡ true → Big t t
+      partial : (k : String) → waits book (get book k) [] ≡ true → Big (ref k) (ref k)
+      unfolds : (k : String) (body r v : Term)
+          → get book k ≡ some body
+          → walk body [] [] ≡ reaches r
+          → Big r v
+          → Big (ref k) v
+      annotated : (x t v : Term) → Big x v → Big (ann x t) v
+      pairs : (q : Quantity) (a b c d : Term) → Part q a c → Big b d → Big (tup q a b) (tup q c d)
+      applied : (q : Quantity) (f x g y v : Term)
+          → Big f g
+          → Part q x y
+          → Meets q g y v
+          → Big (app q f x) v
+      let_in : (q : Quantity) (v f w u : Term)
+          → Part q v w
+          → accepts q q w ≡ true
+          → Big (substitute (bound [ w ]) f) u
+          → Big (lett q v f) u
+      rewrites : (e p f v : Term) → Big e rfl → Big f v → Big (rwt e p f) v
+      least : (a b : Term) (i j : String)
+          → Big a (lab i)
+          → Big b (lab j)
+          → is_quantity i ≡ true
+          → is_quantity j ≡ true
+          → Big (min a b) (lab (meet i j))
+
+    pub data Part : Quantity → Term → Term → Type 0 where
+      alive : (q : Quantity) (x y : Term) → live q ≡ true → Big x y → Part q x y
+      dead : (q : Quantity) (x : Term) → live q ≡ false → Part q x x
+
+    -- A function value meets an argument.
+    pub data Meets : Quantity → (function argument result : Term) → Type 0 where
+      a_lam : (p q : Quantity) (f y v : Term)
+          → accepts p q y ≡ true
+          → Big (substitute (bound [ y ]) f) v
+          → Meets q (lam p f) y v
+      a_prj : (q r : Quantity) (h a b v : Term)
+          → live q ≡ true
+          → Big (app q (app (field r q) h a) b) v
+          → Meets q (prj h) (tup r a b) v
+      a_hit : (q : Quantity) (j k : String) (h m v : Term)
+          → live q ≡ true
+          → same j k ≡ true
+          → Big h v
+          → Meets q (mat k h m) (lab j) v
+      a_miss : (q : Quantity) (j k : String) (h m v : Term)
+          → live q ≡ true
+          → same j k ≡ false
+          → Big (app q m (lab j)) v
+          → Meets q (mat k h m) (lab j) v
+      one_more : (q : Quantity) (g y : Term)
+          → is_partial_call book g [ (q, y) ] ≡ true
+          → Meets q g y (app q g y)
+      a_call : (q : Quantity) (k : String) (xs : List Argument) (y body r v : Term)
+          → get book k ≡ some body
+          → if_strict strict (fits k (xs ++ [ (q, y) ])) ≡ true
+          → walk body [] (xs ++ [ (q, y) ]) ≡ reaches r
+          → Big r v
+          → Meets q (spine (ref k) xs) y v
+
+-- ---- Walks
+
+pub spine_joins : (f : Term) (xs ys : List Argument) → spine (spine f xs) ys ≡ spine f (xs ++ ys)
+spine_joins f [] ys = refl
+spine_joins f (x ∷ rest) ys = spine_joins (app x.0 f x.1) rest ys
+
+-- What more arguments make of an outcome that did not wait for them.
+abbrev pub with_more : Outcome → (longer : Outcome) → List Argument → Outcome
+with_more needs_more longer _ = longer
+with_more stuck _ _ = stuck
+with_more (reaches t) _ ys = reaches (spine t ys)
+
+gate : (it : Bool) (short long : Outcome) (ys : List Argument)
+    → with_more short long ys ≡ long
+    → with_more (cond it short stuck) (cond it long stuck) ys ≡ cond it long stuck
+gate true _ _ _ same = same
+gate false _ _ _ _ = refl
+
+mod _ where
+  pub walk_on : (t : Term) (e : List Term) (xs ys : List Argument)
+      → with_more (walk t e xs) (walk t e (xs ++ ys)) ys ≡ walk t e (xs ++ ys)
+  walk_on (lam p f) e [] ys = refl
+  walk_on (lam p f) e (x ∷ xs) ys =
+      gate (accepts p x.0 x.1) (walk f (x.1 ∷ e) xs) (walk f (x.1 ∷ e) (xs ++ ys)) ys
+        (walk_on f (x.1 ∷ e) xs ys)
+  walk_on (prj h) e [] ys = refl
+  walk_on (prj h) e ((q, tup r a b) ∷ xs) ys =
+      gate (live q) (walk h e ((field r q, a) ∷ (q, b) ∷ xs))
+        (walk h e ((field r q, a) ∷ (q, b) ∷ xs ++ ys)) ys
+        (walk_on h e ((field r q, a) ∷ (q, b) ∷ xs) ys)
+  walk_on (prj h) e ((q, var _) ∷ xs) ys = refl
+  walk_on (prj h) e ((q, ref _) ∷ xs) ys = refl
+  walk_on (prj h) e ((q, ann _ _) ∷ xs) ys = refl
+  walk_on (prj h) e ((q, lam _ _) ∷ xs) ys = refl
+  walk_on (prj h) e ((q, app _ _ _) ∷ xs) ys = refl
+  walk_on (prj h) e ((q, prj _) ∷ xs) ys = refl
+  walk_on (prj h) e ((q, lab _) ∷ xs) ys = refl
+  walk_on (prj h) e ((q, mat _ _ _) ∷ xs) ys = refl
+  walk_on (prj h) e ((q, efq) ∷ xs) ys = refl
+  walk_on (prj h) e ((q, lett _ _ _) ∷ xs) ys = refl
+  walk_on (prj h) e ((q, typ _) ∷ xs) ys = refl
+  walk_on (prj h) e ((q, min _ _) ∷ xs) ys = refl
+  walk_on (prj h) e ((q, all _ _ _) ∷ xs) ys = refl
+  walk_on (prj h) e ((q, sig _ _ _) ∷ xs) ys = refl
+  walk_on (prj h) e ((q, enu _) ∷ xs) ys = refl
+  walk_on (prj h) e ((q, eql _ _ _) ∷ xs) ys = refl
+  walk_on (prj h) e ((q, rfl) ∷ xs) ys = refl
+  walk_on (prj h) e ((q, rwt _ _ _) ∷ xs) ys = refl
+  walk_on (mat k h m) e [] ys = refl
+  walk_on (mat k h m) e ((q, lab j) ∷ xs) ys = elim (live q)
+      as (λ b.
+        with_more (cond b (cond (same j k) (walk h e xs) (walk m e ((q, lab j) ∷ xs))) stuck)
+          (cond b (cond (same j k) (walk h e (xs ++ ys)) (walk m e ((q, lab j) ∷ xs ++ ys))) stuck) ys
+          ≡ cond b (cond (same j k) (walk h e (xs ++ ys)) (walk m e ((q, lab j) ∷ xs ++ ys))) stuck) [
+        | true ↦ (elim (same j k)
+            as (λ b.
+              with_more (cond b (walk h e xs) (walk m e ((q, lab j) ∷ xs)))
+                (cond b (walk h e (xs ++ ys)) (walk m e ((q, lab j) ∷ xs ++ ys))) ys
+                ≡ cond b (walk h e (xs ++ ys)) (walk m e ((q, lab j) ∷ xs ++ ys))) [
+              | true ↦ walk_on h e xs ys
+              | false ↦ walk_on m e ((q, lab j) ∷ xs) ys
+            ])
+        | false ↦ refl
+      ]
+  walk_on (mat k h m) e ((q, var _) ∷ xs) ys = refl
+  walk_on (mat k h m) e ((q, ref _) ∷ xs) ys = refl
+  walk_on (mat k h m) e ((q, ann _ _) ∷ xs) ys = refl
+  walk_on (mat k h m) e ((q, lam _ _) ∷ xs) ys = refl
+  walk_on (mat k h m) e ((q, app _ _ _) ∷ xs) ys = refl
+  walk_on (mat k h m) e ((q, tup _ _ _) ∷ xs) ys = refl
+  walk_on (mat k h m) e ((q, prj _) ∷ xs) ys = refl
+  walk_on (mat k h m) e ((q, mat _ _ _) ∷ xs) ys = refl
+  walk_on (mat k h m) e ((q, efq) ∷ xs) ys = refl
+  walk_on (mat k h m) e ((q, lett _ _ _) ∷ xs) ys = refl
+  walk_on (mat k h m) e ((q, typ _) ∷ xs) ys = refl
+  walk_on (mat k h m) e ((q, min _ _) ∷ xs) ys = refl
+  walk_on (mat k h m) e ((q, all _ _ _) ∷ xs) ys = refl
+  walk_on (mat k h m) e ((q, sig _ _ _) ∷ xs) ys = refl
+  walk_on (mat k h m) e ((q, enu _) ∷ xs) ys = refl
+  walk_on (mat k h m) e ((q, eql _ _ _) ∷ xs) ys = refl
+  walk_on (mat k h m) e ((q, rfl) ∷ xs) ys = refl
+  walk_on (mat k h m) e ((q, rwt _ _ _) ∷ xs) ys = refl
+  walk_on efq e [] ys = refl
+  walk_on efq e (x ∷ xs) ys = refl
+  walk_on (app q f (var i)) e xs ys = elim (takes f)
+      as (λ b.
+        with_more
+          (cond b (walk f e ((q, bound e i) ∷ xs))
+            (reaches (spine (substitute (bound e) (app q f (var i))) xs)))
+          (cond b (walk f e ((q, bound e i) ∷ xs ++ ys))
+            (reaches (spine (substitute (bound e) (app q f (var i))) (xs ++ ys)))) ys
+          ≡ cond b (walk f e ((q, bound e i) ∷ xs ++ ys))
+            (reaches (spine (substitute (bound e) (app q f (var i))) (xs ++ ys)))) [
+        | true ↦ walk_on f e ((q, bound e i) ∷ xs) ys
+        | false ↦ ap reaches (spine_joins _ xs ys)
+      ]
+  walk_on (app q f (ref k)) e xs ys = ap reaches (spine_joins _ xs ys)
+  walk_on (app q f (ann a b)) e xs ys = ap reaches (spine_joins _ xs ys)
+  walk_on (app q f (lam p a)) e xs ys = ap reaches (spine_joins _ xs ys)
+  walk_on (app q f (app p a b)) e xs ys = ap reaches (spine_joins _ xs ys)
+  walk_on (app q f (tup p a b)) e xs ys = ap reaches (spine_joins _ xs ys)
+  walk_on (app q f (prj a)) e xs ys = ap reaches (spine_joins _ xs ys)
+  walk_on (app q f (lab k)) e xs ys = ap reaches (spine_joins _ xs ys)
+  walk_on (app q f (mat k a b)) e xs ys = ap reaches (spine_joins _ xs ys)
+  walk_on (app q f efq) e xs ys = ap reaches (spine_joins _ xs ys)
+  walk_on (app q f (lett p a b)) e xs ys = ap reaches (spine_joins _ xs ys)
+  walk_on (app q f (typ a)) e xs ys = ap reaches (spine_joins _ xs ys)
+  walk_on (app q f (min a b)) e xs ys = ap reaches (spine_joins _ xs ys)
+  walk_on (app q f (all p a b)) e xs ys = ap reaches (spine_joins _ xs ys)
+  walk_on (app q f (sig p a b)) e xs ys = ap reaches (spine_joins _ xs ys)
+  walk_on (app q f (enu ks)) e xs ys = ap reaches (spine_joins _ xs ys)
+  walk_on (app q f (eql a b c)) e xs ys = ap reaches (spine_joins _ xs ys)
+  walk_on (app q f rfl) e xs ys = ap reaches (spine_joins _ xs ys)
+  walk_on (app q f (rwt a b c)) e xs ys = ap reaches (spine_joins _ xs ys)
+  walk_on (var i) e xs ys = ap reaches (spine_joins _ xs ys)
+  walk_on (ref k) e xs ys = ap reaches (spine_joins _ xs ys)
+  walk_on (ann x t) e xs ys = ap reaches (spine_joins _ xs ys)
+  walk_on (tup q a b) e xs ys = ap reaches (spine_joins _ xs ys)
+  walk_on (lab k) e xs ys = ap reaches (spine_joins _ xs ys)
+  walk_on (lett q v f) e xs ys = ap reaches (spine_joins _ xs ys)
+  walk_on (typ q) e xs ys = ap reaches (spine_joins _ xs ys)
+  walk_on (min a b) e xs ys = ap reaches (spine_joins _ xs ys)
+  walk_on (all q a b) e xs ys = ap reaches (spine_joins _ xs ys)
+  walk_on (sig q a b) e xs ys = ap reaches (spine_joins _ xs ys)
+  walk_on (enu ks) e xs ys = ap reaches (spine_joins _ xs ys)
+  walk_on (eql a b t) e xs ys = ap reaches (spine_joins _ xs ys)
+  walk_on rfl e xs ys = ap reaches (spine_joins _ xs ys)
+  walk_on (rwt p m f) e xs ys = ap reaches (spine_joins _ xs ys)
+
+-- ---- Values stand for themselves
+
+mod _ (book : Book) (strict : Bool) where
+  waits_before : (body : Option Term) (xs ys : List Argument)
+      → waits book body (xs ++ ys) ≡ true
+      → waits book body xs ≡ true
+  waits_before none xs ys it = it
+  waits_before (some body) xs ys it = by_outcome (walk body [] xs) (walk_on body [] xs ys)
+    where
+      by_outcome : (o : Outcome)
+          → with_more o (walk body [] (xs ++ ys)) ys ≡ walk body [] (xs ++ ys)
+          → is_partial o ≡ true
+      by_outcome needs_more _ = refl
+      by_outcome stuck same = absurd (false≢true (ap is_partial same ∙ it))
+      by_outcome (reaches _) same = absurd (false≢true (ap is_partial same ∙ it))
+
+  prefix_partial : (f : Term) (xs ys : List Argument)
+      → is_partial_call book f (xs ++ ys) ≡ true
+      → is_partial_call book f xs ≡ true
+  prefix_partial (app q f x) xs ys it =
+      let own = both _ _ it in rw (own.0, prefix_partial f ((q, x) ∷ xs) ys own.1) refl
+  prefix_partial (ref k) xs ys it = waits_before (get book k) xs ys it
+  prefix_partial (var _) xs ys it = absurd (false≢true it)
+  prefix_partial (ann _ _) xs ys it = absurd (false≢true it)
+  prefix_partial (lam _ _) xs ys it = absurd (false≢true it)
+  prefix_partial (tup _ _ _) xs ys it = absurd (false≢true it)
+  prefix_partial (prj _) xs ys it = absurd (false≢true it)
+  prefix_partial (lab _) xs ys it = absurd (false≢true it)
+  prefix_partial (mat _ _ _) xs ys it = absurd (false≢true it)
+  prefix_partial efq xs ys it = absurd (false≢true it)
+  prefix_partial (lett _ _ _) xs ys it = absurd (false≢true it)
+  prefix_partial (typ _) xs ys it = absurd (false≢true it)
+  prefix_partial (min _ _) xs ys it = absurd (false≢true it)
+  prefix_partial (all _ _ _) xs ys it = absurd (false≢true it)
+  prefix_partial (sig _ _ _) xs ys it = absurd (false≢true it)
+  prefix_partial (enu _) xs ys it = absurd (false≢true it)
+  prefix_partial (eql _ _ _) xs ys it = absurd (false≢true it)
+  prefix_partial rfl xs ys it = absurd (false≢true it)
+  prefix_partial (rwt _ _ _) xs ys it = absurd (false≢true it)
+
+  pub value_of_partial : (f : Term) (z : Argument)
+      → is_partial_call book f [ z ] ≡ true
+      → is_value book f ≡ true
+  value_of_partial (app q f x) z it =
+      let own = both _ _ it in rw (own.0, prefix_partial f [ (q, x) ] [ z ] own.1) refl
+  value_of_partial (ref k) z it = waits_before (get book k) [] [ z ] it
+  value_of_partial (var _) z it = absurd (false≢true it)
+  value_of_partial (ann _ _) z it = absurd (false≢true it)
+  value_of_partial (lam _ _) z it = absurd (false≢true it)
+  value_of_partial (tup _ _ _) z it = absurd (false≢true it)
+  value_of_partial (prj _) z it = absurd (false≢true it)
+  value_of_partial (lab _) z it = absurd (false≢true it)
+  value_of_partial (mat _ _ _) z it = absurd (false≢true it)
+  value_of_partial efq z it = absurd (false≢true it)
+  value_of_partial (lett _ _ _) z it = absurd (false≢true it)
+  value_of_partial (typ _) z it = absurd (false≢true it)
+  value_of_partial (min _ _) z it = absurd (false≢true it)
+  value_of_partial (all _ _ _) z it = absurd (false≢true it)
+  value_of_partial (sig _ _ _) z it = absurd (false≢true it)
+  value_of_partial (enu _) z it = absurd (false≢true it)
+  value_of_partial (eql _ _ _) z it = absurd (false≢true it)
+  value_of_partial rfl z it = absurd (false≢true it)
+  value_of_partial (rwt _ _ _) z it = absurd (false≢true it)
+
+  part_of : (q : Quantity) (x : Term)
+      → cond (live q) (is_value book x) true ≡ true
+      → (is_value book x ≡ true → Big book strict x x)
+      → Part book strict q x x
+  part_of erased x _ _ = dead erased x refl
+  part_of once x value it = alive once x x refl (it value)
+  part_of many x value it = alive many x x refl (it value)
+
+  pub itself : (t : Term) → is_value book t ≡ true → Big book strict t t
+  itself (app q f x) value =
+      let own = both _ _ value in
+      applied q f x f x (app q f x) (itself f (value_of_partial f (q, x) own.1))
+        (part_of q x own.0 (itself x)) (one_more q f x own.1)
+  itself (ref k) value = partial k value
+  itself (tup q a b) value =
+      let own = both _ _ value in pairs q a b a b (part_of q a own.0 (itself a)) (itself b own.1)
+  itself (var _) value = absurd (false≢true value)
+  itself (ann _ _) value = absurd (false≢true value)
+  itself (lam _ _) value = settled _ refl
+  itself (prj _) value = settled _ refl
+  itself (lab _) value = settled _ refl
+  itself (mat _ _ _) value = settled _ refl
+  itself efq value = settled _ refl
+  itself (lett _ _ _) value = absurd (false≢true value)
+  itself (typ _) value = settled _ refl
+  itself (min _ _) value = absurd (false≢true value)
+  itself (all _ _ _) value = settled _ refl
+  itself (sig _ _ _) value = settled _ refl
+  itself (enu _) value = settled _ refl
+  itself (eql _ _ _) value = settled _ refl
+  itself rfl value = settled _ refl
+  itself (rwt _ _ _) value = absurd (false≢true value)
+
+  -- ---- Steps, backwards
+
+  data Ends : List Argument → Type 0 where
+    empty : Ends []
+    more : (ys : List Argument) (z : Argument) → Ends ys → Ends (ys ++ [ z ])
+
+  one_before : (x : Argument) {xs : List Argument} → Ends xs → Ends (x ∷ xs)
+  one_before x empty = more [] x empty
+  one_before x (more ys z it) = more (x ∷ ys) z (one_before x it)
+
+  ends_of : (xs : List Argument) → Ends xs
+  ends_of [] = empty
+  ends_of (x ∷ xs) = one_before x (ends_of xs)
+
+  values_apart : (xs ys : List Argument)
+      → are_values book (xs ++ ys) ≡ true
+      → (are_values book xs ≡ true) × (are_values book ys ≡ true)
+  values_apart [] ys it = (refl, it)
+  values_apart (x ∷ xs) ys it =
+      let own = both _ _ it in
+      let rest = values_apart xs ys own.1 in
+      (rw (own.0, rest.0) refl, rest.1)
+
+  fits_before : (k : String) (xs : List Argument) (z : Argument)
+      → if_strict strict (fits k (xs ++ [ z ])) ≡ true
+      → if_strict strict (fits k xs) ≡ true
+  fits_before k [] z _ = always strict
+    where
+      always : (s : Bool) → if_strict s true ≡ true
+      always true = refl
+      always false = refl
+  fits_before k (x ∷ []) z _ = always strict
+    where
+      always : (s : Bool) → if_strict s true ≡ true
+      always true = refl
+      always false = refl
+  fits_before k (x ∷ y ∷ rest) z it = it
+
+  other_head : (q : Quantity) (f h x v : Term)
+      → ((g : Term) → Big book strict f g → Big book strict h g)
+      → Big book strict (app q f x) v
+      → Big book strict (app q h x) v
+  other_head q f h x v _ (settled _ never) = absurd (false≢true never)
+  other_head q f h x v each (applied _ _ _ g y _ a p m) = applied q h x g y v (each g a) p m
+
+  calls_back : (k : String) (body : Term)
+      → get book k ≡ some body
+      → {xs : List Argument}
+      → Ends xs
+      → are_values book xs ≡ true
+      → if_strict strict (fits k xs) ≡ true
+      → (r v : Term)
+      → walk body [] xs ≡ reaches r
+      → Big book strict r v
+      → Big book strict (spine (ref k) xs) v
+  calls_back k body found empty _ _ r v is it = unfolds k body r v found is it
+  calls_back k body found (more ys z before) values fit r v is it =
+      let own = values_apart ys [ z ] values in
+      let part = part_of z.0 z.1 (both _ _ own.1).0 (itself z.1) in
+      subst (λ t. Big book strict t v) (spine_joins (ref k) ys [ z ])
+        (by_outcome (calls_back k body found before own.0 (fits_before k ys z fit))
+          (walk body [] ys) refl own.0 part)
+    where
+      by_outcome : ((t g : Term) → walk body [] ys ≡ reaches t → Big book strict t g
+              → Big book strict (spine (ref k) ys) g)
+          → (o : Outcome)
+          → walk body [] ys ≡ o
+          → are_values book ys ≡ true
+          → Part book strict z.0 z.1 z.1
+          → Big book strict (app z.0 (spine (ref k) ys) z.1) v
+      by_outcome earlier needs_more equal good part =
+          applied z.0 _ z.1 (spine (ref k) ys) z.1 v
+            (itself _ (partial_value book k body ys found good (ap is_partial equal))) part
+            (a_call z.0 k ys z.1 body r v found fit is it)
+      by_outcome earlier stuck equal good part =
+          absurd (false≢true (ap is_reached (
+              subst (λ o. with_more o (walk body [] (ys ++ [ z ])) [ z ] ≡ walk body [] (ys ++ [ z ]))
+                equal (walk_on body [] ys [ z ]) ∙ is)))
+      by_outcome earlier (reaches t) equal good part =
+          other_head z.0 t (spine (ref k) ys) z.1 v
+            (λ g. earlier t g equal)
+            (subst (λ u. Big book strict u v)
+              (sym (ap result_of (subst (λ o. with_more o (walk body [] (ys ++ [ z ])) [ z ]
+                ≡ walk body [] (ys ++ [ z ])) equal (walk_on body [] ys [ z ]) ∙ is))) it)
+
+  back : {t u : Term} (one : Step book t u) (v : Term)
+      → if_strict strict (step_fits one) ≡ true
+      → Big book strict u v
+      → Big book strict t v
+  back (unannotate x t) v fit it = annotated x t v it
+  back (in_function q f g x one) v fit (settled _ never) = absurd (false≢true never)
+  back (in_function q f g x one) v fit (applied _ _ _ h y _ a p m) =
+      applied q f x h y v (back one h fit a) p m
+  back (in_argument q f x y value is_live one) v fit (settled _ never) = absurd (false≢true never)
+  back (in_argument q f x y value is_live one) v fit (applied _ _ _ h z _ a (alive _ _ _ l b) m) =
+      applied q f x h z v a (alive q x z l (back one z fit b)) m
+  back (in_argument q f x y value is_live one) v fit (applied _ _ _ h _ _ a (dead _ _ d) m) =
+      absurd (false≢true (sym d ∙ is_live))
+  back (calls k xs body r found values is) v fit it =
+      calls_back k body found (ends_of xs) values fit r v is it
+  back (in_first q a b c is_live one) v fit (settled _ never) = absurd (false≢true never)
+  back (in_first q a b c is_live one) v fit (pairs _ _ _ d e (alive _ _ _ l i) j) =
+      pairs q a b d e (alive q a d l (back one d fit i)) j
+  back (in_first q a b c is_live one) v fit (pairs _ _ _ _ e (dead _ _ d) j) =
+      absurd (false≢true (sym d ∙ is_live))
+  back (in_second q a b c value one) v fit (settled _ never) = absurd (false≢true never)
+  back (in_second q a b c value one) v fit (pairs _ _ _ d e p i) = pairs q a b d e p (back one e fit i)
+  back (applies p q f x value takes_it) v fit it =
+      applied q (lam p f) x (lam p f) x v (settled _ refl) (part_of q x value (itself x))
+        (a_lam p q f x v takes_it it)
+  back (splits q r h a b is_live value) v fit it =
+      applied q (prj h) (tup r a b) (prj h) (tup r a b) v (settled _ refl)
+        (alive q _ _ is_live (itself (tup r a b) value)) (a_prj q r h a b v is_live it)
+  back (hits q j k h m is_live is) v fit it =
+      applied q (mat k h m) (lab j) (mat k h m) (lab j) v (settled _ refl)
+        (alive q _ _ is_live (settled _ refl)) (a_hit q j k h m v is_live is it)
+  back (misses q j k h m is_live is) v fit it =
+      applied q (mat k h m) (lab j) (mat k h m) (lab j) v (settled _ refl)
+        (alive q _ _ is_live (settled _ refl)) (a_miss q j k h m v is_live is it)
+  back (in_let q x w f is_live one) v fit (settled _ never) = absurd (false≢true never)
+  back (in_let q x w f is_live one) v fit (let_in _ _ _ y _ (alive _ _ _ l i) t j) =
+      let_in q x f y v (alive q x y l (back one y fit i)) t j
+  back (in_let q x w f is_live one) v fit (let_in _ _ _ _ _ (dead _ _ d) t j) =
+      absurd (false≢true (sym d ∙ is_live))
+  back (lets q x f value takes_it) v fit it =
+      let_in q x f x v (part_of q x value (itself x)) takes_it it
+  back (in_proof e d p f one) v fit (settled _ never) = absurd (false≢true never)
+  back (in_proof e d p f one) v fit (rewrites _ _ _ _ i j) = rewrites e p f v (back one rfl fit i) j
+  back (casts p f) v fit it = rewrites rfl p f v (settled _ refl) it
+  back (in_left a b c one) v fit (settled _ never) = absurd (false≢true never)
+  back (in_left a b c one) v fit (least _ _ i j x y l r) =
+      least a b i j (back one (lab i) fit x) y l r
+  back (in_right a b c value one) v fit (settled _ never) = absurd (false≢true never)
+  back (in_right a b c value one) v fit (least _ _ i j x y l r) =
+      least a b i j x (back one (lab j) fit y) l r
+  back (meets i j l r) v fit (settled _ _) = least (lab i) (lab j) i j (settled _ refl) (settled _ refl) l r
+
+  strict_parts : (a b : Bool)
+      → if_strict strict (a && b) ≡ true
+      → (if_strict strict a ≡ true) × (if_strict strict b ≡ true)
+  strict_parts a b it = by strict it
+    where
+      by : (s : Bool) → if_strict s (a && b) ≡ true
+          → (if_strict s a ≡ true) × (if_strict s b ≡ true)
+      by true it = both a b it
+      by false _ = (refl, refl)
+
+  -- An evaluation to a value is a big step.
+  pub in_one : {t v : Term} (it : Evaluates book t v)
+      → if_strict strict (all_fit it) ≡ true
+      → is_value book v ≡ true
+      → Big book strict t v
+  in_one (done v) _ value = itself v value
+  in_one (step t u v one rest) fit value =
+      let own = strict_parts _ _ fit in back one v own.0 (in_one rest own.1 value)

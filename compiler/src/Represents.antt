@@ -1,0 +1,327 @@
+-- When a machine word stands for a value, and that it still does after the heap grows.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.String use String
+from BendMir.Bend use Book, Term
+from BendMir.Calls use both as split_and
+from BendMir.Code use
+    Atom, Code, Slot, Target, Word, apart, broken, call, cell, choose, close, closure, function,
+    give, if_word, in_a_cell, is_reachable, is_sound, jump, label, operate, pack, pack_both, pair,
+    parts, put, split, stuck, word
+from BendMir.Env use Env, Value, bare, is_node, junk, push
+from BendMir.Machine use Heap, Item, Slots, body, fields_of, grow, item, one, set, size, unpack
+from BendMir.Packing use pack_undone, word_for
+from native.Bool use eqb, eqb-eq-true_iff, ltb, ltb-eq-true_iff
+from native.List use length
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Code that never uses an erased variable
+
+mod _ (exists : String → ℕ → Bool) where
+  abbrev pub is_there : Target → ℕ → Bool
+  is_there (function k n) count = exists k n && eqb count n
+  is_there (closure _) _ = true
+
+  abbrev pub is_whole : Code → Bool
+  is_whole (give _) = true
+  is_whole stuck = true
+  is_whole broken = false
+  is_whole (put _ _ rest) = is_whole rest
+  is_whole (pair _ _ _ rest) = is_whole rest
+  is_whole (split _ _ rest) = is_whole rest
+  is_whole (choose _ _ hit miss) = is_whole hit && is_whole miss
+  is_whole (operate _ _ _ _ rest) = is_whole rest
+  is_whole (close _ _ c rest) = is_whole c && is_whole rest
+  is_whole (jump target args) = is_there target (length args)
+  is_whole (call target args _ _ rest) = is_there target (length args) && is_whole rest
+  is_whole (apart _ _ _ _ c rest) = is_whole c && is_whole rest
+
+  join : {a b : Bool} → a ≡ true → b ≡ true → (a && b) ≡ true
+  join x y = rw (x, y) refl
+
+  reachable_there : (target : Target) (args : List Slot) (known : List ℕ)
+      → is_reachable exists target args known ≡ true
+      → is_there target (length args) ≡ true
+  reachable_there (function k n) args known is =
+      let own = split_and (exists k n) _ is in
+      let count = split_and (eqb (length args) n) _ own.1 in
+      join own.0 count.0
+  reachable_there (closure _) _ _ _ = refl
+
+  pub sound_whole : (c : Code) (known : List ℕ)
+      → is_sound exists c known ≡ true
+      → is_whole c ≡ true
+  sound_whole (give _) _ _ = refl
+  sound_whole stuck _ _ = refl
+  sound_whole broken _ is = is
+  sound_whole (put d _ rest) known is = sound_whole rest _ (split_and _ _ is).1
+  sound_whole (pair d _ _ rest) known is =
+      sound_whole rest _ (split_and _ _ (split_and _ _ is).1).1
+  sound_whole (split d _ rest) known is =
+      sound_whole rest _ (split_and _ _ (split_and _ _ is).1).1
+  sound_whole (choose _ _ hit miss) known is =
+      let both_of = split_and _ _ (split_and _ _ is).1 in
+      join (sound_whole hit _ both_of.0) (sound_whole miss _ both_of.1)
+  sound_whole (operate _ d _ _ rest) known is =
+      sound_whole rest _ (split_and _ _ (split_and _ _ is).1).1
+  sound_whole (close d captures c rest) known is =
+      let more = split_and _ _ (split_and _ _ is).1 in
+      join (sound_whole c _ more.0) (sound_whole rest _ (split_and _ _ more.1).1)
+  sound_whole (jump target args) known is = reachable_there target args known is
+  sound_whole (call target args d saved rest) known is =
+      let own = split_and _ _ is in
+      join (reachable_there target args known own.0)
+        (sound_whole rest _ (split_and _ _ (split_and _ _ own.1).1).1)
+  sound_whole (apart captures args d saved c rest) known is =
+      let more = split_and _ _ (split_and _ _ is).1 in
+      join (sound_whole c _ more.0)
+        (sound_whole rest _ (split_and _ _ (split_and _ _ more.1).1).1)
+
+-- ---- The heap grows
+
+infixr 21 ◌⊑◌
+pub record ◌⊑◌ (h g : Heap) : Type 0 where
+  pub wider : size h ≤ size g
+  pub kept : (n : ℕ) → n < size h → item g n ≡ item h n
+
+pub same_heap : (h : Heap) → h ⊑ h
+same_heap h = record { wider = omega; kept = λ _ _. refl; }
+
+pub grows_more : {f g h : Heap} → f ⊑ g → g ⊑ h → f ⊑ h
+grows_more one_ two_ =
+    record {
+      wider = omega only (one_.wider, two_.wider);
+      kept = λ n small. two_.kept n (omega only (small, one_.wider)) ∙ one_.kept n small;
+    }
+
+pub grown : (h : Heap) (count : ℕ) (more : ℕ → Option Item) → h ⊑ grow h count more
+grown (Heap.heap n f) count more =
+    record { wider = omega; kept = λ i small. let is = (ltb-eq-true_iff i n).1 small in rw is refl; }
+
+not_below : (n i : ℕ) → ltb (n + i) n ≡ false
+not_below n i = by (ltb (n + i) n) refl
+  where
+    by : (b : Bool) → ltb (n + i) n ≡ b → b ≡ false
+    by true is = absurd (omega only ((ltb-eq-true_iff (n + i) n).0 is))
+    by false _ = refl
+
+pub new_item : (h : Heap) (count : ℕ) (more : ℕ → Option Item) (i : ℕ)
+    → item (grow h count more) (size h + i) ≡ more i
+new_item (Heap.heap n f) count more i =
+    let past : n + i - n ≡ i = omega in rw (not_below n i, past) refl
+
+pub grown_size : (h : Heap) (count : ℕ) (more : ℕ → Option Item)
+    → size (grow h count more) ≡ size h + count
+grown_size (Heap.heap _ _) _ _ = refl
+
+-- ---- Words for values
+
+mod _ (book : Book) (exists : String → ℕ → Bool) where
+  abbrev pub entering : Term → List Slot → (captures : ℕ) → Code
+  entering t scope k = (parts book t).enter scope (some k) [] (suc k)
+
+  mod _ (h : Heap) where
+    mutual
+      pub data Rep : Word → Value → Type 0 where
+        r_label : (k : String) → Rep (0, label k) (Value.label k)
+        r_junk : (w : Word) → Rep w junk
+        r_packed : (a b w : Word) (A B : Value)
+            → pack a b ≡ word w
+            → Rep a A
+            → Rep b B
+            → Rep w (Value.both A B)
+        r_cell : (n : ℕ) (a b : Word) (A B : Value)
+            → pack a b ≡ in_a_cell
+            → suc n < size h
+            → item h n ≡ some (one a)
+            → item h (suc n) ≡ some (one b)
+            → Rep a A
+            → Rep b B
+            → Rep (0, cell n) (Value.both A B)
+        r_closure : (n k : ℕ) (t : Term) (E : Env) (scope : List Slot) (g : Slots)
+            → is_node t ≡ true
+            → n + k < size h
+            → item h n ≡ some (body k (entering t scope k))
+            → ((s : ℕ) → s < k → item h (n + suc s) ≡ some (one (g s)))
+            → is_whole exists (entering t scope k) ≡ true
+            → RepEnv g k scope E
+            → Rep (0, cell n) (Value.closure t E)
+
+      -- The slots below `d` that a scope names. A variable without a slot is never used.
+      pub data RepEnv : Slots → ℕ → List Slot → Env → Type 0 where
+        e_bare : (g : Slots) (d : ℕ) → RepEnv g d [] bare
+        e_dead : (g : Slots) (d : ℕ) (scope : List Slot) (V : Value) (E : Env)
+            → RepEnv g d scope E
+            → RepEnv g d (none ∷ scope) (push V E)
+        e_live : (g : Slots) (d s : ℕ) (scope : List Slot) (V : Value) (E : Env)
+            → s < d
+            → Rep (g s) V
+            → RepEnv g d scope E
+            → RepEnv g d (some s ∷ scope) (push V E)
+
+    pub data RepSlot : Slots → ℕ → Slot → Value → Type 0 where
+      s_dead : (g : Slots) (d : ℕ) → RepSlot g d none junk
+      s_live : (g : Slots) (d s : ℕ) (V : Value) → s < d → Rep (g s) V → RepSlot g d (some s) V
+
+    pub data RepAll : Slots → ℕ → List Slot → List Value → Type 0 where
+      a_none : (g : Slots) (d : ℕ) → RepAll g d [] []
+      a_some : (g : Slots) (d : ℕ) (x : Slot) (X : Value) (xs : List Slot) (Xs : List Value)
+          → RepSlot g d x X
+          → RepAll g d xs Xs
+          → RepAll g d (x ∷ xs) (X ∷ Xs)
+
+  mutual
+    pub lift : {g h : Heap} → g ⊑ h → {w : Word} {V : Value} → Rep g w V → Rep h w V
+    lift more (Rep.r_label k) = Rep.r_label k
+    lift more (Rep.r_junk w) = Rep.r_junk w
+    lift more (Rep.r_packed a b w A B is x y) = Rep.r_packed a b w A B is (lift more x) (lift more y)
+    lift more (Rep.r_cell n a b A B is small at_a at_b x y) =
+        Rep.r_cell n a b A B is (omega only (small, more.wider)) (more.kept n (omega only small) ∙ at_a)
+          (more.kept (suc n) small ∙ at_b) (lift more x) (lift more y)
+    lift more (Rep.r_closure n k t E scope g node small at_n at_s whole env) =
+        Rep.r_closure n k t E scope g node (omega only (small, more.wider))
+          (more.kept n (omega only small) ∙ at_n)
+          (λ s below. more.kept (n + suc s) (omega only (small, below)) ∙ at_s s below) whole
+          (lift_env more env)
+
+    pub lift_env : {g h : Heap} → g ⊑ h
+        → {slots : Slots} {d : ℕ} {scope : List Slot} {E : Env}
+        → RepEnv g slots d scope E
+        → RepEnv h slots d scope E
+    lift_env more (RepEnv.e_bare g d) = RepEnv.e_bare g d
+    lift_env more (RepEnv.e_dead g d scope V E rest) =
+        RepEnv.e_dead g d scope V E (lift_env more rest)
+    lift_env more (RepEnv.e_live g d s scope V E small it rest) =
+        RepEnv.e_live g d s scope V E small (lift more it) (lift_env more rest)
+
+  -- ---- Later in a block: a larger heap, and more slots are set
+
+  pub record Later (g : Heap) (f : Slots) (d : ℕ) (h : Heap) (f' : Slots) (d' : ℕ) : Type 0 where
+    pub heaps : g ⊑ h
+    pub same_slots : (s : ℕ) → s < d → f' s ≡ f s
+    pub further_on : d ≤ d'
+
+  pub at_once : (h : Heap) (f : Slots) (d : ℕ) → Later h f d h f d
+  at_once h f d = record { heaps = same_heap h; same_slots = λ _ _. refl; further_on = omega; }
+
+  pub and_later : {g h i : Heap} {f f' f'' : Slots} {d d' d'' : ℕ}
+      → Later g f d h f' d'
+      → Later h f' d' i f'' d''
+      → Later g f d i f'' d''
+  and_later a b =
+      record {
+        heaps = grows_more a.heaps b.heaps;
+        same_slots = λ s small. b.same_slots s (omega only (small, a.further_on)) ∙ a.same_slots s small;
+        further_on = omega only (a.further_on, b.further_on);
+      }
+
+  pub is_set : (f : Slots) (d : ℕ) (w : Word) → set f d w d ≡ w
+  is_set f d w = let is = (eqb-eq-true_iff d d).1 refl in rw is refl
+
+  pub not_set : (f : Slots) (d s : ℕ) (w : Word) → s < d → set f d w s ≡ f s
+  not_set f d s w small = by (eqb s d) refl
+    where
+      by : (b : Bool) → eqb s d ≡ b → cond b w (f s) ≡ f s
+      by true is = absurd (omega only ((eqb-eq-true_iff s d).0 is, small))
+      by false _ = refl
+
+  -- A new slot, and perhaps a larger heap.
+  pub one_new : {g h : Heap} (f : Slots) (d : ℕ) (w : Word)
+      → g ⊑ h
+      → Later g f d h (set f d w) (suc d)
+  one_new f d w more =
+      record { heaps = more; same_slots = λ s small. not_set f d s w small; further_on = omega; }
+
+  mod _ {g h : Heap} {f f' : Slots} {d d' : ℕ} (later : Later g f d h f' d') where
+    keep_word : {s : ℕ} {V : Value} → s < d → Rep g (f s) V → Rep h (f' s) V
+    keep_word {s = s} {V = V} small it =
+        subst (λ w. Rep h w V) (sym (later.same_slots s small)) (lift later.heaps it)
+
+    pub keep_env : {scope : List Slot} {E : Env} → RepEnv g f d scope E → RepEnv h f' d' scope E
+    keep_env (RepEnv.e_bare _ _) = RepEnv.e_bare f' d'
+    keep_env (RepEnv.e_dead _ _ scope V E rest) = RepEnv.e_dead f' d' scope V E (keep_env rest)
+    keep_env (RepEnv.e_live _ _ s scope V E small it rest) =
+        RepEnv.e_live f' d' s scope V E (omega only (small, later.further_on)) (keep_word small it)
+          (keep_env rest)
+
+    pub keep_slot : {x : Slot} {V : Value} → RepSlot g f d x V → RepSlot h f' d' x V
+    keep_slot (RepSlot.s_dead _ _) = RepSlot.s_dead f' d'
+    keep_slot (RepSlot.s_live _ _ s V small it) =
+        RepSlot.s_live f' d' s V (omega only (small, later.further_on)) (keep_word small it)
+
+    pub keep_all : {xs : List Slot} {Xs : List Value} → RepAll g f d xs Xs → RepAll h f' d' xs Xs
+    keep_all (RepAll.a_none _ _) = RepAll.a_none f' d'
+    keep_all (RepAll.a_some _ _ x X xs Xs it rest) =
+        RepAll.a_some f' d' x X xs Xs (keep_slot it) (keep_all rest)
+
+  -- ---- Taking a word apart
+
+  pub label_word : {h : Heap} {w : Word} {k : String} → Rep h w (Value.label k) → w ≡ (0, label k)
+  label_word (Rep.r_label k) = refl
+
+  unpacked_fields : (h : Heap) (w : Word) (both_of : Word × Word)
+      → unpack w ≡ some both_of
+      → fields_of h w ≡ some both_of
+  unpacked_fields h (zero, cell _) _ never = absurd (none-ne-some _ never)
+  unpacked_fields h (zero, Atom.code _) _ is = is
+  unpacked_fields h (zero, Atom.u32 _) _ is = is
+  unpacked_fields h (zero, Atom.nat _) _ is = is
+  unpacked_fields h (zero, label _) _ is = is
+  unpacked_fields h (zero, Atom.bits _ _) _ is = is
+  unpacked_fields h (zero, Atom.fields _ _) _ is = is
+  unpacked_fields h (suc _, _) _ is = is
+
+  pub pair_fields : {h : Heap} {w : Word} {A B : Value}
+      → Rep h w (Value.both A B)
+      → (a : Word) × (b : Word) × (fields_of h w ≡ some (a, b)) × Rep h a A × Rep h b B
+  pair_fields {h = h} (Rep.r_packed a b w A B is x y) =
+      (a, b, unpacked_fields h w (a, b) (pack_undone a b w is), x, y)
+  pair_fields {h = h} (Rep.r_cell n a b A B _ _ at_a at_b x y) = (a, b, rw (at_a, at_b) refl, x, y)
+
+  -- A value without functions has only one word.
+  pub only_word : {h : Heap} {w : Word} {V : Value} (v : Word)
+      → Rep h w V
+      → word_for V ≡ some v
+      → w ≡ v
+  only_word v (Rep.r_label k) is = some-injective _ _ is
+  only_word v (Rep.r_junk _) is = absurd (none-ne-some _ is)
+  only_word v (Rep.r_closure _ _ _ _ _ _ _ _ _ _ _ _) is = absurd (none-ne-some _ is)
+  only_word v (Rep.r_packed a b w A B made x y) is =
+      by (λ p. only_word p x) (λ q. only_word q y) (word_for A) (word_for B) refl refl is
+    where
+      by : ((p : Word) → word_for A ≡ some p → a ≡ p)
+          → ((q : Word) → word_for B ≡ some q → b ≡ q)
+          → (p q : Option Word)
+          → word_for A ≡ p
+          → word_for B ≡ q
+          → pack_both p q ≡ some v
+          → w ≡ v
+      by same_first same_second (some p) (some q) is_a is_b found =
+          let same_a = same_first p is_a in
+          let same_b = same_second q is_b in
+          some-injective _ _
+            (sym (ap if_word made) ∙ ap (λ a. if_word (pack a b)) same_a
+              ∙ ap (λ b. if_word (pack p b)) same_b ∙ found)
+      by _ _ none _ _ _ never = absurd (none-ne-some _ never)
+      by _ _ (some _) none _ _ never = absurd (none-ne-some _ never)
+  only_word v (Rep.r_cell n a b A B made _ _ _ x y) is =
+      by (λ p. only_word p x) (λ q. only_word q y) (word_for A) (word_for B) refl refl is
+    where
+      by : ((p : Word) → word_for A ≡ some p → a ≡ p)
+          → ((q : Word) → word_for B ≡ some q → b ≡ q)
+          → (p q : Option Word)
+          → word_for A ≡ p
+          → word_for B ≡ q
+          → pack_both p q ≡ some v
+          → (0, cell n) ≡ v
+      by same_first same_second (some p) (some q) is_a is_b found =
+          let same_a = same_first p is_a in
+          let same_b = same_second q is_b in
+          absurd (none-ne-some _
+            (sym (ap if_word made) ∙ ap (λ a. if_word (pack a b)) same_a
+              ∙ ap (λ b. if_word (pack p b)) same_b ∙ found))
+      by _ _ none _ _ _ never = absurd (none-ne-some _ never)
+      by _ _ (some _) none _ _ never = absurd (none-ne-some _ never)

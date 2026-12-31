@@ -1,0 +1,115 @@
+-- Which terms are `U32` values.
+
+from Prim.Native.Nat use ℕ, ◌%◌
+from Prim.Native.String use String
+from BendMir.Bend use
+    Term, all, ann, app, efq, enu, eql, erased, lab, lam, lett, many, mat, min, once, prj, ref, rfl, rwt,
+    same, sig, tup, typ, var
+from BendMir.Bits use bits, worth
+from BendMir.Calls use both
+from BendMir.Numbers use u32_term
+from BendMir.Registers use modulus
+from BendMir.Words use bit, word_of
+from native-text.TextEquality use path_by_compare
+from std.Bool use Bool, false, false≢true, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Path use ap, ◌∙◌, ◌≡◌
+
+abbrev is_label : String → Term → Bool
+is_label k (lab j) = same j k
+is_label k _ = false
+
+abbrev is_pair : (first second : Term → Bool) → Term → Bool
+is_pair f s (tup once a b) = f a && s b
+is_pair f s _ = false
+
+abbrev is_bit : Bool → Term → Bool
+is_bit b = is_pair (is_label (elim b [ true ↦ "True" | false ↦ "False" ])) (is_label "()")
+
+abbrev is_word : List Bool → Term → Bool
+is_word [] = is_pair (is_label "WNil") (is_label "()")
+is_word (b ∷ rest) =
+    is_pair (is_label "WCon") (is_pair (is_bit b) (is_pair (is_word rest) (is_label "()")))
+
+abbrev is_u32 : ℕ → Term → Bool
+is_u32 n = is_pair (is_label "U32") (is_pair (is_word (bits n)) (is_label "()"))
+
+-- Reads a word's bits, if it is one. `is_word` checks the answer.
+abbrev bits_of : Term → List Bool
+bits_of (tup _ _ (tup _ (tup _ (lab k) _) (tup _ rest _))) = same k "True" ∷ bits_of rest
+bits_of _ = []
+
+abbrev pub number_of : Term → ℕ
+number_of (tup _ _ (tup _ w _)) = worth (bits_of w) % modulus
+number_of _ = 0
+
+abbrev pub is_number : Term → Bool
+is_number t = is_u32 (number_of t % modulus) t
+
+pub same_is : (s t : String) → same s t ≡ true → s ≡ t
+same_is s t is = path_by_compare s t (grind only is)
+
+label_is : (k : String) (t : Term) → is_label k t ≡ true → t ≡ lab k
+label_is c (var i) is = absurd (false≢true is)
+label_is c (ref k) is = absurd (false≢true is)
+label_is c (ann a b) is = absurd (false≢true is)
+label_is c (lam p f) is = absurd (false≢true is)
+label_is c (app p a b) is = absurd (false≢true is)
+label_is c (tup p a b) is = absurd (false≢true is)
+label_is c (prj h) is = absurd (false≢true is)
+label_is c (lab k) is = ap lab (same_is k c is)
+label_is c (mat k h m) is = absurd (false≢true is)
+label_is c efq is = absurd (false≢true is)
+label_is c (lett p a b) is = absurd (false≢true is)
+label_is c (typ a) is = absurd (false≢true is)
+label_is c (min a b) is = absurd (false≢true is)
+label_is c (all p a b) is = absurd (false≢true is)
+label_is c (sig p a b) is = absurd (false≢true is)
+label_is c (enu ks) is = absurd (false≢true is)
+label_is c (eql a b d) is = absurd (false≢true is)
+label_is c rfl is = absurd (false≢true is)
+label_is c (rwt a b d) is = absurd (false≢true is)
+
+pair_is : (f s : Term → Bool) (a b : Term)
+    → ((t : Term) → f t ≡ true → t ≡ a)
+    → ((t : Term) → s t ≡ true → t ≡ b)
+    → (t : Term)
+    → is_pair f s t ≡ true
+    → t ≡ tup once a b
+pair_is f s a b is_a is_b (tup once x y) is =
+    let parts = both _ _ is in
+    ap (λ x. tup once x y) (is_a x parts.0) ∙ ap (λ y. tup once a y) (is_b y parts.1)
+pair_is f s a b is_a is_b (tup erased _ _) is = absurd (false≢true is)
+pair_is f s a b is_a is_b (tup many _ _) is = absurd (false≢true is)
+pair_is f s a b is_a is_b (var _) is = absurd (false≢true is)
+pair_is f s a b is_a is_b (ref _) is = absurd (false≢true is)
+pair_is f s a b is_a is_b (ann _ _) is = absurd (false≢true is)
+pair_is f s a b is_a is_b (lam _ _) is = absurd (false≢true is)
+pair_is f s a b is_a is_b (app _ _ _) is = absurd (false≢true is)
+pair_is f s a b is_a is_b (prj _) is = absurd (false≢true is)
+pair_is f s a b is_a is_b (lab _) is = absurd (false≢true is)
+pair_is f s a b is_a is_b (mat _ _ _) is = absurd (false≢true is)
+pair_is f s a b is_a is_b efq is = absurd (false≢true is)
+pair_is f s a b is_a is_b (lett _ _ _) is = absurd (false≢true is)
+pair_is f s a b is_a is_b (typ _) is = absurd (false≢true is)
+pair_is f s a b is_a is_b (min _ _) is = absurd (false≢true is)
+pair_is f s a b is_a is_b (all _ _ _) is = absurd (false≢true is)
+pair_is f s a b is_a is_b (sig _ _ _) is = absurd (false≢true is)
+pair_is f s a b is_a is_b (enu _) is = absurd (false≢true is)
+pair_is f s a b is_a is_b (eql _ _ _) is = absurd (false≢true is)
+pair_is f s a b is_a is_b rfl is = absurd (false≢true is)
+pair_is f s a b is_a is_b (rwt _ _ _) is = absurd (false≢true is)
+
+bit_is : (b : Bool) (t : Term) → is_bit b t ≡ true → t ≡ bit b
+bit_is b = pair_is _ _ _ _ (label_is _) (label_is _)
+
+word_is : (xs : List Bool) (t : Term) → is_word xs t ≡ true → t ≡ word_of xs
+word_is [] = pair_is _ _ _ _ (label_is _) (label_is _)
+word_is (b ∷ rest) =
+    pair_is _ _ _ _ (label_is _)
+      (pair_is _ _ _ _ (bit_is b) (pair_is _ _ _ _ (word_is rest) (label_is _)))
+
+-- A term that looks like a `U32` value is one.
+pub number_is : (t : Term) → is_number t ≡ true → t ≡ u32_term (number_of t % modulus)
+number_is t =
+    pair_is _ _ _ _ (label_is _) (pair_is _ _ _ _ (word_is (bits (number_of t % modulus))) (label_is _)) t

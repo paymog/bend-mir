@@ -1,0 +1,553 @@
+-- When an environment's value stands for a term, and how a case tree's walk looks from both sides.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Prim.Native.String use String
+from BendMir.Bend use
+    Argument, Book, Quantity, Term, accepts, all, ann, app, bound, efq, enu, eql, erased, field,
+    is_value, lab, lam, lett, live, many, mat, min, needs_more, once, prj, reaches, ref, rfl, rwt,
+    same, sig, spine, stuck, substitute, takes, tup, typ, var, walk
+from BendMir.Calls use both
+from BendMir.Code use is_usable, flag_of, operator_of, wrapper
+from BendMir.Env use
+    Enters, Env, Trees, Value, at, bare, closure, if_live, is_leaf, is_node, is_type, junk, label, push
+from std.Bool use Bool, cond, false, false≢true, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Shapes of terms
+
+abbrev pub is_called : Term → Bool
+is_called (app _ f _) = is_called f
+is_called (ref _) = true
+is_called _ = false
+
+pub call_is_called : (f : Term) (xs : List Argument) → is_called f ≡ true → is_called (spine f xs) ≡ true
+call_is_called f [] it = it
+call_is_called f (x ∷ xs) it = call_is_called (app x.0 f x.1) xs it
+
+pub node_kept : (s : ℕ → Term) (t : Term) → is_node t ≡ true → is_node (substitute s t) ≡ true
+node_kept s (var i) it = absurd (false≢true it)
+node_kept s (ref k) it = absurd (false≢true it)
+node_kept s (ann a b) it = absurd (false≢true it)
+node_kept s (lam p f) _ = refl
+node_kept s (app p a b) it = absurd (false≢true it)
+node_kept s (tup p a b) it = absurd (false≢true it)
+node_kept s (prj h) _ = refl
+node_kept s (lab k) it = absurd (false≢true it)
+node_kept s (mat k h m) _ = refl
+node_kept s efq _ = refl
+node_kept s (lett p a b) it = absurd (false≢true it)
+node_kept s (typ a) it = absurd (false≢true it)
+node_kept s (min a b) it = absurd (false≢true it)
+node_kept s (all p a b) it = absurd (false≢true it)
+node_kept s (sig p a b) it = absurd (false≢true it)
+node_kept s (enu ks) it = absurd (false≢true it)
+node_kept s (eql a b c) it = absurd (false≢true it)
+node_kept s rfl it = absurd (false≢true it)
+node_kept s (rwt a b c) it = absurd (false≢true it)
+
+pub node_not_called : (t : Term) → is_node t ≡ true → is_called t ≡ true → ⊥
+node_not_called (var i) it _ = false≢true it
+node_not_called (ref k) it _ = false≢true it
+node_not_called (ann a b) it _ = false≢true it
+node_not_called (lam p f) _ it = false≢true it
+node_not_called (app p a b) it _ = false≢true it
+node_not_called (tup p a b) it _ = false≢true it
+node_not_called (prj h) _ it = false≢true it
+node_not_called (lab k) it _ = false≢true it
+node_not_called (mat k h m) _ it = false≢true it
+node_not_called efq _ it = false≢true it
+node_not_called (lett p a b) it _ = false≢true it
+node_not_called (typ a) it _ = false≢true it
+node_not_called (min a b) it _ = false≢true it
+node_not_called (all p a b) it _ = false≢true it
+node_not_called (sig p a b) it _ = false≢true it
+node_not_called (enu ks) it _ = false≢true it
+node_not_called (eql a b c) it _ = false≢true it
+node_not_called rfl it _ = false≢true it
+node_not_called (rwt a b c) it _ = false≢true it
+
+pub leaf_not_node : (t : Term) → is_leaf t ≡ true → is_node t ≡ true → ⊥
+leaf_not_node (var i) _ it = false≢true it
+leaf_not_node (ref k) _ it = false≢true it
+leaf_not_node (ann a b) _ it = false≢true it
+leaf_not_node (lam p f) it _ = false≢true it
+leaf_not_node (app p a b) _ it = false≢true it
+leaf_not_node (tup p a b) _ it = false≢true it
+leaf_not_node (prj h) it _ = false≢true it
+leaf_not_node (lab k) _ it = false≢true it
+leaf_not_node (mat k h m) it _ = false≢true it
+leaf_not_node efq it _ = false≢true it
+leaf_not_node (lett p a b) _ it = false≢true it
+leaf_not_node (typ a) _ it = false≢true it
+leaf_not_node (min a b) _ it = false≢true it
+leaf_not_node (all p a b) _ it = false≢true it
+leaf_not_node (sig p a b) _ it = false≢true it
+leaf_not_node (enu ks) _ it = false≢true it
+leaf_not_node (eql a b c) _ it = false≢true it
+leaf_not_node rfl _ it = false≢true it
+leaf_not_node (rwt a b c) _ it = false≢true it
+
+pub at_leaf : (t : Term) (e : List Term) (xs : List Argument)
+    → is_leaf t ≡ true
+    → walk t e xs ≡ reaches (spine (substitute (bound e) t) xs)
+at_leaf (var i) e xs _ = refl
+at_leaf (ref k) e xs _ = refl
+at_leaf (ann a b) e xs _ = refl
+at_leaf (lam p f) e xs it = absurd (false≢true it)
+at_leaf (tup p a b) e xs _ = refl
+at_leaf (prj h) e xs it = absurd (false≢true it)
+at_leaf (lab k) e xs _ = refl
+at_leaf (mat k h m) e xs it = absurd (false≢true it)
+at_leaf efq e xs it = absurd (false≢true it)
+at_leaf (lett p a b) e xs _ = refl
+at_leaf (typ a) e xs _ = refl
+at_leaf (min a b) e xs _ = refl
+at_leaf (all p a b) e xs _ = refl
+at_leaf (sig p a b) e xs _ = refl
+at_leaf (enu ks) e xs _ = refl
+at_leaf (eql a b c) e xs _ = refl
+at_leaf rfl e xs _ = refl
+at_leaf (rwt a b c) e xs _ = refl
+at_leaf (app q f (var i)) e xs it = by (takes f) it
+  where
+    by : (b : Bool)
+        → cond b false true ≡ true
+        → cond b (walk f e ((q, bound e i) ∷ xs)) (reaches (spine (substitute (bound e) (app q f (var i))) xs))
+          ≡ reaches (spine (substitute (bound e) (app q f (var i))) xs)
+    by true never = absurd (false≢true never)
+    by false _ = refl
+at_leaf (app q f (ref k)) e xs _ = refl
+at_leaf (app q f (ann a b)) e xs _ = refl
+at_leaf (app q f (lam p g)) e xs _ = refl
+at_leaf (app q f (app p a b)) e xs _ = refl
+at_leaf (app q f (tup p a b)) e xs _ = refl
+at_leaf (app q f (prj h)) e xs _ = refl
+at_leaf (app q f (lab k)) e xs _ = refl
+at_leaf (app q f (mat k h m)) e xs _ = refl
+at_leaf (app q f efq) e xs _ = refl
+at_leaf (app q f (lett p a b)) e xs _ = refl
+at_leaf (app q f (typ a)) e xs _ = refl
+at_leaf (app q f (min a b)) e xs _ = refl
+at_leaf (app q f (all p a b)) e xs _ = refl
+at_leaf (app q f (sig p a b)) e xs _ = refl
+at_leaf (app q f (enu ks)) e xs _ = refl
+at_leaf (app q f (eql a b c)) e xs _ = refl
+at_leaf (app q f rfl) e xs _ = refl
+at_leaf (app q f (rwt a b c)) e xs _ = refl
+
+pub data Shape : Term → Type 0 where
+  a_node : (t : Term) → is_node t ≡ true → Shape t
+  a_look : (q : Quantity) (f : Term) (i : ℕ) → takes f ≡ true → Shape (app q f (var i))
+  a_leaf : (t : Term) → is_leaf t ≡ true → Shape t
+
+pub shape : (t : Term) → Shape t
+shape (var i) = a_leaf _ refl
+shape (ref k) = a_leaf _ refl
+shape (ann a b) = a_leaf _ refl
+shape (lam p f) = a_node _ refl
+shape (tup p a b) = a_leaf _ refl
+shape (prj h) = a_node _ refl
+shape (lab k) = a_leaf _ refl
+shape (mat k h m) = a_node _ refl
+shape efq = a_node _ refl
+shape (lett p a b) = a_leaf _ refl
+shape (typ a) = a_leaf _ refl
+shape (min a b) = a_leaf _ refl
+shape (all p a b) = a_leaf _ refl
+shape (sig p a b) = a_leaf _ refl
+shape (enu ks) = a_leaf _ refl
+shape (eql a b c) = a_leaf _ refl
+shape rfl = a_leaf _ refl
+shape (rwt a b c) = a_leaf _ refl
+shape (app q f (var i)) = by (takes f) refl
+  where
+    by : (b : Bool) → takes f ≡ b → Shape (app q f (var i))
+    by true it = a_look q f i it
+    by false it = a_leaf _ (rw it refl)
+shape (app q f (ref k)) = a_leaf _ refl
+shape (app q f (ann a b)) = a_leaf _ refl
+shape (app q f (lam p g)) = a_leaf _ refl
+shape (app q f (app p a b)) = a_leaf _ refl
+shape (app q f (tup p a b)) = a_leaf _ refl
+shape (app q f (prj h)) = a_leaf _ refl
+shape (app q f (lab k)) = a_leaf _ refl
+shape (app q f (mat k h m)) = a_leaf _ refl
+shape (app q f efq) = a_leaf _ refl
+shape (app q f (lett p a b)) = a_leaf _ refl
+shape (app q f (typ a)) = a_leaf _ refl
+shape (app q f (min a b)) = a_leaf _ refl
+shape (app q f (all p a b)) = a_leaf _ refl
+shape (app q f (sig p a b)) = a_leaf _ refl
+shape (app q f (enu ks)) = a_leaf _ refl
+shape (app q f (eql a b c)) = a_leaf _ refl
+shape (app q f rfl) = a_leaf _ refl
+shape (app q f (rwt a b c)) = a_leaf _ refl
+
+pub data Pair (h : Term) (e : List Term) (q : Quantity) (xs : List Argument) : Term → Type 0 where
+  a_pair : (r : Quantity) (a b : Term) → Pair h e q xs (tup r a b)
+  no_pair : (x : Term) → walk (prj h) e ((q, x) ∷ xs) ≡ stuck → Pair h e q xs x
+
+pub pair_of : (h : Term) (e : List Term) (q : Quantity) (xs : List Argument) (x : Term) → Pair h e q xs x
+pair_of g e q xs (var i) = no_pair _ refl
+pair_of g e q xs (ref k) = no_pair _ refl
+pair_of g e q xs (ann a b) = no_pair _ refl
+pair_of g e q xs (lam p f) = no_pair _ refl
+pair_of g e q xs (app p a b) = no_pair _ refl
+pair_of g e q xs (tup p a b) = a_pair p a b
+pair_of g e q xs (prj h) = no_pair _ refl
+pair_of g e q xs (lab k) = no_pair _ refl
+pair_of g e q xs (mat k h m) = no_pair _ refl
+pair_of g e q xs efq = no_pair _ refl
+pair_of g e q xs (lett p a b) = no_pair _ refl
+pair_of g e q xs (typ a) = no_pair _ refl
+pair_of g e q xs (min a b) = no_pair _ refl
+pair_of g e q xs (all p a b) = no_pair _ refl
+pair_of g e q xs (sig p a b) = no_pair _ refl
+pair_of g e q xs (enu ks) = no_pair _ refl
+pair_of g e q xs (eql a b c) = no_pair _ refl
+pair_of g e q xs rfl = no_pair _ refl
+pair_of g e q xs (rwt a b c) = no_pair _ refl
+
+pub data Label (k : String) (h m : Term) (e : List Term) (q : Quantity) (xs : List Argument)
+    : Term → Type 0 where
+  a_label : (j : String) → Label k h m e q xs (lab j)
+  no_label : (x : Term) → walk (mat k h m) e ((q, x) ∷ xs) ≡ stuck → Label k h m e q xs x
+
+pub label_of : (k : String) (h m : Term) (e : List Term) (q : Quantity) (xs : List Argument) (x : Term)
+    → Label k h m e q xs x
+label_of c g n e q xs (var i) = no_label _ refl
+label_of c g n e q xs (ref k) = no_label _ refl
+label_of c g n e q xs (ann a b) = no_label _ refl
+label_of c g n e q xs (lam p f) = no_label _ refl
+label_of c g n e q xs (app p a b) = no_label _ refl
+label_of c g n e q xs (tup p a b) = no_label _ refl
+label_of c g n e q xs (prj h) = no_label _ refl
+label_of c g n e q xs (lab k) = a_label k
+label_of c g n e q xs (mat k h m) = no_label _ refl
+label_of c g n e q xs efq = no_label _ refl
+label_of c g n e q xs (lett p a b) = no_label _ refl
+label_of c g n e q xs (typ a) = no_label _ refl
+label_of c g n e q xs (min a b) = no_label _ refl
+label_of c g n e q xs (all p a b) = no_label _ refl
+label_of c g n e q xs (sig p a b) = no_label _ refl
+label_of c g n e q xs (enu ks) = no_label _ refl
+label_of c g n e q xs (eql a b d) = no_label _ refl
+label_of c g n e q xs rfl = no_label _ refl
+label_of c g n e q xs (rwt a b d) = no_label _ refl
+
+pub live_field : (r q : Quantity) → live q ≡ true → live (field r q) ≡ live r
+live_field erased q _ = refl
+live_field once q it = it
+live_field many q _ = refl
+
+-- ---- The relation
+
+mod _ (book : Book) where
+  mutual
+    pub data Same : Value → Term → Type 0 where
+      s_label : (k : String) → Same (label k) (lab k)
+      s_both : (q : Quantity) (A B : Value) (a b : Term)
+          → SameIf q A a
+          → Same B b
+          → Same (Value.both A B) (tup q a b)
+      s_node : (t v : Term) (flags : List Bool) (E : Env) (e : List Term)
+          → is_node t ≡ true
+          → SameEnv flags E e
+          → is_usable flags t ≡ true
+          → v ≡ substitute (bound e) t
+          → Same (closure t E) v
+      s_waits : (t v : Term) (flags : List Bool) (E : Env) (e : List Term)
+          (k : String) (body : Term) (xs : List Argument)
+          → is_node t ≡ true
+          → SameEnv flags E e
+          → is_usable flags t ≡ true
+          → v ≡ spine (ref k) xs
+          → BendMir.Bend.get book k ≡ some body
+          → ((ys : List Argument) → walk body [] (xs ++ ys) ≡ walk t e ys)
+          → Same (closure t E) v
+      s_operator : (k : String) (o : _) → operator_of k ≡ some o → Same (closure (wrapper k) bare) (ref k)
+      s_operand : (k : String) (o : _) (q : Quantity) (A : Value) (a : Term)
+          → operator_of k ≡ some o
+          → SameIf q A a
+          → Same (closure (lam once (app once (app once (ref k) (var 1)) (var 0))) (push A bare))
+            (app q (ref k) a)
+      s_junk : (t : Term) → is_type t ≡ true → Same junk t
+
+    pub data SameIf : Quantity → Value → Term → Type 0 where
+      if_alive : (q : Quantity) (X : Value) (x : Term)
+          → live q ≡ true
+          → is_value book x ≡ true
+          → Same X x
+          → SameIf q X x
+      if_dead : (q : Quantity) (X : Value) (x : Term) → live q ≡ false → SameIf q X x
+
+    pub data SameEnv : List Bool → Env → List Term → Type 0 where
+      e_none : SameEnv [] bare []
+      e_live : (flags : List Bool) (X : Value) (E : Env) (x : Term) (e : List Term)
+          → is_value book x ≡ true
+          → Same X x
+          → SameEnv flags E e
+          → SameEnv (true ∷ flags) (push X E) (x ∷ e)
+      e_dead : (flags : List Bool) (X : Value) (E : Env) (x : Term) (e : List Term)
+          → SameEnv flags E e
+          → SameEnv (false ∷ flags) (push X E) (x ∷ e)
+
+  pub data SameAll : List Value → List Argument → Type 0 where
+    no_same : SameAll [] []
+    more_same : (q : Quantity) (X : Value) (x : Term) (Xs : List Value) (xs : List Argument)
+        → SameIf q X x
+        → SameAll Xs xs
+        → SameAll (X ∷ Xs) ((q, x) ∷ xs)
+
+  not_node : (v t : Term) (e : List Term)
+      → is_node v ≡ false
+      → is_node t ≡ true
+      → v ≡ substitute (bound e) t
+      → ⊥
+  not_node v t e other node is =
+      false≢true (sym other ∙ ap is_node is ∙ node_kept (bound e) t node)
+
+  pub not_called : (v : Term) (k : String) (xs : List Argument)
+      → is_called v ≡ false
+      → v ≡ spine (ref k) xs
+      → ⊥
+  not_called v k xs other is = false≢true (sym other ∙ ap is_called is ∙ call_is_called (ref k) xs refl)
+
+  pub same_label : (V : Value) (k : String) → Same V (lab k) → V ≡ label k
+  same_label _ k (s_label _) = refl
+  same_label _ k (s_node t _ _ _ e node _ _ is) = absurd (not_node (lab k) t e refl node is)
+  same_label _ k (s_waits _ _ _ _ _ c _ xs _ _ _ is _ _) = absurd (not_called (lab k) c xs refl is)
+  same_label _ k (s_junk _ never) = absurd (false≢true never)
+
+  pub same_pair : (V : Value) (q : Quantity) (a b : Term)
+      → Same V (tup q a b)
+      → (A : Value) × (B : Value) × (V ≡ Value.both A B) × SameIf q A a × Same B b
+  same_pair _ q a b (s_both _ A B _ _ x y) = (A, B, refl, x, y)
+  same_pair _ q a b (s_node t _ _ _ e node _ _ is) = absurd (not_node (tup q a b) t e refl node is)
+  same_pair _ q a b (s_waits _ _ _ _ _ c _ xs _ _ _ is _ _) =
+      absurd (not_called (tup q a b) c xs refl is)
+  same_pair _ q a b (s_junk _ never) = absurd (false≢true never)
+
+  pub alive_of : (q : Quantity) (X : Value) (x : Term)
+      → live q ≡ true
+      → SameIf q X x
+      → (is_value book x ≡ true) × Same X x
+  alive_of q X x it (if_alive _ _ _ _ value same) = (value, same)
+  alive_of q X x it (if_dead _ _ _ never) = absurd (false≢true (sym never ∙ it))
+
+  pub like : (p q : Quantity) (X : Value) (x : Term) → live p ≡ live q → SameIf q X x → SameIf p X x
+  like p q X x is (if_alive _ _ _ l value same) = if_alive p X x (is ∙ l) value same
+  like p q X x is (if_dead _ _ _ l) = if_dead p X x (is ∙ l)
+
+  pub enter : (p q : Quantity) (flags : List Bool) (X : Value) (E : Env) (x : Term) (e : List Term)
+      → accepts p q x ≡ true
+      → SameIf q X x
+      → SameEnv flags E e
+      → SameEnv (live p ∷ flags) (push (if_live p X) E) (x ∷ e)
+  enter erased q flags X E x e _ _ env = e_dead flags junk E x e env
+  enter once q flags X E x e it given env =
+      let own = alive_of q X x it given in e_live flags X E x e own.0 own.1 env
+  enter many q flags X E x e it given env =
+      let own = alive_of q X x (both _ _ it).0 given in e_live flags X E x e own.0 own.1 env
+
+  pub look : (flags : List Bool) (E : Env) (e : List Term) (i : ℕ)
+      → SameEnv flags E e
+      → flag_of flags i ≡ true
+      → (is_value book (bound e i) ≡ true) × Same (at E i) (bound e i)
+  look _ _ _ i e_none it = absurd (false≢true it)
+  look _ _ _ zero (e_live _ _ _ _ _ value same _) _ = (value, same)
+  look _ _ _ zero (e_dead _ _ _ _ _ _) it = absurd (false≢true it)
+  look _ _ _ (suc i) (e_live flags _ E _ e _ _ env) it = look flags E e i env it
+  look _ _ _ (suc i) (e_dead flags _ E _ e env) it = look flags E e i env it
+
+  pub look_if : (q : Quantity) (flags : List Bool) (E : Env) (e : List Term) (i : ℕ)
+      → SameEnv flags E e
+      → cond (live q) (flag_of flags i) true ≡ true
+      → SameIf q (if_live q (at E i)) (bound e i)
+  look_if erased flags E e i env it = if_dead erased _ _ refl
+  look_if once flags E e i env it =
+      let own = look flags E e i env it in if_alive once _ _ refl own.0 own.1
+  look_if many flags E e i env it =
+      let own = look flags E e i env it in if_alive many _ _ refl own.0 own.1
+
+  -- ---- A walk, from both sides
+
+  pub data Walked (t : Term) (E : Env) (Xs : List Value) (e : List Term) (xs : List Argument) : Type 0 where
+    w_stuck : walk t e xs ≡ stuck → Walked t E Xs e xs
+    w_waits : (u : Term) (flags : List Bool) (D : Env) (d : List Term)
+        → Trees book t E Xs (closure u D)
+        → is_node u ≡ true
+        → SameEnv flags D d
+        → is_usable flags u ≡ true
+        → walk t e xs ≡ needs_more
+        → ((ys : List Argument) → walk t e (xs ++ ys) ≡ walk u d ys)
+        → Walked t E Xs e xs
+    w_lands : (u : Term) (flags : List Bool) (D : Env) (d : List Term) (Ys : List Value)
+        (ys : List Argument)
+        → is_leaf u ≡ true
+        → SameEnv flags D d
+        → is_usable flags u ≡ true
+        → SameAll Ys ys
+        → walk t e xs ≡ reaches (spine (substitute (bound d) u) ys)
+        → ((V : Value) → Trees book u D Ys V → Trees book t E Xs V)
+        → Walked t E Xs e xs
+
+  onward : {t u : Term} {E D : Env} {Xs Ys : List Value} {e d : List Term} {xs ys : List Argument}
+      → walk t e xs ≡ walk u d ys
+      → ((zs : List Argument) → walk t e (xs ++ zs) ≡ walk u d (ys ++ zs))
+      → ((V : Value) → Trees book u D Ys V → Trees book t E Xs V)
+      → Walked u D Ys d ys
+      → Walked t E Xs e xs
+  onward now later trees (w_stuck is) = w_stuck (now ∙ is)
+  onward now later trees (w_waits u flags D d it node env usable is after) =
+      w_waits u flags D d (trees _ it) node env usable (now ∙ is) (λ zs. later zs ∙ after zs)
+  onward now later trees (w_lands u flags D d Ys ys leaf env usable given is it) =
+      w_lands u flags D d Ys ys leaf env usable given (now ∙ is) (λ V inner. trees V (it V inner))
+
+  leaf_walked : (t : Term) (flags : List Bool) (E : Env) (Xs : List Value) (e : List Term)
+      (xs : List Argument)
+      → is_leaf t ≡ true
+      → SameEnv flags E e
+      → is_usable flags t ≡ true
+      → SameAll Xs xs
+      → Walked t E Xs e xs
+  leaf_walked t flags E Xs e xs leaf env usable given =
+      w_lands t flags E e Xs xs leaf env usable given (at_leaf t e xs leaf) (λ V it. it)
+
+  pub walked : (t : Term) (flags : List Bool) (E : Env) (Xs : List Value) (e : List Term)
+      (xs : List Argument)
+      → SameEnv flags E e
+      → is_usable flags t ≡ true
+      → SameAll Xs xs
+      → Walked t E Xs e xs
+  walked (lam p f) flags E _ e _ env usable no_same =
+      w_waits (lam p f) flags E e (Trees.t_stop _ _ refl) refl env usable refl (λ ys. refl)
+  walked (lam p f) flags E _ e _ env usable (more_same q X x Xs xs given rest) =
+      by (accepts p q x) refl
+        (λ env. walked f (live p ∷ flags) (push (if_live p X) E) Xs (x ∷ e) xs env usable rest)
+    where
+      by : (b : Bool)
+          → accepts p q x ≡ b
+          → (SameEnv (live p ∷ flags) (push (if_live p X) E) (x ∷ e)
+            → Walked f (push (if_live p X) E) Xs (x ∷ e) xs)
+          → Walked (lam p f) E (X ∷ Xs) e ((q, x) ∷ xs)
+      by false is _ = w_stuck (rw is refl)
+      by true is inner =
+          onward (rw is refl) (λ zs. rw is refl)
+            (λ V it. Trees.t_node _ _ _ _ _ refl (Enters.n_lam p f E X Xs V it))
+            (inner (enter p q flags X E x e is given env))
+  walked (prj h) flags E _ e _ env usable no_same =
+      w_waits (prj h) flags E e (Trees.t_stop _ _ refl) refl env usable refl (λ ys. refl)
+  walked (prj h) flags E _ e _ env usable (more_same q X x Xs xs given rest) =
+      by (live q) refl x given (pair_of h e q xs x) (λ Ys ys all. walked h flags E Ys e ys env usable all)
+    where
+      by : (b : Bool)
+          → live q ≡ b
+          → (x : Term)
+          → SameIf q X x
+          → Pair h e q xs x
+          → ((Ys : List Value) (ys : List Argument) → SameAll Ys ys → Walked h E Ys e ys)
+          → Walked (prj h) E (X ∷ Xs) e ((q, x) ∷ xs)
+      by _ _ _ _ (no_pair _ is) _ = w_stuck is
+      by false is _ _ (a_pair r a b) _ = w_stuck (rw is refl)
+      by true is _ given (a_pair r a b) inner =
+          let own = alive_of q X (tup r a b) is given in
+          let parts = same_pair X r a b own.1 in
+          let A = parts.0 in
+          let B = parts.1 in
+          let value = both _ _ own.0 in
+          onward (rw is refl) (λ zs. rw is refl)
+            (λ V it. subst (λ X. Trees book (prj h) E (X ∷ Xs) V) (sym parts.2)
+              (Trees.t_node _ _ _ _ _ refl (Enters.n_prj h E A B Xs V it)))
+            (inner (A ∷ B ∷ Xs) ((field r q, a) ∷ (q, b) ∷ xs)
+              (more_same _ A a _ _ (like (field r q) r A a (live_field r q is) parts.3)
+                (more_same q B b _ _ (if_alive q B b is value.1 parts.4) rest)))
+  walked (mat k h m) flags E _ e _ env usable no_same =
+      w_waits (mat k h m) flags E e (Trees.t_stop _ _ refl) refl env usable refl (λ ys. refl)
+  walked (mat k h m) flags E _ e _ env usable (more_same q X x Xs xs given rest) =
+      by (live q) refl x given (label_of k h m e q xs x) (walked h flags E Xs e xs env (both _ _ usable).0 rest)
+        (λ x given. walked m flags E (X ∷ Xs) e ((q, x) ∷ xs) env (both _ _ usable).1
+          (more_same q X x Xs xs given rest))
+    where
+      into : (j : String) (b : Bool)
+          → live q ≡ true
+          → same j k ≡ b
+          → SameIf q X (lab j)
+          → Walked h E Xs e xs
+          → ((x : Term) → SameIf q X x → Walked m E (X ∷ Xs) e ((q, x) ∷ xs))
+          → Walked (mat k h m) E (X ∷ Xs) e ((q, lab j) ∷ xs)
+      into j true is hit given first _ =
+          let is_label = same_label X j (alive_of q X (lab j) is given).1 in
+          onward (rw (is, hit) refl) (λ zs. rw (is, hit) refl)
+            (λ V it. subst (λ X. Trees book (mat k h m) E (X ∷ Xs) V) (sym is_label)
+              (Trees.t_node _ _ _ _ _ refl (Enters.n_hit j k h m E Xs V hit it)))
+            first
+      into j false is hit given _ other =
+          let is_label = same_label X j (alive_of q X (lab j) is given).1 in
+          onward (rw (is, hit) refl) (λ zs. rw (is, hit) refl)
+            (λ V it. subst (λ X. Trees book (mat k h m) E (X ∷ Xs) V) (sym is_label)
+              (Trees.t_node _ _ _ _ _ refl (Enters.n_miss j k h m E Xs V hit
+                (subst (λ X. Trees book m E (X ∷ Xs) V) is_label it))))
+            (other (lab j) given)
+      by : (b : Bool)
+          → live q ≡ b
+          → (x : Term)
+          → SameIf q X x
+          → Label k h m e q xs x
+          → Walked h E Xs e xs
+          → ((x : Term) → SameIf q X x → Walked m E (X ∷ Xs) e ((q, x) ∷ xs))
+          → Walked (mat k h m) E (X ∷ Xs) e ((q, x) ∷ xs)
+      by _ _ _ _ (no_label _ is) _ _ = w_stuck is
+      by false is _ _ (a_label j) _ _ = w_stuck (rw is refl)
+      by true is _ given (a_label j) first other = into j (same j k) is refl given first other
+  walked efq flags E _ e _ env usable no_same =
+      w_waits efq flags E e (Trees.t_stop _ _ refl) refl env usable refl (λ ys. refl)
+  walked efq flags E _ e _ env usable (more_same q X x Xs xs given rest) = w_stuck refl
+  walked (app q f (var i)) flags E Xs e xs env usable given =
+      by (takes f) refl
+        (walked f flags E (if_live q (at E i) ∷ Xs) e ((q, bound e i) ∷ xs) env (both _ _ usable).0
+          (more_same q _ (bound e i) Xs xs (look_if q flags E e i env (both _ _ usable).1) given))
+    where
+      by : (b : Bool)
+          → takes f ≡ b
+          → Walked f E (if_live q (at E i) ∷ Xs) e ((q, bound e i) ∷ xs)
+          → Walked (app q f (var i)) E Xs e xs
+      by true it rest =
+          onward (rw it refl) (λ zs. rw it refl)
+            (λ V inner. Trees.t_look q f i E Xs V it inner)
+            rest
+      by false it _ = leaf_walked (app q f (var i)) flags E Xs e xs (rw it refl) env usable given
+  walked (var i) flags E Xs e xs env usable given = leaf_walked _ flags E Xs e xs refl env usable given
+  walked (ref k) flags E Xs e xs env usable given = leaf_walked _ flags E Xs e xs refl env usable given
+  walked (ann a b) flags E Xs e xs env usable given = leaf_walked _ flags E Xs e xs refl env usable given
+  walked (tup p a b) flags E Xs e xs env usable given = leaf_walked _ flags E Xs e xs refl env usable given
+  walked (lab k) flags E Xs e xs env usable given = leaf_walked _ flags E Xs e xs refl env usable given
+  walked (lett p a b) flags E Xs e xs env usable given = leaf_walked _ flags E Xs e xs refl env usable given
+  walked (typ a) flags E Xs e xs env usable given = leaf_walked _ flags E Xs e xs refl env usable given
+  walked (min a b) flags E Xs e xs env usable given = leaf_walked _ flags E Xs e xs refl env usable given
+  walked (all p a b) flags E Xs e xs env usable given = leaf_walked _ flags E Xs e xs refl env usable given
+  walked (sig p a b) flags E Xs e xs env usable given = leaf_walked _ flags E Xs e xs refl env usable given
+  walked (enu ks) flags E Xs e xs env usable given = leaf_walked _ flags E Xs e xs refl env usable given
+  walked (eql a b c) flags E Xs e xs env usable given = leaf_walked _ flags E Xs e xs refl env usable given
+  walked rfl flags E Xs e xs env usable given = leaf_walked _ flags E Xs e xs refl env usable given
+  walked (rwt a b c) flags E Xs e xs env usable given = leaf_walked _ flags E Xs e xs refl env usable given
+  walked (app q f (ref k)) flags E Xs e xs env usable given = leaf_walked _ flags E Xs e xs refl env usable given
+  walked (app q f (ann a b)) flags E Xs e xs env usable given = leaf_walked _ flags E Xs e xs refl env usable given
+  walked (app q f (lam p g)) flags E Xs e xs env usable given = leaf_walked _ flags E Xs e xs refl env usable given
+  walked (app q f (app p a b)) flags E Xs e xs env usable given = leaf_walked _ flags E Xs e xs refl env usable given
+  walked (app q f (tup p a b)) flags E Xs e xs env usable given = leaf_walked _ flags E Xs e xs refl env usable given
+  walked (app q f (prj h)) flags E Xs e xs env usable given = leaf_walked _ flags E Xs e xs refl env usable given
+  walked (app q f (lab k)) flags E Xs e xs env usable given = leaf_walked _ flags E Xs e xs refl env usable given
+  walked (app q f (mat k h m)) flags E Xs e xs env usable given = leaf_walked _ flags E Xs e xs refl env usable given
+  walked (app q f efq) flags E Xs e xs env usable given = leaf_walked _ flags E Xs e xs refl env usable given
+  walked (app q f (lett p a b)) flags E Xs e xs env usable given = leaf_walked _ flags E Xs e xs refl env usable given
+  walked (app q f (typ a)) flags E Xs e xs env usable given = leaf_walked _ flags E Xs e xs refl env usable given
+  walked (app q f (min a b)) flags E Xs e xs env usable given = leaf_walked _ flags E Xs e xs refl env usable given
+  walked (app q f (all p a b)) flags E Xs e xs env usable given = leaf_walked _ flags E Xs e xs refl env usable given
+  walked (app q f (sig p a b)) flags E Xs e xs env usable given = leaf_walked _ flags E Xs e xs refl env usable given
+  walked (app q f (enu ks)) flags E Xs e xs env usable given = leaf_walked _ flags E Xs e xs refl env usable given
+  walked (app q f (eql a b c)) flags E Xs e xs env usable given = leaf_walked _ flags E Xs e xs refl env usable given
+  walked (app q f rfl) flags E Xs e xs env usable given = leaf_walked _ flags E Xs e xs refl env usable given
+  walked (app q f (rwt a b c)) flags E Xs e xs env usable given = leaf_walked _ flags E Xs e xs refl env usable given

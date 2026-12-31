@@ -1,0 +1,83 @@
+-- The compiled program ends with the low byte of the value that Bend gives, or runs out of room.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌
+from Prim.Native.String use String
+from BendMir.Bend use Book
+from BendMir.Blocks use AllRight, AllSmall, code_of, number_words
+from BendMir.Code use u32
+from BendMir.Emit use
+    Routine, cases_of, crate_of, fits_machine, is_closed, limits, main_of, slots_of, transfers_of,
+    variables, words
+from BendMir.Entry use main_runs
+from BendMir.Loop use leaving
+from BendMir.Machine use Ends, empty, in_order, state
+from BendMir.Paths use Fine, fine_is_correct, room
+from BendMir.Runs use ends_with
+from RattleContracts.Link use Loads
+from RattleDenotation.Context use Context, type_layout
+from RattleDenotation.Denotation use run_body
+from RattleDenotation.Operations use for_frame, reserve
+from RattleDenotation.Program use Program, enter
+from RattleGuarantees.Crates use link
+from RattleGuarantees.Guarantee use IsCorrect, main_call
+from RattleGuarantees.Verified use with_statics
+from RattleIntegers.Integer use pos
+from RattleLanguage.Options use all, is_some
+from RattleLanguage.Syntax use Function, Static, u8
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Value use Value
+from RattleLinux.SystemCalls use linux_calls
+from RattleTrees.Node use op
+from RattleTrees.Proofs.Tree use pure-bind
+from RattleTrees.Tree use node, ◌>>=◌
+from native.List use get_elem?, length
+from std.Bool use true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl
+from std.Option use none
+from std.Path use refl, subst⁻¹, ◌≡◌
+
+mod _ (book : Book) (routines : List Routine) (labels : List String) (name : String) (ns : List ℕ) (n capacity : ℕ)
+    (first : (more : List Routine) × (routines ≡ (name, length ns, code_of book name (length ns)) ∷ more))
+    (right_ : AllRight book routines)
+    (closed : is_closed routines routines ≡ true)
+    (small_all : AllSmall ns)
+    (fits_ : fits_machine labels routines capacity ns ≡ true)
+    (runs : Ends (code_of book) (0, u32 n)
+      (state (code_of book name (length ns)) (in_order (number_words ns)) empty []))
+    (statics : List Static) where
+  abbrev f : Function
+  f = main_of labels routines capacity ns
+
+  abbrev program : Program
+  program = with_statics statics (link x86_64 limits linux_calls [ crate_of f ])
+
+  abbrev context : Context
+  context = record { declarations = program.declarations; environment = [] }
+
+  abbrev transfers : ℕ
+  transfers = transfers_of routines ns
+
+  abbrev slots : ℕ
+  slots = slots_of routines
+
+  laid_out : (k : ℕ) → all (λ ty. is_some (type_layout context ty)) (words k) ≡ true
+  laid_out zero = refl
+  laid_out (suc k) = laid_out k
+
+  main_tree : enter program (main_call 0)
+      ≡ node (op (inl (reserve for_frame)) λ _.
+        run_body context (variables transfers slots) f.body (get_elem? [])
+        >>= leaving program.declarations transfers slots capacity (cases_of labels routines) n)
+  main_tree = rw (pure-bind context, laid_out (transfers + slots), pure-bind tt, pure-bind (get_elem? {A = Value} [])) refl
+
+  fine : (id : ℕ) → Fine capacity (Value.int u8 (pos (n % 256))) id none (enter program (main_call 0))
+  fine id =
+      subst⁻¹ (Fine capacity (Value.int u8 (pos (n % 256))) id none) main_tree
+        (room none _
+          (main_runs book routines labels name ns n capacity program.declarations first right_ closed small_all
+            fits_ runs id (get_elem? [])))
+
+  pub is_right : Loads {0} program → IsCorrect program 0 (ends_with λ status. status ≡ n % 256)
+  is_right loads =
+      fine_is_correct program (λ status. status ≡ n % 256) (n % 256) (omega) refl refl capacity 0 loads fine

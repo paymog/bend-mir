@@ -1,0 +1,148 @@
+-- The laws of renaming and substitution.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from BendMir.Bend use
+    Term, all, ann, app, bound, efq, enu, eql, lab, lam, lett, mat, min, prj, raise, ref, rename, rfl,
+    rwt, sig, substitute, tup, typ, under, var
+from std.List use List, [], ◌∷◌
+from std.Path use ap, fun_ext, refl, sym, ◌∙◌, ◌≡◌
+
+raise_twice : (r p : ℕ → ℕ) → (λ i. raise r (raise p i)) ≡ raise λ i. r (p i)
+raise_twice r p = fun_ext λ i. elim i as (λ i. raise r (raise p i) ≡ raise (λ j. r (p j)) i) [ zero ↦ refl | suc _ ↦ refl ]
+
+rename_twice : (r p : ℕ → ℕ) (t : Term) → rename r (rename p t) ≡ rename (λ i. r (p i)) t
+rename_twice r p (var i) = refl
+rename_twice r p (ref k) = refl
+rename_twice r p (ann a b) = rw (rename_twice r p a, rename_twice r p b) refl
+rename_twice r p (lam q a) = rw (rename_twice (raise r) (raise p) a, raise_twice r p) refl
+rename_twice r p (app q a b) = rw (rename_twice r p a, rename_twice r p b) refl
+rename_twice r p (tup q a b) = rw (rename_twice r p a, rename_twice r p b) refl
+rename_twice r p (prj a) = rw (rename_twice r p a) refl
+rename_twice r p (lab k) = refl
+rename_twice r p (mat k a b) = rw (rename_twice r p a, rename_twice r p b) refl
+rename_twice r p efq = refl
+rename_twice r p (lett q a b) = rw (rename_twice r p a, rename_twice (raise r) (raise p) b, raise_twice r p) refl
+rename_twice r p (typ a) = rw (rename_twice r p a) refl
+rename_twice r p (min a b) = rw (rename_twice r p a, rename_twice r p b) refl
+rename_twice r p (all q a b) = rw (rename_twice r p a, rename_twice (raise r) (raise p) b, raise_twice r p) refl
+rename_twice r p (sig q a b) = rw (rename_twice r p a, rename_twice (raise r) (raise p) b, raise_twice r p) refl
+rename_twice r p (enu ks) = refl
+rename_twice r p (eql a b c) = rw (rename_twice r p a, rename_twice r p b, rename_twice r p c) refl
+rename_twice r p rfl = refl
+rename_twice r p (rwt a b c) = rw (rename_twice r p a, rename_twice (raise (raise r)) (raise (raise p)) b, raise_twice (raise r) (raise p), raise_twice r p, rename_twice r p c) refl
+
+under_raise : (s : ℕ → Term) (r : ℕ → ℕ) → (λ i. under s (raise r i)) ≡ under λ i. s (r i)
+under_raise s r = fun_ext λ i. elim i as (λ i. under s (raise r i) ≡ under (λ j. s (r j)) i) [ zero ↦ refl | suc _ ↦ refl ]
+
+substitute_renamed : (s : ℕ → Term) (r : ℕ → ℕ) (t : Term)
+    → substitute s (rename r t) ≡ substitute (λ i. s (r i)) t
+substitute_renamed s r (var i) = refl
+substitute_renamed s r (ref k) = refl
+substitute_renamed s r (ann a b) = rw (substitute_renamed s r a, substitute_renamed s r b) refl
+substitute_renamed s r (lam q a) = rw (substitute_renamed (under s) (raise r) a, under_raise s r) refl
+substitute_renamed s r (app q a b) = rw (substitute_renamed s r a, substitute_renamed s r b) refl
+substitute_renamed s r (tup q a b) = rw (substitute_renamed s r a, substitute_renamed s r b) refl
+substitute_renamed s r (prj a) = rw (substitute_renamed s r a) refl
+substitute_renamed s r (lab k) = refl
+substitute_renamed s r (mat k a b) = rw (substitute_renamed s r a, substitute_renamed s r b) refl
+substitute_renamed s r efq = refl
+substitute_renamed s r (lett q a b) = rw (substitute_renamed s r a, substitute_renamed (under s) (raise r) b, under_raise s r) refl
+substitute_renamed s r (typ a) = rw (substitute_renamed s r a) refl
+substitute_renamed s r (min a b) = rw (substitute_renamed s r a, substitute_renamed s r b) refl
+substitute_renamed s r (all q a b) = rw (substitute_renamed s r a, substitute_renamed (under s) (raise r) b, under_raise s r) refl
+substitute_renamed s r (sig q a b) = rw (substitute_renamed s r a, substitute_renamed (under s) (raise r) b, under_raise s r) refl
+substitute_renamed s r (enu ks) = refl
+substitute_renamed s r (eql a b c) = rw (substitute_renamed s r a, substitute_renamed s r b, substitute_renamed s r c) refl
+substitute_renamed s r rfl = refl
+substitute_renamed s r (rwt a b c) = rw (substitute_renamed s r a, substitute_renamed (under (under s)) (raise (raise r)) b, under_raise (under s) (raise r), under_raise s r, substitute_renamed s r c) refl
+
+raise_under : (r : ℕ → ℕ) (s : ℕ → Term)
+    → (λ i. rename (raise r) (under s i)) ≡ under λ i. rename r (s i)
+raise_under r s = fun_ext λ i. elim i as (λ i. rename (raise r) (under s i) ≡ under (λ j. rename r (s j)) i) [
+  | zero ↦ refl
+  | suc j ↦ rename_twice (raise r) suc (s j) ∙ sym (rename_twice suc r (s j))
+]
+
+rename_substituted : (r : ℕ → ℕ) (s : ℕ → Term) (t : Term)
+    → rename r (substitute s t) ≡ substitute (λ i. rename r (s i)) t
+rename_substituted r s (var i) = refl
+rename_substituted r s (ref k) = refl
+rename_substituted r s (ann a b) = rw (rename_substituted r s a, rename_substituted r s b) refl
+rename_substituted r s (lam q a) = rw (rename_substituted (raise r) (under s) a, raise_under r s) refl
+rename_substituted r s (app q a b) = rw (rename_substituted r s a, rename_substituted r s b) refl
+rename_substituted r s (tup q a b) = rw (rename_substituted r s a, rename_substituted r s b) refl
+rename_substituted r s (prj a) = rw (rename_substituted r s a) refl
+rename_substituted r s (lab k) = refl
+rename_substituted r s (mat k a b) = rw (rename_substituted r s a, rename_substituted r s b) refl
+rename_substituted r s efq = refl
+rename_substituted r s (lett q a b) = rw (rename_substituted r s a, rename_substituted (raise r) (under s) b, raise_under r s) refl
+rename_substituted r s (typ a) = rw (rename_substituted r s a) refl
+rename_substituted r s (min a b) = rw (rename_substituted r s a, rename_substituted r s b) refl
+rename_substituted r s (all q a b) = rw (rename_substituted r s a, rename_substituted (raise r) (under s) b, raise_under r s) refl
+rename_substituted r s (sig q a b) = rw (rename_substituted r s a, rename_substituted (raise r) (under s) b, raise_under r s) refl
+rename_substituted r s (enu ks) = refl
+rename_substituted r s (eql a b c) = rw (rename_substituted r s a, rename_substituted r s b, rename_substituted r s c) refl
+rename_substituted r s rfl = refl
+rename_substituted r s (rwt a b c) = rw (rename_substituted r s a, rename_substituted (raise (raise r)) (under (under s)) b, raise_under (raise r) (under s), raise_under r s, rename_substituted r s c) refl
+
+under_under : (s p : ℕ → Term)
+    → (λ i. substitute (under s) (under p i)) ≡ under λ i. substitute s (p i)
+under_under s p = fun_ext λ i. elim i as (λ i. substitute (under s) (under p i) ≡ under (λ j. substitute s (p j)) i) [
+  | zero ↦ refl
+  | suc j ↦ substitute_renamed (under s) suc (p j) ∙ sym (rename_substituted suc s (p j))
+]
+
+pub substitute_twice : (s p : ℕ → Term) (t : Term)
+    → substitute s (substitute p t) ≡ substitute (λ i. substitute s (p i)) t
+substitute_twice s p (var i) = refl
+substitute_twice s p (ref k) = refl
+substitute_twice s p (ann a b) = rw (substitute_twice s p a, substitute_twice s p b) refl
+substitute_twice s p (lam q a) = rw (substitute_twice (under s) (under p) a, under_under s p) refl
+substitute_twice s p (app q a b) = rw (substitute_twice s p a, substitute_twice s p b) refl
+substitute_twice s p (tup q a b) = rw (substitute_twice s p a, substitute_twice s p b) refl
+substitute_twice s p (prj a) = rw (substitute_twice s p a) refl
+substitute_twice s p (lab k) = refl
+substitute_twice s p (mat k a b) = rw (substitute_twice s p a, substitute_twice s p b) refl
+substitute_twice s p efq = refl
+substitute_twice s p (lett q a b) = rw (substitute_twice s p a, substitute_twice (under s) (under p) b, under_under s p) refl
+substitute_twice s p (typ a) = rw (substitute_twice s p a) refl
+substitute_twice s p (min a b) = rw (substitute_twice s p a, substitute_twice s p b) refl
+substitute_twice s p (all q a b) = rw (substitute_twice s p a, substitute_twice (under s) (under p) b, under_under s p) refl
+substitute_twice s p (sig q a b) = rw (substitute_twice s p a, substitute_twice (under s) (under p) b, under_under s p) refl
+substitute_twice s p (enu ks) = refl
+substitute_twice s p (eql a b c) = rw (substitute_twice s p a, substitute_twice s p b, substitute_twice s p c) refl
+substitute_twice s p rfl = refl
+substitute_twice s p (rwt a b c) = rw (substitute_twice s p a, substitute_twice (under (under s)) (under (under p)) b, under_under (under s) (under p), under_under s p, substitute_twice s p c) refl
+
+under_var : under var ≡ var
+under_var = fun_ext λ i. elim i as (λ i. under var i ≡ var i) [ zero ↦ refl | suc _ ↦ refl ]
+
+pub substitute_var : (t : Term) → substitute var t ≡ t
+substitute_var (var i) = refl
+substitute_var (ref k) = refl
+substitute_var (ann a b) = rw (substitute_var a, substitute_var b) refl
+substitute_var (lam q a) = rw (under_var, substitute_var a) refl
+substitute_var (app q a b) = rw (substitute_var a, substitute_var b) refl
+substitute_var (tup q a b) = rw (substitute_var a, substitute_var b) refl
+substitute_var (prj a) = rw (substitute_var a) refl
+substitute_var (lab k) = refl
+substitute_var (mat k a b) = rw (substitute_var a, substitute_var b) refl
+substitute_var efq = refl
+substitute_var (lett q a b) = rw (substitute_var a, under_var, substitute_var b) refl
+substitute_var (typ a) = rw (substitute_var a) refl
+substitute_var (min a b) = rw (substitute_var a, substitute_var b) refl
+substitute_var (all q a b) = rw (substitute_var a, under_var, substitute_var b) refl
+substitute_var (sig q a b) = rw (substitute_var a, under_var, substitute_var b) refl
+substitute_var (enu ks) = refl
+substitute_var (eql a b c) = rw (substitute_var a, substitute_var b, substitute_var c) refl
+substitute_var rfl = refl
+substitute_var (rwt a b c) = rw (substitute_var a, under_var, under_var, substitute_var b, substitute_var c) refl
+
+-- A body whose first variable gets a value after the others have theirs.
+pub one_after : (x : Term) (e : List Term) (t : Term)
+    → substitute (bound [ x ]) (substitute (under (bound e)) t) ≡ substitute (bound (x ∷ e)) t
+one_after x e t = substitute_twice (bound [ x ]) (under (bound e)) t
+    ∙ ap (λ s. substitute s t) (fun_ext λ i. elim i as (λ i. substitute (bound [ x ]) (under (bound e) i) ≡ bound (x ∷ e) i) [
+      | zero ↦ refl
+      | suc j ↦ substitute_renamed (bound [ x ]) suc (bound e j) ∙ substitute_var (bound e j)
+    ])

@@ -2,7 +2,9 @@
 """book.py FILE.bendtt NAME...: writes the bodies of the named definitions as AnTT terms."""
 import re, sys
 
-TOKEN = re.compile(r"\s+|=>|->|<&>|==|λ\{|\(\)|[(){}<>,:;=λ∀Σ!%*+-]|\.?[A-Za-z_][\w.]*")
+sys.setrecursionlimit(1_000_000)
+
+TOKEN = re.compile(r"\s+|=>|->|<&>|==|λ\{|\(\)|[(){}<>,:;=λ∀Σ!%*+-]|\d+|\.?[A-Za-z_][\w.]*")
 QUANTITY = {"-": "erased", "": "once", "+": "many"}
 
 
@@ -62,6 +64,11 @@ class Parser:
                 second = self.term(names)
                 self.take(")")
                 return f"(tup {quantity} {first} {second})"
+            if self.peek() == "<&>":
+                self.take()
+                second = self.term(names)
+                self.take(")")
+                return f"(min {first} {second})"
             if quantity != "once":
                 raise SystemExit("a quantity before the head of a call")
             while self.peek() != ")":
@@ -70,18 +77,64 @@ class Parser:
             self.take()
             return first
         if token == "{":
+            if self.peek() == "==":
+                self.take()
+                self.take("}")
+                return "rfl"
             inner = self.term(names)
+            if self.peek() == "==":
+                self.take()
+                other = self.term(names)
+                self.take(":")
+                kind = self.term(names)
+                self.take("}")
+                return f"(eql {inner} {other} {kind})"
             self.take(":")
             kind = self.term(names)
             self.take("}")
             return f"(ann {inner} {kind})"
+        if token == "!":
+            quantity, name = self.quantity(), self.take()
+            self.take("=")
+            value = self.term(names)
+            self.take(";")
+            return f"(lett {quantity} {value} {self.term([name] + names)})"
+        if token in ("∀", "Σ"):
+            quantity, name = self.quantity(), self.take()
+            self.take(":")
+            domain = self.term(names)
+            self.take("->")
+            former = "all" if token == "∀" else "sig"
+            return f"({former} {quantity} {domain} {self.term([name] + names)})"
+        if token == "*":
+            if self.peek() in ("1", "2"):
+                return f'(typ (lab "Q{self.take()}"))'
+            return f"(typ {self.term(names)})"
+        if token == "<":
+            labels = []
+            while self.peek() != ">":
+                labels.append(self.take().removeprefix("."))
+                if self.peek() == ",":
+                    self.take()
+            self.take()
+            return "(enu [" + ", ".join(f'"{label}"' for label in labels) + "])"
+        if token == "%":
+            proof = self.term(names)
+            self.take(":")
+            end = self.take()
+            self.take(",")
+            path = self.take()
+            self.take("=>")
+            motive = self.term([path, end] + names)
+            self.take(";")
+            return f"(rwt {proof} {motive} {self.term(names)})"
         if token == "()" or token.startswith("."):
             return f'(lab "{token.removeprefix(".")}")'
         if token in names:
             return f"(var {names.index(token)})"
         if re.match(r"[A-Za-z_]", token):
             return f'(ref "{token}")'
-        raise SystemExit(f"a form outside the slice: {token!r}")
+        raise SystemExit(f"an unknown form: {token!r}")
 
 
 def bodies(text):

@@ -1,0 +1,165 @@
+-- Rattle's integers of 32 and 64 bits, on natural numbers.
+
+from Prim.Native.Nat use bit_and, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from BendMir.Array use bytes_of, limit
+from BendMir.Registers use Arithmetic, adds, computed, modulus, multiplies, subtracts
+from RattleIntegers.Integer use eqb_ℤ, ltb_ℤ, negsuc, pos, ℤ, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌
+from RattleLanguage.Bytes use digits, read_digits
+from RattleLanguage.Operators use bitwise, wrap
+from RattleLanguage.Syntax use u32, u64
+from RattleLanguage.Value use fits, from_bits, no_provenance
+use native.Bits
+use native.Nat
+from native.Bool use eqb, leb, ltb
+from std.Bool use cond, false, true
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+word_fits : (n : ℕ) → n < modulus → fits u32 (pos n) ≡ true
+word_fits n small = grind_qf
+
+reads_back : (n : ℕ) → n < modulus → from_bits u32 n ≡ pos n
+reads_back n small = rw (word_fits n small) refl
+
+-- MIR's wrapping subtraction, on natural numbers.
+wraps : (a b : ℕ)
+    → a < modulus
+    → b < modulus
+    → wrap u32 (pos a -ℤ pos b) ≡ pos ((a + (modulus - b)) % modulus)
+wraps a zero small_a _ =
+    reads_back ((a + 0) % modulus) omega
+      ∙ ap pos {x = (a + 0) % modulus} {y = (a + modulus) % modulus} omega
+wraps a (suc b) small_a small_b =
+    (elim (leb (suc b) a)
+        as (λ answer.
+          leb (suc b) a ≡ answer
+          → wrap u32 (cond answer (pos (a - suc b)) (negsuc (suc b - suc a)))
+            ≡ pos ((a + (modulus - suc b)) % modulus)) [
+              | true ↦ λ is.
+                  let less : suc b ≤ a = grind only is in
+                  reads_back ((a - suc b) % modulus) omega
+                    ∙ ap pos {x = (a - suc b) % modulus} {y = (a + (modulus - suc b)) % modulus} omega
+              | false ↦ λ is.
+                  let more : a < suc b = grind only is in
+                  reads_back (modulus - suc ((suc b - suc a) % modulus)) omega
+                    ∙ ap pos {x = modulus - suc ((suc b - suc a) % modulus)}
+                    {y = (a + (modulus - suc b)) % modulus} omega
+            ])
+      refl
+
+-- ---- 64 bits
+
+pub wide_fits : (n : ℕ) → n < limit → fits u64 (pos n) ≡ true
+wide_fits n small = grind_qf
+
+pub wide_back : (n : ℕ) → n < limit → from_bits u64 n ≡ pos n
+wide_back n small = rw (wide_fits n small) refl
+
+below : (n : ℕ) → n % limit < limit
+below n = omega
+
+pub wide_sum : (a b : ℕ) → wrap u64 (pos a +ℤ pos b) ≡ pos ((a + b) % limit)
+wide_sum a b = wide_back ((a + b) % limit) (below (a + b))
+
+pub wide_difference : (a b : ℕ)
+    → a < limit
+    → b < limit
+    → wrap u64 (pos a -ℤ pos b) ≡ pos ((a + (limit - b)) % limit)
+wide_difference a zero small_a _ =
+    wide_back ((a + 0) % limit) omega ∙ ap pos {x = (a + 0) % limit} {y = (a + limit) % limit} omega
+wide_difference a (suc b) small_a small_b =
+    (elim (leb (suc b) a)
+        as (λ answer.
+          leb (suc b) a ≡ answer
+          → wrap u64 (cond answer (pos (a - suc b)) (negsuc (suc b - suc a)))
+            ≡ pos ((a + (limit - suc b)) % limit)) [
+              | true ↦ λ is.
+                  let less : suc b ≤ a = grind only is in
+                  wide_back ((a - suc b) % limit) omega
+                    ∙ ap pos {x = (a - suc b) % limit} {y = (a + (limit - suc b)) % limit} omega
+              | false ↦ λ is.
+                  let more : a < suc b = grind only is in
+                  wide_back (limit - suc ((suc b - suc a) % limit)) omega
+                    ∙ ap pos {x = limit - suc ((suc b - suc a) % limit)}
+                    {y = (a + (limit - suc b)) % limit} omega
+            ])
+      refl
+
+abbrev bound : ℕ → ℕ
+bound zero = 1
+bound (suc k) = 256 * bound k
+
+reads_digits : (k n : ℕ) → n < bound k → read_digits k (digits n no_provenance) ≡ some n
+reads_digits zero n small = ap some {x = 0} {y = n} (omega only small)
+reads_digits (suc k) n small =
+    let less : n / 256 < bound k = omega only small in
+    rw (reads_digits k (n / 256) less) (ap some {x = n % 256 + 256 * (n / 256)} {y = n} omega)
+
+pub reads_word : (n : ℕ) → n < limit → read_digits 8 (bytes_of n) ≡ some n
+reads_word n small = reads_digits 8 n small
+
+-- The remainder by `2 p` from the one by `p` of the half.
+halves : (p a : ℕ) → 0 < p → (a / 2) % p * 2 + a % 2 ≡ a % (p + p)
+halves p a more =
+    let r = (a / 2) % p in
+    let q = (a / 2) / p in
+    let low : r < p = native.Nat.mod-lt (a / 2) more in
+    let whole : p * q + r ≡ a / 2 = native.Nat.div-add-mod (a / 2) p in
+    let doubled : (p + p) * q ≡ p * q + p * q = native.Nat.add-mul p p q in
+    let split : (p + p) * q + (r * 2 + a % 2) ≡ a = omega only (whole, doubled) in
+    sym (native.Nat.mod-eq_of_lt (omega only low))
+    ∙ sym (native.Nat.mul-add-mod_self_left (p + p) q (r * 2 + a % 2))
+    ∙ ap (λ n. n % (p + p)) split
+
+pub masks : (k a : ℕ) → bit_and a (2 ^ k - 1) ≡ a % 2 ^ k
+masks zero a = native.Bits.bit_and-zero a ∙ omega
+masks (suc k) a =
+    let more : 0 < 2 ^ k = native.Bits.two-pow-pos k in
+    let twice : 2 ^ suc k ≡ 2 ^ k + 2 ^ k = native.Nat.two-pow-succ k in
+    let half : (2 ^ k + 2 ^ k - 1) / 2 ≡ 2 ^ k - 1 = omega only more in
+    let odd : (2 ^ k + 2 ^ k - 1) % 2 ≡ 1 = omega only more in
+    let least : min (a % 2) 1 ≡ a % 2 = omega in
+    ap (λ p. bit_and a (p - 1)) twice
+    ∙ native.Bits.bit_and_step a (2 ^ k + 2 ^ k - 1)
+    ∙ rw (half, odd, masks k (a / 2), least) (halves (2 ^ k) a more)
+    ∙ ap (λ p. a % p) (sym twice)
+
+-- ---- As MIR's operators give them
+
+pub wide_masks : (k a : ℕ) → k < 64 → a < limit
+    → bitwise bit_and u64 (pos a) (pos (2 ^ k - 1)) ≡ pos (a % 2 ^ k)
+wide_masks k a small_k small_a =
+    let less : 2 ^ k < limit = native.Bits.two-pow-lt-two-pow k 64 small_k in
+    let same_a : a % limit ≡ a = omega only small_a in
+    let same_mask : (2 ^ k - 1) % limit ≡ 2 ^ k - 1 = omega only less in
+    let left : a % 2 ^ k ≤ a = native.Nat.mod-le a (2 ^ k) in
+    rw (same_a, same_mask, masks k a) (wide_back (a % 2 ^ k) (omega only (left, small_a)))
+
+pub narrow : (a : ℕ) → wrap u32 (pos a) ≡ pos (a % modulus)
+narrow a = reads_back (a % modulus) omega
+
+pub same_test : (a b : ℕ) → eqb_ℤ (pos a) (pos b) ≡ eqb a b
+same_test a b =
+    let left : a + 0 ≡ a = omega in
+    let right : b + 0 ≡ b = omega in
+    ap (λ n. eqb n (b + 0)) left ∙ ap (eqb a) right
+
+pub less_test : (a b : ℕ) → ltb_ℤ (pos a) (pos b) ≡ ltb a b
+less_test a b =
+    let left : a + 0 ≡ a = omega in
+    let right : b + 0 ≡ b = omega in
+    ap (λ n. ltb n (b + 0)) left ∙ ap (ltb a) right
+
+pub half_fits : (n : ℕ) → n < modulus → fits u32 (pos n) ≡ true
+half_fits n small = grind_qf
+
+abbrev pub half : Arithmetic → (a b : ℤ) → ℤ
+half adds a b = wrap u32 (a +ℤ b)
+half subtracts a b = wrap u32 (a -ℤ b)
+half multiplies a b = wrap u32 (a *ℤ b)
+
+pub half_result : (o : Arithmetic) (a b : ℕ) → a < modulus → b < modulus
+    → half o (pos a) (pos b) ≡ pos (computed o a b)
+half_result adds a b _ _ = narrow (a + b)
+half_result subtracts a b small_a small_b = wraps a b small_a small_b
+half_result multiplies a b _ _ = narrow (a * b)

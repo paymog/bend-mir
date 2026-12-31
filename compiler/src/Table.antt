@@ -1,0 +1,212 @@
+-- Every block is where the emitter says it is.
+
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Prim.Native.String use String
+from BendMir.Bend use Book, same
+from BendMir.Blocks use AllRight, code_of
+from BendMir.Calls use both
+from BendMir.Code use
+    Code, apart, broken, call, choose, close, count_up, give, is_sound, jump, operate, pair, put, split,
+    stuck
+from BendMir.Emit use
+    Entries, Routine, all_blocks, all_valid, block_of_arguments, block_of_closure, block_of_return, blocks, entries_from, entry_of, inner,
+    is_among, is_closed, known_labels, routines_valid
+from BendMir.Recognize use same_is
+from BendMir.Registers use Cases, Leads, LeadsCase, Low, Memory, Post, Regs, kind, on, others
+use BendMir.Simulation
+use native.Bool
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub arm_of : Cases → ℕ → Low
+arm_of (others c) n = c
+arm_of (on key c more) n = cond (eqb n key) c (arm_of more n)
+
+pub leads_arm : (capacity : ℕ) (cases : Cases) (n : ℕ) (r : Regs) (m : Memory) (Q : Post)
+    → Leads capacity (arm_of cases n) r m Q
+    → LeadsCase capacity cases n r m Q
+leads_arm capacity (others c) n r m Q it = it
+leads_arm capacity (on key c more) n r m Q it = by (eqb n key) (leads_arm capacity more n r m Q) it
+  where
+    by : (b : Bool)
+        → (Leads capacity (arm_of more n) r m Q → LeadsCase capacity more n r m Q)
+        → Leads capacity (cond b c (arm_of more n)) r m Q
+        → cond b (Leads capacity c r m Q) (LeadsCase capacity more n r m Q)
+    by true _ it = it
+    by false later it = later it
+
+here_ : (n : ℕ) (c : Low) (more : Cases) → arm_of (on n c more) n ≡ c
+here_ n c more = rw ((native.Bool.eqb-eq-true_iff n n).1 refl) refl
+
+past : (i n : ℕ) (c : Low) (more : Cases) → i ≢ n → arm_of (on n c more) i ≡ arm_of more i
+past i n c more differs = rw ((native.Bool.eqb-eq-false_iff i n).1 differs) refl
+
+mod _ (labels : List String) (entries : Entries) where
+  -- The blocks of code are numbered from `next`, and there are `inner` of them.
+  over : (c : Code) (next : ℕ) (after : Cases) (i : ℕ)
+      → next + inner c ≤ i
+      → arm_of (blocks labels entries c next after) i ≡ arm_of after i
+  over (give _) next after i _ = refl
+  over stuck next after i _ = refl
+  over broken next after i _ = refl
+  over (put _ _ rest) next after i more_ = over rest next after i more_
+  over (pair _ _ _ rest) next after i more_ = over rest next after i more_
+  over (split _ _ rest) next after i more_ = over rest next after i more_
+  over (choose _ _ hit miss) next after i more_ =
+      over hit next (blocks labels entries miss (next + inner hit) after) i (omega only more_)
+      ∙ over miss (next + inner hit) after i (omega only more_)
+  over (operate _ _ _ _ rest) next after i more_ = over rest next after i more_
+  over (close _ captures body rest) next after i more_ =
+      let after_body = blocks labels entries rest (suc (next + inner body)) after in
+      let block_ = block_of_closure labels entries (length captures) body (suc next) in
+      let more_blocks = blocks labels entries body (suc next) after_body in
+      past i next block_ more_blocks (omega only more_)
+      ∙ over body (suc next) after_body i (omega only more_)
+      ∙ over rest (suc (next + inner body)) after i (omega only more_)
+  over (jump _ _) next after i _ = refl
+  over (call _ _ d saved rest) next after i more_ =
+      let block_ = block_of_return labels entries d saved rest (suc next) in
+      let more_blocks = blocks labels entries rest (suc next) after in
+      past i next block_ more_blocks (omega only more_) ∙ over rest (suc next) after i (omega only more_)
+  over (apart captures args d saved body rest) next after i more_ =
+      let back = suc (next + inner body) in
+      let block_ = block_of_arguments labels entries (length captures + length args) body (suc next) in
+      let return_ = block_of_return labels entries d saved rest (suc back) in
+      let last_ = blocks labels entries rest (suc back) after in
+      let after_body = on back return_ last_ in
+      let more_blocks = blocks labels entries body (suc next) after_body in
+      past i next block_ more_blocks (omega only more_)
+      ∙ over body (suc next) after_body i (omega only more_)
+      ∙ past i back return_ last_ (omega only more_)
+      ∙ over rest (suc back) after i (omega only more_)
+
+mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) (few_labels : length labels < kind)
+    (capacity : ℕ) (small : capacity ≤ kind)
+    (entries : Entries) (code_for : String → ℕ → Code) (exists : String → ℕ → Bool) (arms : ℕ → Low) where
+  abbrev Sits : Code → ℕ → Type 0
+  Sits = BendMir.Simulation.Sits labels more begins few_labels capacity small entries code_for exists arms
+
+  -- The table has these arms from `next` on, `count` of them.
+  abbrev Agrees : ℕ → ℕ → Cases → Type 0
+  Agrees next count cases = (i : ℕ) → next ≤ i → i < next + count → arms i ≡ arm_of cases i
+
+  sits : (c : Code) (next : ℕ) (after : Cases)
+      → Agrees next (inner c) (blocks labels entries c next after)
+      → Sits c next
+  sits (give _) next after _ = tt
+  sits stuck next after _ = tt
+  sits broken next after _ = tt
+  sits (put _ _ rest) next after it = sits rest next after it
+  sits (pair _ _ _ rest) next after it = sits rest next after it
+  sits (split _ _ rest) next after it = sits rest next after it
+  sits (choose _ _ hit miss) next after it =
+      (sits hit next (blocks labels entries miss (next + inner hit) after)
+        (λ i more_ less. it i more_ (omega only less)),
+        sits miss (next + inner hit) after λ i more_ less.
+          it i (omega only more_) (omega only less)
+          ∙ over labels entries hit next (blocks labels entries miss (next + inner hit) after) i more_)
+  sits (operate _ _ _ _ rest) next after it = sits rest next after it
+  sits (close _ captures body rest) next after it =
+      let after_body = blocks labels entries rest (suc (next + inner body)) after in
+      let block_ = block_of_closure labels entries (length captures) body (suc next) in
+      let more_blocks = blocks labels entries body (suc next) after_body in
+      let down = λ (i : ℕ) (more_ : suc next ≤ i). past i next block_ more_blocks (omega only more_) in
+      (it next (omega) (omega) ∙ here_ next block_ more_blocks,
+        sits body (suc next) after_body
+          (λ i more_ less. it i (omega only more_) (omega only less) ∙ down i more_),
+        sits rest (suc (next + inner body)) after λ i more_ less.
+          it i (omega only more_) (omega only less) ∙ down i (omega only more_)
+          ∙ over labels entries body (suc next) after_body i (omega only more_))
+  sits (jump _ _) next after _ = tt
+  sits (call _ _ d saved rest) next after it =
+      let block_ = block_of_return labels entries d saved rest (suc next) in
+      let more_blocks = blocks labels entries rest (suc next) after in
+      (it next (omega) (omega) ∙ here_ next block_ more_blocks,
+        sits rest (suc next) after λ i more_ less.
+          it i (omega only more_) (omega only less) ∙ past i next block_ more_blocks (omega only more_))
+  sits (apart captures args d saved body rest) next after it =
+      let back = suc (next + inner body) in
+      let block_ = block_of_arguments labels entries (length captures + length args) body (suc next) in
+      let return_ = block_of_return labels entries d saved rest (suc back) in
+      let last_ = blocks labels entries rest (suc back) after in
+      let after_body = on back return_ last_ in
+      let more_blocks = blocks labels entries body (suc next) after_body in
+      let down = λ (i : ℕ) (more_ : suc next ≤ i). past i next block_ more_blocks (omega only more_) in
+      (it next (omega) (omega) ∙ here_ next block_ more_blocks,
+        sits body (suc next) after_body
+          (λ i more_ less. it i (omega only more_) (omega only less) ∙ down i more_),
+        it back (omega) (omega) ∙ down back (omega)
+          ∙ over labels entries body (suc next) after_body back (omega) ∙ here_ back return_ last_,
+        sits rest (suc back) after λ i more_ less.
+          it i (omega only more_) (omega only less) ∙ down i (omega only more_)
+          ∙ over labels entries body (suc next) after_body i (omega only more_)
+          ∙ past i back return_ last_ (omega only more_))
+
+  abbrev Sound : Code → List ℕ → ℕ → Type 0
+  Sound = BendMir.Simulation.Sound labels more begins few_labels capacity small entries code_for exists arms
+
+  -- The routine that a call finds is in the table.
+  pub finds : (book : Book) (all_ part : List Routine) (next : ℕ) (k : String) (n : ℕ)
+      → ((k : String) (n : ℕ) → code_for k n ≡ code_of book k n)
+      → ((k : String) (n : ℕ) → exists k n ≡ is_among (k, n) all_)
+      → 0 < next
+      → ((i : ℕ) → next ≤ i → arms i ≡ arm_of (all_blocks labels entries part next) i)
+      → is_closed part all_ ≡ true
+      → routines_valid labels part ≡ true
+      → AllRight book part
+      → is_among (k, n) part ≡ true
+      → (0 < entry_of (entries_from next part) k n)
+        × (arms (entry_of (entries_from next part) k n)
+          ≡ block_of_arguments labels entries n (code_for k n) (suc (entry_of (entries_from next part) k n)))
+        × Sound (code_for k n) (count_up 0 n) (suc (entry_of (entries_from next part) k n))
+  finds book all_ [] next k n _ _ _ _ _ _ _ never = absurd (false≢true never)
+  finds book all_ ((j, m, c) ∷ rest) next k n codes known positive it closed numbers right_ among =
+      by (same j k && eqb m n) refl among
+        (finds book all_ rest (suc (next + inner c)) k n codes known (omega)
+          (λ i more_.
+            it i (omega only more_) ∙ past i next block_ more_blocks (omega only more_)
+            ∙ over labels entries c (suc next) later i (omega only more_))
+          closed_.1 numbers_.1 right_.1)
+    where
+      closed_ : (is_sound (λ k n. is_among (k, n) all_) c (count_up 0 m) ≡ true) × (is_closed rest all_ ≡ true)
+      closed_ = both (is_sound (λ k n. is_among (k, n) all_) c (count_up 0 m)) _ closed
+      numbers_ : (all_valid labels c ≡ true) × (routines_valid labels rest ≡ true)
+      numbers_ = both (all_valid labels c) _ numbers
+      later : Cases
+      later = all_blocks labels entries rest (suc (next + inner c))
+      block_ : Low
+      block_ = block_of_arguments labels entries m c (suc next)
+      more_blocks : Cases
+      more_blocks = blocks labels entries c (suc next) later
+      Found : ℕ → Type 0
+      Found first =
+          (0 < first)
+          × (arms first ≡ block_of_arguments labels entries n (code_for k n) (suc first))
+          × Sound (code_for k n) (count_up 0 n) (suc first)
+      by : (b : Bool) → (same j k && eqb m n) ≡ b
+          → cond b true (is_among (k, n) rest) ≡ true
+          → (is_among (k, n) rest ≡ true → Found (entry_of (entries_from (suc (next + inner c)) rest) k n))
+          → Found (cond b next (entry_of (entries_from (suc (next + inner c)) rest) k n))
+      by true is _ _ =
+          let halves = both (same j k) (eqb m n) is in
+          let same_name = same_is j k halves.0 in
+          let same_count = (native.Bool.eqb-eq-true_iff m n).0 halves.1 in
+          let same_code : c ≡ code_for k n =
+            right_.0 ∙ ap (λ k. code_of book k m) same_name ∙ ap (code_of book k) same_count ∙ sym (codes k n) in
+          (positive,
+            it next (omega) ∙ here_ next block_ more_blocks
+              ∙ ap (λ m. block_of_arguments labels entries m c (suc next)) same_count
+              ∙ ap (λ c. block_of_arguments labels entries n c (suc next)) same_code,
+            subst (λ c. Sound c (count_up 0 n) (suc next)) same_code
+              (subst (λ m. Sound c (count_up 0 m) (suc next)) same_count
+                (record {
+                  reads_set = ap (λ e. is_sound e c (count_up 0 m)) (λ i k n. known k n i) ∙ closed_.0;
+                  has_numbers = numbers_.0;
+                  sits = sits c (suc next) later λ i more_ _.
+                    it i (omega only more_) ∙ past i next block_ more_blocks (omega only more_);
+                })))
+      by false _ among later = later among

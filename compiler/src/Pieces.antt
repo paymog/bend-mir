@@ -1,0 +1,565 @@
+-- What the pieces of register code that the compiler emits do, on words.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from Prim.Native.String use String
+from BendMir.Bend use same
+from BendMir.Code use
+    Packed, Word, bits, cell, code, fields, in_a_cell, is_unit, label, nat, nat_limit, pack,
+    pack_pair, too_large, u32, word
+from BendMir.Emit use
+    Fact, first_is_plain, known_labels, is_pair, is_the_unit, new_cell, not_unit, number, or_cell,
+    pair_body, after_bits, after_fields, after_first, after_succ, after_u32, by_second, in_unit,
+    known, one_deep, two_to_32
+from BendMir.Calls use both
+from BendMir.Encoded use Valid
+from BendMir.Machine use unpack
+from BendMir.Packing use pack_undone
+from BendMir.Paired use outcome, second_right, unit_right, bits_of, fields_of, first_of, less_by, second_of, succ_of, u32_of, unit_of
+from BendMir.Registers use
+    Cases, Leads, change, LeadsCase, Low, Memory, Post, Reg, Regs, block, calculate, done, fetch, inside, kind, on,
+    others, overflow, put, same_reg, select, set, size, slot, stack, top, transfer, when, write, wrong,
+    x, y, z
+use native.Bool
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Registers that a piece keeps
+
+pub same_register : (a b : Reg) → same_reg a b ≡ true → a ≡ b
+same_register block block _ = refl
+same_register block top never = absurd (false≢true never)
+same_register block stack never = absurd (false≢true never)
+same_register block x never = absurd (false≢true never)
+same_register block y never = absurd (false≢true never)
+same_register block z never = absurd (false≢true never)
+same_register block (transfer j) never = absurd (false≢true never)
+same_register block (slot j) never = absurd (false≢true never)
+same_register top block never = absurd (false≢true never)
+same_register top top _ = refl
+same_register top stack never = absurd (false≢true never)
+same_register top x never = absurd (false≢true never)
+same_register top y never = absurd (false≢true never)
+same_register top z never = absurd (false≢true never)
+same_register top (transfer j) never = absurd (false≢true never)
+same_register top (slot j) never = absurd (false≢true never)
+same_register stack block never = absurd (false≢true never)
+same_register stack top never = absurd (false≢true never)
+same_register stack stack _ = refl
+same_register stack x never = absurd (false≢true never)
+same_register stack y never = absurd (false≢true never)
+same_register stack z never = absurd (false≢true never)
+same_register stack (transfer j) never = absurd (false≢true never)
+same_register stack (slot j) never = absurd (false≢true never)
+same_register x block never = absurd (false≢true never)
+same_register x top never = absurd (false≢true never)
+same_register x stack never = absurd (false≢true never)
+same_register x x _ = refl
+same_register x y never = absurd (false≢true never)
+same_register x z never = absurd (false≢true never)
+same_register x (transfer j) never = absurd (false≢true never)
+same_register x (slot j) never = absurd (false≢true never)
+same_register y block never = absurd (false≢true never)
+same_register y top never = absurd (false≢true never)
+same_register y stack never = absurd (false≢true never)
+same_register y x never = absurd (false≢true never)
+same_register y y _ = refl
+same_register y z never = absurd (false≢true never)
+same_register y (transfer j) never = absurd (false≢true never)
+same_register y (slot j) never = absurd (false≢true never)
+same_register z block never = absurd (false≢true never)
+same_register z top never = absurd (false≢true never)
+same_register z stack never = absurd (false≢true never)
+same_register z x never = absurd (false≢true never)
+same_register z y never = absurd (false≢true never)
+same_register z z _ = refl
+same_register z (transfer j) never = absurd (false≢true never)
+same_register z (slot j) never = absurd (false≢true never)
+same_register (transfer i) block never = absurd (false≢true never)
+same_register (transfer i) top never = absurd (false≢true never)
+same_register (transfer i) stack never = absurd (false≢true never)
+same_register (transfer i) x never = absurd (false≢true never)
+same_register (transfer i) y never = absurd (false≢true never)
+same_register (transfer i) z never = absurd (false≢true never)
+same_register (transfer i) (transfer j) is = ap transfer ((native.Bool.eqb-eq-true_iff i j).0 is)
+same_register (transfer i) (slot j) never = absurd (false≢true never)
+same_register (slot i) block never = absurd (false≢true never)
+same_register (slot i) top never = absurd (false≢true never)
+same_register (slot i) stack never = absurd (false≢true never)
+same_register (slot i) x never = absurd (false≢true never)
+same_register (slot i) y never = absurd (false≢true never)
+same_register (slot i) z never = absurd (false≢true never)
+same_register (slot i) (transfer j) never = absurd (false≢true never)
+same_register (slot i) (slot j) is = ap slot ((native.Bool.eqb-eq-true_iff i j).0 is)
+
+abbrev pub is_in : Reg → List Reg → Bool
+is_in e [] = false
+is_in e (d ∷ rest) = cond (same_reg e d) true (is_in e rest)
+
+abbrev pub Kept : List Reg → (before after : Regs) → Type 0
+Kept changed r r' = (e : Reg) → is_in e changed ≡ false → r' e ≡ r e
+
+pub kept_put : (changed : List Reg) (r r' : Regs) (d : Reg) (n : ℕ)
+    → is_in d changed ≡ true
+    → Kept changed r r'
+    → Kept changed r (put d n r')
+kept_put changed r r' d n there kept e outside = by (same_reg e d) refl
+  where
+    by : (b : Bool) → same_reg e d ≡ b → cond b n (r' e) ≡ r e
+    by true is =
+        absurd (false≢true (sym outside ∙ ap (λ e. is_in e changed) (same_register e d is) ∙ there))
+    by false _ = kept e outside
+
+pub kept_through : (changed : List Reg) (r r' r2 : Regs)
+    → Kept changed r r'
+    → Kept changed r' r2
+    → Kept changed r r2
+kept_through changed r r' r2 one two e outside = two e outside ∙ one e outside
+
+pub same_slot : (d : ℕ) → eqb d d ≡ true
+same_slot d = (native.Bool.eqb-eq-true_iff d d).1 refl
+
+abbrev pub made_in : ℕ → List Reg
+made_in d = [ x, y, z, slot d ]
+
+pub slot_in : (d : ℕ) → is_in (slot d) (made_in d) ≡ true
+slot_in d = rw (same_slot d) refl
+
+pub put_there : (d n : ℕ) (r : Regs) → put (slot d) n r (slot d) ≡ n
+put_there d n r = rw (same_slot d) refl
+
+-- ---- Reasoning about code
+
+pub on_test : (b : Bool) {X Y : Type 0} → (b ≡ true → X) → (b ≡ false → Y) → cond b X Y
+on_test true first _ = first refl
+on_test false _ second = second refl
+
+pub on_code : (b : Bool) (P : Low → Type 0) (first second : Low)
+    → (b ≡ true → P first)
+    → (b ≡ false → P second)
+    → P (cond b first second)
+on_code true P _ _ one _ = one refl
+on_code false P _ _ _ two = two refl
+
+mod _ (capacity : ℕ) where
+  mutual
+    pub weaken : (low : Low) (r : Regs) (m : Memory) (P Q : Post)
+        → ((r : Regs) (m : Memory) → P r m → Q r m)
+        → Leads capacity low r m P
+        → Leads capacity low r m Q
+    weaken done r m P Q more it = more r m it
+    weaken overflow r m P Q more it = tt
+    weaken wrong r m P Q more it = it
+    weaken (set d e rest) r m P Q more it = weaken rest _ m P Q more it
+    weaken (fetch d a rest) r m P Q more (small, it) = (small, weaken rest _ m P Q more it)
+    weaken (write a v rest) r m P Q more (small, it) = (small, weaken rest r _ P Q more it)
+    weaken (when t hit miss rest) r m P Q more it =
+        by (BendMir.Registers.holds r t)
+          (weaken hit r m _ (λ r m. Leads capacity rest r m Q) (λ r m it. weaken rest r m P Q more it))
+          (weaken miss r m _ (λ r m. Leads capacity rest r m Q) (λ r m it. weaken rest r m P Q more it)) it
+      where
+        by : (b : Bool) {X Y V W : Type 0} → (X → V) → (Y → W) → cond b X Y → cond b V W
+        by true one _ it = one it
+        by false _ two it = two it
+    weaken (inside first rest) r m P Q more it =
+        weaken first r m _ (λ r m. Leads capacity rest r m Q) (λ r m it. weaken rest r m P Q more it) it
+    weaken (calculate o d a b rest) r m P Q more it = weaken rest _ m P Q more it
+    weaken (select a cases rest) r m P Q more it =
+        weaken_case cases (r a) r m _ (λ r m. Leads capacity rest r m Q) (λ r m it. weaken rest r m P Q more it) it
+
+    weaken_case : (cases : Cases) (n : ℕ) (r : Regs) (m : Memory) (P Q : Post)
+        → ((r : Regs) (m : Memory) → P r m → Q r m)
+        → LeadsCase capacity cases n r m P
+        → LeadsCase capacity cases n r m Q
+    weaken_case (others c) n r m P Q more it = weaken c r m P Q more it
+    weaken_case (on key c rest) n r m P Q more it =
+        by (eqb n key) (weaken c r m P Q more) (weaken_case rest n r m P Q more) it
+      where
+        by : (b : Bool) {X Y V W : Type 0} → (X → V) → (Y → W) → cond b X Y → cond b V W
+        by true one _ it = one it
+        by false _ two it = two it
+
+  -- ---- A pair that needs no cell
+
+  -- Slot `d` has this result, and only `x`, `y`, `z` and `d` changed.
+  abbrev Made : ℕ → Regs → Memory → Option ℕ → Post
+  Made d r m o r' m' = (m' ≡ m) × Kept (made_in d) r r' × (o ≡ some (r' (slot d)))
+
+  made : (d n : ℕ) (r r' : Regs) (m : Memory) (o : Option ℕ)
+      → Kept (made_in d) r r'
+      → o ≡ some n
+      → Made d r m o (put (slot d) n r') m
+  made d n r r' m o kept is =
+      (refl, kept_put (made_in d) r r' (slot d) n (slot_in d) kept, is ∙ ap some (sym (put_there d n r')))
+
+  itself : (d : ℕ) (r : Regs) → Kept (made_in d) r r
+  itself d r e _ = refl
+
+  -- Nothing made: the result is still zero.
+  not_made : (d : ℕ) (r r' : Regs) (m : Memory) (o : Option ℕ)
+      → Kept (made_in d) r r'
+      → o ≡ some 0
+      → r' (slot d) ≡ 0
+      → Made d r m o r' m
+  not_made d r r' m o kept is still = (refl, kept, is ∙ ap some (sym still))
+
+  unit_leads : (d a : ℕ) (r : Regs) (m : Memory)
+      → r (slot d) ≡ 0
+      → Leads capacity (in_unit (slot d) (slot a)) r m (Made d r m (unit_of (r (slot a))))
+  unit_leads d a r m still =
+      on_test (ltb (r (slot a)) (3 * one_deep))
+        (λ is. made d _ r r m _ (itself d r) (rw is refl))
+        (λ is. not_made d r r m _ (itself d r) (rw is refl) still)
+
+  succ_leads : (d b : ℕ) (r : Regs) (m : Memory)
+      → r (slot d) ≡ 0
+      → Leads capacity (after_succ (slot d) (slot b)) r m (Made d r m (succ_of (r (slot b))))
+  succ_leads d b r m still =
+      let v = less_by (r (slot b)) (one_deep + 2 * kind) in
+      let kept1 = kept_put (made_in d) r r x v refl (itself d r) in
+      on_test (eqb (r (slot b)) (2 * one_deep + known 3))
+        (λ is. made d _ r r m _ (itself d r) (rw is refl))
+        (λ is. on_test (ltb v kind)
+          (λ is2. on_test (ltb v nat_limit)
+            (λ is3. made d _ r (put x v r) m _ kept1 (rw (is, is2, is3) refl))
+            (λ _. tt))
+          (λ is2. not_made d r (put x v r) m _ kept1 (rw (is, is2) refl) still))
+
+  bits_leads : (d b : ℕ) (r : Regs) (m : Memory)
+      → r (slot d) ≡ 0
+      → Leads capacity (after_bits (slot d) (slot b)) r m (Made d r m (bits_of (r (slot b))))
+  bits_leads d b r m still =
+      let v = less_by (r (slot b)) (5 * kind) in
+      let kept1 = kept_put (made_in d) r r x v refl (itself d r) in
+      on_test (ltb v kind)
+        (λ is. made d _ r (put x v r) m _ kept1 (rw is refl))
+        (λ is. not_made d r (put x v r) m _ kept1 (rw is refl) still)
+
+  u32_leads : (d b : ℕ) (r : Regs) (m : Memory)
+      → r (slot d) ≡ 0
+      → Leads capacity (after_u32 (slot d) (slot b)) r m (Made d r m (u32_of (r (slot b))))
+  u32_leads d b r m still =
+      let v = less_by (r (slot b)) (one_deep + 4 * kind + 32 * two_to_32) in
+      let kept1 = kept_put (made_in d) r r x v refl (itself d r) in
+      on_test (ltb v two_to_32)
+        (λ is. made d _ r (put x v r) m _ kept1 (rw is refl))
+        (λ is. not_made d r (put x v r) m _ kept1 (rw is refl) still)
+
+  fields_leads : (d b : ℕ) (r : Regs) (m : Memory)
+      → r (slot d) ≡ 0
+      → Leads capacity (after_fields (slot d) (slot b)) r m (Made d r m (fields_of (r y) (r (slot b))))
+  fields_leads d b r m still =
+      let v = less_by (r (slot b)) (one_deep + 4 * kind) in
+      let r1 = put x v r in
+      let r2 = put z (v % two_to_32) r1 in
+      let r3 = put y ((r y + v % two_to_32) % size) r2 in
+      let r4 = put y (((r y + v % two_to_32) % size + v) % size) r3 in
+      let kept1 = kept_put (made_in d) r r x v refl (itself d r) in
+      let kept2 = kept_put (made_in d) r r1 z (v % two_to_32) refl kept1 in
+      let kept3 = kept_put (made_in d) r r2 y ((r y + v % two_to_32) % size) refl kept2 in
+      let kept4 = kept_put (made_in d) r r3 y (((r y + v % two_to_32) % size + v) % size) refl kept3 in
+      on_test (eqb (r (slot b)) (2 * one_deep + known 5))
+        (λ is. made d _ r r m _ (itself d r) (rw is refl))
+        (λ is. on_test (ltb v (32 * two_to_32))
+          (λ is2. made d _ r r4 m _ kept4 (rw (is, is2) refl))
+          (λ is2. not_made d r r1 m _ kept1 (rw (is, is2) refl) still))
+
+  -- What was made from later registers was made from these.
+  rebase : (d : ℕ) (r r1 : Regs) (m : Memory) (o o1 : Option ℕ) (low : Low)
+      → Kept (made_in d) r r1
+      → o ≡ o1
+      → Leads capacity low r1 m (Made d r1 m o1)
+      → Leads capacity low r1 m (Made d r m o)
+  rebase d r r1 m o o1 low kept same = weaken low r1 m (Made d r1 m o1) (Made d r m o)
+      λ r' m' it. (it.0, kept_through (made_in d) r r1 r' kept it.1, same ∙ it.2)
+
+  first_leads : (d a b : ℕ) (r : Regs) (m : Memory)
+      → r (slot d) ≡ 0
+      → Leads capacity (after_first (slot d) (slot a) (slot b)) r m
+        (Made d r m (first_of (r (slot a)) (r (slot b))))
+  first_leads d a b r m still =
+      let v = less_by (r (slot a)) (one_deep + known 1) in
+      let r1 = put y v r in
+      let kept1 = kept_put (made_in d) r r y v refl (itself d r) in
+      let n = r (slot b) in
+      let o = first_of (r (slot a)) n in
+      on_test (ltb v 2)
+        (λ is. rebase d r r1 m o (fields_of v n) (after_fields (slot d) (slot b)) kept1 (rw is refl)
+          (fields_leads d b r1 m still))
+        (λ is. on_test (eqb (r (slot a)) (known 4))
+          (λ is4. rebase d r r1 m o (succ_of n) (after_succ (slot d) (slot b)) kept1 (rw (is, is4) refl)
+            (succ_leads d b r1 m still))
+          (λ is4. on_test (eqb (r (slot a)) (known 6))
+            (λ is6. rebase d r r1 m o (bits_of n) (after_bits (slot d) (slot b)) kept1 (rw (is, is4, is6) refl)
+              (bits_leads d b r1 m still))
+            (λ is6. on_test (eqb (r (slot a)) (known 7))
+              (λ is7. rebase d r r1 m o (u32_of n) (after_u32 (slot d) (slot b)) kept1
+                (rw (is, is4, is6, is7) refl) (u32_leads d b r1 m still))
+              (λ is7. not_made d r r1 m o kept1 (rw (is, is4, is6, is7) refl) still))))
+
+  second_leads : (is_plain : Bool) (d a b : ℕ) (r : Regs) (m : Memory)
+      → r (slot d) ≡ 0
+      → Leads capacity (by_second is_plain (slot d) (slot a) (slot b)) r m
+        (Made d r m (second_of is_plain (r (slot a)) (r (slot b))))
+  second_leads is_plain d a b r m still =
+      on_test (eqb (r (slot b)) (known 0))
+        (λ is. rebase d r r m _ (unit_of (r (slot a))) (in_unit (slot d) (slot a)) (itself d r) (rw is refl)
+          (unit_leads d a r m still))
+        (λ is. rest is_plain is)
+    where
+      rest : (p : Bool) → eqb (r (slot b)) (known 0) ≡ false
+          → Leads capacity (cond p done (after_first (slot d) (slot a) (slot b))) r m
+            (Made d r m (second_of p (r (slot a)) (r (slot b))))
+      rest true is = not_made d r r m _ (itself d r) (rw is refl) still
+      rest false is =
+          rebase d r r m _ (first_of (r (slot a)) (r (slot b))) (after_first (slot d) (slot a) (slot b))
+            (itself d r) (rw is refl) (first_leads d a b r m still)
+
+  -- ---- A pair that needs a cell
+
+  -- Slot `d` has a new cell with these two words.
+  abbrev pub Celled : ℕ → Regs → Memory → (first second : ℕ) → Post
+  Celled d r m first second r' m' =
+      Kept (top ∷ made_in d) r r'
+      × (r' (slot d) ≡ r top)
+      × (r' top ≡ suc (suc (r top)))
+      × (m' ≡ change (change m (r top) first) (suc (r top)) second)
+      × (suc (suc (r top)) ≤ r stack)
+
+  mod _ (small : capacity ≤ kind) where
+    cell_leads : (d a b : ℕ) (r : Regs) (m : Memory)
+        → eqb a d ≡ false
+        → eqb b d ≡ false
+        → r top ≤ r stack
+        → r stack < capacity
+        → Leads capacity (new_cell (slot d) (slot a) (slot b)) r m (Celled d r m (r (slot a)) (r (slot b)))
+    cell_leads d a b r m apart_a apart_b under_stack inside_ =
+        on_test (ltb v 2) (λ _. tt) λ no.
+          let two = (native.Bool.ltb-eq-false_iff v 2).0 no in
+          let free : suc (suc (r top)) ≤ r stack = omega only (two, under_stack, inside_, small) in
+          let next_is : (r top + 1) % size ≡ suc (r top) = omega only (free, inside_, small) in
+          let last_is : ((r top + 1) % size + 1) % size ≡ suc (suc (r top)) = omega only (free, inside_, small) in
+          (omega only (free, inside_), (omega only (free, inside_, next_is), (kept4, put_there d (r top) (put x v r), last_is,
+            rw (apart_a, apart_b) (ap (λ i. change (change m (r top) (r (slot a))) i (r (slot b))) next_is), free)))
+      where
+        all_changed : List Reg
+        all_changed = top ∷ made_in d
+        v : ℕ
+        v = less_by (r stack) (r top)
+        kept4 : Kept (top ∷ made_in d) r
+          (put top (((r top + 1) % size + 1) % size) (put top ((r top + 1) % size) (put (slot d) (r top) (put x v r))))
+        kept4 =
+            kept_put (top ∷ made_in d) r _ top _ refl
+              (kept_put (top ∷ made_in d) r _ top _ refl
+                (kept_put (top ∷ made_in d) r _ (slot d) _ (slot_in d)
+                  (kept_put (top ∷ made_in d) r r x v refl (λ _ _. refl))))
+
+    more_kept : (d : ℕ) (r r' : Regs) → Kept (made_in d) r r' → Kept (top ∷ made_in d) r r'
+    more_kept d r r' kept e outside = kept e (by (same_reg e top) outside)
+      where
+        by : (b : Bool) → cond b true (is_in e (made_in d)) ≡ false → is_in e (made_in d) ≡ false
+        by true never = absurd (false≢true (sym never))
+        by false is = is
+
+    slot_out : (d a : ℕ) → eqb a d ≡ false → is_in (slot a) (made_in d) ≡ false
+    slot_out d a apart = rw apart refl
+
+    or_cell_leads : (d a b : ℕ) (attempt rest : Low) (r : Regs) (m : Memory) (o : Option ℕ) (Q : Post)
+        → eqb a d ≡ false
+        → eqb b d ≡ false
+        → r top ≤ r stack
+        → r stack < capacity
+        → Leads capacity attempt (put (slot d) 0 r) m (Made d (put (slot d) 0 r) m o)
+        → ((n : ℕ) → o ≡ some n → n ≢ 0
+          → (r' : Regs) → Kept (made_in d) r r' → r' (slot d) ≡ n → Leads capacity rest r' m Q)
+        → (o ≡ some 0
+          → (r' : Regs) (m' : Memory) → Celled d r m (r (slot a)) (r (slot b)) r' m' → Leads capacity rest r' m' Q)
+        → Leads capacity (or_cell (slot d) (slot a) (slot b) attempt rest) r m Q
+    or_cell_leads d a b attempt rest r m o Q apart_a apart_b under_stack inside_ tried has_word has_cell =
+        weaken attempt (put (slot d) 0 r) m (Made d (put (slot d) 0 r) m o) _ after tried
+      where
+        after : (r1 : Regs) (m1 : Memory) → Made d (put (slot d) 0 r) m o r1 m1
+            → Leads capacity (when (BendMir.Registers.equal (BendMir.Registers.reg (slot d)) (BendMir.Registers.word 0))
+                (new_cell (slot d) (slot a) (slot b)) done rest) r1 m1 Q
+        after r1 m1 (same_m, kept_, is_o) =
+            subst (λ m. Leads capacity (when (BendMir.Registers.equal (BendMir.Registers.reg (slot d)) (BendMir.Registers.word 0))
+                (new_cell (slot d) (slot a) (slot b)) done rest) r1 m Q) (sym same_m)
+              (on_test (eqb (r1 (slot d)) 0)
+                (λ is0.
+                  let zero_ = (native.Bool.eqb-eq-true_iff (r1 (slot d)) 0).0 is0 in
+                  weaken (new_cell (slot d) (slot a) (slot b)) r1 m (Celled d r1 m (r1 (slot a)) (r1 (slot b))) _
+                    (λ r2 m2 it. has_cell (is_o ∙ ap some zero_) r2 m2 (moved r2 m2 it))
+                    (cell_leads d a b r1 m apart_a apart_b
+                      (subst (λ n. n ≤ r1 stack) (sym at_top) (subst (λ n. r top ≤ n) (sym at_stack) under_stack))
+                      (subst (λ n. n < capacity) (sym at_stack) inside_)))
+                (λ is0. has_word (r1 (slot d)) is_o ((native.Bool.eqb-eq-false_iff (r1 (slot d)) 0).0 is0) r1 kept refl))
+          where
+            kept : Kept (made_in d) r r1
+            kept = kept_through (made_in d) r (put (slot d) 0 r) r1
+              (kept_put (made_in d) r r (slot d) 0 (slot_in d) (itself d r)) kept_
+            at_top : r1 top ≡ r top
+            at_top = kept top refl
+            at_stack : r1 stack ≡ r stack
+            at_stack = kept stack refl
+            at_a : r1 (slot a) ≡ r (slot a)
+            at_a = kept (slot a) (slot_out d a apart_a)
+            at_b : r1 (slot b) ≡ r (slot b)
+            at_b = kept (slot b) (slot_out d b apart_b)
+            moved : (r2 : Regs) (m2 : Memory) → Celled d r1 m (r1 (slot a)) (r1 (slot b)) r2 m2
+                → Celled d r m (r (slot a)) (r (slot b)) r2 m2
+            moved r2 m2 (kept2, one, two, three, four) =
+                (kept_through (top ∷ made_in d) r r1 r2 (more_kept d r r1 kept) kept2, one ∙ at_top,
+                  two ∙ ap (λ n. suc (suc n)) at_top,
+                  three ∙ rw (at_top, at_a, at_b) refl,
+                  subst (λ n. suc (suc (r top)) ≤ n) at_stack (subst (λ n. suc (suc n) ≤ r1 stack) at_top four))
+
+-- ---- The code for a pair
+
+-- What a compiled block knows about a slot is true of the word in it.
+abbrev pub Right : Option Fact → Word → Type 0
+Right none w = Unit
+Right (some (Fact.is v)) w = w ≡ v
+Right (some is_pair) w = is_unit w ≡ false
+
+unit_known : (f : Option Fact) (w : Word) → Right f w → is_the_unit f ≡ true → is_unit w ≡ true
+unit_known none w _ never = absurd (false≢true never)
+unit_known (some is_pair) w _ never = absurd (false≢true never)
+unit_known (some (Fact.is (zero, label k))) w same_w it = ap is_unit same_w ∙ it
+unit_known (some (Fact.is (zero, cell _))) w _ never = absurd (false≢true never)
+unit_known (some (Fact.is (zero, code _))) w _ never = absurd (false≢true never)
+unit_known (some (Fact.is (zero, u32 _))) w _ never = absurd (false≢true never)
+unit_known (some (Fact.is (zero, nat _))) w _ never = absurd (false≢true never)
+unit_known (some (Fact.is (zero, bits _ _))) w _ never = absurd (false≢true never)
+unit_known (some (Fact.is (zero, fields _ _))) w _ never = absurd (false≢true never)
+unit_known (some (Fact.is (suc _, _))) w _ never = absurd (false≢true never)
+
+not_unit_known : (f : Option Fact) (w : Word) → Right f w → not_unit f ≡ true → is_unit w ≡ false
+not_unit_known none w _ never = absurd (false≢true never)
+not_unit_known (some is_pair) w it _ = it
+not_unit_known (some (Fact.is _)) w _ never = absurd (false≢true never)
+
+plain_known : (f : Option Fact) (a b : Word) → Right f a → first_is_plain f ≡ true → pack_pair a b ≡ in_a_cell
+plain_known none a b _ never = absurd (false≢true never)
+plain_known (some is_pair) a b _ never = absurd (false≢true never)
+plain_known (some (Fact.is (zero, label k))) a b same_a it =
+    ap (λ a. pack_pair a b) same_a ∙ by (same k "Succ") (same k "WCon") (same k "U32") it
+  where
+    by : (p q r : Bool) → cond p false (cond q false (cond r false true)) ≡ true
+        → cond p (BendMir.Code.pack_succ b) (cond q (BendMir.Code.pack_bits b) (cond r (BendMir.Code.pack_u32 b) in_a_cell))
+          ≡ in_a_cell
+    by true _ _ never = absurd (false≢true never)
+    by false true _ never = absurd (false≢true never)
+    by false false true never = absurd (false≢true never)
+    by false false false _ = refl
+plain_known (some (Fact.is (zero, cell _))) a b _ never = absurd (false≢true never)
+plain_known (some (Fact.is (zero, code _))) a b _ never = absurd (false≢true never)
+plain_known (some (Fact.is (zero, u32 _))) a b _ never = absurd (false≢true never)
+plain_known (some (Fact.is (zero, nat _))) a b _ never = absurd (false≢true never)
+plain_known (some (Fact.is (zero, bits _ _))) a b _ never = absurd (false≢true never)
+plain_known (some (Fact.is (zero, fields _ _))) a b _ never = absurd (false≢true never)
+plain_known (some (Fact.is (suc _, _))) a b _ never = absurd (false≢true never)
+
+mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) (few : length labels < kind) where
+  -- Zero is the number of no word that a pair makes.
+  not_zero : (a b w : Word) → pack a b ≡ word w → number labels w ≢ 0
+  not_zero a b w is = by w (pack_undone a b w is)
+    where
+      by : (w : Word) → unpack w ≡ some (a, b) → number labels w ≢ 0
+      by (suc depth, a) _ = omega
+      by (zero, cell _) never = absurd (none-ne-some _ never)
+      by (zero, code _) never = absurd (none-ne-some _ never)
+      by (zero, u32 n) _ = omega
+      by (zero, nat n) _ = omega
+      by (zero, label k) _ = omega
+      by (zero, bits k n) _ = omega
+      by (zero, fields k n) _ = omega
+
+  mod _ (capacity : ℕ) (small : capacity ≤ kind) (d a b : ℕ) (rest : Low) (r : Regs) (m : Memory) (Q : Post)
+      (wa wb : Word) where
+    -- What must hold after the code, by how the two words pack.
+    abbrev pub AfterPair : Packed → Type 0
+    AfterPair (word w) =
+        (r' : Regs) → Kept (made_in d) r r' → r' (slot d) ≡ number labels w → Leads capacity rest r' m Q
+    AfterPair too_large = Unit
+    AfterPair in_a_cell =
+        (r' : Regs) (m' : Memory)
+        → Celled capacity d r m (number labels wa) (number labels wb) r' m'
+        → Leads capacity rest r' m' Q
+
+    pub pair_leads : (first second : Option Fact)
+        → eqb a d ≡ false
+        → eqb b d ≡ false
+        → r top ≤ r stack
+        → r stack < capacity
+        → Valid labels wa
+        → Valid labels wb
+        → r (slot a) ≡ number labels wa
+        → r (slot b) ≡ number labels wb
+        → Right first wa
+        → Right second wb
+        → AfterPair (pack wa wb)
+        → Leads capacity (pair_body first second (slot d) (slot a) (slot b) rest) r m Q
+    pair_leads first second apart_a apart_b under_stack inside_ ok_a ok_b at_a at_b right_a right_b after =
+        on_code (is_the_unit second) P _ _
+          (λ is1.
+            tries (in_unit (slot d) (slot a)) (pack wa wb) refl after
+              (subst (λ o. Leads capacity (in_unit (slot d) (slot a)) r0 m (Made capacity d r0 m o))
+                (ap unit_of at_a0 ∙ unit_right labels more begins few wa ok_a
+                  ∙ rw (unit_known second wb right_b is1) refl)
+                (unit_leads capacity d a r0 m (put_there d 0 r))))
+          (λ is1. on_code (first_is_plain first && not_unit second) P _ _
+            (λ is2.
+              let halves = both (first_is_plain first) _ is2 in
+              let none_ : pack wa wb ≡ in_a_cell =
+                rw (not_unit_known second wb right_b halves.1) (plain_known first wa wb right_a halves.0) in
+              weaken capacity (new_cell (slot d) (slot a) (slot b)) r m
+                (Celled capacity d r m (r (slot a)) (r (slot b))) _
+                (λ r' m' it. subst AfterPair none_ after r' m'
+                  (subst (λ n. Celled capacity d r m n (number labels wb) r' m') at_a
+                    (subst (λ n. Celled capacity d r m (r (slot a)) n r' m') at_b it)))
+                (cell_leads capacity small d a b r m apart_a apart_b under_stack inside_))
+            (λ _.
+              tries (by_second (first_is_plain first) (slot d) (slot a) (slot b)) (pack wa wb) refl after
+                (subst (λ o. Leads capacity (by_second (first_is_plain first) (slot d) (slot a) (slot b)) r0 m
+                    (Made capacity d r0 m o))
+                  (rw (at_a0, at_b0) refl
+                    ∙ second_right labels more begins few (first_is_plain first) wa wb ok_a ok_b
+                      (plain_known first wa wb right_a))
+                  (second_leads capacity (first_is_plain first) d a b r0 m (put_there d 0 r)))))
+      where
+        P : Low → Type 0
+        P low = Leads capacity low r m Q
+        r0 : Regs
+        r0 = put (slot d) 0 r
+        at_a0 : r0 (slot a) ≡ number labels wa
+        at_a0 = rw apart_a at_a
+        at_b0 : r0 (slot b) ≡ number labels wb
+        at_b0 = rw apart_b at_b
+        tries : (attempt : Low) (p : Packed) → pack wa wb ≡ p → AfterPair p
+            → Leads capacity attempt r0 m (Made capacity d r0 m (outcome labels p))
+            → Leads capacity (or_cell (slot d) (slot a) (slot b) attempt rest) r m Q
+        tries attempt p is_p after tried =
+            or_cell_leads capacity small d a b attempt rest r m (outcome labels p) Q apart_a apart_b under_stack
+              inside_ tried (has_word p is_p after) (has_cell p is_p after)
+          where
+            has_word : (p : Packed) → pack wa wb ≡ p → AfterPair p
+                → (n : ℕ) → outcome labels p ≡ some n → n ≢ 0
+                → (r' : Regs) → Kept (made_in d) r r' → r' (slot d) ≡ n → Leads capacity rest r' m Q
+            has_word (word w) _ after n is_n _ r' kept at_d =
+                after r' kept (at_d ∙ sym (some-injective _ _ is_n))
+            has_word too_large _ _ n never _ _ _ _ = absurd (none-ne-some n never)
+            has_word in_a_cell _ _ n is_n not_0 _ _ _ = absurd (not_0 (sym (some-injective _ _ is_n)))
+            has_cell : (p : Packed) → pack wa wb ≡ p → AfterPair p
+                → outcome labels p ≡ some 0
+                → (r' : Regs) (m' : Memory) → Celled capacity d r m (r (slot a)) (r (slot b)) r' m'
+                → Leads capacity rest r' m' Q
+            has_cell (word w) is_p _ zero_ _ _ _ = absurd (not_zero wa wb w is_p (some-injective _ _ zero_))
+            has_cell too_large _ _ never _ _ _ = absurd (none-ne-some 0 never)
+            has_cell in_a_cell _ after _ r' m' it =
+                after r' m'
+                  (subst (λ n. Celled capacity d r m n (number labels wb) r' m') at_a
+                    (subst (λ n. Celled capacity d r m (r (slot a)) n r' m') at_b it))

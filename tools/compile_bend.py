@@ -9,7 +9,7 @@ import pathlib, re, struct, subprocess, sys
 import book
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-LITERAL = re.compile(r"U32\.lit\d+")
+CAPACITY = 2**29  # in words of 8 bytes
 
 
 def base_terms():
@@ -18,47 +18,38 @@ def base_terms():
                 for line in lines if re.match(r'\s*\[?\s*\("', line))
 
 
-def program(text, entry):
-    """The definitions that `entry` needs, and its functions with each caller before its callees."""
+def definitions(text):
     found, base = book.bodies(text), base_terms()
     for name, term in base.items():
         if name in found and book.body(found, name) != term:
             raise SystemExit(f"{name} differs from the definition that the proofs use")
-    terms, order, open_names = {}, [], []
+    return found, base
 
-    def visit(name):
-        if name in open_names:
-            raise SystemExit(f"{name} calls itself, which the compiler does not take")
+
+def reachable(text, entry):
+    (found, base), terms, waiting = definitions(text), {}, [entry]
+    while waiting:
+        name = waiting.pop()
         if name in terms or name in base:
-            return
+            continue
         if name not in found:
             raise SystemExit(f"no definition of {name}")
-        open_names.append(name)
         terms[name] = book.body(found, name)
-        if not LITERAL.fullmatch(name):
-            for callee in re.findall(r'\(ref "([^"]+)"\)', terms[name]):
-                visit(callee)
-            order.insert(0, name)
-        open_names.pop()
-
-    visit(entry)
-    return terms, order
+        waiting += re.findall(r'\(ref "([^"]+)"\)', terms[name])
+    return terms
 
 
-def module(terms, order, numbers):
+def module(terms, entry, numbers):
     entries = "".join(f'("{name}", {term}) ∷\n    ' for name, term in terms.items())
-    names = "".join(f'"{name}" ∷ ' for name in order)
     return f"""from Prim.Native.Nat use ℕ
-from Prim.Native.String use String
+from RattleLanguage.Syntax use Function
 from RattleMini.Source use Source
 from BendMir.Bend use
-    Book, ann, app, efq, erased, lab, lam, many, mat, once, prj, ref, tup, var
-from BendMir.Function use Def, arity
+    Book, all, ann, app, efq, enu, eql, erased, lab, lam, lett, many, mat, min, once, prj, ref, rfl,
+    rwt, sig, tup, typ, var
+from BendMir.Emit use crate_of, main_from, main_of, routines_of, source_of
+from BendMir.Evaluation use with_base
 from BendMir.Mir use payload
-from BendMir.Program use crate_of, source_of
-from BendMir.Read use read_program
-from BendMir.Source use with_base
-from native.List use length
 from std.List use List, [], ◌∷◌
 from std.Option use none, some
 from std.Path use refl, ◌≡◌
@@ -67,26 +58,26 @@ abbrev user : Book
 user =
     {entries}[]
 
-abbrev names : List String
-names = {names}[]
-
-abbrev defs : List Def
-defs = elim (read_program (with_base user) names) [ some found ↦ found | none ↦ [] ]
+abbrev book : Book
+book = with_base user
 
 abbrev arguments : List ℕ
 arguments = {"".join(f"{number} ∷ " for number in numbers)}[]
 
-is_read : read_program (with_base user) names ≡ some defs
-is_read = refl
+abbrev main : Function
+main = elim (main_from book (routines_of book "{entry}" {len(numbers)}) {CAPACITY} arguments) [
+  | some f ↦ f
+  | none ↦ main_of [] [] 0 []
+]
 
-takes_them : arity defs (length defs) ≡ some (length arguments)
-takes_them = refl
+is_compiled : main_from book (routines_of book "{entry}" {len(numbers)}) {CAPACITY} arguments ≡ some main
+is_compiled = refl
 
 abbrev pub value : Source
-value = source_of defs arguments
+value = source_of main
 
 abbrev pub mir : List ℕ
-mir = payload (crate_of defs arguments)
+mir = payload (crate_of main)
 """
 
 
@@ -119,7 +110,8 @@ def main():
         raise SystemExit("an argument does not fit U32")
     export = ROOT / "build/program.bendtt"
     subprocess.run(["bend", source, "-o", str(export)], check=True)
-    text = module(*program(export.read_text(encoding="utf8"), entry), numbers)
+    export = export.read_text(encoding="utf8")
+    text = module(reachable(export, entry), entry, numbers)
     (ROOT / "build/program.antt").write_text(text, encoding="utf8")
     assemble = ["bend-mir", "bash", "/work/tools/assemble.sh", "/work/build/program.antt"]
     if not options:

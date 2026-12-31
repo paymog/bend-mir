@@ -1,0 +1,950 @@
+-- Evaluation with environments gives what BendTT's evaluation gives.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌, ◌%◌, ◌*◌, ◌+◌, ◌-◌
+from Prim.Native.String use String
+from BendMir.Bend use
+    Argument, Book, Quantity, Term, all, ann, app, bound, efq, enu, eql, erased, field, get,
+    is_partial, is_partial_call, is_value, lab, lam, lett, live, mat, meet as lower, min,
+    needs_more, once, prj, reaches, ref, rfl, rwt, same, sig, spine, stuck, substitute, tup, typ,
+    var, waits, walk
+from BendMir.Big use fits, is_settled, spine_joins
+from BendMir.Bits use bits
+from BendMir.Calls use both, result_of
+from BendMir.Code use
+    Operator, body_of, compare, is_usable, minus, operator_of, plus, times, wrapper
+from BendMir.Env use
+    Calls, Enters, Env, Feeds, Gives, Head, Heads, Invokes, One, PartGives, Trees, Value, at, bare,
+    bit_value, closure, comparison, held, if_live, invokes_more, is_leaf, is_node, is_other,
+    is_type, junk, label, named, number, operated, push, trees_more, unit_value, word_value, written
+from BendMir.Low use Low, LowMeets, LowPart, partial_spine, still, still_part, up, up_meets, up_part
+from BendMir.Numbers use u32_term
+from BendMir.Registers use modulus
+from BendMir.Same use
+    Same, SameAll, SameEnv, SameIf, Shape, Walked, a_leaf, a_look, a_node, alive_of, call_is_called,
+    enter, if_alive, if_dead, is_called, leaf_not_node, like, live_field, not_called, look, look_if,
+    more_same, no_same, node_kept, same_label, same_pair, shape, walked, w_lands, w_stuck, w_waits
+from BendMir.Substitution use one_after, substitute_var
+from BendMir.Words use bit, unit, word_of
+from std.Bool use Bool, cond, false, false≢true, true
+from std.List use List, [], append_assoc, append-nil, ◌++◌, ◌∷◌
+from std.Option use Option, none, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub shown : Operator → ℕ → ℕ → Term
+shown plus a b = u32_term ((a + b) % modulus)
+shown minus a b = u32_term ((a + (modulus - b)) % modulus)
+shown times a b = u32_term ((a * b) % modulus)
+shown compare a b = tup once (lab (comparison a b)) unit
+shown Operator.meet a b = tup erased efq unit
+
+cons_not_nil : {A : Type 0} {x : A} {xs : List A} → x ∷ xs ≡ [] → ⊥
+cons_not_nil is = false≢true (ap (λ list. elim list [ [] ↦ true | _ ∷ _ ↦ false ]) is)
+
+reach_stuck : {r : Term} → reaches r ≡ stuck → ⊥
+reach_stuck is = false≢true (sym (ap (λ o. elim o [ reaches _ ↦ true | stuck ↦ false | needs_more ↦ false ]) is))
+
+reach_more : {r : Term} → reaches r ≡ needs_more → ⊥
+reach_more is =
+    false≢true (sym (ap (λ o. elim o [ reaches _ ↦ true | stuck ↦ false | needs_more ↦ false ]) is))
+
+-- The head and the arguments of a call.
+abbrev call_of : Term → List Argument → Option (String × List Argument)
+call_of (app q f x) ys = call_of f ((q, x) ∷ ys)
+call_of (ref k) ys = some (k, ys)
+call_of _ _ = none
+
+call_of_spine : (f : Term) (xs ys : List Argument) → call_of (spine f xs) ys ≡ call_of f (xs ++ ys)
+call_of_spine f [] ys = refl
+call_of_spine f (x ∷ xs) ys = call_of_spine (app x.0 f x.1) xs ys
+
+pub one_call : (k j : String) (xs ys : List Argument)
+    → spine (ref k) xs ≡ spine (ref j) ys
+    → (k ≡ j) × (xs ≡ ys)
+one_call k j xs ys is =
+    let it : (k, xs) ≡ (j, ys) = some-injective _ _
+      (ap (λ list. some (k, list)) (sym (append-nil xs)) ∙ sym (call_of_spine (ref k) xs [])
+        ∙ ap (λ t. call_of t []) is ∙ call_of_spine (ref j) ys []
+        ∙ ap (λ list. some (j, list)) (append-nil ys)) in
+    (ap (λ p. p.0) it, ap (λ p. p.1) it)
+
+mod _ (book : Book) where
+  partial_is_called : (g : Term) (xs : List Argument)
+      → is_partial_call book g xs ≡ true
+      → is_called g ≡ true
+  partial_is_called (app q f x) xs it = partial_is_called f _ (both _ _ it).1
+  partial_is_called (ref k) xs it = refl
+  partial_is_called (var i) xs it = absurd (false≢true it)
+  partial_is_called (ann a b) xs it = absurd (false≢true it)
+  partial_is_called (lam p f) xs it = absurd (false≢true it)
+  partial_is_called (tup p a b) xs it = absurd (false≢true it)
+  partial_is_called (prj h) xs it = absurd (false≢true it)
+  partial_is_called (lab k) xs it = absurd (false≢true it)
+  partial_is_called (mat k h m) xs it = absurd (false≢true it)
+  partial_is_called efq xs it = absurd (false≢true it)
+  partial_is_called (lett p a b) xs it = absurd (false≢true it)
+  partial_is_called (typ a) xs it = absurd (false≢true it)
+  partial_is_called (min a b) xs it = absurd (false≢true it)
+  partial_is_called (all p a b) xs it = absurd (false≢true it)
+  partial_is_called (sig p a b) xs it = absurd (false≢true it)
+  partial_is_called (enu ks) xs it = absurd (false≢true it)
+  partial_is_called (eql a b c) xs it = absurd (false≢true it)
+  partial_is_called rfl xs it = absurd (false≢true it)
+  partial_is_called (rwt a b c) xs it = absurd (false≢true it)
+
+  pub settled_value : (t : Term) → is_settled t ≡ true → is_value book t ≡ true
+  settled_value (var i) it = absurd (false≢true it)
+  settled_value (ref k) it = absurd (false≢true it)
+  settled_value (ann a b) it = absurd (false≢true it)
+  settled_value (lam p f) _ = refl
+  settled_value (app p a b) it = absurd (false≢true it)
+  settled_value (tup p a b) it = absurd (false≢true it)
+  settled_value (prj h) _ = refl
+  settled_value (lab k) _ = refl
+  settled_value (mat k h m) _ = refl
+  settled_value efq _ = refl
+  settled_value (lett p a b) it = absurd (false≢true it)
+  settled_value (typ a) _ = refl
+  settled_value (min a b) it = absurd (false≢true it)
+  settled_value (all p a b) _ = refl
+  settled_value (sig p a b) _ = refl
+  settled_value (enu ks) _ = refl
+  settled_value (eql a b c) _ = refl
+  settled_value rfl _ = refl
+  settled_value (rwt a b c) it = absurd (false≢true it)
+
+  -- A step ends in a value.
+  mutual
+    pub final : {n : ℕ} {t v : Term} → Low book true n t v → is_value book v ≡ true
+    final (Low.l_settled _ t it) = settled_value t it
+    final (Low.l_partial _ k it) = it
+    final (Low.l_unfolds _ _ _ _ _ _ _ it) = final it
+    final (Low.l_annotated _ _ _ _ it) = final it
+    final (Low.l_pairs _ q a b c d x y) = rw (final_part x, final y) refl
+    final (Low.l_applied _ _ _ _ _ _ _ _ b c) = final_meets (final_part b) c
+    final (Low.l_let _ _ _ _ _ _ _ _ it) = final it
+    final (Low.l_rewrites _ _ _ _ _ it) = final it
+    final (Low.l_least _ _ _ _ _ _ _ _ _) = refl
+
+    final_part : {n : ℕ} {q : Quantity} {x y : Term}
+        → LowPart book true n q x y
+        → cond (live q) (is_value book y) true ≡ true
+    final_part (LowPart.l_alive _ q x y l it) = rw (l, final it) refl
+    final_part (LowPart.l_dead _ q x l) = rw l refl
+
+    final_meets : {n : ℕ} {q : Quantity} {g y v : Term}
+        → cond (live q) (is_value book y) true ≡ true
+        → LowMeets book true n q g y v
+        → is_value book v ≡ true
+    final_meets value (LowMeets.l_lam _ _ _ _ _ _ _ it) = final it
+    final_meets value (LowMeets.l_prj _ _ _ _ _ _ _ _ it) = final it
+    final_meets value (LowMeets.l_hit _ _ _ _ _ _ _ _ _ it) = final it
+    final_meets value (LowMeets.l_miss _ _ _ _ _ _ _ _ _ it) = final it
+    final_meets value (LowMeets.l_more _ q g y it) = rw (value, it) refl
+    final_meets value (LowMeets.l_call _ _ _ _ _ _ _ _ _ _ _ _ _ it) = final it
+
+  -- ---- Numbers
+
+  same_unit : (V : Value) → Same book V unit → V ≡ unit_value
+  same_unit V it = same_label book V "()" it
+
+  boxed : (k : String) (V : Value) (a : Term) (A : Value)
+      → ((X : Value) → Same book X a → X ≡ A)
+      → Same book V (tup once (lab k) a)
+      → V ≡ Value.both (label k) A
+  boxed k V a A each it =
+      let own = same_pair book V once (lab k) a it in
+      own.2 ∙ ap (λ X. Value.both X own.1) (same_label book own.0 k (alive_of book once own.0 _ refl own.3).1)
+        ∙ ap (Value.both (label k)) (each own.1 own.4)
+
+  beside : (V : Value) (a b : Term) (A B : Value)
+      → ((X : Value) → Same book X a → X ≡ A)
+      → ((X : Value) → Same book X b → X ≡ B)
+      → Same book V (tup once a b)
+      → V ≡ Value.both A B
+  beside V a b A B one two it =
+      let own = same_pair book V once a b it in
+      own.2 ∙ ap (λ X. Value.both X own.1) (one own.0 (alive_of book once own.0 _ refl own.3).1)
+        ∙ ap (Value.both A) (two own.1 own.4)
+
+  same_bit : (b : Bool) (V : Value) → Same book V (bit b) → V ≡ bit_value b
+  same_bit true V it = boxed "True" V unit unit_value same_unit it
+  same_bit false V it = boxed "False" V unit unit_value same_unit it
+
+  same_word : (xs : List Bool) (V : Value) → Same book V (word_of xs) → V ≡ word_value xs
+  same_word [] V it = boxed "WNil" V unit unit_value same_unit it
+  same_word (x ∷ xs) V it =
+      boxed "WCon" V _ _
+        (λ X it. beside X _ _ _ _ (same_bit x)
+          (λ X it. beside X _ _ _ _ (same_word xs) same_unit it) it) it
+
+  pub same_number : (n : ℕ) (V : Value) → Same book V (u32_term n) → V ≡ number n
+  same_number n V it =
+      boxed "U32" V _ _ (λ X it. beside X _ _ _ _ (same_word (bits n)) same_unit it) it
+
+  pair_same : (A B : Value) (a b : Term)
+      → is_value book a ≡ true
+      → Same book A a
+      → Same book B b
+      → Same book (Value.both A B) (tup once a b)
+  pair_same A B a b value x y = Same.s_both once A B a b (if_alive once A a refl value x) y
+
+  unit_same : Same book unit_value unit
+  unit_same = Same.s_label "()"
+
+  bit_same : (b : Bool) → Same book (bit_value b) (bit b)
+  bit_same true = pair_same _ _ _ _ refl (Same.s_label "True") unit_same
+  bit_same false = pair_same _ _ _ _ refl (Same.s_label "False") unit_same
+
+  pub word_is_value : (xs : List Bool) → is_value book (word_of xs) ≡ true
+  word_is_value [] = refl
+  word_is_value (x ∷ xs) = rw (word_is_value xs) refl
+
+  word_same : (xs : List Bool) → Same book (word_value xs) (word_of xs)
+  word_same [] = pair_same _ _ _ _ refl (Same.s_label "WNil") unit_same
+  word_same (x ∷ xs) =
+      pair_same _ _ _ _ refl (Same.s_label "WCon") (pair_same _ _ _ _ refl (bit_same x)
+        (pair_same _ _ _ _ (word_is_value xs) (word_same xs) unit_same))
+
+  number_same : (n : ℕ) → Same book (number n) (u32_term n)
+  number_same n =
+      pair_same _ _ _ _ refl (Same.s_label "U32")
+        (pair_same _ _ _ _ (word_is_value (bits n)) (word_same (bits n)) unit_same)
+
+  shown_same : (o : Operator) (a b : ℕ) → Same book (operated o a b) (shown o a b)
+  shown_same plus a b = number_same _
+  shown_same minus a b = number_same _
+  shown_same times a b = number_same _
+  shown_same compare a b = pair_same _ _ _ _ refl (Same.s_label _) unit_same
+  shown_same Operator.meet a b = Same.s_both erased junk unit_value efq unit (if_dead erased _ _ refl) unit_same
+
+  found_in : (body : Option Term) (xs : List Argument)
+      → waits book body xs ≡ true
+      → (t : Term) × (body ≡ some t) × (is_partial (walk t [] xs) ≡ true)
+  found_in none xs it = absurd (false≢true it)
+  found_in (some t) xs it = (t, refl, it)
+
+  -- What cannot be a function value.
+  inert : {n : ℕ} {q : Quantity} {g y v : Term}
+      → is_called g ≡ false
+      → is_node g ≡ false
+      → LowMeets book true n q g y v
+      → ⊥
+  inert called node (LowMeets.l_lam _ _ _ _ _ _ _ _) = false≢true (sym node)
+  inert called node (LowMeets.l_prj _ _ _ _ _ _ _ _ _) = false≢true (sym node)
+  inert called node (LowMeets.l_hit _ _ _ _ _ _ _ _ _ _) = false≢true (sym node)
+  inert called node (LowMeets.l_miss _ _ _ _ _ _ _ _ _ _) = false≢true (sym node)
+  inert called node (LowMeets.l_more _ _ g _ it) = false≢true (sym called ∙ partial_is_called g _ it)
+  inert called node (LowMeets.l_call _ _ k xs g _ _ _ _ is _ _ _ _) = not_called book g k xs called is
+
+  type_not_called : (t : Term) → is_type t ≡ true → is_called t ≡ false
+  type_not_called (var i) it = absurd (false≢true it)
+  type_not_called (ref k) it = absurd (false≢true it)
+  type_not_called (ann a b) it = absurd (false≢true it)
+  type_not_called (lam p f) it = absurd (false≢true it)
+  type_not_called (app p a b) it = absurd (false≢true it)
+  type_not_called (tup p a b) it = absurd (false≢true it)
+  type_not_called (prj h) it = absurd (false≢true it)
+  type_not_called (lab k) it = absurd (false≢true it)
+  type_not_called (mat k h m) it = absurd (false≢true it)
+  type_not_called efq it = absurd (false≢true it)
+  type_not_called (lett p a b) it = absurd (false≢true it)
+  type_not_called (typ a) _ = refl
+  type_not_called (min a b) it = absurd (false≢true it)
+  type_not_called (all p a b) _ = refl
+  type_not_called (sig p a b) _ = refl
+  type_not_called (enu ks) _ = refl
+  type_not_called (eql a b c) _ = refl
+  type_not_called rfl _ = refl
+  type_not_called (rwt a b c) it = absurd (false≢true it)
+
+  type_not_node : (t : Term) → is_type t ≡ true → is_node t ≡ false
+  type_not_node (var i) it = absurd (false≢true it)
+  type_not_node (ref k) it = absurd (false≢true it)
+  type_not_node (ann a b) it = absurd (false≢true it)
+  type_not_node (lam p f) it = absurd (false≢true it)
+  type_not_node (app p a b) it = absurd (false≢true it)
+  type_not_node (tup p a b) it = absurd (false≢true it)
+  type_not_node (prj h) it = absurd (false≢true it)
+  type_not_node (lab k) it = absurd (false≢true it)
+  type_not_node (mat k h m) it = absurd (false≢true it)
+  type_not_node efq it = absurd (false≢true it)
+  type_not_node (lett p a b) it = absurd (false≢true it)
+  type_not_node (typ a) _ = refl
+  type_not_node (min a b) it = absurd (false≢true it)
+  type_not_node (all p a b) _ = refl
+  type_not_node (sig p a b) _ = refl
+  type_not_node (enu ks) _ = refl
+  type_not_node (eql a b c) _ = refl
+  type_not_node rfl _ = refl
+  type_not_node (rwt a b c) it = absurd (false≢true it)
+
+  -- How a call that waits meets an argument.
+  data CallMeets (n : ℕ) (q : Quantity) (g y v : Term) : Type 0 where
+    c_more : is_partial_call book g [ (q, y) ] ≡ true → v ≡ app q g y → CallMeets n q g y v
+    c_call : (k : String) (xs : List Argument) (body r : Term)
+        → g ≡ spine (ref k) xs
+        → get book k ≡ some body
+        → walk body [] (xs ++ [ (q, y) ]) ≡ reaches r
+        → Low book true n r v
+        → CallMeets n q g y v
+
+  call_meets : {m : ℕ} (n : ℕ) (q : Quantity) (g y v : Term)
+      → m ≤ suc n
+      → is_node g ≡ false
+      → LowMeets book true m q g y v
+      → CallMeets n q g y v
+  call_meets n q _ y v le node (LowMeets.l_lam _ _ _ _ _ _ _ _) = absurd (false≢true (sym node))
+  call_meets n q _ _ v le node (LowMeets.l_prj _ _ _ _ _ _ _ _ _) = absurd (false≢true (sym node))
+  call_meets n q _ _ v le node (LowMeets.l_hit _ _ _ _ _ _ _ _ _ _) = absurd (false≢true (sym node))
+  call_meets n q _ _ v le node (LowMeets.l_miss _ _ _ _ _ _ _ _ _ _) = absurd (false≢true (sym node))
+  call_meets n q g y _ le node (LowMeets.l_more _ _ _ _ it) = c_more it refl
+  call_meets n q g y v le node (LowMeets.l_call m _ k xs _ _ body r _ is in_book _ lands it) =
+      c_call k xs body r is in_book lands (up book true n (omega only le) it)
+
+  call_not_node : (g : Term) → is_called g ≡ true → is_node g ≡ false
+  call_not_node (var i) it = absurd (false≢true it)
+  call_not_node (ref k) _ = refl
+  call_not_node (ann a b) it = absurd (false≢true it)
+  call_not_node (lam p f) it = absurd (false≢true it)
+  call_not_node (app q a b) _ = refl
+  call_not_node (tup p a b) it = absurd (false≢true it)
+  call_not_node (prj h) it = absurd (false≢true it)
+  call_not_node (lab k) it = absurd (false≢true it)
+  call_not_node (mat k h m) it = absurd (false≢true it)
+  call_not_node efq it = absurd (false≢true it)
+  call_not_node (lett p a b) it = absurd (false≢true it)
+  call_not_node (typ a) it = absurd (false≢true it)
+  call_not_node (min a b) it = absurd (false≢true it)
+  call_not_node (all p a b) it = absurd (false≢true it)
+  call_not_node (sig p a b) it = absurd (false≢true it)
+  call_not_node (enu ks) it = absurd (false≢true it)
+  call_not_node (eql a b c) it = absurd (false≢true it)
+  call_not_node rfl it = absurd (false≢true it)
+  call_not_node (rwt a b c) it = absurd (false≢true it)
+
+  only_closure : (t : Term) (E : Env) (Xs : List Value) (V : Value)
+      → is_node t ≡ true
+      → Xs ≡ []
+      → Trees book t E Xs V
+      → V ≡ closure t E
+  only_closure t E _ _ node empty (Trees.t_stop _ _ _) = refl
+  only_closure t E _ V node empty (Trees.t_node _ _ _ _ _ _ _) = absurd (cons_not_nil empty)
+  only_closure _ E Xs V node empty (Trees.t_look _ _ _ _ _ _ _ _) = absurd (false≢true node)
+  only_closure t E Xs V node empty (Trees.t_leaf _ _ _ _ _ _ leaf _ _) = absurd (leaf_not_node t leaf node)
+
+  entered : (t : Term) (E : Env) (Y V : Value) → is_node t ≡ true → Trees book t E [ Y ] V → One book (closure t E) Y V
+  entered t E Y V node (Trees.t_node _ _ _ _ _ _ it) = it
+  entered _ E Y V node (Trees.t_look _ _ _ _ _ _ _ _) = absurd (false≢true node)
+  entered t E Y V node (Trees.t_leaf _ _ _ _ _ _ leaf _ _) = absurd (leaf_not_node t leaf node)
+
+  positive : {n : ℕ} {t v : Term} → Low book true n t v → 0 < n
+  positive (Low.l_settled _ _ _) = omega
+  positive (Low.l_partial _ _ _) = omega
+  positive (Low.l_unfolds _ _ _ _ _ _ _ _) = omega
+  positive (Low.l_annotated _ _ _ _ _) = omega
+  positive (Low.l_pairs _ _ _ _ _ _ _ _) = omega
+  positive (Low.l_applied _ _ _ _ _ _ _ _ _ _) = omega
+  positive (Low.l_let _ _ _ _ _ _ _ _ _) = omega
+  positive (Low.l_rewrites _ _ _ _ _ _) = omega
+  positive (Low.l_least _ _ _ _ _ _ _ _ _) = omega
+
+  positive_meets : {n : ℕ} {q : Quantity} {g y v : Term} → LowMeets book true n q g y v → 0 < n
+  positive_meets (LowMeets.l_lam _ _ _ _ _ _ _ _) = omega
+  positive_meets (LowMeets.l_prj _ _ _ _ _ _ _ _ _) = omega
+  positive_meets (LowMeets.l_hit _ _ _ _ _ _ _ _ _ _) = omega
+  positive_meets (LowMeets.l_miss _ _ _ _ _ _ _ _ _ _) = omega
+  positive_meets (LowMeets.l_more _ _ _ _ _) = omega
+  positive_meets (LowMeets.l_call _ _ _ _ _ _ _ _ _ _ _ _ _ _) = omega
+
+  if_live_of : {q : Quantity} {t : Term} {E : Env} {V : Value} → PartGives book q t E V → if_live q V ≡ V
+  if_live_of (PartGives.p_live q _ _ _ l _) = rw l refl
+  if_live_of (PartGives.p_dead q _ _ l) = rw l refl
+
+  pub operate_at : (k : String) (o : Operator) (a b : ℕ)
+      → operator_of k ≡ some o
+      → a < modulus
+      → b < modulus
+      → Trees book (app once (app once (ref k) (var 1)) (var 0)) (push (number b) (push (number a) bare)) []
+        (operated o a b)
+  operate_at k o a b is small_a small_b =
+      let E = push (number b) (push (number a) bare) in
+      Trees.t_leaf _ E (named k) (number a ∷ number b ∷ []) [] (operated o a b) refl
+        (Heads.h_app once (app once (ref k) (var 1)) (var 0) E (named k) [ number a ] (number b) _
+          (Heads.h_app once (ref k) (var 1) E (named k) [] (number a) _ (Heads.h_ref k E)
+            (PartGives.p_live once (var 1) E (number a) refl (Gives.g_var 1 E)) refl)
+          (PartGives.p_live once (var 0) E (number b) refl (Gives.g_var 0 E)) refl)
+        (Invokes.i_named k _ _ (Calls.c_operator k o a b is small_a small_b))
+
+  -- ---- The simulation
+
+  abbrev pub Low' : ℕ → Term → Term → Type 0
+  Low' = Low book true
+
+  mod _
+      (usable_body : (k : String) (body : Term) → get book k ≡ some body → is_usable [] body ≡ true)
+      (early : (k : String) (o : Operator) (body : Term) (r : Term)
+        → operator_of k ≡ some o
+        → get book k ≡ some body
+        → walk body [] [] ≡ reaches r
+        → ⊥)
+      (early_one : (k : String) (o : Operator) (body : Term) (x : Argument) (r : Term)
+        → operator_of k ≡ some o
+        → get book k ≡ some body
+        → walk body [] [ x ] ≡ reaches r
+        → ⊥)
+      (enough : (k : String) (o : Operator) (x y : Argument)
+        → operator_of k ≡ some o
+        → waits book (get book k) (x ∷ y ∷ []) ≡ true
+        → ⊥)
+      (right : (n : ℕ) (k : String) (o : Operator) (body : Term) (x y : Argument) (r v : Term)
+        → operator_of k ≡ some o
+        → get book k ≡ some body
+        → fits k (x ∷ y ∷ []) ≡ true
+        → walk body [] (x ∷ y ∷ []) ≡ reaches r
+        → Low book true n r v
+        → (a : ℕ) × (b : ℕ) × (live x.0 ≡ true) × (live y.0 ≡ true) × (x.1 ≡ u32_term a)
+          × (y.1 ≡ u32_term b) × (a < modulus) × (b < modulus) × (v ≡ shown o a b)) where
+    data Found (t : Term) (E : Env) (v : Term) : Type 0 where
+      found : (h : Head) (Xs : List Value) (V : Value)
+          → Heads book t E h Xs
+          → Invokes book h Xs V
+          → Same book V v
+          → Found t E v
+
+    abbrev Func : ℕ → Type 0
+    Func n = (t : Term) (flags : List Bool) (E : Env) (e : List Term) (v : Term)
+        → SameEnv book flags E e
+        → is_usable flags t ≡ true
+        → Low' n (substitute (bound e) t) v
+        → Found t E v
+
+    abbrev Met : ℕ → Type 0
+    Met n = (q : Quantity) (G Y : Value) (g y v : Term)
+        → Same book G g
+        → SameIf book q Y y
+        → LowMeets book true n q g y v
+        → (V : Value) × One book G Y V × Same book V v
+
+    -- An expression's value, from its head and arguments.
+    gives_of : {t : Term} {E : Env} (h : Head) (Xs : List Value) (V : Value)
+        → Heads book t E h Xs
+        → Invokes book h Xs V
+        → Gives book t E V
+    gives_of _ _ V (Heads.h_ref k E) (Invokes.i_named _ _ _ it) = Gives.g_ref k E V it
+    gives_of _ _ V (Heads.h_node t E node) (Invokes.i_written _ _ _ _ it) =
+        subst (Gives book t E) (sym (only_closure t E [] V node refl it)) (Gives.g_node t E node)
+    gives_of _ _ _ (Heads.h_other t E v other it) (Invokes.i_held _ _ _ (Feeds.f_none _)) = it
+    gives_of h Xs V (Heads.h_app q f x E _ ys v _ one two is) it =
+        Gives.g_app q f x E h Xs V (Heads.h_app q f x E h ys v Xs one two is) it
+
+    mod _ (n : ℕ) (func : Func n) (met : Met n) where
+      expr : (t : Term) (flags : List Bool) (E : Env) (e : List Term) (v : Term)
+          → SameEnv book flags E e
+          → is_usable flags t ≡ true
+          → Low' n (substitute (bound e) t) v
+          → (V : Value) × Gives book t E V × Same book V v
+      expr t flags E e v env usable it = by (func t flags E e v env usable it)
+        where
+          by : Found t E v → (V : Value) × Gives book t E V × Same book V v
+          by (found h Xs V heads it same) = (V, gives_of h Xs V heads it, same)
+
+      part : (q : Quantity) (t : Term) (flags : List Bool) (E : Env) (e : List Term) (v : Term)
+          → SameEnv book flags E e
+          → cond (live q) (is_usable flags t) true ≡ true
+          → LowPart book true n q (substitute (bound e) t) v
+          → (V : Value) × PartGives book q t E V × SameIf book q V v
+      part q t flags E e v env usable (LowPart.l_alive _ _ _ _ l it) =
+          let own = expr t flags E e v env
+            (subst (λ b. cond b (is_usable flags t) true ≡ true) l usable) it in
+          (own.0, PartGives.p_live q t E own.0 l own.1, if_alive q own.0 v l (final it) own.2)
+      part q t flags E e _ env usable (LowPart.l_dead _ _ _ l) =
+          (junk, PartGives.p_dead q t E l, if_dead q junk _ l)
+
+      split : (m : ℕ)
+          → m ≤ n
+          → (q : Quantity) (f x h : Term)
+          → Low' m (app q f x) h
+          → (g : Term) × (y : Term) × Low' n f g × LowPart book true n q x y × LowMeets book true n q g y h
+      split _ le q f x h (Low.l_settled _ _ never) = absurd (false≢true never)
+      split _ le q f x h (Low.l_applied m _ _ _ g y _ a b c) =
+          (g, y, up book true n (omega only le) a, up_part book true n (omega only le) b,
+            up_meets book true n (omega only le) c)
+
+      -- A function value and its arguments, one at a time.
+      data Fed : Term → List Argument → Term → Type 0 where
+        fed_all : (g : Term) → Fed g [] g
+        fed_one : (q : Quantity) (g x h v : Term) (xs : List Argument)
+            → LowMeets book true n q g x h
+            → Fed h xs v
+            → Fed g ((q, x) ∷ xs) v
+
+      peel : (f : Term) (Xs : List Value) (xs : List Argument) (v : Term)
+          → SameAll book Xs xs
+          → Low' n (spine f xs) v
+          → (g : Term) × Low' n f g × Fed g xs v
+      peel f _ _ v no_same it = (v, it, fed_all v)
+      peel f _ _ v (more_same q X x Xs xs given rest) it =
+          let later = peel (app q f x) Xs xs v rest it in
+          by later.0 later.2 later.1
+        where
+          value : cond (live q) (is_value book x) true ≡ true
+          value = elim given [ if_alive _ _ _ l is _ ↦ rw (l, is) refl | if_dead _ _ _ l ↦ rw l refl ]
+          by : (h : Term)
+              → Fed h xs v
+              → Low' n (app q f x) h
+              → (g : Term) × Low' n f g × Fed g ((q, x) ∷ xs) v
+          by h fed it =
+              let own = split n omega q f x h it in
+              let is = still_part book true q x own.1 value (λ value w. still book true x w value) own.3 in
+              (own.0, own.2,
+                fed_one q own.0 x h v xs (subst (λ y. LowMeets book true n q own.0 y h) is own.4) fed)
+
+      feed : (P : List Value → Value → Type 0)
+          → ((Zs : List Value) (G Y V : Value) → P Zs G → One book G Y V → P (Zs ++ [ Y ]) V)
+          → (Zs : List Value) (G : Value) (g : Term) (Xs : List Value) (xs : List Argument) (v : Term)
+          → P Zs G
+          → Same book G g
+          → SameAll book Xs xs
+          → Fed g xs v
+          → (V : Value) × P (Zs ++ Xs) V × Same book V v
+      feed P more Zs G g _ _ _ it same no_same (fed_all _) =
+          (G, subst (λ list. P list G) (sym (append-nil Zs)) it, same)
+      feed P more Zs G g _ _ v it same (more_same q X x Xs xs given rest) (fed_one _ _ _ h _ _ one fed) =
+          let next = met q G X g x h same given one in
+          let last = feed P more (Zs ++ [ X ]) next.0 h Xs xs v (more Zs G X next.0 it next.1) next.2
+            rest fed in
+          (last.0, subst (λ list. P list last.0) (append_assoc Zs [ X ] Xs) last.1, last.2)
+
+      leaf_tree : (t : Term) (flags : List Bool) (E : Env) (e : List Term) (Xs : List Value)
+          (xs : List Argument) (v : Term)
+          → is_leaf t ≡ true
+          → SameEnv book flags E e
+          → is_usable flags t ≡ true
+          → SameAll book Xs xs
+          → Low' n (spine (substitute (bound e) t) xs) v
+          → (V : Value) × Trees book t E Xs V × Same book V v
+      leaf_tree t flags E e Xs xs v leaf env usable given it =
+          let own = peel (substitute (bound e) t) Xs xs v given it in
+          by own.0 own.2 (func t flags E e own.0 env usable own.1)
+        where
+          by : (g : Term)
+              → Fed g xs v
+              → Found t E g
+              → (V : Value) × Trees book t E Xs V × Same book V v
+          by g fed (found h Zs G heads it same) =
+              let last = feed (Invokes book h) (λ Zs G Y V. invokes_more book h Zs G Y V) Zs G g Xs xs v
+                it same given fed in
+              (last.0, Trees.t_leaf t E h Zs Xs last.0 leaf heads last.1, last.2)
+
+      node_tree : (t : Term) (flags : List Bool) (E : Env) (e : List Term) (Xs : List Value)
+          (xs : List Argument) (v : Term)
+          → is_node t ≡ true
+          → SameEnv book flags E e
+          → is_usable flags t ≡ true
+          → SameAll book Xs xs
+          → Low' n (spine (substitute (bound e) t) xs) v
+          → (V : Value) × Trees book t E Xs V × Same book V v
+      node_tree t flags E e Xs xs v node env usable given it =
+          let own = peel (substitute (bound e) t) Xs xs v given it in
+          let is = still book true (substitute (bound e) t) own.0
+            (node_value (substitute (bound e) t) (node_kept (bound e) t node)) own.1 in
+          feed (Trees book t E) (λ Zs G Y V. trees_more book t E Zs G Y V) [] (closure t E) own.0 Xs xs v
+            (Trees.t_stop t E node) (Same.s_node t own.0 flags E e node env usable is) given own.2
+        where
+          node_value : (t : Term) → is_node t ≡ true → is_value book t ≡ true
+          node_value (var i) it = absurd (false≢true it)
+          node_value (ref k) it = absurd (false≢true it)
+          node_value (ann a b) it = absurd (false≢true it)
+          node_value (lam p f) _ = refl
+          node_value (app p a b) it = absurd (false≢true it)
+          node_value (tup p a b) it = absurd (false≢true it)
+          node_value (prj h) _ = refl
+          node_value (lab k) it = absurd (false≢true it)
+          node_value (mat k h m) _ = refl
+          node_value efq _ = refl
+          node_value (lett p a b) it = absurd (false≢true it)
+          node_value (typ a) it = absurd (false≢true it)
+          node_value (min a b) it = absurd (false≢true it)
+          node_value (all p a b) it = absurd (false≢true it)
+          node_value (sig p a b) it = absurd (false≢true it)
+          node_value (enu ks) it = absurd (false≢true it)
+          node_value (eql a b c) it = absurd (false≢true it)
+          node_value rfl it = absurd (false≢true it)
+          node_value (rwt a b c) it = absurd (false≢true it)
+
+      tree : (t : Term) (flags : List Bool) (E : Env) (e : List Term) (Xs : List Value)
+          (xs : List Argument) (v : Term)
+          → SameEnv book flags E e
+          → is_usable flags t ≡ true
+          → SameAll book Xs xs
+          → Low' n (spine (substitute (bound e) t) xs) v
+          → (V : Value) × Trees book t E Xs V × Same book V v
+      tree (app q f x) flags E e Xs xs v env usable given it =
+          by x usable it (shape (app q f x))
+            (λ Ys ys all it. tree f flags E e Ys ys v env (both _ _ usable).0 all it)
+        where
+          by : (x : Term)
+              → is_usable flags (app q f x) ≡ true
+              → Low' n (spine (substitute (bound e) (app q f x)) xs) v
+              → Shape (app q f x)
+              → ((Ys : List Value) (ys : List Argument)
+                → SameAll book Ys ys
+                → Low' n (spine (substitute (bound e) f) ys) v
+                → (V : Value) × Trees book f E Ys V × Same book V v)
+              → (V : Value) × Trees book (app q f x) E Xs V × Same book V v
+          by x usable it (a_node _ never) _ = absurd (false≢true never)
+          by x usable it (a_leaf _ leaf) _ =
+              leaf_tree (app q f x) flags E e Xs xs v leaf env usable given it
+          by _ usable it (a_look _ _ i takes_it) inner =
+              let last = inner (if_live q (at E i) ∷ Xs) ((q, bound e i) ∷ xs)
+                (more_same q _ (bound e i) Xs xs (look_if book q flags E e i env (both _ _ usable).1) given)
+                it in
+              (last.0, Trees.t_look q f i E Xs last.0 takes_it last.1, last.2)
+      tree (var i) flags E e Xs xs v env usable given it =
+          leaf_tree (var i) flags E e Xs xs v refl env usable given it
+      tree (ref k) flags E e Xs xs v env usable given it =
+          leaf_tree (ref k) flags E e Xs xs v refl env usable given it
+      tree (ann a b) flags E e Xs xs v env usable given it =
+          leaf_tree (ann a b) flags E e Xs xs v refl env usable given it
+      tree (lam p f) flags E e Xs xs v env usable given it =
+          node_tree (lam p f) flags E e Xs xs v refl env usable given it
+      tree (tup p a b) flags E e Xs xs v env usable given it =
+          leaf_tree (tup p a b) flags E e Xs xs v refl env usable given it
+      tree (prj h) flags E e Xs xs v env usable given it =
+          node_tree (prj h) flags E e Xs xs v refl env usable given it
+      tree (lab k) flags E e Xs xs v env usable given it =
+          leaf_tree (lab k) flags E e Xs xs v refl env usable given it
+      tree (mat k h m) flags E e Xs xs v env usable given it =
+          node_tree (mat k h m) flags E e Xs xs v refl env usable given it
+      tree efq flags E e Xs xs v env usable given it =
+          node_tree efq flags E e Xs xs v refl env usable given it
+      tree (lett p a b) flags E e Xs xs v env usable given it =
+          leaf_tree (lett p a b) flags E e Xs xs v refl env usable given it
+      tree (typ a) flags E e Xs xs v env usable given it =
+          leaf_tree (typ a) flags E e Xs xs v refl env usable given it
+      tree (min a b) flags E e Xs xs v env usable given it =
+          leaf_tree (min a b) flags E e Xs xs v refl env usable given it
+      tree (all p a b) flags E e Xs xs v env usable given it =
+          leaf_tree (all p a b) flags E e Xs xs v refl env usable given it
+      tree (sig p a b) flags E e Xs xs v env usable given it =
+          leaf_tree (sig p a b) flags E e Xs xs v refl env usable given it
+      tree (enu ks) flags E e Xs xs v env usable given it =
+          leaf_tree (enu ks) flags E e Xs xs v refl env usable given it
+      tree (eql a b c) flags E e Xs xs v env usable given it =
+          leaf_tree (eql a b c) flags E e Xs xs v refl env usable given it
+      tree rfl flags E e Xs xs v env usable given it =
+          leaf_tree rfl flags E e Xs xs v refl env usable given it
+      tree (rwt a b c) flags E e Xs xs v env usable given it =
+          leaf_tree (rwt a b c) flags E e Xs xs v refl env usable given it
+
+      -- A call's body, from the walk's result.
+      run_body : (t : Term) (flags : List Bool) (E : Env) (e : List Term) (Xs : List Value)
+          (xs : List Argument) (r v : Term)
+          → SameEnv book flags E e
+          → is_usable flags t ≡ true
+          → SameAll book Xs xs
+          → walk t e xs ≡ reaches r
+          → Low' n r v
+          → (V : Value) × Trees book t E Xs V × Same book V v
+      run_body t flags E e Xs xs r v env usable given is it =
+          by (walked book t flags E Xs e xs env usable given)
+        where
+          by : Walked book t E Xs e xs → (V : Value) × Trees book t E Xs V × Same book V v
+          by (w_stuck never) = absurd (reach_stuck (sym is ∙ never))
+          by (w_waits _ _ _ _ _ _ _ _ never _) = absurd (reach_more (sym is ∙ never))
+          by (w_lands u flags D d Ys ys leaf env usable given lands back) =
+              let last = leaf_tree u flags D d Ys ys v leaf env usable given
+                (subst (λ r. Low' n r v) (ap result_of (sym is ∙ lands)) it) in
+              (last.0, back last.0 last.1, last.2)
+
+      node_meets : (t : Term) (flags : List Bool) (E : Env) (e : List Term) (q : Quantity) (Y : Value)
+          (y v : Term)
+          → is_node t ≡ true
+          → SameEnv book flags E e
+          → is_usable flags t ≡ true
+          → SameIf book q Y y
+          → LowMeets book true (suc n) q (substitute (bound e) t) y v
+          → (V : Value) × One book (closure t E) Y V × Same book V v
+      node_meets (lam p f) flags E e q Y y v _ env usable given (LowMeets.l_lam _ _ _ _ _ _ fine it) =
+          let last = tree f (live p ∷ flags) (push (if_live p Y) E) (y ∷ e) [] [] v
+            (enter book p q flags Y E y e fine given env) usable no_same
+            (subst (λ t. Low' n t v) (one_after y e f) it) in
+          (last.0, Enters.n_lam p f E Y [] last.0 last.1, last.2)
+      node_meets (prj h) flags E e q Y _ v _ env usable given (LowMeets.l_prj _ _ r _ a b _ l it) =
+          let own = alive_of book q Y (tup r a b) l given in
+          let parts = same_pair book Y r a b own.1 in
+          let last = tree h flags E e (parts.0 ∷ parts.1 ∷ []) ((field r q, a) ∷ (q, b) ∷ []) v env usable
+            (more_same _ parts.0 a _ _ (like book (field r q) r parts.0 a (live_field r q l) parts.3)
+              (more_same q parts.1 b _ _ (if_alive q parts.1 b l (both _ _ own.0).1 parts.4) no_same)) it in
+          (last.0, subst (λ Y. Enters book (prj h) E Y [] last.0) (sym parts.2)
+            (Enters.n_prj h E parts.0 parts.1 [] last.0 last.1), last.2)
+      node_meets (mat k h m) flags E e q Y _ v _ env usable given (LowMeets.l_hit _ _ j _ _ _ _ l hit it) =
+          let last = tree h flags E e [] [] v env (both _ _ usable).0 no_same it in
+          (last.0, subst (λ Y. Enters book (mat k h m) E Y [] last.0)
+            (sym (same_label book Y j (alive_of book q Y (lab j) l given).1))
+            (Enters.n_hit j k h m E [] last.0 hit last.1), last.2)
+      node_meets (mat k h m) flags E e q Y _ v _ env usable given (LowMeets.l_miss _ _ j _ _ _ _ l hit it) =
+          let last = tree m flags E e [ Y ] [ (q, lab j) ] v env (both _ _ usable).1
+            (more_same q Y (lab j) _ _ given no_same) it in
+          let is = same_label book Y j (alive_of book q Y (lab j) l given).1 in
+          (last.0, subst (λ Y. Enters book (mat k h m) E Y [] last.0) (sym is)
+            (Enters.n_miss j k h m E [] last.0 hit
+              (subst (λ Y. Trees book m E [ Y ] last.0) is last.1)), last.2)
+      node_meets (var i) flags E e q Y y v node env usable given it = absurd (false≢true node)
+      node_meets (ref k) flags E e q Y y v node env usable given it = absurd (false≢true node)
+      node_meets (ann a b) flags E e q Y y v node env usable given it = absurd (false≢true node)
+      node_meets (lam p f) flags E e q Y y _ _ env usable given (LowMeets.l_more _ _ _ _ it) =
+          absurd (false≢true it)
+      node_meets (lam p f) flags E e q Y y v _ env usable given (LowMeets.l_call _ _ j xs _ _ _ _ _ is _ _ _ _) =
+          absurd (not_called book _ j xs refl is)
+      node_meets (app p a b) flags E e q Y y v node env usable given it = absurd (false≢true node)
+      node_meets (tup p a b) flags E e q Y y v node env usable given it = absurd (false≢true node)
+      node_meets (prj h) flags E e q Y y _ _ env usable given (LowMeets.l_more _ _ _ _ it) =
+          absurd (false≢true it)
+      node_meets (prj h) flags E e q Y y v _ env usable given (LowMeets.l_call _ _ j xs _ _ _ _ _ is _ _ _ _) =
+          absurd (not_called book _ j xs refl is)
+      node_meets (lab k) flags E e q Y y v node env usable given it = absurd (false≢true node)
+      node_meets (mat k h m) flags E e q Y y _ _ env usable given (LowMeets.l_more _ _ _ _ it) =
+          absurd (false≢true it)
+      node_meets (mat k h m) flags E e q Y y v _ env usable given (LowMeets.l_call _ _ j xs _ _ _ _ _ is _ _ _ _) =
+          absurd (not_called book _ j xs refl is)
+      node_meets efq flags E e q Y y _ _ env usable given (LowMeets.l_more _ _ _ _ it) =
+          absurd (false≢true it)
+      node_meets efq flags E e q Y y v _ env usable given (LowMeets.l_call _ _ j xs _ _ _ _ _ is _ _ _ _) =
+          absurd (not_called book _ j xs refl is)
+      node_meets (lett p a b) flags E e q Y y v node env usable given it = absurd (false≢true node)
+      node_meets (typ a) flags E e q Y y v node env usable given it = absurd (false≢true node)
+      node_meets (min a b) flags E e q Y y v node env usable given it = absurd (false≢true node)
+      node_meets (all p a b) flags E e q Y y v node env usable given it = absurd (false≢true node)
+      node_meets (sig p a b) flags E e q Y y v node env usable given it = absurd (false≢true node)
+      node_meets (enu ks) flags E e q Y y v node env usable given it = absurd (false≢true node)
+      node_meets (eql a b c) flags E e q Y y v node env usable given it = absurd (false≢true node)
+      node_meets rfl flags E e q Y y v node env usable given it = absurd (false≢true node)
+      node_meets (rwt a b c) flags E e q Y y v node env usable given it = absurd (false≢true node)
+
+      met_next : Met (suc n)
+      met_next q _ Y _ y v (Same.s_label k) given it = absurd (inert refl refl it)
+      met_next q _ Y _ y v (Same.s_both _ _ _ _ _ _ _) given it = absurd (inert refl refl it)
+      met_next q _ Y g y v (Same.s_junk _ is) given it =
+          absurd (inert (type_not_called g is) (type_not_node g is) it)
+      met_next q _ Y g y v (Same.s_node t _ flags E e node env usable is) given it =
+          node_meets t flags E e q Y y v node env usable given
+            (subst (λ g. LowMeets book true (suc n) q g y v) is it)
+      met_next q _ Y g y v (Same.s_waits t _ flags E e k body xs node env usable is in_book after) given it =
+          by v (call_meets n q g y v omega
+            (call_not_node g (subst (λ g. is_called g ≡ true) (sym is) (call_is_called (ref k) xs refl))) it)
+        where
+          all : SameAll book [ Y ] [ (q, y) ]
+          all = more_same q Y y _ _ given no_same
+          longer : (v : Term)
+              → v ≡ app q (spine (ref k) xs) y
+              → is_partial (walk t e [ (q, y) ]) ≡ true
+              → Walked book t E [ Y ] e [ (q, y) ]
+              → (V : Value) × One book (closure t E) Y V × Same book V v
+          longer v form it (w_stuck never) = absurd (false≢true (sym (ap is_partial never) ∙ it))
+          longer v form it (w_lands _ _ _ _ _ _ _ _ _ _ never _) =
+              absurd (false≢true (sym (ap is_partial never) ∙ it))
+          longer v form it (w_waits u flags D d trees node_u env usable now later) =
+              (closure u D, entered t E Y (closure u D) node trees,
+                Same.s_waits u v flags D d k body (xs ++ [ (q, y) ]) node_u env usable
+                  (form ∙ spine_joins (ref k) xs [ (q, y) ]) in_book
+                  (λ ys. ap (walk body []) (append_assoc xs [ (q, y) ] ys) ∙ after ((q, y) ∷ ys) ∙ later ys))
+          by : (v : Term)
+              → CallMeets n q g y v
+              → (V : Value) × One book (closure t E) Y V × Same book V v
+          by v (c_more it form) =
+              longer v (form ∙ ap (λ g. app q g y) is)
+                (sym (ap is_partial (after [ (q, y) ]))
+                  ∙ subst (λ b. waits book b (xs ++ [ (q, y) ]) ≡ true) in_book
+                    (partial_spine book true (ref k) xs [ (q, y) ]
+                      (subst (λ g. is_partial_call book g [ (q, y) ] ≡ true) is it)))
+                (walked book t flags E [ Y ] e [ (q, y) ] env usable all)
+          by v (c_call j ys other r is_call in_other lands it) =
+              let same_call = one_call k j xs ys (sym is ∙ is_call) in
+              let same_body : other ≡ body = some-injective _ _
+                (sym in_other ∙ ap (get book) (sym same_call.0) ∙ in_book) in
+              let last = run_body t flags E e [ Y ] [ (q, y) ] r v env usable all
+                (sym (after [ (q, y) ])
+                  ∙ subst (λ b. walk b [] (xs ++ [ (q, y) ]) ≡ reaches r) same_body
+                    (subst (λ list. walk other [] (list ++ [ (q, y) ]) ≡ reaches r) (sym same_call.1) lands)) it in
+              (last.0, entered t E Y last.0 node last.1, last.2)
+      met_next q _ Y _ y v (Same.s_operator k o is) given it = by v it
+        where
+          by : (v : Term)
+              → LowMeets book true (suc n) q (ref k) y v
+              → (V : Value) × One book (closure (wrapper k) bare) Y V × Same book V v
+          by _ (LowMeets.l_more _ _ _ _ _) =
+              (closure (lam once (app once (app once (ref k) (var 1)) (var 0))) (push Y bare),
+                Enters.n_lam once _ bare Y [] _ (Trees.t_stop _ _ refl), Same.s_operand k o q Y y is given)
+          by v (LowMeets.l_call _ _ j ys _ _ body r _ is_call in_book _ lands _) =
+              let same_call = one_call k j [] ys is_call in
+              absurd (early_one k o body (q, y) r is (ap (get book) same_call.0 ∙ in_book)
+                (subst (λ list. walk body [] (list ++ [ (q, y) ]) ≡ reaches r) (sym same_call.1) lands))
+      met_next q _ Y _ y v (Same.s_operand k o p A a is first) given it = by v it
+        where
+          by : (v : Term)
+              → LowMeets book true (suc n) q (app p (ref k) a) y v
+              → (V : Value)
+                × One book (closure (lam once (app once (app once (ref k) (var 1)) (var 0))) (push A bare)) Y V
+                × Same book V v
+          by _ (LowMeets.l_more _ _ _ _ it) =
+              absurd (enough k o (p, a) (q, y) is (both _ _ it).1)
+          by v (LowMeets.l_call _ _ j ys _ _ body r _ is_call in_book fit lands it) =
+              let same_call = one_call k j [ (p, a) ] ys is_call in
+              let own = right n k o body (p, a) (q, y) r v is (ap (get book) same_call.0 ∙ in_book)
+                (subst (λ j. fits j ((p, a) ∷ (q, y) ∷ []) ≡ true) (sym same_call.0)
+                  (subst (λ list. fits j (list ++ [ (q, y) ]) ≡ true) (sym same_call.1) fit))
+                (subst (λ list. walk body [] (list ++ [ (q, y) ]) ≡ reaches r) (sym same_call.1) lands) it in
+              let is_A : A ≡ number own.0 = same_number own.0 A
+                (subst (Same book A) own.4 (alive_of book p A a own.2 first).1) in
+              let is_Y : Y ≡ number own.1 = same_number own.1 Y
+                (subst (Same book Y) own.5 (alive_of book q Y y own.3 given).1) in
+              (operated o own.0 own.1,
+                Enters.n_lam once _ (push A bare) Y [] _
+                  (subst (λ Y. Trees book (app once (app once (ref k) (var 1)) (var 0)) (push Y (push A bare)) []
+                      (operated o own.0 own.1)) (sym is_Y)
+                    (subst (λ A. Trees book (app once (app once (ref k) (var 1)) (var 0))
+                        (push (number own.1) (push A bare)) [] (operated o own.0 own.1)) (sym is_A)
+                      (operate_at k o own.0 own.1 is own.6 own.7))),
+                subst (Same book (operated o own.0 own.1)) (sym own.8) (shown_same o own.0 own.1))
+
+      other_found : (t : Term) (E : Env) (V : Value) (v : Term)
+          → is_other t ≡ true
+          → Gives book t E V
+          → Same book V v
+          → Found t E v
+      other_found t E V v other it same =
+          found (held V) [] V (Heads.h_other t E V other it) (Invokes.i_held V [] V (Feeds.f_none V)) same
+
+      node_found : (t : Term) (flags : List Bool) (E : Env) (e : List Term)
+          → is_node t ≡ true
+          → SameEnv book flags E e
+          → is_usable flags t ≡ true
+          → Found t E (substitute (bound e) t)
+      node_found t flags E e node env usable =
+          found (written t E) [] (closure t E) (Heads.h_node t E node)
+            (Invokes.i_written t E [] _ (Trees.t_stop t E node))
+            (Same.s_node t _ flags E e node env usable refl)
+
+      ref_found : (k : String) (E : Env) (V : Value) (v : Term) → Calls book k [] V → Same book V v → Found (ref k) E v
+      ref_found k E V v it same = found (named k) [] V (Heads.h_ref k E) (Invokes.i_named k [] V it) same
+
+      no_operator : (k : String) (body : Term)
+          → operator_of k ≡ none
+          → get book k ≡ some body
+          → body_of book k ≡ some body
+      no_operator k body is in_book = rw is in_book
+
+      ref_next : (k : String) (E : Env) (v : Term) → Low' (suc n) (ref k) v → Found (ref k) E v
+      ref_next k E v it = by (operator_of k) refl v it
+        where
+          wait : (body : Term)
+              → operator_of k ≡ none
+              → get book k ≡ some body
+              → is_partial (walk body [] []) ≡ true
+              → Walked book body bare [] [] []
+              → Found (ref k) E (ref k)
+          wait body is in_book it (w_stuck never) = absurd (false≢true (sym (ap is_partial never) ∙ it))
+          wait body is in_book it (w_lands _ _ _ _ _ _ _ _ _ _ never _) =
+              absurd (false≢true (sym (ap is_partial never) ∙ it))
+          wait body is in_book it (w_waits u flags D d trees node env usable now later) =
+              ref_found k E (closure u D) (ref k)
+                (Calls.c_body k body [] _ (rw is refl) (no_operator k body is in_book) trees)
+                (Same.s_waits u (ref k) flags D d k body [] node env usable refl in_book later)
+          by : (o : Option Operator) → operator_of k ≡ o → (v : Term) → Low' (suc n) (ref k) v → Found (ref k) E v
+          by _ _ _ (Low.l_settled _ _ never) = absurd (false≢true never)
+          by (some o) is _ (Low.l_partial _ _ _) =
+              ref_found k E (closure (wrapper k) bare) (ref k)
+                (Calls.c_body k (wrapper k) [] _ (rw is refl) (rw is refl) (Trees.t_stop _ _ refl))
+                (Same.s_operator k o is)
+          by none is _ (Low.l_partial _ _ it) =
+              let own = found_in (get book k) [] it in
+              wait own.0 is own.1 own.2
+                (walked book own.0 [] bare [] [] [] SameEnv.e_none (usable_body k own.0 own.1) no_same)
+          by (some o) is v (Low.l_unfolds _ _ body r _ in_book lands _) =
+              absurd (early k o body r is in_book lands)
+          by none is v (Low.l_unfolds _ _ body r _ in_book lands it) =
+              let last = run_body body [] bare [] [] [] r v SameEnv.e_none (usable_body k body in_book) no_same
+                lands it in
+              ref_found k E last.0 v
+                (Calls.c_body k body [] _ (rw is refl) (no_operator k body is in_book) last.1) last.2
+
+      func_next : Func (suc n)
+      func_next (var i) flags E e v env usable it =
+          let own = look book flags E e i env usable in
+          other_found (var i) E (at E i) v refl (Gives.g_var i E)
+            (subst (Same book (at E i)) (sym (still book true (bound e i) v own.0 it)) own.1)
+      func_next (ref k) flags E e v env usable it = ref_next k E v it
+      func_next (app q f x) flags E e v env usable (Low.l_applied _ _ _ _ g y _ a b c) =
+          by (func f flags E e g env (both _ _ usable).0 a) (part q x flags E e y env (both _ _ usable).1 b)
+        where
+          by : Found f E g
+              → (Y : Value) × PartGives book q x E Y × SameIf book q Y y
+              → Found (app q f x) E v
+          by (found h Xs G heads it same) (Y, gives, given) =
+              let last = met q G Y g y v same given c in
+              found h (Xs ++ [ Y ]) last.0 (Heads.h_app q f x E h Xs Y _ heads gives refl)
+                (invokes_more book h Xs G Y last.0 it last.1) last.2
+      func_next (app q f x) flags E e v env usable (Low.l_settled _ _ never) = absurd (false≢true never)
+      func_next (ann a b) flags E e v env usable (Low.l_annotated _ _ _ _ it) =
+          let own = expr a flags E e v env usable it in
+          other_found (ann a b) E own.0 v refl (Gives.g_ann a b E own.0 own.1) own.2
+      func_next (ann a b) flags E e v env usable (Low.l_settled _ _ never) = absurd (false≢true never)
+      func_next (tup q a b) flags E e _ env usable (Low.l_pairs _ _ _ _ c d x y) =
+          let one = part q a flags E e c env (both _ _ usable).0 x in
+          let two = expr b flags E e d env (both _ _ usable).1 y in
+          other_found (tup q a b) E (Value.both one.0 two.0) _ refl
+            (Gives.g_tup q a b E one.0 two.0 one.1 two.1) (Same.s_both q one.0 two.0 c d one.2 two.2)
+      func_next (tup q a b) flags E e v env usable (Low.l_settled _ _ never) = absurd (false≢true never)
+      func_next (lett q a f) flags E e v env usable (Low.l_let _ _ _ _ w _ x fine it) =
+          let one = part q a flags E e w env (both _ _ usable).0 x in
+          let two = expr f (live q ∷ flags) (push one.0 E) (w ∷ e) v
+            (subst (λ X. SameEnv book (live q ∷ flags) (push X E) (w ∷ e)) (if_live_of one.1)
+              (enter book q q flags one.0 E w e fine one.2 env)) (both _ _ usable).1
+            (subst (λ t. Low' n t v) (one_after w e f) it) in
+          other_found (lett q a f) E two.0 v refl (Gives.g_lett q a f E one.0 two.0 one.1 two.1) two.2
+      func_next (lett q a f) flags E e v env usable (Low.l_settled _ _ never) = absurd (false≢true never)
+      func_next (min a b) flags E e _ env usable (Low.l_least _ _ _ i j x y l r) =
+          let one = expr a flags E e (lab i) env (both _ _ usable).0 x in
+          let two = expr b flags E e (lab j) env (both _ _ usable).1 y in
+          other_found (min a b) E (label (lower i j)) _ refl
+            (Gives.g_min a b E i j (subst (Gives book a E) (same_label book one.0 i one.2) one.1)
+              (subst (Gives book b E) (same_label book two.0 j two.2) two.1) l r) (Same.s_label _)
+      func_next (min a b) flags E e v env usable (Low.l_settled _ _ never) = absurd (false≢true never)
+      func_next (rwt a b f) flags E e v env usable (Low.l_rewrites _ _ _ _ _ it) =
+          let own = expr f flags E e v env usable it in
+          other_found (rwt a b f) E own.0 v refl (Gives.g_rwt a b f E own.0 own.1) own.2
+      func_next (rwt a b f) flags E e v env usable (Low.l_settled _ _ never) = absurd (false≢true never)
+      func_next (lab k) flags E e _ env usable (Low.l_settled _ _ _) =
+          other_found (lab k) E (label k) _ refl (Gives.g_lab k E) (Same.s_label k)
+      func_next (lam p f) flags E e _ env usable (Low.l_settled _ _ _) = node_found (lam p f) flags E e refl env usable
+      func_next (prj h) flags E e _ env usable (Low.l_settled _ _ _) = node_found (prj h) flags E e refl env usable
+      func_next (mat k h m) flags E e _ env usable (Low.l_settled _ _ _) = node_found (mat k h m) flags E e refl env usable
+      func_next efq flags E e _ env usable (Low.l_settled _ _ _) = node_found efq flags E e refl env usable
+      func_next (typ a) flags E e _ env usable (Low.l_settled _ _ _) =
+          other_found (typ a) E junk _ refl (Gives.g_type _ E refl) (Same.s_junk _ refl)
+      func_next (all p a b) flags E e _ env usable (Low.l_settled _ _ _) =
+          other_found (all p a b) E junk _ refl (Gives.g_type _ E refl) (Same.s_junk _ refl)
+      func_next (sig p a b) flags E e _ env usable (Low.l_settled _ _ _) =
+          other_found (sig p a b) E junk _ refl (Gives.g_type _ E refl) (Same.s_junk _ refl)
+      func_next (enu ks) flags E e _ env usable (Low.l_settled _ _ _) =
+          other_found (enu ks) E junk _ refl (Gives.g_type _ E refl) (Same.s_junk _ refl)
+      func_next (eql a b c) flags E e _ env usable (Low.l_settled _ _ _) =
+          other_found (eql a b c) E junk _ refl (Gives.g_type _ E refl) (Same.s_junk _ refl)
+      func_next rfl flags E e _ env usable (Low.l_settled _ _ _) =
+          other_found rfl E junk _ refl (Gives.g_type _ E refl) (Same.s_junk _ refl)
+
+    steps : (n : ℕ) → Func n × Met n
+    steps zero =
+        (λ t flags E e v env usable it. absurd (omega only (positive it)),
+          λ q G Y g y v same given it. absurd (omega only (positive_meets it)))
+    steps (suc n) = let before = steps n in (func_next n before.0 before.1, met_next n before.0 before.1)
+
+    pub simulates : (n : ℕ) (t v : Term)
+        → is_usable [] t ≡ true
+        → Low' n t v
+        → (V : Value) × Gives book t bare V × Same book V v
+    simulates n t v usable it =
+        let before = steps n in
+        expr n before.0 before.1 t [] bare [] v SameEnv.e_none usable
+          (subst (λ t. Low' n t v) (sym (substitute_var t)) it)
