@@ -6,7 +6,7 @@ from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<�
 use Prim.Native.Nat as Nat
 from RattleLanguage.Syntax use
     Arms, BinaryOp, Body, Local, Operand, Place, Rvalue, Statement, abort, add, address_of, arm, assign,
-    binary, bit_and, bit_or, bit_xor, cast, constant, copy, deref, eq, further, heap_overflow, int, intrinsic, isize, load,
+    binary, bit_and, bit_or, bit_xor, cast, div, rem, constant, copy, deref, eq, further, heap_overflow, int, intrinsic, isize, load,
     lt, mul, operand, otherwise, return, shl, shr, skip, store, sub, system_call, truncating_cast, u32, u64,
     u8, user_abort, usize, wrapping, ◌⨾◌
 from native.Bool use eqb, ltb
@@ -26,6 +26,8 @@ pub data Expr : Type 0 where
   sum difference : (a b : Source) → Expr
   low_bits high_bits : (k : ℕ) → Reg → Expr  -- below bit `k`, and from it on
   shifted : (k : ℕ) → Reg → Expr
+  product : (a b : Reg) → Expr
+  power : Reg → Expr  -- of two
 
 pub data Test : Type 0 where
   equal under : (a b : Source) → Test
@@ -42,6 +44,8 @@ mutual
     when : Test → (hit miss rest : Low) → Low
     inside : (first rest : Low) → Low
     calculate : Arithmetic → (d a b : Reg) → Low → Low
+    -- The quotient and the remainder. `b` is not 0, and `d` is neither `a` nor `b`.
+    divide : (d e a b : Reg) → Low → Low
     select : Reg → Cases → Low → Low
     leave : Reg → Low  -- ends the program with this low byte as its status
     -- These take the address of a byte, and give Linux's result.
@@ -98,6 +102,8 @@ result r (difference a b) = (worth r a + (size - worth r b)) % size
 result r (low_bits k a) = r a % 2 ^ k
 result r (high_bits k a) = r a / 2 ^ k
 result r (shifted k a) = r a * 2 ^ k % size
+result r (product a b) = r a * r b % size
+result r (power a) = 2 ^ (r a % 64)
 
 abbrev pub holds : Regs → Test → Bool
 holds r (equal a b) = eqb (worth r a) (worth r b)
@@ -128,6 +134,8 @@ mod _ (capacity : ℕ) where
     Leads (inside first rest) r m Q = Leads first r m λ r m. Leads rest r m Q
     Leads (calculate o d a b rest) r m Q =
         Leads rest (put d (kind + computed o (r a % modulus) (r b % modulus)) r) m Q
+    Leads (divide d e a b rest) r m Q =
+        (0 < r b) × Leads rest (put e (r a % r b) (put d (r a / r b) r)) m Q
     Leads (select a cases rest) r m Q = LeadsCase cases (r a) r m λ r m. Leads rest r m Q
     Leads (leave _) _ _ _ = ⊥
     Leads (send _ _ _ _ _) _ _ _ = ⊥
@@ -170,6 +178,8 @@ mod _ (transfers : ℕ) where
   rvalue (low_bits k a) = binary bit_and usize (copy (local a)) (constant usize (2 ^ k - 1))
   rvalue (high_bits k a) = binary (shr wrapping) usize (copy (local a)) (constant usize k)
   rvalue (shifted k a) = binary (shl wrapping) usize (copy (local a)) (constant usize k)
+  rvalue (product a b) = binary (mul wrapping) usize (copy (local a)) (copy (local b))
+  rvalue (power a) = binary (shl wrapping) usize (constant usize 1) (copy (local a))
 
   abbrev pub tested : Test → Rvalue
   tested (equal a b) = binary eq usize (from a) (from b)
@@ -200,6 +210,10 @@ mod _ (transfers : ℕ) where
         ⨾ assign 10 (binary (operator o) (int u32) (copy 8) (copy 9))
         ⨾ assign (local d) (cast (int u32) usize (copy 10))
         ⨾ assign (local d) (binary (add wrapping) usize (copy (local d)) (constant usize kind))
+        ⨾ lower rest tail
+    lower (divide d e a b rest) tail =
+        assign (local d) (binary (div wrapping) usize (copy (local a)) (copy (local b)))
+        ⨾ assign (local e) (binary (rem wrapping) usize (copy (local a)) (copy (local b)))
         ⨾ lower rest tail
     lower (select a cases rest) tail =
         Statement.switch (copy (local a)) (lower_cases cases) ⨾ lower rest tail
@@ -242,6 +256,8 @@ mod _ (transfers slots : ℕ) where
   is_expr (low_bits k a) = ltb k 64 && is_reg a
   is_expr (high_bits k a) = ltb k 64 && is_reg a
   is_expr (shifted k a) = ltb k 64 && is_reg a
+  is_expr (product a b) = is_reg a && is_reg b
+  is_expr (power a) = is_reg a
 
   abbrev pub is_test : Test → Bool
   is_test (equal a b) = is_source a && is_source b
@@ -258,6 +274,7 @@ mod _ (transfers slots : ℕ) where
     is_low (when t hit miss rest) = is_test t && ((is_low hit && is_low miss) && is_low rest)
     is_low (inside first rest) = is_low first && is_low rest
     is_low (calculate o d a b rest) = (is_reg d && (is_reg a && is_reg b)) && is_low rest
+    is_low (divide d e a b rest) = ((is_reg d && is_reg e) && (is_reg a && is_reg b)) && is_low rest
     is_low (select a cases rest) = is_reg a && (are_low cases && is_low rest)
     is_low (leave a) = is_reg a
     is_low (send d descriptor a count rest) =

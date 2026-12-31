@@ -6,7 +6,7 @@ from BendMir.Bend use same
 from RattleGuarantees.Crates use CrateCode
 from RattleLanguage.Syntax use
     AbortKind, Arms, BinaryOp, Body, Function, Operand, Place, Rvalue, Statement, Ty, abort, add,
-    addr, address_of, arm, assign, binary, bit_and, bit_or, bit_xor, block, bool, cast, cond, constant, copy, deref, eq,
+    addr, address_of, arm, assign, binary, bit_and, bit_or, bit_xor, block, bool, div, rem, cast, cond, constant, copy, deref, eq,
     further, heap_overflow, int, intrinsic, isize, load, loop, lt, map_pages, mul, operand,
     otherwise, raw_pointer, return, seq, shl, shr, skip, store, sub, switch, system_call, truncating_cast,
     u32, u64, u8,
@@ -76,6 +76,8 @@ abbrev operator_bytes : BinaryOp → Rope
 operator_bytes (add wrapping) = these [ 0, 1 ]
 operator_bytes (sub wrapping) = these [ 1, 1 ]
 operator_bytes (mul wrapping) = these [ 2, 1 ]
+operator_bytes (div wrapping) = these [ 3, 1 ]
+operator_bytes (rem wrapping) = these [ 4, 1 ]
 operator_bytes bit_and = these [ 10 ]
 operator_bytes bit_or = these [ 11 ]
 operator_bytes bit_xor = these [ 12 ]

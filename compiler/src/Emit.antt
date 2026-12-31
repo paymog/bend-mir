@@ -6,11 +6,13 @@ from Prim.Native.Nat use max, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌
 from Prim.Native.String use String
 from BendMir.Bend use Book, same
 from BendMir.Code use
+    add_nats, compare_nats, divide_nats, from_nat, left_of_nats, multiply_nats, quotient, remainder,
+    shift_down, shift_up, subtract_nats, to_nat,
     both_bits, either_bits, halve, other_bits, Atom, Code, Operator, Slot, Target, Word, all_usable, apart, bits, body_of, broken, call, cell,
     choose, close, closure, code, compare, count_up, fields, function, function_code, give, is_sound,
     jump, label, meet, minus, nat, nat_limit, operate, pair, plus, put, split, stuck, times, u32
 from BendMir.Registers use
-    limit, ands, ors, xors, Cases, Low, Reg, adds, are_low, block, calculate, difference, done, equal, fetch, high_bits,
+    divide, power, product, limit, ands, ors, xors, Cases, Low, Reg, adds, are_low, block, calculate, difference, done, equal, fetch, high_bits,
     inside, is_low, kind, low_bits, lower, lower_cases, multiplies, on, others, overflow, reg, select,
     set, slot, stack, subtracts, sum, top, transfer, under, value, when, word, write, wrong, x, y, z, Source as Operand_,
     leave, read_clock, send, shifted
@@ -258,15 +260,55 @@ split_body d e s rest =
 
 -- ---- Operators
 
-abbrev pub operate_body : Operator → (d a b : Reg) → Low → Low
-operate_body plus d a b rest = calculate adds d a b rest
-operate_body minus d a b rest = calculate subtracts d a b rest
-operate_body times d a b rest = calculate multiplies d a b rest
-operate_body compare d a b rest =
+abbrev pub zero_nat : ℕ
+zero_nat = one_deep + known 3
+
+-- Every natural number is one word, so other words come only from terms without a type.
+abbrev pub nat_in : (d a : Reg) → Low → Low
+nat_in d a rest =
+    when (equal (reg a) (word zero_nat)) (set d (value (word 0)) done)
+      (set d (difference (reg a) (word (2 * kind))) (when (under (reg d) (word kind)) done overflow done))
+      rest
+
+abbrev pub nat_out : (d n : Reg) → Low → Low
+nat_out d n rest =
+    when (equal (reg n) (word 0)) (set d (value (word zero_nat)) done)
+      (when (under (word nat_limit) (reg n)) overflow done (set d (sum (reg n) (word (2 * kind))) done))
+      rest
+
+abbrev pub two_nats : (a b : Reg) → Low → Low
+two_nats a b rest = nat_in y a (nat_in z b rest)
+
+abbrev pub two_u32s : (a b : Reg) → Low → Low
+two_u32s a b rest = set y (low_bits 32 a) (set z (low_bits 32 b) rest)
+
+abbrev pub u32_out : (d n : Reg) → Low → Low
+u32_out d n rest = set d (low_bits 32 n) (set d (sum (reg d) (word kind)) rest)
+
+-- `y` over `z` into `d`, and what is left into `x`. Over 0, Bend gives 0 and leaves `y`.
+abbrev pub divided : (d : Reg) → Low → Low
+divided d rest =
+    when (equal (reg z) (word 0)) (set d (value (word 0)) (set x (value (reg y)) done))
+      (divide d x y z done) rest
+
+abbrev pub compared : (d a b : Reg) → Low → Low
+compared d a b rest =
     when (under (reg a) (reg b)) (set d (value (word (one_deep + known 13))) done)
       (when (under (reg b) (reg a)) (set d (value (word (one_deep + known 11))) done)
         (set d (value (word (one_deep + known 12))) done) done)
       rest
+
+-- A shift by a natural number, if it is below 32.
+abbrev pub shift_by : (d a b : Reg) → Low → Low → Low
+shift_by d a b shift rest =
+    nat_in z b (set y (low_bits 32 a) (
+      when (under (reg z) (word 32)) (set z (power z) shift) (set d (value (word kind)) done) rest))
+
+abbrev pub operate_body : Operator → (d a b : Reg) → Low → Low
+operate_body plus d a b rest = calculate adds d a b rest
+operate_body minus d a b rest = calculate subtracts d a b rest
+operate_body times d a b rest = calculate multiplies d a b rest
+operate_body compare d a b rest = compared d a b rest
 operate_body meet d a b rest =
     when (under (reg a) (reg b)) (set d (value (reg a)) done) (set d (value (reg b)) done) rest
 operate_body both_bits d a b rest = calculate ands d a b rest
@@ -274,6 +316,25 @@ operate_body either_bits d a b rest = calculate ors d a b rest
 operate_body other_bits d a b rest = calculate xors d a b rest
 operate_body halve d a b rest =
     set x (low_bits 32 a) (set x (high_bits 1 x) (set d (sum (reg x) (word kind)) rest))
+operate_body quotient d a b rest = two_u32s a b (divided d (set d (sum (reg d) (word kind)) rest))
+operate_body remainder d a b rest = two_u32s a b (divided d (set d (sum (reg x) (word kind)) rest))
+operate_body shift_up d a b rest = shift_by d a b (set y (product y z) (u32_out d y done)) rest
+operate_body shift_down d a b rest =
+    shift_by d a b (divided d (set d (sum (reg d) (word kind)) done)) rest
+operate_body from_nat d a b rest = nat_in y a (u32_out d y rest)
+operate_body to_nat d a b rest = set y (low_bits 32 a) (nat_out d y rest)
+operate_body add_nats d a b rest = two_nats a b (set y (sum (reg y) (reg z)) (nat_out d y rest))
+operate_body subtract_nats d a b rest = two_nats a b (
+    when (under (reg y) (reg z)) (set y (value (word 0)) done) (set y (difference (reg y) (reg z)) done)
+      (nat_out d y rest))
+operate_body multiply_nats d a b rest = two_nats a b (
+    when (equal (reg z) (word 0)) (set y (value (word 0)) done)
+      (set x (value (word nat_limit)) (divide d x x z (
+        when (under (reg d) (reg y)) overflow (set y (product y z) done) done)))
+      (nat_out d y rest))
+operate_body compare_nats d a b rest = two_nats a b (compared d y z rest)
+operate_body divide_nats d a b rest = two_nats a b (divided d (nat_out d d rest))
+operate_body left_of_nats d a b rest = two_nats a b (divided d (nat_out d x rest))
 
 -- ---- Blocks
 

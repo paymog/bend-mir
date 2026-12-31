@@ -87,7 +87,9 @@ pack a b = cond (is_unit b) (pack_unit a) (pack_pair a b)
 -- ---- Code
 
 pub data Operator : Type 0 where
-  plus minus times compare meet both_bits either_bits other_bits halve : Operator
+  plus minus times compare meet both_bits either_bits other_bits halve
+      quotient remainder shift_up shift_down from_nat to_nat
+      add_nats subtract_nats multiply_nats compare_nats divide_nats left_of_nats : Operator
 
 -- A slot, or `none` for a dead argument.
 abbrev pub Slot : Type 0
@@ -267,19 +269,38 @@ constant (lab k) = some (0, label k)
 constant (tup once a b) = pack_both (constant a) (constant b)
 constant _ = none
 
+abbrev pub look : List (String × Operator) → String → Option Operator
+look [] _ = none
+look ((j, o) ∷ rest) k = cond (same j k) (some o) (look rest k)
+
 abbrev pub operator_of : String → Option Operator
-operator_of k =
-    cond (same k "U32.add") (some plus)
-      (cond (same k "U32.sub") (some minus)
-        (cond (same k "U32.mul") (some times)
-          (cond (same k "U32.cmp") (some compare)
-            (cond (same k "U32.and") (some both_bits)
-              (cond (same k "U32.or") (some either_bits)
-                (cond (same k "U32.xor") (some other_bits) none))))))
+operator_of = look (
+    ("U32.add", plus) ∷
+    ("U32.sub", minus) ∷
+    ("U32.mul", times) ∷
+    ("U32.cmp", compare) ∷
+    ("U32.and", both_bits) ∷
+    ("U32.or", either_bits) ∷
+    ("U32.xor", other_bits) ∷
+    ("U32.div", quotient) ∷
+    ("U32.mod", remainder) ∷
+    ("U32.shln", shift_up) ∷
+    ("U32.shrn", shift_down) ∷
+    ("Nat.add", add_nats) ∷
+    ("Nat.sub", subtract_nats) ∷
+    ("Nat.mul", multiply_nats) ∷
+    ("Nat.cmp", compare_nats) ∷
+    ("Nat.div", divide_nats) ∷
+    ("Nat.mod", left_of_nats) ∷ [])
 
 -- An operator on one number, which gets it twice.
 abbrev pub unary_of : String → Option Operator
-unary_of k = cond (same k "U32.shl") (some plus) (cond (same k "U32.shr") (some halve) none)
+unary_of = look (
+    ("U32.shl", plus) ∷
+    ("U32.shr", halve) ∷
+    ("U32.from__nat", from_nat) ∷
+    ("U32.to__nat", to_nat) ∷
+    ("Nat.double", add_nats) ∷ [])
 
 -- An operator as a function value.
 abbrev pub wrapper : String → Term
@@ -288,6 +309,12 @@ wrapper k = lam once (lam once (app once (app once (ref k) (var 1)) (var 0)))
 abbrev pub unary_wrapper : String → Term
 unary_wrapper k = lam once (app once (ref k) (var 0))
 
+-- `Nat.divmod` counts down, so its body is two operators.
+abbrev pub both_parts : Term
+both_parts =
+    let part = λ (k : String). app once (app once (ref k) (var 1)) (var 0) in
+    lam once (lam once (tup once (lab "Tuple") (tup once (part "Nat.div") (tup once (part "Nat.mod") (lab "()")))))
+
 abbrev pub body_with : Option Operator → String → Option Term → Option Term
 body_with (some _) k _ = some (wrapper k)
 body_with none _ body = body
@@ -295,7 +322,7 @@ body_with none _ body = body
 abbrev pub body_of : Book → String → Option Term
 body_of book k = elim (unary_of k) [
   | some _ ↦ some (unary_wrapper k)
-  | none ↦ body_with (operator_of k) k (get book k)
+  | none ↦ cond (same k "Nat.divmod") (some both_parts) (body_with (operator_of k) k (get book k))
 ]
 
 abbrev pub flag_of : List Bool → ℕ → Bool
