@@ -1,10 +1,12 @@
 # bend-mir
 
-A verified compiler for pure [Bend](https://github.com/bendlang/bend). It takes ordinary Bend code and writes an x86-64 Linux program. One theorem covers every program that it accepts.
+A compiler for [Bend](https://github.com/bendlang/bend) that takes ordinary Bend code and writes an x86-64 Linux program. The goal is one theorem that covers every program that it accepts.
 
 This is a research project. Nobody has audited it.
 
 ## What is proved
+
+**The proof does not cover this version yet.** The compiler now has `IO`, a garbage collector and machine arithmetic for `Nat`, and the proof files are for the version before those. This version is only tested. [Commit `f3bcfbe`](https://github.com/paymog/bend-mir/tree/f3bcfbe) is the last one whose proof is complete. The rest of this section is about that commit.
 
 The theorem is `executable_is_right` in [`compiler/src/Executable.antt`](compiler/src/Executable.antt). It is about a Bend function and its `U32` arguments:
 
@@ -26,10 +28,12 @@ The theorem is only as good as these parts, which are not proved:
 
 ## Limits
 
-- You see one byte of the result, as the exit status. There is no `IO`.
-- The arguments are fixed when you compile.
-- The program never frees memory. It has 4 GiB for its heap and stack together.
+- `IO` has printing, `die` and `exit`, the clocks, arguments, the environment and files. Sockets, `IO.sleep`, `IO.spawn` and `IO.random_u32` are not supported.
 - C effects, parallelism and GPU code are not supported.
+- `F32` is not supported.
+- The heap and the stack together have 4 GiB. A `Nat` stops at 2^59 - 1.
+- Most programs are slower than with Bend's own compiler, and some are much slower.
+- A large program can need more than 14 GB of memory to compile.
 
 Data types, matches, recursion, closures, partial application, `Nat`, `U32`, strings and erased terms are supported.
 
@@ -50,18 +54,25 @@ docker exec bend-mir bash /work/build/rattle/rattle/bootstrap/mounts/generate.sh
 
 ## Compile a program
 
-Give the file, the output, the function and its arguments:
+Give the file and the output to compile `main`:
+
+```bash
+python3 tools/compile_bend.py FILE.bend build/program
+docker exec bend-mir /work/build/program
+```
+
+Or name a function and its `U32` arguments. The exit status is then the low byte of its result:
 
 ```bash
 python3 tools/compile_bend.py bend/forms.bend build/closures closures 9 2
 docker exec bend-mir /work/build/closures; echo $?
 ```
 
-This prints `34`, the low byte of what Bend gives. AnTT computes the machine code and checks the proof. The first run takes longer, because it fills a cache.
+This prints `34`. AnTT computes the machine code and checks it. The first run takes longer, because it fills a cache.
 
 ## Check the proof
 
-This checks everything again, without the cache:
+This checks everything again, without the cache. Run it on commit `f3bcfbe`:
 
 ```bash
 docker exec -w /work/compiler bend-mir /work/.toolchain/rattle-x86_64-linux/antt check --no-cache src
@@ -81,6 +92,7 @@ These options trust more. The build does not check the proofs of that binary, an
 ## Layout
 
 - `compiler/src/Code.antt`, `Emit.antt`: the compiler, from BendTT to block code and from block code to MIR.
+- `bend/effects.bend`, `tools/effects.py`: Bend's effects, over one request to Linux. They write `compiler/src/Effects.antt`.
 - `compiler/src/Bend.antt`: Bend's evaluation rules.
 - `compiler/src/Verified.antt`, `Executable.antt`: the final theorems. The other files are their proof.
 - `tools/compile_bend.py`: the command.
