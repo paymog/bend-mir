@@ -99,7 +99,7 @@ is_compiled = refl
 abbrev pub value : Source
 value = source_of main
 
-abbrev pub mir : List (List ℕ)
+abbrev pub mir : List ℕ
 mir = paged (payload (crate_of main))
 """
 
@@ -127,6 +127,7 @@ def container(*command, **options):
 
 
 def main():
+    sys.set_int_max_str_digits(0)
     options = [word for word in sys.argv[1:] if word in ("--baseline", "--default", "-O3")]
     source, output, *call = [word for word in sys.argv[1:] if word not in options]
     entry, numbers = (call[0], call[1:]) if call else (None, [])
@@ -145,7 +146,8 @@ def main():
     listing = (ROOT / "build/program.numbers").read_text()
     no_hints = b"\0" + checksum(b"\0")
     rope = b"\1" + struct.pack("<Q", len(no_hints)) + no_hints + bytes(8)
-    payload = bytes(int(number) for number in re.findall(r"\d+", listing)) + rope
+    pages = [int(number) for number in re.findall(r"\d+", listing)]
+    payload = b"".join(page.to_bytes(page.bit_length() // 8 + 1, "little")[:-1] for page in pages) + rope
     mir = payload + checksum(payload)
     chosen = [option for option in options if option != "--default"]
     built = container("-i", "bend-mir", "/work/build/rattle/rattle/build/verified/verified", "compile",

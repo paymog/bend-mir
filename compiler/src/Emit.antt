@@ -189,15 +189,29 @@ or_cell d a b attempt rest =
     set d (value (word 0)) (
       inside attempt (when (equal (reg d) (word 0)) (new_cell d a b) done rest))
 
-abbrev pub by_second : (is_plain : Bool) → (d a b : Reg) → Low
-by_second is_plain d a b =
-    when (equal (reg b) (word (known 0))) (in_unit d a) (cond is_plain done (after_first d a b)) done
+-- What `after_first` does for a first part that is known.
+abbrev pub after_known : Word → (d b : Reg) → Low
+after_known (zero, label k) d b =
+    cond (same k "Succ") (after_succ d b)
+      (cond (same k "WCon") (after_bits d b) (cond (same k "U32") (after_u32 d b) done))
+after_known (suc zero, label k) d b =
+    cond (same k "False") (set y (value (word 0)) (after_fields d b))
+      (cond (same k "True") (set y (value (word 1)) (after_fields d b)) done)
+after_known _ _ _ = done
+
+abbrev pub after_fact : Option Fact → (d a b : Reg) → Low
+after_fact (some (is w)) d _ b = after_known w d b
+after_fact _ d a b = after_first d a b
+
+abbrev pub by_second : Option Fact → (d a b : Reg) → Low
+by_second first d a b =
+    when (equal (reg b) (word (known 0))) (in_unit d a) (after_fact first d a b) done
 
 abbrev pub pair_body : Option Fact → Option Fact → (d a b : Reg) → Low → Low
 pair_body first second d a b rest =
     cond (is_the_unit second) (or_cell d a b (in_unit d a) rest)
       (cond (first_is_plain first && not_unit second) (inside (new_cell d a b) rest)
-        (or_cell d a b (by_second (first_is_plain first) d a b) rest))
+        (or_cell d a b (cond (not_unit second) (after_fact first d a b) (by_second first d a b)) rest))
 
 abbrev pub split_cell : (d e s : Reg) → Low
 split_cell d e s = fetch d s (set x (sum (reg s) (word 1)) (fetch e x done))

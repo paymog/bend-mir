@@ -9,6 +9,7 @@ export ANTT=/work/.toolchain/rattle-x86_64-linux/antt JOBS=${JOBS:-$(nproc)}
 export ANTT_CACHE_DIR=${ANTT_CACHE_DIR:-/work/build/cache}
 module=$(realpath "$1") output=$(realpath -m "$2")
 work=$(mktemp -d /work/build/program.XXXXXX)
+trap 'rm -rf "$work"' EXIT
 cd "$work"
 mkdir src
 
@@ -33,4 +34,3 @@ else
   : > statics
   "$root/bootstrap/assemble.sh" "$output"
 fi
-rm -rf "$work"
