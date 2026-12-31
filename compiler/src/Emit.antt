@@ -16,7 +16,8 @@ from BendMir.Registers use
     divide, power, product, limit, ands, ors, xors, Cases, Low, Reg, adds, are_low, block, calculate, difference, done, equal, fetch, high_bits,
     inside, is_low, kind, low_bits, lower, lower_cases, multiplies, on, others, overflow, reg, select,
     set, slot, stack, subtracts, sum, top, transfer, under, value, when, word, write, wrong, x, y, z, Source as Operand_,
-    leave, read_clock, send, shifted
+    Request, ask, byte, closes, gets_flags, gets_time, input_byte, input_size, leave, measures, opens,
+    reads, reads_at, shifted, writes, writes_at
 from RattleGuarantees.Crates use CrateCode, link
 from RattleLanguage.Limits use CompilationConfig
 from RattleLanguage.Syntax use
@@ -51,7 +52,7 @@ is_label k (j ∷ rest) = cond (same j k) true (is_label k rest)
 abbrev pub known_labels : List String
 known_labels =
     [ "()", "False", "True", "Zero", "Succ", "WNil", "WCon", "U32", "Q0", "Q1", "Q2", "GT", "EQ", "LT", "Nil", "Con",
-      "Exit", "io.write", "io.clock" ]
+      "Exit", "io.linux" ]
 
 abbrev pub label_number : List String → String → ℕ
 label_number labels k = 3 * kind + index_from 0 labels k
@@ -500,25 +501,28 @@ mod _ (floor : ℕ) (labels : List String) (entries : Index (ℕ × ℕ)) where
 -- Block 0 gets the value of the whole program, which asks for one effect, and goes on with its result.
 
 abbrev pub first_routine : ℕ
-first_routine = 8
+first_routine = 9
 
 abbrev pub driver_slots : ℕ
-driver_slots = 10
+driver_slots = 14
 
--- ---- The memory: two spaces, of which one is in use, and then the stack
+-- ---- The memory: a buffer that Linux fills, two spaces, of which one is in use, and then the stack
+
+abbrev pub buffer_words : ℕ
+buffer_words = 8192
 
 mod _ (capacity : ℕ) where
   abbrev pub space : ℕ
   space = capacity * 3 / 8
 
   abbrev pub first_space : ℕ
-  first_space = 1
+  first_space = 1 + buffer_words
 
   abbrev pub second_space : ℕ
-  second_space = 1 + space
+  second_space = 1 + first_space + space
 
   abbrev pub stack_floor : ℕ
-  stack_floor = 1 + 2 * space
+  stack_floor = second_space + space
 
 -- The room that a collection must leave, and how much the heap grows before the next one, beside four
 -- times what it had to scan.
@@ -573,41 +577,33 @@ mod _ (labels : List String) (transfers capacity : ℕ) where
   abbrev pub begin_exit : Low
   begin_exit = split_body descriptor spare its_rest (leave descriptor)
 
-  abbrev pub begin_write : Low
-  begin_write =
-      split_body descriptor spare its_rest (
-        split_body bytes its_rest spare (
-          split_body continuation spare its_rest (
-            set gathered (value (word 0)) (
-              set count (value (word 0)) (
-                set start (value (reg top)) (set block (value (word 1)) done))))))
+  abbrev pub job : Reg
+  job = slot 10
 
-  -- Linux writes the seconds and then the nanoseconds, each as a word.
-  abbrev pub begin_clock : Low
-  begin_clock =
-      split_body descriptor spare its_rest (
-        split_body continuation its_rest spare (
-          inside done (
-            set y (shifted 3 top) (
-              read_clock x descriptor y (
-                when (equal (reg x) (word 0)) done fail (
-                  fetch y top (
-                    set x (sum (reg top) (word 1)) (
-                      fetch z x (
-                        set x (high_bits 32 y) (
-                          set bytes (sum (reg x) (word kind)) (
-                            set x (low_bits 32 y) (
-                              set gathered (sum (reg x) (word kind)) (
-                                set x (low_bits 32 z) (
-                                  set count (sum (reg x) (word kind)) (
-                                    inside (new_cell start gathered count) (
-                                      inside (new_cell padded bytes start)
-                                        (continue_with (reg padded))))))))))))))))))
+  abbrev pub second : Reg
+  second = slot 11
+
+  abbrev pub offset : Reg
+  offset = slot 12
+
+  abbrev pub further : Reg
+  further = slot 13
+
+  abbrev pub begin_linux : Low
+  begin_linux =
+      split_body job spare its_rest (split_body descriptor its_rest spare (
+        split_body second spare its_rest (split_body offset its_rest spare (
+          split_body further spare its_rest (split_body bytes its_rest spare (
+            split_body continuation spare its_rest (
+              set descriptor (low_bits 32 descriptor) (set second (low_bits 32 second) (
+                set offset (low_bits 32 offset) (set further (low_bits 32 further) (
+                  set offset (sum (reg offset) (reg further)) (
+                    set gathered (value (word 0)) (set count (value (word 0)) (
+                      set start (value (reg top)) (set block (value (word 1)) done)))))))))))))))
 
   abbrev pub dispatch : Low
-  dispatch = with_room 4 1 0 (split_body its_label its_rest (transfer 0) (
-      is_labelled "Exit" begin_exit
-        (is_labelled "io.write" begin_write (is_labelled "io.clock" begin_clock wrong))))
+  dispatch = with_room 32768 1 0 (split_body its_label its_rest (transfer 0) (
+      is_labelled "Exit" begin_exit (is_labelled "io.linux" begin_linux wrong)))
 
   -- Eight bytes make a word, from its low end up.
   abbrev pub push_word : Low
@@ -641,17 +637,100 @@ mod _ (labels : List String) (transfers capacity : ℕ) where
         (set gathered (high_bits 8 gathered) (set padded (sum (reg padded) (word 1)) done))
         done)
 
-  -- Linux may take only a part. The memory of the bytes is free again after the last one.
-  abbrev pub send_bytes : Low
-  send_bytes =
-      when (equal (reg count) (word 0))
-        (set top (value (reg padded)) (continue_with (word (known 0))))
-        (send x descriptor start count (
-          when (equal (reg x) (word 0)) fail (
-            when (under (reg count) (reg x)) fail (
-              set start (sum (reg start) (reg x)) (set count (difference (reg count) (reg x)) done)) done)
-            done))
+  -- The bytes of an answer come from the buffer, or from an input. The heap has its place for the sent
+  -- bytes back.
+  abbrev pub answer : (error result source size : Operand_) → Low
+  answer error result source size =
+      set top (value (reg padded)) (
+        set (transfer 0) (value (reg continuation)) (
+          set (transfer 1) (value (word (one_deep + known 14))) (
+            set (transfer 2) (sum source (word kind)) (
+              set (transfer 3) (sum size (word kind)) (
+                set (transfer 4) (sum error (word kind)) (
+                  set x (value result) (
+                    set x (low_bits 32 x) (
+                      set (transfer 5) (sum (reg x) (word kind)) (
+                        set block (value (word 8)) done)))))))))
+
+  -- Linux gives an error as a small negative number. It asks to try again after a signal.
+  abbrev pub unless_error : Low → Low
+  unless_error good =
+      when (under (word 18446744073709547520) (reg x))
+        (set z (difference (word 0) (reg x)) (
+          when (equal (reg z) (word 4)) done (answer (reg z) (word 0) (word 2) (word 0)) done))
+        good done
+
+  abbrev pub from_buffer : Low → Low
+  from_buffer rest = set start (value (word 8)) rest
+
+  abbrev pub ask_for : Request → (size : Operand_) → Low
+  ask_for request size =
+      ask request x descriptor second offset start count (
+        unless_error (answer (word 0) (reg x) (word 2) size))
+
+  -- Linux may take only a part.
+  abbrev pub write_all : Request → Low
+  write_all request =
+      when (equal (reg count) (word 0)) (answer (word 0) (word 0) (word 2) (word 0))
+        (ask request x descriptor second offset start count (
+          unless_error (
+            when (equal (reg x) (word 0)) (answer (word 5) (word 0) (word 2) (word 0)) (
+              when (under (reg count) (reg x)) fail (
+                set start (sum (reg start) (reg x)) (
+                  set offset (sum (reg offset) (reg x)) (
+                    set count (difference (reg count) (reg x)) done))) done)
+              done)))
         done
+
+  abbrev pub read_some : Request → Low
+  read_some request =
+      set count (value (reg second)) (
+        when (under (word (8 * buffer_words)) (reg count)) fail (
+          when (equal (reg count) (word 0)) (answer (word 0) (word 0) (word 2) (word 0))
+            (from_buffer (ask request x descriptor second offset start count (
+              unless_error (
+                when (under (reg count) (reg x)) fail (answer (word 0) (reg x) (word 2) (reg x)) done))))
+            done)
+          done)
+
+  abbrev pub give_input : Low
+  give_input =
+      when (under (reg descriptor) (word 2))
+        (input_size count descriptor (answer (word 0) (word 0) (reg descriptor) (reg count))) fail done
+
+  -- The numbers of the requests in `bend/effects.bend`.
+  abbrev pub call_linux : Low
+  call_linux =
+      set x (low_bits 32 job) (select x (
+        on 0 (write_all writes) (
+          on 1 (from_buffer (ask_for gets_time (word 16))) (
+            on 2 give_input (
+              on 3 (ask_for opens (word 0)) (
+                on 4 (read_some reads) (
+                  on 5 (read_some reads_at) (
+                    on 6 (write_all writes_at) (
+                      on 7 (from_buffer (ask_for measures (word 56))) (
+                        on 8 (ask_for gets_flags (word 0)) (
+                          on 9 (ask_for closes (word 0)) (others wrong))))))))))) done)
+
+  -- The list of an answer's bytes, from its last one.
+  abbrev pub list_bytes : Low
+  list_bytes = with_room 4 6 8 (
+      when (equal (reg (transfer 3)) (word kind))
+        (set continuation (value (reg (transfer 0))) (
+          inside (new_cell spare (transfer 5) (transfer 1)) (
+            inside (new_cell its_rest (transfer 4) spare) (continue_with (reg its_rest)))))
+        (set (transfer 3) (difference (reg (transfer 3)) (word 1)) (
+          set y (low_bits 32 (transfer 3)) (
+            set z (low_bits 32 (transfer 2)) (
+              when (equal (reg z) (word 2))
+                (set y (sum (reg y) (word 8)) (byte y y done)) (input_byte y z y done) (
+                  set y (sum (reg y) (word kind)) (
+                    set z (sum (reg (transfer 1)) (word one_deep)) (
+                      inside (new_cell spare y z) (
+                        set its_label (value (word (known 15))) (
+                          new_cell (transfer 1) its_label spare)))))))))
+        done)
 
   -- ---- The collector
   --
@@ -793,8 +872,8 @@ mod _ (labels : List String) (transfers capacity : ℕ) where
 
   abbrev pub driver : (routines : Cases) → Cases
   driver routines =
-      on 0 dispatch (on 1 gather_bytes (on 2 pad_word (on 3 send_bytes
-        (on 4 save_transfers (on 5 scan_block (on 6 copy_word (on 7 finish routines)))))))
+      on 0 dispatch (on 1 gather_bytes (on 2 pad_word (on 3 call_linux
+        (on 4 save_transfers (on 5 scan_block (on 6 copy_word (on 7 finish (on 8 list_bytes routines))))))))
 
 -- ---- Whole programs
 
@@ -854,15 +933,15 @@ clear i (suc n) rest = assign i (operand (constant usize 0)) ⨾ clear (suc i) n
 abbrev pub begin : (capacity : ℕ) → Low
 begin capacity =
     set block (value (word first_routine)) (
-      set top (value (word 1)) (
+      set top (value (word (first_space capacity))) (
         set stack (value (word (capacity - 1))) (
           write stack (word (header 0 0)) (
-            set limit (value (word (1 + usual_growth))) done))))
+            set limit (value (word (first_space capacity + usual_growth))) done))))
 
 abbrev pub variables : (transfers slots : ℕ) → List Ty
 variables transfers slots =
     raw_pointer ∷ words 6
-    ++ bool ∷ int u32 ∷ int u32 ∷ int u32 ∷ int u8 ∷ raw_pointer ∷ int u64 ∷ isize ∷ words (suc (transfers + slots))
+    ++ bool ∷ int u32 ∷ int u32 ∷ int u32 ∷ int u8 ∷ raw_pointer ∷ int u64 ∷ isize ∷ usize ∷ int u64 ∷ words (suc (transfers + slots))
 
 -- Every register is set at the start.
 abbrev pub program_body : (transfers slots capacity : ℕ) → (start : Low) → Cases → Body
@@ -871,11 +950,11 @@ program_body transfers slots capacity start cases =
     ⨾ assign 4 (intrinsic addr [ copy 0 ])
     ⨾ Statement.switch (copy 4) (arm [ 0 ] (abort heap_overflow ⨾ skip) (otherwise skip))
     ⨾ clear 1 6 (
-      clear 15 (suc (transfers + slots)) (
+      clear 15 1 (clear 17 (suc (transfers + slots)) (
         lower transfers start (
           Statement.loop (
             Statement.switch (copy 1) (lower_cases transfers cases) ⨾ skip)
-          ⨾ skip)))
+          ⨾ skip))))
 
 abbrev pub function_of : (transfers slots capacity : ℕ) → (start : Low) → Cases → Function
 function_of transfers slots capacity start cases = record {
@@ -887,7 +966,7 @@ function_of transfers slots capacity start cases = record {
 }
 
 abbrev pub transfers_of : List Routine → ℕ
-transfers_of routines = max 2 (most (λ (_, (_, c)). most_transfers c) routines)
+transfers_of routines = max 6 (most (λ (_, (_, c)). most_transfers c) routines)
 
 abbrev pub slots_of : List Routine → ℕ
 slots_of routines = max driver_slots (most (λ (_, (n, c)). max n (most_slots c)) routines)

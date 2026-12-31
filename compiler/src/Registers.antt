@@ -5,9 +5,9 @@
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
 use Prim.Native.Nat as Nat
 from RattleLanguage.Syntax use
-    Arms, BinaryOp, Body, Local, Operand, Place, Rvalue, Statement, abort, add, address_of, arm, assign,
+    Arms, BinaryOp, Body, Local, Operand, Place, Rvalue, Statement, abort, add, addr, address_of, arm, assign,
     binary, bit_and, bit_or, bit_xor, cast, div, rem, constant, copy, deref, eq, further, heap_overflow, int, intrinsic, isize, load,
-    lt, mul, operand, otherwise, return, shl, shr, skip, store, sub, system_call, truncating_cast, u32, u64,
+    lt, mul, operand, otherwise, raw_pointer, return, shl, shr, skip, static_pointer, store, sub, system_call, truncating_cast, u32, u64,
     u8, user_abort, usize, wrapping, ◌⨾◌
 from native.Bool use eqb, ltb
 from std.Bool use Bool, cond, false, true, ◌&&◌
@@ -35,6 +35,10 @@ pub data Test : Type 0 where
 pub data Arithmetic : Type 0 where
   adds subtracts multiplies ands ors xors : Arithmetic
 
+-- Linux's calls. `a`, `b` and `c` are numbers, and `at` is the address of the bytes.
+pub data Request : Type 0 where
+  writes gets_time opens reads reads_at writes_at measures gets_flags closes : Request
+
 mutual
   pub data Low : Type 0 where
     done overflow wrong : Low
@@ -49,8 +53,11 @@ mutual
     select : Reg → Cases → Low → Low
     leave : Reg → Low  -- ends the program with this low byte as its status
     -- These take the address of a byte, and give Linux's result.
-    send : (d descriptor at count : Reg) → Low → Low
-    read_clock : (d clock at : Reg) → Low → Low
+    ask : Request → (d a b c at count : Reg) → Low → Low
+    -- How many bytes the arguments or the environment take, and one of them.
+    input_size : (d part : Reg) → Low → Low
+    input_byte : (d part index : Reg) → Low → Low
+    byte : (d at : Reg) → Low → Low
 
   pub data Cases : Type 0 where
     others : Low → Cases
@@ -138,8 +145,10 @@ mod _ (capacity : ℕ) where
         (0 < r b) × Leads rest (put e (r a % r b) (put d (r a / r b) r)) m Q
     Leads (select a cases rest) r m Q = LeadsCase cases (r a) r m λ r m. Leads rest r m Q
     Leads (leave _) _ _ _ = ⊥
-    Leads (send _ _ _ _ _) _ _ _ = ⊥
-    Leads (read_clock _ _ _ _) _ _ _ = ⊥
+    Leads (ask _ _ _ _ _ _ _ _) _ _ _ = ⊥
+    Leads (input_size _ _ _) _ _ _ = ⊥
+    Leads (input_byte _ _ _ _) _ _ _ = ⊥
+    Leads (byte _ _ _) _ _ _ = ⊥
 
     pub LeadsCase : Cases → ℕ → Regs → Memory → Post → Type 0
     LeadsCase (others c) n r m Q = Leads c r m Q
@@ -148,7 +157,7 @@ mod _ (capacity : ℕ) where
 -- ---- Its MIR
 
 -- A pointer to the array is in local 0. Local 7 is a Boolean, 8 to 10 are `u32`s, and 11 is a `u8`. The
--- others are for system calls: a pointer in 12, a `u64` in 13 and an `isize` in 14.
+-- others are for system calls: a pointer in 12, `u64`s in 13 and 16, an `isize` in 14, and a `usize` in 17.
 mod _ (transfers : ℕ) where
   abbrev pub local : Reg → Local
   local block = 1
@@ -158,8 +167,8 @@ mod _ (transfers : ℕ) where
   local y = 5
   local z = 6
   local limit = 15
-  local (transfer i) = 16 + i
-  local (slot i) = 16 + (transfers + i)
+  local (transfer i) = 18 + i
+  local (slot i) = 18 + (transfers + i)
 
   abbrev pub from : Source → Operand
   from (reg a) = copy (local a)
@@ -193,6 +202,27 @@ mod _ (transfers : ℕ) where
   operator ors = bit_or
   operator xors = bit_xor
 
+  abbrev pub call_of : Request → Rvalue
+  call_of writes = intrinsic (system_call "write") [ copy 8, copy 12, copy 13 ]
+  call_of gets_time = intrinsic (system_call "clock_gettime") [ copy 8, copy 12 ]
+  -- From the current folder.
+  call_of opens =
+      intrinsic (system_call "openat") [ constant (int u32) 4294967196, copy 12, copy 8, copy 9, copy 13 ]
+  call_of reads = intrinsic (system_call "read") [ copy 8, copy 12, copy 13 ]
+  call_of reads_at = intrinsic (system_call "pread64") [ copy 8, copy 12, copy 13, copy 16 ]
+  call_of writes_at = intrinsic (system_call "pwrite64") [ copy 8, copy 12, copy 13, copy 16 ]
+  call_of measures = intrinsic (system_call "fstat") [ copy 8, copy 12 ]
+  call_of gets_flags = intrinsic (system_call "fcntl_getfl") [ copy 8, constant (int u32) 3 ]
+  call_of closes = intrinsic (system_call "close") [ copy 8 ]
+
+  -- The loader's static 2001 points to the arguments, to the environment after them, and to the end.
+  abbrev pub bound : (after : ℕ) → (part : Reg) → Body → Body
+  bound after part tail =
+      assign 17 (binary (add wrapping) usize (copy (local part)) (constant usize after))
+      ⨾ assign 12 (static_pointer 2001)
+      ⨾ assign 12 (load (further (deref (copy 12) raw_pointer) (copy 17)))
+      ⨾ tail
+
   abbrev mutual
     pub lower : Low → (tail : Body) → Body
     lower done tail = tail
@@ -219,19 +249,30 @@ mod _ (transfers : ℕ) where
         Statement.switch (copy (local a)) (lower_cases cases) ⨾ lower rest tail
     lower (leave a) _ =
         assign 11 (truncating_cast usize (int u8) (copy (local a))) ⨾ return (copy 11) ⨾ skip
-    lower (send d descriptor a count rest) tail =
-        assign 8 (truncating_cast usize (int u32) (copy (local descriptor)))
-        ⨾ assign 12 (address_of (byte_at a))
+    lower (ask request d a b c place count rest) tail =
+        assign 8 (truncating_cast usize (int u32) (copy (local a)))
+        ⨾ assign 9 (truncating_cast usize (int u32) (copy (local b)))
+        ⨾ assign 10 (truncating_cast usize (int u32) (copy (local c)))
+        ⨾ assign 12 (address_of (byte_at place))
         ⨾ assign 13 (truncating_cast usize (int u64) (copy (local count)))
-        ⨾ assign 14 (intrinsic (system_call "write") [ copy 8, copy 12, copy 13 ])
+        ⨾ assign 16 (truncating_cast usize (int u64) (copy (local c)))
+        ⨾ assign 14 (call_of request)
         ⨾ assign (local d) (truncating_cast isize usize (copy 14))
         ⨾ lower rest tail
-    lower (read_clock d clock a rest) tail =
-        assign 8 (truncating_cast usize (int u32) (copy (local clock)))
-        ⨾ assign 12 (address_of (byte_at a))
-        ⨾ assign 14 (intrinsic (system_call "clock_gettime") [ copy 8, copy 12 ])
-        ⨾ assign (local d) (truncating_cast isize usize (copy 14))
-        ⨾ lower rest tail
+    lower (input_size d part rest) tail =
+        bound 0 part (
+          assign (local d) (intrinsic addr [ copy 12 ])
+          ⨾ bound 1 part (
+            assign 17 (intrinsic addr [ copy 12 ])
+            ⨾ assign (local d) (binary (sub wrapping) usize (copy 17) (copy (local d)))
+            ⨾ lower rest tail))
+    lower (input_byte d part index rest) tail =
+        bound 0 part (
+          assign 11 (load (further (deref (copy 12) (int u8)) (copy (local index))))
+          ⨾ assign (local d) (cast (int u8) usize (copy 11))
+          ⨾ lower rest tail)
+    lower (byte d place rest) tail =
+        assign 11 (load (byte_at place)) ⨾ assign (local d) (cast (int u8) usize (copy 11)) ⨾ lower rest tail
 
     pub lower_cases : Cases → Arms
     lower_cases (others c) = otherwise (lower c skip)
@@ -277,9 +318,11 @@ mod _ (transfers slots : ℕ) where
     is_low (divide d e a b rest) = ((is_reg d && is_reg e) && (is_reg a && is_reg b)) && is_low rest
     is_low (select a cases rest) = is_reg a && (are_low cases && is_low rest)
     is_low (leave a) = is_reg a
-    is_low (send d descriptor a count rest) =
-        ((is_reg d && is_reg descriptor) && (is_reg a && is_reg count)) && is_low rest
-    is_low (read_clock d clock a rest) = (is_reg d && (is_reg clock && is_reg a)) && is_low rest
+    is_low (ask _ d a b c place count rest) =
+        ((is_reg d && (is_reg a && is_reg b)) && (is_reg c && (is_reg place && is_reg count))) && is_low rest
+    is_low (input_size d part rest) = (is_reg d && is_reg part) && is_low rest
+    is_low (input_byte d part index rest) = (is_reg d && (is_reg part && is_reg index)) && is_low rest
+    is_low (byte d place rest) = (is_reg d && is_reg place) && is_low rest
 
     pub are_low : Cases → Bool
     are_low (others c) = is_low c

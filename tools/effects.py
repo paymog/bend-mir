@@ -5,38 +5,43 @@ import re, sys
 import book
 from compile_bend import ROOT, base_terms
 
-# Each effect as a request that holds what to do next. `io.finish` turns the value of a whole program into one.
+# The requests to the driver. `io.finish` turns the value of a whole program into one.
 WRAPPERS = {
     "io.emit": "λx0 => (.Emit, (x0, ()))",
     "io.finish": "λ{(,): λ{.Emit: λx0 => (.Exit, (io.zero, ())); λ{.Exit: λ{(,): λx0 => λx1 => (io.status x0)}; "
-                 "λ{.Halt: λ{(,): λx0 => λ{(,): λx1 => λx2 => "
-                 "(.io.write, (io.second, ((io.utf8 x1 io.line), (λx3 => (io.status x0), ()))))}}; "
+                 "λ{.Halt: λ{(,): λx0 => λ{(,): λx1 => λx2 => (io.tell (io.utf8 x1 io.line) λx3 => (io.status x0))}}; "
                  "λx0 => λx1 => (x0, x1)}}}}",
     "io.status": "λ+x0 => (io.exit (U32.is__lt x0 io.statuses) x0)",
     "io.exit": "λ{(,): λ{.True: λx0 => λx1 => (.Exit, (x1, ())); λ{.False: λx0 => λx1 => "
-               "(.io.write, (io.second, (io.refusal, (λx2 => (.Exit, (io.first, ())), ())))); λ{}}}}",
-    "io.next": "λx0 => λx1 => (io.finish (x0 (.Unit, ())))",
-    "io.out": "λx0 => λx1 => λx2 => (.io.write, (x0, (x1, ((io.next x2), ()))))",
-    "io.time": "λx0 => λ{(,): λx1 => λ{(,): λx2 => λx3 => "
-               "(io.finish (x0 (.Tuple, (x1, ((.Tuple, (x2, (x3, ()))), ())))))}}",
-    "io.clock": "λx0 => λx1 => (.io.clock, (x0, ((io.time x1), ())))",
-    "IO.write": "λx0 => λ-x1 => λx2 => (io.out io.first (io.utf8 x0 (.Nil, ())) x2)",
-    "IO.print": "λx0 => λ-x1 => λx2 => (io.out io.first (io.utf8 x0 io.line) x2)",
-    "IO.print__err": "λx0 => λ-x1 => λx2 => (io.out io.second (io.utf8 x0 io.line) x2)",
-    "io.monotonic": "λ-x0 => λx1 => (io.clock io.first x1)",
-    "io.wall": "λ-x0 => λx1 => (io.clock io.zero x1)",
+               "(io.tell io.refusal λx2 => (.Exit, (io.first, ()))); λ{}}}}",
+    "io.tell": "λx0 => λx1 => (.io.linux, (io.zero, (io.second, (io.zero, (io.zero, (io.zero, (x0, (x1, ()))))))))",
+    "io.answer": "λx0 => λ{(,): λx1 => λ{(,): λx2 => λx3 => (io.finish (x0 (.Reply, (x1, (x2, (x3, ()))))))}}",
+    "io.linux": "λx0 => λx1 => λx2 => λx3 => λx4 => λx5 => λ-x6 => λx7 => "
+                "(.io.linux, (x0, (x1, (x2, (x3, (x4, (x5, ((io.answer x7), ()))))))))",
+    "File": "U32",
 }
-HELPERS = "zero first second line bits three two one above letter utf8 statuses refusal".split()
+# Bend's names for the effects in `bend/effects.bend`, as the export writes them.
+EFFECTS = {
+    "IO.print": "print", "IO.write": "write", "IO.print__err": "print__err", "IO.now": "now",
+    "IO.args": "args", "IO.args__bytes": "args__bytes", "IO.get__env": "get__env",
+    "File.open": "open", "File.open__bytes": "open__bytes", "File.read": "read",
+    "File.read__line": "read__line", "File.read__bytes": "read__bytes", "File.read__at": "read__at",
+    "File.size": "size", "File.write": "write__text", "File.write__bytes": "write__bytes",
+    "File.write__at": "write__at", "File.close": "close",
+}
 
 
 def main():
     text = open(sys.argv[1], encoding="utf8").read()
     found, base = book.bodies(text), base_terms()
-    for name in HELPERS:
-        found = {key: re.sub(rf"(?<![.\w]){name}(?![.\w])", f"io.{name}", body) for key, body in found.items()}
-        found[f"io.{name}"] = found.pop(name)
-    found |= WRAPPERS
-    terms, waiting = {}, list(WRAPPERS)
+    source = (ROOT / "bend/effects.bend").read_text(encoding="utf8")
+    ours = {name.replace("_", "__") for name in re.findall(r"(?m)^def (\w+)\(", source)}
+    is_ours = lambda name: re.split(r"\.|_7e_", name)[0] in ours
+    prefixed = lambda word: f"io.{word[0]}" if is_ours(word[0]) else word[0]
+    found = {re.sub(r"^.*$", prefixed, name): re.sub(r"(?<![.\w])[A-Za-z_][\w.]*", prefixed, body)
+             for name, body in found.items()}
+    found |= WRAPPERS | {name: f"io.{ours}" for name, ours in EFFECTS.items()}
+    terms, waiting = {}, [*WRAPPERS, *EFFECTS, "io.monotonic", "io.wall"]
     while waiting:
         name = waiting.pop(0)
         if name not in terms and name not in base:

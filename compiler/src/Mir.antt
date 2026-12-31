@@ -8,7 +8,7 @@ from RattleLanguage.Syntax use
     AbortKind, Arms, BinaryOp, Body, Function, Operand, Place, Rvalue, Statement, Ty, abort, add,
     addr, address_of, arm, assign, binary, bit_and, bit_or, bit_xor, block, bool, div, rem, cast, cond, constant, copy, deref, eq,
     further, heap_overflow, int, intrinsic, isize, load, loop, lt, map_pages, mul, operand,
-    otherwise, raw_pointer, return, seq, shl, shr, skip, store, sub, switch, system_call, truncating_cast,
+    otherwise, raw_pointer, return, seq, shl, shr, skip, static_pointer, store, sub, switch, system_call, truncating_cast,
     u32, u64, u8,
     user_abort, usize, wrapping
 from native.Bool use ltb
@@ -95,11 +95,21 @@ place_bytes (further (deref p t) n) =
 place_bytes _ = unknown
 
 -- `Prim.Native.String` has no list of a string's letters that computes here, so these are written out.
-abbrev text_bytes : String → Rope
-text_bytes name =
-    pick (same name "write") (these [ 119, 114, 105, 116, 101 ])
-      (pick (same name "clock_gettime")
-        (these [ 99, 108, 111, 99, 107, 95, 103, 101, 116, 116, 105, 109, 101 ]) unknown)
+abbrev call_names : List (String × List ℕ)
+call_names = [
+  ("write", [ 119, 114, 105, 116, 101 ]),
+  ("clock_gettime", [ 99, 108, 111, 99, 107, 95, 103, 101, 116, 116, 105, 109, 101 ]),
+  ("openat", [ 111, 112, 101, 110, 97, 116 ]),
+  ("read", [ 114, 101, 97, 100 ]),
+  ("pread64", [ 112, 114, 101, 97, 100, 54, 52 ]),
+  ("pwrite64", [ 112, 119, 114, 105, 116, 101, 54, 52 ]),
+  ("fstat", [ 102, 115, 116, 97, 116 ]),
+  ("fcntl_getfl", [ 102, 99, 110, 116, 108, 95, 103, 101, 116, 102, 108 ]),
+  ("close", [ 99, 108, 111, 115, 101 ]) ]
+
+abbrev text_bytes : List (String × List ℕ) → String → Rope
+text_bytes [] _ = unknown
+text_bytes ((known, letters) ∷ rest) name = pick (same known name) (these letters) (text_bytes rest name)
 
 abbrev rvalue_bytes : Rvalue → Rope
 rvalue_bytes (operand x) = these [ 0 ] ⊕ operand_bytes x
@@ -110,10 +120,11 @@ rvalue_bytes (truncating_cast from to x) =
     these [ 5 ] ⊕ (type_bytes from ⊕ (type_bytes to ⊕ operand_bytes x))
 rvalue_bytes (load p) = these [ 13 ] ⊕ place_bytes p
 rvalue_bytes (address_of p) = these [ 14 ] ⊕ place_bytes p
+rvalue_bytes (static_pointer id) = these [ 25 ] ⊕ little 8 id
 rvalue_bytes (intrinsic addr xs) = these [ 27, 11 ] ⊕ listed operand_bytes xs
 rvalue_bytes (intrinsic map_pages xs) = these [ 27, 15 ] ⊕ listed operand_bytes xs
 rvalue_bytes (intrinsic (system_call name) xs) =
-    these [ 27, 26 ] ⊕ (counted (text_bytes name) ⊕ listed operand_bytes xs)
+    these [ 27, 26 ] ⊕ (counted (text_bytes call_names name) ⊕ listed operand_bytes xs)
 rvalue_bytes _ = unknown
 
 abbrev abort_bytes : AbortKind → Rope
