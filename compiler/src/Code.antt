@@ -7,7 +7,8 @@ from Prim.Native.String use String
 from BendMir.Bend use
     Book, Quantity, Term, all, ann, app, efq, enu, eql, get, lab, lam, lett, live, mat, min, once, prj, ref,
     rfl, rwt, same, sig, takes, tup, typ, var
-from native.Bool use eqb, ltb
+from BendMir.Index use Index, near
+from native.Bool use eqb, leb, ltb
 from native.List use length
 from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
@@ -150,47 +151,64 @@ below bound (n ∷ rest) =
     let others = below bound rest in
     cond (ltb n bound && cond (has n others) false true) (n ∷ others) others
 
-abbrev pub all_in : List ℕ → List ℕ → Bool
-all_in [] _ = true
-all_in (s ∷ rest) set = has s set && all_in rest set
+-- Slots that are set, as ranges: the first of each, and the one after its last.
+abbrev pub Ranges : Type 0
+Ranges = List (ℕ × ℕ)
 
-abbrev pub is_new : ℕ → List ℕ → Bool
-is_new d set = cond (has d set) false true
+abbrev pub is_set : ℕ → Ranges → Bool
+is_set _ [] = false
+is_set s ((first, after) ∷ rest) = cond (leb first s && ltb s after) true (is_set s rest)
+
+abbrev pub add : ℕ → Ranges → Ranges
+add s [] = [ (s, suc s) ]
+add s ((first, after) ∷ rest) =
+    cond (eqb s after) ((first, suc after) ∷ rest) ((s, suc s) ∷ (first, after) ∷ rest)
+
+abbrev pub ranges : List ℕ → Ranges
+ranges [] = []
+ranges (s ∷ rest) = add s (ranges rest)
+
+abbrev pub all_in : List ℕ → Ranges → Bool
+all_in [] _ = true
+all_in (s ∷ rest) set = is_set s set && all_in rest set
+
+abbrev pub is_new : ℕ → Ranges → Bool
+is_new d set = cond (is_set d set) false true
 
 abbrev pub count_up : (first count : ℕ) → List ℕ
 count_up _ zero = []
 count_up first (suc count) = first ∷ count_up (suc first) count
 
-abbrev pub is_reachable : (String → ℕ → Bool) → Target → List Slot → List ℕ → Bool
+abbrev pub is_reachable : (String → ℕ → Bool) → Target → List Slot → Ranges → Bool
 is_reachable exists (function k n) slots set = exists k n && (eqb (length slots) n && all_in (used slots) set)
-is_reachable exists (closure s) slots set = eqb (length slots) 1 && (has s set && all_in (used slots) set)
+is_reachable exists (closure s) slots set = eqb (length slots) 1 && (is_set s set && all_in (used slots) set)
 
 -- Whether code only reads slots that are set, and only calls functions that exist.
-abbrev pub is_sound : (exists : String → ℕ → Bool) → Code → (set : List ℕ) → Bool
-is_sound exists (give s) set = has s set
+abbrev pub is_sound : (exists : String → ℕ → Bool) → Code → Ranges → Bool
+is_sound exists (give s) set = is_set s set
 is_sound exists stuck set = true
 is_sound exists broken set = false
-is_sound exists (put d _ rest) set = is_new d set && is_sound exists rest (d ∷ set)
+is_sound exists (put d _ rest) set = is_new d set && is_sound exists rest (add d set)
 is_sound exists (pair d a b rest) set =
-    (has a set && has b set) && (is_new d set && is_sound exists rest (d ∷ set))
+    (is_set a set && is_set b set) && (is_new d set && is_sound exists rest (add d set))
 is_sound exists (split d s rest) set =
-    has s set && ((is_new d set && is_new (suc d) set) && is_sound exists rest (d ∷ suc d ∷ set))
+    is_set s set && ((is_new d set && is_new (suc d) set) && is_sound exists rest (add (suc d) (add d set)))
 is_sound exists (choose s _ hit miss) set =
-    has s set && (is_sound exists hit set && is_sound exists miss set)
+    is_set s set && (is_sound exists hit set && is_sound exists miss set)
 is_sound exists (operate _ d a b rest) set =
-    (has a set && has b set) && (is_new d set && is_sound exists rest (d ∷ set))
+    (is_set a set && is_set b set) && (is_new d set && is_sound exists rest (add d set))
 is_sound exists (close d captures body rest) set =
     all_in captures set
-    && (is_sound exists body (count_up 0 (suc (length captures)))
-      && (is_new d set && is_sound exists rest (d ∷ set)))
+    && (is_sound exists body [ (0, suc (length captures)) ]
+      && (is_new d set && is_sound exists rest (add d set)))
 is_sound exists (jump target slots) set = is_reachable exists target slots set
 is_sound exists (call target slots d saved rest) set =
     is_reachable exists target slots set
-    && (all_in saved set && (is_new d saved && is_sound exists rest (d ∷ saved)))
+    && (all_in saved set && (is_new d (ranges saved) && is_sound exists rest (add d (ranges saved))))
 is_sound exists (apart captures slots d saved body rest) set =
     (all_in captures set && all_in (used slots) set)
-    && (is_sound exists body (count_up 0 (length captures + length slots))
-      && (all_in saved set && (is_new d saved && is_sound exists rest (d ∷ saved))))
+    && (is_sound exists body [ (0, length captures + length slots) ]
+      && (all_in saved set && (is_new d (ranges saved) && is_sound exists rest (add d (ranges saved)))))
 
 -- ---- Variables
 
@@ -386,13 +404,13 @@ apply_all s (x ∷ y ∷ more) d rest =
 abbrev pub result_in : (d : ℕ) → Rest → Code
 result_in d rest = follow rest d (suc d)
 
-mod _ (book : Book) where
+mod _ (index : Index Term) where
   abbrev pub named_constant : Option Term → Option Word
   named_constant (some body) = constant body
   named_constant none = none
 
   abbrev pub by_name : String → List Slot → (d : ℕ) → Rest → Code
-  by_name k [] d rest = elim (named_constant (body_of book k)) [
+  by_name k [] d rest = elim (named_constant (body_of (near index k) k)) [
     | some w ↦ put d w (result_in d rest)
     | none ↦ calling (function k 0) [] d rest
   ]

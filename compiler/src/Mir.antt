@@ -178,14 +178,24 @@ payload crate =
       ⊕ (all (λ (id, f). item_bytes id f) crate.functions ⊕ these [ 0 ])))) in
     whole.1 []
 
+-- Eight bytes to a number, and then 64 of those: AnTT keeps each partial result.
+abbrev in_words : List ℕ → List ℕ
+in_words (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ h ∷ rest) =
+    (a + 256 * (b + 256 * (c + 256 * (d + 256 * (e + 256 * (f + 256 * (g + 256 * h))))))) ∷ in_words rest
+in_words rest = [ last_word rest ]
+  where
+    last_word : List ℕ → ℕ
+    last_word [] = 1
+    last_word (x ∷ rest) = x + 256 * last_word rest
+
 abbrev together : List ℕ → ℕ
-together [] = 1
-together (x ∷ rest) = x + 256 * together rest
+together [] = 0
+together (x ∷ rest) = x + 18446744073709551616 * together rest
 
 abbrev pages : (count : ℕ) → List ℕ → List ℕ
 pages zero _ = []
-pages (suc count) bytes = together (take 1024 bytes) ∷ pages count (drop 1024 bytes)
+pages (suc count) words = together (take 64 words) ∷ pages count (drop 64 words)
 
--- The same bytes, 1024 to a number that ends with a 1, which AnTT prints with far less memory.
+-- The same bytes, 512 to a number, which AnTT prints with far less memory. A 1 marks the end.
 abbrev pub paged : List ℕ → List ℕ
-paged bytes = pages (suc (length bytes / 1024)) bytes
+paged bytes = let words = in_words bytes in pages (suc (length words / 64)) words

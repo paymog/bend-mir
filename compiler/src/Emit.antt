@@ -4,13 +4,14 @@
 
 from Prim.Native.Nat use max, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
 from Prim.Native.String use String
-from BendMir.Bend use Book, same
+from BendMir.Bend use Book, Term, same
 from BendMir.Code use
     add_nats, compare_nats, divide_nats, from_nat, left_of_nats, multiply_nats, quotient, remainder,
     shift_down, shift_up, subtract_nats, to_nat,
     both_bits, either_bits, halve, other_bits, Atom, Code, Operator, Slot, Target, Word, all_usable, apart, bits, body_of, broken, call, cell,
     choose, close, closure, code, compare, count_up, fields, function, function_code, give, is_sound,
     jump, label, meet, minus, nat, nat_limit, operate, pair, plus, put, split, stuck, times, u32
+from BendMir.Index use Index, emptied, index_of, insert, near
 from BendMir.Registers use
     divide, power, product, limit, ands, ors, xors, Cases, Low, Reg, adds, are_low, block, calculate, difference, done, equal, fetch, high_bits,
     inside, is_low, kind, low_bits, lower, lower_cases, multiplies, on, others, overflow, reg, select,
@@ -340,11 +341,11 @@ operate_body left_of_nats d a b rest = two_nats a b (divided d (nat_out d x rest
 
 -- A definition with a number of arguments, and the number of its block.
 abbrev pub Entries : Type 0
-Entries = List (String × ℕ × ℕ)
+Entries = List (String × (ℕ × ℕ))
 
 abbrev pub entry_of : Entries → String → ℕ → ℕ
 entry_of [] _ _ = 0
-entry_of ((j, m, first) ∷ rest) k n = cond (same j k && eqb m n) first (entry_of rest k n)
+entry_of ((j, (m, first)) ∷ rest) k n = cond (same j k && eqb m n) first (entry_of rest k n)
 
 -- The blocks inside a block's code are numbered in the order of `blocks`.
 abbrev pub inner : Code → ℕ
@@ -420,9 +421,9 @@ with_room (suc need) count number rest =
           set z (value (word count)) (set block (value (word collector)) done)))
         rest done)
 
-mod _ (floor : ℕ) (labels : List String) (entries : Entries) where
+mod _ (floor : ℕ) (labels : List String) (entries : Index (ℕ × ℕ)) where
   abbrev pub go : Target → List Slot → Low
-  go (function k n) args = pass 0 args (set block (value (word (entry_of entries k n))) done)
+  go (function k n) args = pass 0 args (set block (value (word (entry_of (near entries k) k n))) done)
   go (closure s) args =
       pass 0 args (set (transfer 1) (value (reg (slot s))) (enter (slot s)))
 
@@ -519,9 +520,13 @@ mod _ (capacity : ℕ) where
   abbrev pub stack_floor : ℕ
   stack_floor = 1 + 2 * space
 
--- How much the heap grows before the next collection, beside what is live.
+-- The room that a collection must leave, and how much the heap grows before the next one, beside four
+-- times what it had to scan.
 abbrev pub least_growth : ℕ
 least_growth = 262144
+
+abbrev pub usual_growth : ℕ
+usual_growth = 4194304
 
 mod _ (labels : List String) (transfers capacity : ℕ) where
   abbrev pub its_label : Reg
@@ -776,15 +781,15 @@ mod _ (labels : List String) (transfers capacity : ℕ) where
         set x (difference (reg y) (reg top)) (
           when (under (reg x) (word least_growth)) overflow done (
             set z (difference (reg top) (reg new_start)) (
-              set limit (sum (reg z) (word (capacity + least_growth))) (
-                set limit (difference (reg limit) (reg stack)) (
+              set z (sum (reg z) (word capacity)) (set z (difference (reg z) (reg stack)) (set z (shifted 2 z) (
+                set limit (sum (reg z) (word usual_growth)) (
                   when (under (reg limit) (reg x)) (set limit (sum (reg limit) (reg top)) done)
                     (set limit (value (reg y)) done) (
                       set x (value (reg stack)) (
                         restore_from 0 transfers (
                           fetch block stack (
                             set block (low_bits 32 block) (
-                              set stack (sum (reg x) (word 1)) done)))))))))))
+                              set stack (sum (reg x) (word 1)) done)))))))))))))
 
   abbrev pub driver : (routines : Cases) → Cases
   driver routines =
@@ -795,16 +800,16 @@ mod _ (labels : List String) (transfers capacity : ℕ) where
 
 -- A definition with a number of arguments, and its code.
 abbrev pub Routine : Type 0
-Routine = String × ℕ × Code
+Routine = String × (ℕ × Code)
 
 abbrev pub entries_from : ℕ → List Routine → Entries
 entries_from _ [] = []
-entries_from n ((k, count, c) ∷ rest) =
-    (k, count, n) ∷ entries_from (suc (n + inner c)) rest
+entries_from n ((k, (count, c)) ∷ rest) =
+    (k, (count, n)) ∷ entries_from (suc (n + inner c)) rest
 
-abbrev pub all_blocks : (floor : ℕ) → List String → Entries → List Routine → (next : ℕ) → Cases
+abbrev pub all_blocks : (floor : ℕ) → List String → Index (ℕ × ℕ) → List Routine → (next : ℕ) → Cases
 all_blocks floor labels entries [] _ = others wrong
-all_blocks floor labels entries ((k, count, c) ∷ rest) next =
+all_blocks floor labels entries ((k, (count, c)) ∷ rest) next =
     on next (block_of_arguments floor labels entries count c (suc next))
       (blocks floor labels entries c (suc next) (all_blocks floor labels entries rest (suc (next + inner c))))
 
@@ -852,7 +857,7 @@ begin capacity =
       set top (value (word 1)) (
         set stack (value (word (capacity - 1))) (
           write stack (word (header 0 0)) (
-            set limit (value (word (1 + least_growth))) done))))
+            set limit (value (word (1 + usual_growth))) done))))
 
 abbrev pub variables : (transfers slots : ℕ) → List Ty
 variables transfers slots =
@@ -882,14 +887,14 @@ function_of transfers slots capacity start cases = record {
 }
 
 abbrev pub transfers_of : List Routine → ℕ
-transfers_of routines = max 2 (most (λ (_, _, c). most_transfers c) routines)
+transfers_of routines = max 2 (most (λ (_, (_, c)). most_transfers c) routines)
 
 abbrev pub slots_of : List Routine → ℕ
-slots_of routines = max driver_slots (most (λ (_, n, c). max n (most_slots c)) routines)
+slots_of routines = max driver_slots (most (λ (_, (n, c)). max n (most_slots c)) routines)
 
 abbrev pub cases_of : List String → List Routine → (capacity : ℕ) → Cases
 cases_of labels routines capacity =
-    driver labels (transfers_of routines) capacity (all_blocks (stack_floor capacity) labels (entries_from first_routine routines) routines first_routine)
+    driver labels (transfers_of routines) capacity (all_blocks (stack_floor capacity) labels (index_of (entries_from first_routine routines)) routines first_routine)
 
 abbrev pub main_of : List String → List Routine → (capacity : ℕ) → Function
 main_of labels routines capacity =
@@ -916,16 +921,24 @@ callees _ = []
 
 abbrev pub is_among : Name → List Routine → Bool
 is_among _ [] = false
-is_among (k, n) ((j, m, _) ∷ rest) = cond (same j k && eqb m n) true (is_among (k, n) rest)
+is_among (k, n) ((j, (m, _)) ∷ rest) = cond (same j k && eqb m n) true (is_among (k, n) rest)
 
--- Follows the calls from these names, and puts each new routine at the end.
-abbrev pub gather : (steps : ℕ) → Book → List Name → List Routine → List Routine
-gather zero _ _ found = found
-gather (suc steps) book [] found = found
-gather (suc steps) book ((k, n) ∷ rest) found =
-    cond (is_among (k, n) found) (gather steps book rest found) (
-      let c = function_code book (body_of book k) n in
-      gather steps book (callees c ++ rest) (found ++ [ (k, n, c) ]))
+abbrev pub is_seen : ℕ → List (String × ℕ) → String → Bool
+is_seen _ [] _ = false
+is_seen n ((j, m) ∷ rest) k = cond (same j k && eqb m n) true (is_seen n rest k)
+
+abbrev turned : List Routine → List Routine → List Routine
+turned [] later = later
+turned (one ∷ rest) later = turned rest (one ∷ later)
+
+-- Follows the calls from these names. The last routine found is the first in the list.
+abbrev pub gather : (steps : ℕ) → Index Term → List Name → (seen : Index ℕ) → List Routine → List Routine
+gather zero _ _ _ found = found
+gather (suc steps) index [] _ found = found
+gather (suc steps) index ((k, n) ∷ rest) seen found =
+    cond (is_seen n (near seen k) k) (gather steps index rest seen found) (
+      let c = function_code index (body_of (near index k) k) n in
+      gather steps index (callees c ++ rest) (insert k n seen) ((k, (n, c)) ∷ found))
 
 abbrev pub with_label : String → List String → List String
 with_label k labels = cond (is_label k labels) labels (labels ++ [ k ])
@@ -944,19 +957,21 @@ labels_in _ labels = labels
 
 abbrev pub all_labels : List Routine → List String → List String
 all_labels [] labels = labels
-all_labels ((_, _, c) ∷ rest) labels = all_labels rest (labels_in c labels)
+all_labels ((_, (_, c)) ∷ rest) labels = all_labels rest (labels_in c labels)
 
-abbrev pub is_closed : List Routine → List Routine → Bool
+abbrev pub is_closed : List Routine → Index (ℕ × Code) → Bool
 is_closed [] _ = true
-is_closed ((_, n, c) ∷ rest) found =
-    is_sound (λ k n. is_among (k, n) found) c (count_up 0 n) && is_closed rest found
+is_closed ((_, (n, c)) ∷ rest) found =
+    is_sound (λ k n. is_among (k, n) (near found k)) c [ (0, n) ] && is_closed rest found
 
 abbrev pub routines_of : Book → String → List Routine
-routines_of book k = gather 1000000 book [ (k, 0) ] []
+routines_of book k =
+    let index = index_of book in
+    turned (gather 1000000 index [ (k, 0) ] (emptied index) []) []
 
 abbrev pub routines_valid : List String → List Routine → Bool
 routines_valid _ [] = true
-routines_valid labels ((_, _, c) ∷ rest) = all_valid labels c && routines_valid labels rest
+routines_valid labels ((_, (_, c)) ∷ rest) = all_valid labels c && routines_valid labels rest
 
 -- No block takes more than the heap has after a collection.
 abbrev pub most_needs : Code → ℕ
@@ -973,7 +988,7 @@ most_needs _ = 0
 
 abbrev pub all_small : List Routine → Bool
 all_small [] = true
-all_small ((_, _, c) ∷ rest) =
+all_small ((_, (_, c)) ∷ rest) =
     (leb (needs c) least_growth && leb (most_needs c) least_growth) && all_small rest
 
 -- The registers exist, and the numbers fit.
@@ -981,7 +996,7 @@ abbrev pub fits_machine : List String → List Routine → (capacity : ℕ) → 
 fits_machine labels routines capacity =
     let transfers = transfers_of routines in
     let slots = slots_of routines in
-    ((leb 1048576 capacity && leb capacity kind) && all_small routines)
+    ((leb 16777216 capacity && leb capacity kind) && all_small routines)
     && ((begins_with known_labels labels && (ltb (length labels) kind && routines_valid labels routines))
       && (is_low transfers slots (begin capacity)
         && are_low transfers slots (cases_of labels routines capacity)))
@@ -990,7 +1005,7 @@ fits_machine labels routines capacity =
 abbrev pub main_from : Book → List Routine → (capacity : ℕ) → Option Function
 main_from book routines capacity =
     let labels = all_labels routines known_labels in
-    cond (all_usable book && (is_closed routines routines && fits_machine labels routines capacity))
+    cond (all_usable book && (is_closed routines (index_of routines) && fits_machine labels routines capacity))
       (some (main_of labels routines capacity)) none
 
 abbrev pub limits : CompilationConfig

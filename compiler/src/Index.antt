@@ -1,0 +1,54 @@
+-- Lists by name, split by names, so that a lookup reads few of them.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌/◌
+from Prim.Native.String use String, compare
+from native.Bool use leb
+from native.Compare use is_lt
+from native.List use length
+from std.Bool use Bool, cond
+from std.List use List, [], ◌∷◌
+
+pub data Index (A : Type 0) : Type 0 where
+  bucket : List (String × A) → Index A
+  fork : String → (before after : Index A) → Index A
+
+abbrev pub is_before : (k pivot : String) → Bool
+is_before k pivot = is_lt (compare k pivot)
+
+-- The part of the list that has this name's entries, in their order.
+abbrev pub near : {A : Type 0} → Index A → String → List (String × A)
+near (bucket entries) _ = entries
+near (fork pivot before after) k = cond (is_before k pivot) (near before k) (near after k)
+
+abbrev pub those_before : {A : Type 0} → String → List (String × A) → List (String × A)
+those_before _ [] = []
+those_before pivot (one ∷ rest) =
+    cond (is_before one.0 pivot) (one ∷ those_before pivot rest) (those_before pivot rest)
+
+abbrev pub those_after : {A : Type 0} → String → List (String × A) → List (String × A)
+those_after _ [] = []
+those_after pivot (one ∷ rest) =
+    cond (is_before one.0 pivot) (those_after pivot rest) (one ∷ those_after pivot rest)
+
+abbrev name_at : {A : Type 0} → ℕ → List (String × A) → String
+name_at _ [] = ""
+name_at zero (one ∷ _) = one.0
+name_at (suc i) (_ ∷ rest) = name_at i rest
+
+abbrev pub split_up : {A : Type 0} → (depth : ℕ) → List (String × A) → Index A
+split_up zero entries = bucket entries
+split_up (suc depth) entries = cond (leb (length entries) 4) (bucket entries) (
+    let pivot = name_at (length entries / 2) entries in
+    fork pivot (split_up depth (those_before pivot entries)) (split_up depth (those_after pivot entries)))
+
+abbrev pub index_of : {A : Type 0} → List (String × A) → Index A
+index_of entries = split_up 64 entries
+
+abbrev pub emptied : {A B : Type 0} → Index A → Index B
+emptied (bucket _) = bucket []
+emptied (fork pivot before after) = fork pivot (emptied before) (emptied after)
+
+abbrev pub insert : {A : Type 0} → String → A → Index A → Index A
+insert k x (bucket entries) = bucket ((k, x) ∷ entries)
+insert k x (fork pivot before after) = cond (is_before k pivot)
+    (fork pivot (insert k x before) after) (fork pivot before (insert k x after))

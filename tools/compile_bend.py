@@ -63,7 +63,7 @@ def start_term(entry, numbers):
     return f'(tup once (lab "Exit") (tup once {call} (lab "()")))'
 
 
-def module(terms, entry, numbers):
+def module(terms, entry, numbers, only_mir):
     terms = {"io.start": start_term(entry, numbers)} | terms
     entries = "".join(f'("{name}", {term}) ∷\n    ' for name, term in terms.items())
     return f"""from Prim.Native.Nat use ℕ
@@ -87,7 +87,11 @@ user =
 abbrev book : Book
 book = with_base user
 
-abbrev main : Function
+{MIR if only_mir else MACHINE_CODE}"""
+
+
+# `is_compiled` has AnTT check that the compiler accepts the program.
+MACHINE_CODE = f"""abbrev main : Function
 main = elim (main_from book (routines_of book "io.start") {CAPACITY}) [
   | some f ↦ f
   | none ↦ main_of [] [] 0
@@ -98,9 +102,14 @@ is_compiled = refl
 
 abbrev pub value : Source
 value = source_of main
+"""
 
-abbrev pub mir : List ℕ
-mir = paged (payload (crate_of main))
+# No numbers if the compiler refuses the program.
+MIR = f"""abbrev pub mir : List ℕ
+mir = elim (main_from book (routines_of book "io.start") {CAPACITY}) [
+  | some f ↦ paged (payload (crate_of f))
+  | none ↦ []
+]
 """
 
 
@@ -136,7 +145,7 @@ def main():
     export = ROOT / "build/program.bendtt"
     subprocess.run(["bend", source, "-o", str(export)], check=True)
     export = export.read_text(encoding="utf8")
-    text = module(reachable(export, entry or "main"), entry, numbers)
+    text = module(reachable(export, entry or "main"), entry, numbers, bool(options))
     (ROOT / "build/program.antt").write_text(text, encoding="utf8")
     assemble = ["bend-mir", "bash", "/work/tools/assemble.sh", "/work/build/program.antt"]
     if not options:
@@ -147,7 +156,10 @@ def main():
     no_hints = b"\0" + checksum(b"\0")
     rope = b"\1" + struct.pack("<Q", len(no_hints)) + no_hints + bytes(8)
     pages = [int(number) for number in re.findall(r"\d+", listing)]
-    payload = b"".join(page.to_bytes(page.bit_length() // 8 + 1, "little")[:-1] for page in pages) + rope
+    if not pages:
+        raise SystemExit("the compiler refuses the program")
+    data = b"".join(page.to_bytes(512, "little") for page in pages).rstrip(b"\0")
+    payload = data[:-1] + rope
     mir = payload + checksum(payload)
     chosen = [option for option in options if option != "--default"]
     built = container("-i", "bend-mir", "/work/build/rattle/rattle/build/verified/verified", "compile",

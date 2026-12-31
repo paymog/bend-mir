@@ -1,4 +1,5 @@
 pub mod Code
+pub mod Index
 pub mod Effects
 pub mod Emit
 pub mod Registers

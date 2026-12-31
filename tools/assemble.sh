@@ -28,7 +28,6 @@ cp "$module" src/Whole.antt
 echo 'pub mod Whole' > src/Lib.antt
 if [ "${3:-}" = mir ]; then
   limits=(--step-limit 400000000000 --memory-limit "${ANTT_MEMORY:-16GiB}")
-  "$ANTT" check "${limits[@]}" src/Whole.antt
   "$ANTT" nf --whole "${limits[@]}" src/Whole.antt mir > "$output"
 else
   : > statics
