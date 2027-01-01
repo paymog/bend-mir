@@ -4,10 +4,10 @@ from Prim.Native.Nat use suc, zero, ℕ
 from Prim.Native.String use String
 from BendMir.Bend use Book, Term, ref, same
 from BendMir.Calls use both as split_and
-from BendMir.Code use Code, Word, body_of, function_code, is_sound
+from BendMir.Code use Code, Word, body_of, closure, function_code, is_sound, jump
 from BendMir.Emit use Name, Routine, callees, gather, is_among, is_closed, is_seen, routines_of, turned
-from BendMir.Env use Calls, Enters, Env, Gives, Value, bare
-from BendMir.Follow use Goes, closure_entry, enters_ok, trees_ok
+from BendMir.Env use Calls, Enters, Env, Gives, One, Value, bare
+from BendMir.Follow use Goes, closure_entry, enters_ok, from_step, trees_ok
 from BendMir.Index use Index, emptied, fork, bucket, index_of, insert, is_before, near
 from BendMir.Machine use Ends, Heap, Slots, empty, into_word, state
 from BendMir.Near use Thinned, dropped, kept, near_get, near_kept, nothing_left
@@ -17,6 +17,7 @@ from native-text.TextPositions use compare_refl
 from native.Bool use eqb, eqb-eq-true_iff
 from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
 from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Option use some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 abbrev pub code_of : Book → String → ℕ → Code
@@ -199,3 +200,16 @@ mod _ (book : Book) where
       closure_ends t E X V h w x it function_ argument good =
           closure_entry book index (near_get book) exists Good [] w x function_
             (enters_ok book index (near_get book) exists Good sound it) argument (λ h w _ rep. good h w rep)
+
+      -- A function value that stands in slot 3 gets the word in slot 1.
+      pub one_ends : (K X V : Value) (h : Heap) (f : Slots)
+          → One book K X V
+          → Stands h (f 3) K
+          → Stands h (f 1) X
+          → ((h : Heap) (w : Word) → Stands h w V → Good w h)
+          → Ends (code_of book) Good (state (jump (closure 3) [ some 1 ]) f h [])
+      one_ends (Value.closure t E) X V h f it function_ argument good =
+          from_step book index (near_get book) exists Good _ (closure_ends t E X V h (f 3) (f 1) it function_ argument good)
+      one_ends (Value.label _) X V h f it _ _ _ = absurd it
+      one_ends (Value.both _ _) X V h f it _ _ _ = absurd it
+      one_ends Value.junk X V h f it _ _ _ = absurd it

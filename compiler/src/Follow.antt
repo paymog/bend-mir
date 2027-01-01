@@ -254,7 +254,7 @@ mod _ (book : Book) (index : Index Term) (is_indexed : (k : String) → get (nea
   Goes full = Unit
   Goes wrong = ⊥
 
-  from_step : (now : State) → Goes (step code_for now) → Ends code_for Good now
+  pub from_step : (now : State) → Goes (step code_for now) → Ends code_for Good now
   from_step now = by (step code_for now) refl
     where
       by : (n : Next) → step code_for now ≡ n → Goes n → Ends code_for Good now

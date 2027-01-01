@@ -594,21 +594,26 @@ mod _ (labels : List String) (transfers capacity : ℕ) where
   abbrev pub further : Reg
   further = slot 13
 
+  abbrev pub begin_ends : Low
+  begin_ends =
+      set descriptor (low_bits 32 descriptor) (set second (low_bits 32 second) (
+        set offset (low_bits 32 offset) (set further (low_bits 32 further) (
+          set offset (sum (reg offset) (reg further)) (
+            set gathered (value (word 0)) (set count (value (word 0)) (
+              set start (value (reg top)) (set block (value (word 1)) done))))))))
+
   abbrev pub begin_linux : Low
   begin_linux =
       split_body job spare its_rest (split_body descriptor its_rest spare (
         split_body second spare its_rest (split_body offset its_rest spare (
           split_body further spare its_rest (split_body bytes its_rest spare (
-            split_body continuation spare its_rest (
-              set descriptor (low_bits 32 descriptor) (set second (low_bits 32 second) (
-                set offset (low_bits 32 offset) (set further (low_bits 32 further) (
-                  set offset (sum (reg offset) (reg further)) (
-                    set gathered (value (word 0)) (set count (value (word 0)) (
-                      set start (value (reg top)) (set block (value (word 1)) done)))))))))))))))
+            split_body continuation spare its_rest begin_ends))))))
+
+  abbrev pub begins_labelled : Low
+  begins_labelled = is_labelled "Exit" begin_exit (is_labelled "io.linux" begin_linux wrong)
 
   abbrev pub dispatch : Low
-  dispatch = with_room 32768 1 0 (split_body its_label its_rest (transfer 0) (
-      is_labelled "Exit" begin_exit (is_labelled "io.linux" begin_linux wrong)))
+  dispatch = with_room 32768 1 0 (split_body its_label its_rest (transfer 0) begins_labelled)
 
   -- Eight bytes make a word, from its low end up.
   abbrev pub push_word : Low
