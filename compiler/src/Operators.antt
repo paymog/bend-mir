@@ -85,7 +85,7 @@ bits_small n it = omega only it
 no_high : (a : ℕ) → a < modulus → a / 2 ^ 32 ≡ 0
 no_high a small = omega only small
 
-abbrev Small : Operator → Type 0
+abbrev pub Small : Operator → Type 0
 Small o = (a b : ℕ) → in_range (left o) a → in_range (right o) b → is_answer (result o a b)
 
 small_bits : (f : ℕ → ℕ → ℕ)
@@ -98,22 +98,22 @@ small_bits : (f : ℕ → ℕ → ℕ)
 small_bits f splits none_ a b s t =
     bits_small (f a b) (splits 32 a b ∙ ap (λ a. f a (b / 2 ^ 32)) (no_high a s) ∙ ap (f 0) (no_high b t) ∙ none_)
 
-small_and : Small both_bits
+pub small_and : Small both_bits
 small_and = small_bits bit_and bit_and-div-two-pow refl
 
-small_or : Small either_bits
+pub small_or : Small either_bits
 small_or = small_bits bit_or bit_or-div-two-pow refl
 
-small_xor : Small other_bits
+pub small_xor : Small other_bits
 small_xor = small_bits bit_xor bit_xor-div-two-pow refl
 
-small_over : (a b : ℕ) → a < modulus → a / b < modulus
+pub small_over : (a b : ℕ) → a < modulus → a / b < modulus
 small_over a b s = omega only (s, div-le_self a b)
 
-small_left : (a b : ℕ) → a < modulus → a % b < modulus
+pub small_left : (a b : ℕ) → a < modulus → a % b < modulus
 small_left a b s = omega only (s, mod-le a b)
 
-small_wrapped : (a : ℕ) → a % modulus < modulus
+pub small_wrapped : (a : ℕ) → a % modulus < modulus
 small_wrapped a = omega
 
 -- ---- Comparisons

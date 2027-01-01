@@ -45,6 +45,7 @@ pub mod Paired
 pub mod Pieces
 pub mod Kinds
 pub mod Halves
+pub mod Arithmetic
 pub mod Simulation
 pub mod Table
 pub mod Loop
