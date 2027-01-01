@@ -29,7 +29,7 @@ from BendMir.Operators use
     real_two, result, right
 from BendMir.Packing use number_word, word_for
 from BendMir.Represents use
-    Later, Rep, RepAll, RepEnv, RepSlot, and_later, at_once, entering, grown, grown_size,
+    for_word, Later, Rep, RepAll, RepEnv, RepSlot, and_later, at_once, entering, grown, grown_size,
     grows_more, is_set, is_there, is_whole, keep_all, keep_env, label_word, lift, lift_env,
     nat_rep, nat_word, new_item, rep_nat, not_set, one_new, only_word, pair_fields, same_heap, ◌⊑◌
 from native.Bool use eqb, eqb-eq-true_iff, ltb, ltb-eq-true_iff
@@ -844,32 +844,6 @@ mod _ (book : Book) (index : Index Term) (is_indexed : (k : String) → get (nea
           by true is = absurd (omega only ((ltb-eq-true_iff k k).0 is))
           by false _ = refl
 
-  -- The word of a value without functions stands for it.
-  pub for_word : (h : Heap) (V : Value) (w : Word) → word_for V ≡ some w → Rep index exists h w V
-  for_word h (Value.label k) w is =
-      subst (λ w. Rep index exists h w (Value.label k)) (some-injective _ _ is) (Rep.r_label k)
-  for_word h (Value.closure _ _) w is = absurd (none-ne-some _ is)
-  for_word h junk w is = absurd (none-ne-some _ is)
-  for_word h (Value.both A B) w is =
-      by (for_word h A) (for_word h B) (word_for A) (word_for B) refl refl is
-    where
-      by : ((v : Word) → word_for A ≡ some v → Rep index exists h v A)
-          → ((v : Word) → word_for B ≡ some v → Rep index exists h v B)
-          → (x y : Option Word)
-          → word_for A ≡ x
-          → word_for B ≡ y
-          → pack_both x y ≡ some w
-          → Rep index exists h w (Value.both A B)
-      by rep_a rep_b (some x) (some y) is_a is_b found =
-          Rep.r_packed x y w A B (packed (pack x y) found) (rep_a x is_a) (rep_b y is_b)
-        where
-          packed : (p : Packed) → if_word p ≡ some w → p ≡ word w
-          packed (word _) is = ap word (some-injective _ _ is)
-          packed too_large never = absurd (none-ne-some _ never)
-          packed in_a_cell never = absurd (none-ne-some _ never)
-      by _ _ none _ _ _ never = absurd (none-ne-some _ never)
-      by _ _ (some _) none _ _ never = absurd (none-ne-some _ never)
-
   -- The word of an argument has its number.
   number_taken : {h : Heap} {w : Word} (s : Shape) (n : ℕ)
       → in_range s n
@@ -890,9 +864,9 @@ mod _ (book : Book) (index : Index Term) (is_indexed : (k : String) → get (nea
       → is_whole exists (result_in d rest) ≡ true
       → Goes (puts (made r) d (result_in d rest) f h frames)
   made_ok rest {h = h} f d (gives_u32 n) small ok whole =
-      puts_ok rest f d _ (0, u32 n) ok refl (for_word h (number n) _ (number_word n small)) whole
+      puts_ok rest f d _ (0, u32 n) ok refl (for_word index exists h (number n) _ (number_word n small)) whole
   made_ok rest {h = h} f d (gives_order k) _ ok whole =
-      puts_ok rest f d _ (1, label k) ok refl (for_word h (Value.both (Value.label k) unit_value) _ refl) whole
+      puts_ok rest f d _ (1, label k) ok refl (for_word index exists h (Value.both (Value.label k) unit_value) _ refl) whole
   made_ok rest f d gives_nothing never _ _ = absurd never
   made_ok rest {h = h} f d (gives_nat zero) _ ok whole =
       puts_ok rest f d _ (nat_word index exists 0) ok refl (rep_nat index exists h 0 omega) whole

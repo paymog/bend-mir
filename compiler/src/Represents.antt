@@ -361,6 +361,32 @@ mod _ (index : Index Term) (exists : String → ℕ → Bool) where
       (a, b, unpacked_fields h w (a, b) (pack_undone a b w is), x, y)
   pair_fields {h = h} (Rep.r_cell n a b A B _ _ at_a at_b x y) = (a, b, rw (at_a, at_b) refl, x, y)
 
+  -- The word of a value without functions stands for it.
+  pub for_word : (h : Heap) (V : Value) (w : Word) → word_for V ≡ some w → Rep h w V
+  for_word h (Value.label k) w is =
+      subst (λ w. Rep h w (Value.label k)) (some-injective _ _ is) (Rep.r_label k)
+  for_word h (Value.closure _ _) w is = absurd (none-ne-some _ is)
+  for_word h junk w is = absurd (none-ne-some _ is)
+  for_word h (Value.both A B) w is =
+      by (for_word h A) (for_word h B) (word_for A) (word_for B) refl refl is
+    where
+      by : ((v : Word) → word_for A ≡ some v → Rep h v A)
+          → ((v : Word) → word_for B ≡ some v → Rep h v B)
+          → (x y : Option Word)
+          → word_for A ≡ x
+          → word_for B ≡ y
+          → pack_both x y ≡ some w
+          → Rep h w (Value.both A B)
+      by rep_a rep_b (some x) (some y) is_a is_b found =
+          Rep.r_packed x y w A B (packed (pack x y) found) (rep_a x is_a) (rep_b y is_b)
+        where
+          packed : (p : Packed) → if_word p ≡ some w → p ≡ word w
+          packed (word _) is = ap word (some-injective _ _ is)
+          packed too_large never = absurd (none-ne-some _ never)
+          packed in_a_cell never = absurd (none-ne-some _ never)
+      by _ _ none _ _ _ never = absurd (none-ne-some _ never)
+      by _ _ (some _) none _ _ never = absurd (none-ne-some _ never)
+
   -- A value without functions has only one word.
   pub only_word : {h : Heap} {w : Word} {V : Value} (v : Word)
       → Rep h w V
