@@ -12,6 +12,7 @@ pub mod Calls
 pub mod Words
 pub mod Bits
 pub mod Numbers
+pub mod Naturals
 pub mod Mir
 pub mod Big
 pub mod Env

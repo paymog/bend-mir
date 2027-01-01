@@ -1,0 +1,283 @@
+-- Bend's operations on `Nat`, which count down.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌
+from Prim.Native.String use String
+from BendMir.Base use base
+from BendMir.Bend use
+    Argument, Book, Evaluates, Quantity, Term, app, done, erased, get, is_value, lab, live, many, once, ref, tup
+from BendMir.Calls use Arguments, and_then, another, called, first, no_more, second, unused
+from BendMir.Words use data_width, unit, value_width, width
+from native.Nat use div-eq_of_lt-le, mod-eq-sub-div-mul
+from std.Bool use true
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub order : ℕ → ℕ → String
+order zero zero = "EQ"
+order zero (suc _) = "LT"
+order (suc _) zero = "GT"
+order (suc a) (suc b) = order a b
+
+abbrev pub order_term : String → Term
+order_term k = tup once (lab k) unit
+
+abbrev pub couple : Term → Term → Term
+couple a b = tup once (lab "Tuple") (tup once a (tup once b unit))
+
+less_zero : (b : ℕ) → 0 ≡ 0 - b
+less_zero b = omega
+
+none_of : (b : ℕ) → 0 ≡ 0 * b
+none_of b = omega
+
+one_more_of : (a b : ℕ) → b + a * b ≡ suc a * b
+one_more_of a b = omega
+
+twice_more : (a : ℕ) → suc (suc (a + a)) ≡ suc a + suc a
+twice_more a = omega
+
+one_more_right : (q b : ℕ) → q * b + b ≡ (q + 1) * b
+one_more_right q b = omega
+
+add_none : (b : ℕ) → b ≡ 0 + b
+add_none b = omega
+
+suc_adds : (a b : ℕ) → suc (a + b) ≡ suc a + b
+suc_adds a b = omega
+
+less_none : (a : ℕ) → suc a ≡ suc a - 0
+less_none a = omega
+
+less_both : (a b : ℕ) → a - b ≡ suc a - suc b
+less_both a b = omega
+
+next_round : (d r n b s : ℕ) {o : ℕ}
+    → suc (0 + r) ≡ b
+    → o * b + s ≡ suc d * b + 0 + n
+    → o * b + s ≡ d * b + r + suc n
+next_round d r n b s is it = omega only (is, it, (one_more_of d b))
+
+-- A quotient and a remainder are the only ones.
+pub quotient_is : (a b q r : ℕ) → q * b + r ≡ a → r < b → (q ≡ a / b) × (r ≡ a % b)
+quotient_is a b q r is small =
+    let quotient : a / b ≡ q =
+      div-eq_of_lt-le b (omega only is) (subst (λ n. a < n) (one_more_right q b) (omega only (is, small))) in
+    (sym quotient, sym (mod-eq-sub-div-mul a b ∙ ap (λ k. a - k * b) quotient ∙ omega only is))
+
+over_zero : (a : ℕ) → (0 ≡ a / 0) × (a ≡ a % 0)
+over_zero a = (omega, omega)
+
+mod _ (book : Book)
+    (has : (k : String) (body : Term) → get base k ≡ some body → get book k ≡ some body) where
+  abbrev pub nat_argument : {x : Term} (q : Quantity) (n : ℕ) {xs ys : List Argument}
+      → live q ≡ true
+      → Evaluates book x (width n)
+      → Arguments book xs ys
+      → Arguments book ((q, x) ∷ xs) ((q, width n) ∷ ys)
+  nat_argument q n l it rest = another q _ (width n) _ _ l (value_width book has n) it rest
+
+  pub same_width : {t : Term} {m n : ℕ}
+      → m ≡ n
+      → Evaluates book t (width m)
+      → Evaluates book t (width n)
+  same_width {t} is it = subst (λ n. Evaluates book t (width n)) is it
+
+  same_couple : {t : Term} {a b c d : ℕ}
+      → a ≡ c
+      → b ≡ d
+      → Evaluates book t (couple (width a) (width b))
+      → Evaluates book t (couple (width c) (width d))
+  same_couple {t} {a} {b} {c} {d} one two it =
+      subst (λ c. Evaluates book t (couple (width c) (width d))) one
+        (subst (λ d. Evaluates book t (couple (width a) (width d))) two it)
+
+  pub succ : {x y : Term}
+      → Evaluates book x y
+      → Evaluates book (tup once (lab "Succ") (tup once x unit)) (tup once (lab "Succ") (tup once y unit))
+  succ it = second book once (lab "Succ") refl (first book once unit refl it)
+
+  pub coupled : {x y : Term} (a b : Term)
+      → is_value book a ≡ true
+      → Evaluates book x a
+      → Evaluates book y b
+      → Evaluates book (couple x y) (couple a b)
+  coupled a b value one two =
+      second book once (lab "Tuple") refl
+        (and_then book (first book once _ refl one)
+          (second book once a value (first book once unit refl two)))
+
+  pub add_gives : (p q : Quantity) (a b : ℕ) {x y : Term}
+      → live p ≡ true
+      → live q ≡ true
+      → Evaluates book x (width a)
+      → Evaluates book y (width b)
+      → Evaluates book (app q (app p (ref "Nat.add") x) y) (width (a + b))
+  add_gives p q zero b l m x y =
+      called book "Nat.add" _ (has "Nat.add" _ refl)
+        (nat_argument p 0 l x (nat_argument q b m y no_more))
+        (rw (l) refl) (rw (l, m) refl)
+        (rw (l, m) (same_width (add_none b) (done _)))
+  add_gives p q (suc a) b l m x y =
+      called book "Nat.add" _ (has "Nat.add" _ refl)
+        (nat_argument p (suc a) l x (nat_argument q b m y no_more))
+        (rw (l) refl) (rw (l, m) refl)
+        (rw (l, m) (same_width (suc_adds a b) (succ (add_gives once once a b refl refl (done _) (done _)))))
+
+  pub sub_gives : (p q : Quantity) (a b : ℕ) {x y : Term}
+      → live p ≡ true
+      → live q ≡ true
+      → Evaluates book x (width a)
+      → Evaluates book y (width b)
+      → Evaluates book (app q (app p (ref "Nat.sub") x) y) (width (a - b))
+  sub_gives p q zero b l m x y =
+      called book "Nat.sub" _ (has "Nat.sub" _ refl)
+        (nat_argument p 0 l x (nat_argument q b m y no_more))
+        (rw (l) refl) (rw (l, m) refl)
+        (rw (l, m) (same_width (less_zero b) (done _)))
+  sub_gives p q (suc a) zero l m x y =
+      called book "Nat.sub" _ (has "Nat.sub" _ refl)
+        (nat_argument p (suc a) l x (nat_argument q 0 m y no_more))
+        (rw (l, data_width a) refl) (rw (l, data_width a, m) refl)
+        (rw (l, data_width a, m) (same_width (less_none a) (done _)))
+  sub_gives p q (suc a) (suc b) l m x y =
+      called book "Nat.sub" _ (has "Nat.sub" _ refl)
+        (nat_argument p (suc a) l x (nat_argument q (suc b) m y no_more))
+        (rw (l, data_width a) refl) (rw (l, data_width a, m) refl)
+        (rw (l, data_width a, m) (same_width (less_both a b) (sub_gives once once a b refl refl (done _) (done _))))
+
+  pub mul_gives : (p q : Quantity) (a b : ℕ) {x y : Term}
+      → live p ≡ true
+      → live q ≡ true
+      → Evaluates book x (width a)
+      → Evaluates book y (width b)
+      → Evaluates book (app q (app p (ref "Nat.mul") x) y) (width (a * b))
+  mul_gives p q zero b l m x y =
+      called book "Nat.mul" _ (has "Nat.mul" _ refl)
+        (nat_argument p 0 l x (nat_argument q b m y no_more))
+        (rw (l) refl) (rw (l, m, data_width b) refl)
+        (rw (l, m, data_width b) (same_width (none_of b) (done _)))
+  mul_gives p q (suc a) b l m x y =
+      called book "Nat.mul" _ (has "Nat.mul" _ refl)
+        (nat_argument p (suc a) l x (nat_argument q b m y no_more))
+        (rw (l) refl) (rw (l, m, data_width b) refl)
+        (rw (l, m, data_width b) (same_width (one_more_of a b) (add_gives once once b (a * b) refl refl (done _) (mul_gives once many a b refl refl (done _) (done _)))))
+
+  pub cmp_gives : (p q : Quantity) (a b : ℕ) {x y : Term}
+      → live p ≡ true
+      → live q ≡ true
+      → Evaluates book x (width a)
+      → Evaluates book y (width b)
+      → Evaluates book (app q (app p (ref "Nat.cmp") x) y) (order_term (order a b))
+  cmp_gives p q zero zero l m x y =
+      called book "Nat.cmp" _ (has "Nat.cmp" _ refl) (nat_argument p 0 l x (nat_argument q 0 m y no_more))
+        (rw (l) refl) (rw (l, m) refl) (rw (l, m) (done _))
+  cmp_gives p q zero (suc b) l m x y =
+      called book "Nat.cmp" _ (has "Nat.cmp" _ refl)
+        (nat_argument p 0 l x (nat_argument q (suc b) m y no_more))
+        (rw (l) refl) (rw (l, m) refl) (rw (l, m) (done _))
+  cmp_gives p q (suc a) zero l m x y =
+      called book "Nat.cmp" _ (has "Nat.cmp" _ refl)
+        (nat_argument p (suc a) l x (nat_argument q 0 m y no_more))
+        (rw (l) refl) (rw (l, m) refl) (rw (l, m) (done _))
+  cmp_gives p q (suc a) (suc b) l m x y =
+      called book "Nat.cmp" _ (has "Nat.cmp" _ refl)
+        (nat_argument p (suc a) l x (nat_argument q (suc b) m y no_more))
+        (rw (l) refl) (rw (l, m) refl)
+        (rw (l, m) (cmp_gives once once a b refl refl (done _) (done _)))
+
+  pub double_gives : (p : Quantity) (a : ℕ) {x : Term}
+      → live p ≡ true
+      → Evaluates book x (width a)
+      → Evaluates book (app p (ref "Nat.double") x) (width (a + a))
+  double_gives p zero l x =
+      called book "Nat.double" _ (has "Nat.double" _ refl) (nat_argument p 0 l x no_more)
+        refl (rw (l) refl) (rw (l) (done _))
+  double_gives p (suc a) l x =
+      called book "Nat.double" _ (has "Nat.double" _ refl) (nat_argument p (suc a) l x no_more)
+        refl (rw (l) refl)
+        (rw (l) (same_width (twice_more a) (succ (succ (double_gives once a refl (done _))))))
+
+  -- `m + r + 1` is the divisor.
+  go_gives : (n m d r b : ℕ) {w x y z : Term}
+      → suc (m + r) ≡ b
+      → Evaluates book w (width n)
+      → Evaluates book x (width m)
+      → Evaluates book y (width d)
+      → Evaluates book z (width r)
+      → (o : ℕ) × (s : ℕ) × (o * b + s ≡ d * b + r + n) × (s < b)
+        × Evaluates book (app once (app once (app once (app once (ref "Nat.divmod.go") w) x) y) z)
+          (couple (width o) (width s))
+  go_gives zero m d r b is w x y z =
+      (d, r, omega, omega only is,
+        called book "Nat.divmod.go" _ (has "Nat.divmod.go" _ refl)
+          (nat_argument once 0 refl w (nat_argument once m refl x (nat_argument once d refl y (nat_argument once r refl z no_more))))
+          refl refl
+          (done _))
+  go_gives (suc n) zero d r b is w x y z =
+      let rest = go_gives n r (suc d) 0 b (omega only is) (done _) (done _) (done _) (done _) in
+      (rest.0, rest.1, next_round d r n b _ is rest.2, rest.3,
+        called book "Nat.divmod.go" _ (has "Nat.divmod.go" _ refl)
+          (nat_argument once (suc n) refl w (nat_argument once 0 refl x (nat_argument once d refl y (nat_argument once r refl z no_more))))
+          (rw (data_width n) refl) (rw (data_width n) refl)
+          (rw (data_width n) rest.4))
+  go_gives (suc n) (suc m) d r b is w x y z =
+      let rest = go_gives n m d (suc r) b (omega only is) (done _) (done _) (done _) (done _) in
+      (rest.0, rest.1, omega only (rest.2), rest.3,
+        called book "Nat.divmod.go" _ (has "Nat.divmod.go" _ refl)
+          (nat_argument once (suc n) refl w (nat_argument once (suc m) refl x (nat_argument once d refl y (nat_argument once r refl z no_more))))
+          (rw (data_width n) refl) (rw (data_width n) refl)
+          (rw (data_width n) rest.4))
+
+  pub divmod_gives : (p q : Quantity) (a b : ℕ) {x y : Term}
+      → live p ≡ true
+      → live q ≡ true
+      → Evaluates book x (width a)
+      → Evaluates book y (width b)
+      → Evaluates book (app q (app p (ref "Nat.divmod") x) y) (couple (width (a / b)) (width (a % b)))
+  divmod_gives p q a zero l m x y =
+      called book "Nat.divmod" _ (has "Nat.divmod" _ refl)
+        (nat_argument p a l x (nat_argument q 0 m y no_more))
+        (rw (l, data_width a) refl) (rw (l, data_width a, m) refl)
+        (rw (l, data_width a, m) (same_couple (over_zero a).0 (over_zero a).1 (done _)))
+  divmod_gives p q a (suc b) l m x y =
+      let rest = go_gives a b 0 0 (suc b) (omega) (done _) (done _) (done _) (done _) in
+      let is = quotient_is a (suc b) rest.0 rest.1 (omega only rest.2) rest.3 in
+      called book "Nat.divmod" _ (has "Nat.divmod" _ refl)
+        (nat_argument p a l x (nat_argument q (suc b) m y no_more))
+        (rw (l, data_width a) refl) (rw (l, data_width a, m) refl)
+        (rw (l, data_width a, m) (same_couple is.0 is.1 rest.4))
+
+  abbrev parts : {z : Term} (a b : ℕ)
+      → Evaluates book z (couple (width a) (width b))
+      → Arguments book ((erased, ref "Nat") ∷ (erased, ref "Nat") ∷ (once, z) ∷ [])
+          ((erased, ref "Nat") ∷ (erased, ref "Nat") ∷ (once, couple (width a) (width b)) ∷ [])
+  parts a b it =
+      unused _ _ _ (unused _ _ _ (another once _ (couple (width a) (width b)) _ _ refl
+        (rw (value_width book has a, value_width book has b) refl) it no_more))
+
+  pub div_gives : (p q : Quantity) (a b : ℕ) {x y : Term}
+      → live p ≡ true
+      → live q ≡ true
+      → Evaluates book x (width a)
+      → Evaluates book y (width b)
+      → Evaluates book (app q (app p (ref "Nat.div") x) y) (width (a / b))
+  div_gives p q a b l m x y =
+      called book "Nat.div" _ (has "Nat.div" _ refl)
+        (nat_argument p a l x (nat_argument q b m y no_more))
+        (rw (l) refl) (rw (l, m) refl)
+        (rw (l, m) (called book "Pair.fst" _ (has "Pair.fst" _ refl)
+          (parts (a / b) (a % b) (divmod_gives once once a b refl refl (done _) (done _))) refl refl (done _)))
+
+  pub mod_gives : (p q : Quantity) (a b : ℕ) {x y : Term}
+      → live p ≡ true
+      → live q ≡ true
+      → Evaluates book x (width a)
+      → Evaluates book y (width b)
+      → Evaluates book (app q (app p (ref "Nat.mod") x) y) (width (a % b))
+  mod_gives p q a b l m x y =
+      called book "Nat.mod" _ (has "Nat.mod" _ refl)
+        (nat_argument p a l x (nat_argument q b m y no_more))
+        (rw (l) refl) (rw (l, m) refl)
+        (rw (l, m) (called book "Pair.snd" _ (has "Pair.snd" _ refl)
+          (parts (a / b) (a % b) (divmod_gives once once a b refl refl (done _) (done _))) refl refl (done _)))

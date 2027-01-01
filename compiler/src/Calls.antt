@@ -2,7 +2,7 @@
 
 from Prim.Native.String use String
 from BendMir.Bend use
-    Argument, Book, Evaluates, Outcome, Step, Term, app, are_values, calls, done, efq, get,
+    Argument, Book, Evaluates, Outcome, Step, Term, app, are_values, calls, done, efq, erased, get,
     in_argument, in_first, in_function, in_second, is_partial, is_partial_call, is_value, live,
     needs_more, reaches, ref, spine, step, stuck, tup, walk
 from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
@@ -105,7 +105,7 @@ mod _ (book : Book) where
       value_spine x.0 (ref k) x.1 rest
         (partial_spine (ref k) (x ∷ rest) [] values (rw (append-nil (x ∷ rest), found) it))
 
-  -- Each argument is live, and evaluates to a value.
+  -- Each live argument evaluates to a value.
   pub data Arguments : (given values : List Argument) → Type 0 where
     no_more : Arguments [] []
     another : (q : _) (x y : Term) (xs ys : List Argument)
@@ -114,6 +114,9 @@ mod _ (book : Book) where
         → Evaluates book x y
         → Arguments xs ys
         → Arguments ((q, x) ∷ xs) ((q, y) ∷ ys)
+    unused : (x : Term) (xs ys : List Argument)
+        → Arguments xs ys
+        → Arguments ((erased, x) ∷ xs) ((erased, x) ∷ ys)
 
   spine_joins : (f : Term) (xs ys : List Argument) → spine f (xs ++ ys) ≡ spine (spine f xs) ys
   spine_joins f [] ys = refl
@@ -132,6 +135,7 @@ mod _ (book : Book) where
   all_values _ _ no_more = refl
   all_values _ _ (another q x y xs ys is_live value _ rest) =
       rw (is_live, value, all_values xs ys rest) refl
+  all_values _ _ (unused x xs ys rest) = all_values xs ys rest
 
   fills : (k : String) (body : Term)
       → get book k ≡ some body
@@ -155,6 +159,13 @@ mod _ (book : Book) where
           (spine_joins (ref k) before [ (q, y) ])
           (subst (λ list. Evaluates book (spine (spine (ref k) (before ++ [ (q, y) ])) xs)
               (spine (ref k) list)) (append_assoc before [ (q, y) ] ys) later))
+  fills k body found _ _ (unused x xs ys rest) before values waiting =
+      let own = both _ _ waiting in
+      let later = fills k body found xs ys rest (before ++ [ (erased, x) ]) (values_join before [ (erased, x) ] values refl) own.1 in
+      subst (λ f. Evaluates book (spine f xs) (spine (ref k) (before ++ (erased, x) ∷ ys)))
+        (spine_joins (ref k) before [ (erased, x) ])
+        (subst (λ list. Evaluates book (spine (spine (ref k) (before ++ [ (erased, x) ])) xs)
+            (spine (ref k) list)) (append_assoc before [ (erased, x) ] ys) later)
 
   pub called : (k : String) (body : Term)
       → get book k ≡ some body
