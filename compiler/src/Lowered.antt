@@ -597,7 +597,7 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
     Leaves k = (status : ℕ) → status < 256
         → k (returning (Value.int u8 (pos status))) ≡ pure (Value.int u8 (pos status))
 
-    leaves_on : (rest : Body) (k : Rest) → Leaves k → Leaves (onwards rest k)
+    pub leaves_on : (rest : Body) (k : Rest) → Leaves k → Leaves (onwards rest k)
     leaves_on rest k leaves status less =
         pure-bind (returning (Value.int u8 (pos status))) k ∙ leaves status less
 
