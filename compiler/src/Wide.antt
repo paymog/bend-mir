@@ -1,15 +1,17 @@
 -- Rattle's integers of 32 and 64 bits, on natural numbers.
 
-from Prim.Native.Nat use bit_and, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from BendMir.Array use bytes_of, limit
-from BendMir.Registers use Arithmetic, adds, computed, modulus, multiplies, subtracts
-from RattleIntegers.Integer use eqb_ℤ, ltb_ℤ, negsuc, pos, ℤ, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌
+from BendMir.Registers use Arithmetic, adds, ands, computed, modulus, multiplies, ors, subtracts, xors
+from RattleIntegers.Integer use eqb_ℤ, ltb_ℤ, negsuc, pos, ℤ, ◌%ℤ◌, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌, ◌/ℤ◌
 from RattleLanguage.Bytes use digits, read_digits
 from RattleLanguage.Operators use bitwise, wrap
-from RattleLanguage.Syntax use u32, u64
+from RattleLanguage.Syntax use i64, u32, u64, u8
 from RattleLanguage.Value use fits, from_bits, no_provenance
 use native.Bits
 use native.Nat
+use native.Bool
+from BendMir.Acts use word_of
 from native.Bool use eqb, leb, ltb
 from std.Bool use cond, false, true
 from std.Option use some
@@ -157,9 +159,75 @@ abbrev pub half : Arithmetic → (a b : ℤ) → ℤ
 half adds a b = wrap u32 (a +ℤ b)
 half subtracts a b = wrap u32 (a -ℤ b)
 half multiplies a b = wrap u32 (a *ℤ b)
+half ands a b = bitwise bit_and u32 a b
+half ors a b = bitwise bit_or u32 a b
+half xors a b = bitwise bit_xor u32 a b
+
+bits_below : (f : ℕ → ℕ → ℕ) (a b : ℕ) → a < modulus → b < modulus → f a b < modulus
+    → bitwise f u32 (pos a) (pos b) ≡ pos (f a b)
+bits_below f a b small_a small_b small =
+    let same_a : a % modulus ≡ a = omega only small_a in
+    let same_b : b % modulus ≡ b = omega only small_b in
+    rw (same_a, same_b) (reads_back (f a b) small)
+
+pub half_small : (o : Arithmetic) (a b : ℕ) → a < modulus → b < modulus → computed o a b < modulus
+half_small adds a b _ _ = omega
+half_small subtracts a b _ _ = omega
+half_small multiplies a b _ _ = native.Nat.mod-lt (a * b) omega
+half_small ands a b small_a _ = let less = native.Bits.bit_and-le_left a b in omega only (less, small_a)
+half_small ors a b small_a small_b = native.Bits.bit_or-lt-two-pow 32 a b small_a small_b
+half_small xors a b small_a small_b = native.Bits.bit_xor-lt-two-pow 32 a b small_a small_b
 
 pub half_result : (o : Arithmetic) (a b : ℕ) → a < modulus → b < modulus
     → half o (pos a) (pos b) ≡ pos (computed o a b)
 half_result adds a b _ _ = narrow (a + b)
 half_result subtracts a b small_a small_b = wraps a b small_a small_b
 half_result multiplies a b _ _ = narrow (a * b)
+half_result ands a b small_a small_b = bits_below bit_and a b small_a small_b (half_small ands a b small_a small_b)
+half_result ors a b small_a small_b = bits_below bit_or a b small_a small_b (half_small ors a b small_a small_b)
+half_result xors a b small_a small_b = bits_below bit_xor a b small_a small_b (half_small xors a b small_a small_b)
+
+pub wide_product : (a b : ℕ) → wrap u64 (pos a *ℤ pos b) ≡ pos (a * b % limit)
+wide_product a b = wide_back (a * b % limit) (below (a * b))
+
+pub wide_power : (k : ℕ) → k < 64 → wrap u64 (pos 1 *ℤ pos (2 ^ k)) ≡ pos (2 ^ k)
+wide_power k small =
+    let less : 2 ^ k < limit = native.Bits.two-pow-lt-two-pow k 64 small in
+    wide_product 1 (2 ^ k) ∙ ap pos {x = 1 * 2 ^ k % limit} {y = 2 ^ k} (omega only less)
+
+pub wide_quotient : (a b : ℕ) → a < limit → wrap u64 (pos a /ℤ pos b) ≡ pos (a / b)
+wide_quotient a b small =
+    let less : a / b ≤ a = native.Nat.div-le_self a b in
+    let fits_ : a / b < limit = omega only (less, small) in
+    let same : a / b % limit ≡ a / b = omega only fits_ in
+    rw same (wide_back (a / b) fits_)
+
+pub no_zero : (b : ℕ) → 0 < b → eqb_ℤ (pos b) (pos 0) ≡ false
+no_zero b some_ = same_test b 0 ∙ (native.Bool.eqb-eq-false_iff b 0).1 (omega only some_)
+
+pub low_byte : (a : ℕ) → wrap u8 (pos a) ≡ pos (a % 256)
+low_byte a = grind_qf
+
+pub byte_fits : (a : ℕ) → a < 256 → fits u8 (pos a) ≡ true
+byte_fits a small = grind_qf
+
+pub long_fits : (n : ℕ) → n < 9223372036854775808 → fits i64 (pos n) ≡ true
+long_fits n small = grind_qf
+
+pub word_of_long : (n : ℤ) → fits i64 n ≡ true → wrap u64 n ≡ pos (word_of n)
+word_of_long (pos n) it =
+    let small : n < limit = grind only it in
+    let same : n % limit ≡ n = omega only small in
+    rw same (wide_back n small)
+word_of_long (negsuc m) it =
+    let small : m < limit = grind only it in
+    let same : m % limit ≡ m = omega only small in
+    let is : limit - suc m ≡ 18446744073709551615 - m = omega in
+    rw (same, is) (wide_back (18446744073709551615 - m) omega)
+
+pub word_small : (n : ℤ) → fits i64 n ≡ true → word_of n < limit
+word_small (pos n) it = grind only it
+word_small (negsuc m) it = omega
+
+pub wide_same : (n : ℕ) → n < limit → wrap u64 (pos n) ≡ pos n
+wide_same n small = let same : n % limit ≡ n = omega only small in rw same (wide_back n small)

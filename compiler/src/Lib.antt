@@ -39,6 +39,7 @@ pub mod Values
 pub mod Acts
 pub mod Buffers
 pub mod Called
+pub mod Inputs
 pub mod Array
 pub mod Paths
 pub mod Wide

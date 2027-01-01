@@ -395,6 +395,7 @@ mod _ (capacity start : ℕ) (statics : List Block) (sleepers : Sleepers) where
       × ((i : ℕ) → (m' i ≡ m i) ⊎ (m' i < size))
       × (are_octets (first_of received) ≡ true)
       × Gives q n received result
+      × (fits (signed_word x86_64) result ≡ true)
       × (outcome ≡ done (result, the_world capacity start statics contents h sleepers
           (trace ++ [ replied 0 (record { request = asked q a b c n sent; received = received; result = result }) ])))
 
@@ -427,4 +428,5 @@ mod _ (capacity start : ℕ) (statics : List Block) (sleepers : Sleepers) where
       allowed (contents', m', h, sees', holds', filled_, small_, octets, short, is) true yes_ =
           inr (contents', m', h, sees', holds', filled_, small_, octets,
             allowed_it q a b c n sent trace received result long short (BendMir.Calls.both fits_ allows_ yes_).1,
+            (BendMir.Calls.both fits_ allows_ yes_).0,
             rw (is, yes_) refl)

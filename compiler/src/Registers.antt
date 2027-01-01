@@ -10,7 +10,7 @@ from RattleLanguage.Syntax use
     lt, mul, operand, otherwise, raw_pointer, return, shl, shr, skip, static_pointer, store, sub, system_call, truncating_cast, u32, u64,
     u8, user_abort, usize, wrapping, ◌⨾◌
 from native.Bool use eqb, ltb
-from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
 from std.List use [], ◌∷◌
 
 pub data Reg : Type 0 where
@@ -315,12 +315,14 @@ mod _ (transfers slots : ℕ) where
     is_low (when t hit miss rest) = is_test t && ((is_low hit && is_low miss) && is_low rest)
     is_low (inside first rest) = is_low first && is_low rest
     is_low (calculate o d a b rest) = (is_reg d && (is_reg a && is_reg b)) && is_low rest
-    is_low (divide d e a b rest) = ((is_reg d && is_reg e) && (is_reg a && is_reg b)) && is_low rest
+    is_low (divide d e a b rest) =
+        (((is_reg d && is_reg e) && (is_reg a && is_reg b)) && (not (same_reg a d) && not (same_reg b d)))
+        && is_low rest
     is_low (select a cases rest) = is_reg a && (are_low cases && is_low rest)
     is_low (leave a) = is_reg a
     is_low (ask _ d a b c place count rest) =
         ((is_reg d && (is_reg a && is_reg b)) && (is_reg c && (is_reg place && is_reg count))) && is_low rest
-    is_low (input_size d part rest) = (is_reg d && is_reg part) && is_low rest
+    is_low (input_size d part rest) = ((is_reg d && is_reg part) && not (same_reg part d)) && is_low rest
     is_low (input_byte d part index rest) = (is_reg d && (is_reg part && is_reg index)) && is_low rest
     is_low (byte d place rest) = (is_reg d && is_reg place) && is_low rest
 

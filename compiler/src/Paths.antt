@@ -22,9 +22,9 @@ from RattleIntegers.Integer use ℤ, pos
 from RattleLanguage.Bytes use Bytes, digits, in_range, overwrite, range
 from RattleLanguage.MemoryOp use find_static, load, map_pages, store
 from RattleLanguage.Options use all, any, bind
-from RattleLanguage.Syntax use StaticId, heap_overflow, u8
+from RattleLanguage.Syntax use StaticId, heap_overflow, i64, u8
 from RattleLanguage.Target use Target, x86_64
-from RattleLanguage.Value use Byte, Pointer, Value, byte, no_provenance, uninit
+from RattleLanguage.Value use Byte, Pointer, Value, byte, no_provenance, fits, uninit
 from RattleLinux.SystemCalls use linux_calls
 from RattleMachine.Fairness use HasTurn, IsFair, NeverHalts, Run, is_runnable, mover
 from RattleMachine.History use Access, empty_history
@@ -137,6 +137,7 @@ mod _ (capacity : ℕ) (Whole : ℕ → List Event → Type 0) (most : ℕ) wher
             → Filled m m' at (room_for q n) (first_of received)
             → ((i : ℕ) → (m' i ≡ m i) ⊎ (m' i < size))
             → marks (after_call h q a b c at n m received result) ≤ most
+            → fits i64 result ≡ true
             → Fine (some (address, m')) (after_call h q a b c at n m received result) (next result))
           → Fine (some (address, m)) h
               (node (op (inl (system_call (name_of q) (operands q a b c n (pointer_into (length statics) (address + at))))) next))
@@ -904,6 +905,7 @@ mod _ (Possible : Type 0) (Each : Possible → ℕ → List Event → Type 0) (p
         → Filled m m' at (room_for q n) (first_of received)
         → ((i : ℕ) → (m' i ≡ m i) ⊎ (m' i < size))
         → marks (after_call h q a b c at n m received result) ≤ most
+        → fits i64 result ≡ true
         → Opens_ Possible Each program most (after_call h q a b c at n m received result)
           × ((world : World) → Now (some (address, m')) (after_call h q a b c at n m received result) world → Runs (next result) [ pure ] world))
       → (world : World)
@@ -962,14 +964,14 @@ mod _ (Possible : Type 0) (Each : Possible → ℕ → List Event → Type 0) (p
               elim (answers capacity address statics world.sleepers q a b c at n sent contents m new received result
                   (world.trace ++ [ requested 0 (asked q a b c n sent) ]) takes (long_sent n at) holds sees) [
                 | inl never ↦ inl never
-                | inr (contents', m', new', sees', holds', filled_, small_, octets, gives, is) ↦
+                | inr (contents', m', new', sees', holds', filled_, small_, octets, gives, fitting, is) ↦
                     inr (result, _, is, λ few.
                       let same_ : after_call h q a b c at n m received result
                           ≡ calls_in ((world.trace ++ [ requested 0 (asked q a b c n sent) ])
                             ++ [ replied 0 (record { request = asked q a b c n sent; received = received; result = result }) ]) =
                         ap (λ l. l ++ [ requested 0 (asked q a b c n sent), replied 0 (record { request = asked q a b c n sent; received = received; result = result }) ]) has.trace
                           ∙ sym (ap calls_in (append_both world.trace _ _) ∙ calls_more world.trace _) in
-                      let it = later received result m' gives octets filled_ small_ (subst⁻¹ (λ l. marks l ≤ most) same_ few) in
+                      let it = later received result m' gives octets filled_ small_ (subst⁻¹ (λ l. marks l ≤ most) same_ few) fitting in
                       it.1 _ (record {
                         memory = (contents', refl, has.memory.2, holds');
                         sleepers = has.sleepers;
@@ -1014,8 +1016,8 @@ mod _ (Possible : Type 0) (Each : Possible → ℕ → List Event → Type 0) (p
   fine_runs _ _ _ (loads_static h address m index at n align block bytes next there loaded rest) =
       at_static h address m index at n align block bytes next there loaded (fine_runs _ _ _ rest)
   fine_runs _ _ _ (asks h address m q a b c at n next takes opened opens_ rest) =
-      at_ask h address m q a b c at n next takes opened λ received result m' gives octets filled_ small_ few.
-        (opens_ received result m' gives octets filled_ small_ few, fine_runs _ _ _ (rest received result m' gives octets filled_ small_ few))
+      at_ask h address m q a b c at n next takes opened λ received result m' gives octets filled_ small_ few fitting.
+        (opens_ received result m' gives octets filled_ small_ few, fine_runs _ _ _ (rest received result m' gives octets filled_ small_ few fitting))
 
 -- ---- The theorem
 
