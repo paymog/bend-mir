@@ -1,15 +1,11 @@
 -- What the pieces of a compiled program make up is an executable that does what Bend says.
 
-from Prim.Native.Nat use ℕ, ◌%◌, ◌<◌
+from Prim.Native.Nat use ℕ
 from Prim.Native.String use String
-from BendMir.Bend use Book, Evaluates, ref, spine
-from BendMir.Big use all_fit
-from BendMir.Blocks use AllSmall, numbers
+from BendMir.Behaves use Runs, does
+from BendMir.Bend use Book, ref
+from BendMir.Effects use with_base
 from BendMir.Emit use crate_of, limits, main_from, routines_of, source_of
-from BendMir.Evaluation use with_base
-from BendMir.Numbers use u32_term
-from BendMir.Registers use modulus
-from BendMir.Runs use ends_with
 from BendMir.Verified use verified
 from Rattle.link.specs.Loading use file_of
 from Rattle.linux.specs.Claim use MeetsClaim
@@ -17,28 +13,23 @@ from RattleGuarantees.Crates use link
 from RattleLanguage.Syntax use Function
 from RattleLanguage.Target use x86_64
 from RattleLinux.SystemCalls use linux_calls
+from RattleLinuxInputs.Inputs use Inputs, are_possible
 from RattleMini.Linker.Directory use Hints
 from RattleMini.Program use usual_config
 from RattleMiniProof.Link.Claim use file_from
 from RattleMiniProof.Theorem use AreComputed, pieces_meet_claim
-from native.List use length
 from std.Bool use true
 from std.List use List, [], ◌∷◌
 from std.Option use some
 from std.Path use refl, ◌≡◌
 
-pub executable_is_right : (user : Book) (name : String) (ns : List ℕ) (n capacity : ℕ) (f : Function)
-    → main_from (with_base user) (routines_of (with_base user) name (length ns)) capacity ns ≡ some f
-    → AllSmall ns
-    → n < modulus
-    → (it : Evaluates (with_base user) (spine (ref name) (numbers ns)) (u32_term n))
-    → all_fit it ≡ true
+pub executable_is_right : (user : Book) (main : String) (capacity : ℕ) (f : Function)
+    → main_from (with_base user) (routines_of (with_base user) main) capacity ≡ some f
+    → (runs : (input : Inputs) → are_possible input ≡ true → Runs input (with_base user) (ref main))
     → (hints : Hints) (pieces : List (List ℕ))
     → AreComputed (source_of f) [] hints pieces
-    → MeetsClaim usual_config (link x86_64 limits linux_calls [ crate_of f ]) 0
-        (λ _. ends_with λ status. status ≡ n % 256)
+    → MeetsClaim usual_config (link x86_64 limits linux_calls [ crate_of f ]) 0 (does (with_base user) (ref main) runs)
         (file_of (file_from pieces))
-executable_is_right user name ns n capacity f is_compiled small_all small it fit hints pieces =
-    pieces_meet_claim (source_of f) [] hints limits [ crate_of f ]
-      (λ _. ends_with λ status. status ≡ n % 256) pieces refl
-      (verified user name ns n capacity f is_compiled small_all small it fit)
+executable_is_right user main capacity f is_compiled runs hints pieces =
+    pieces_meet_claim (source_of f) [] hints limits [ crate_of f ] (does (with_base user) (ref main) runs) pieces refl
+      (verified user main capacity f is_compiled runs)
