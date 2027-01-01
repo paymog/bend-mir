@@ -80,6 +80,7 @@ mod _ (ψ : Map) (long : ℕ → ℕ) (m0 : Memory) (low_ base room bottom capac
         → (m c ≡ m0 c) ⊎ ((c' : ℕ) × (0 < c') × (m c ≡ 7 * kind + c') × (φ c' ≡ some n))
     pub others_ : (c n j : ℕ) → 0 < c → ψ c ≡ some n → 0 < j → j < long n → m (c + j) ≡ m0 (c + j)
     pub fresh : (i : ℕ) → top_ ≤ i → i < base + room → seen i ≡ false
+    pub below_ : (i : ℕ) → i < low_ → i < base → m i ≡ m0 i
 
   mod _ (spaces : Spaces) where
     -- An address in the old space is not one in use.
@@ -137,6 +138,7 @@ mod _ (ψ : Map) (long : ℕ → ℕ) (m0 : Memory) (low_ base room bottom capac
           other (c + j) (not_old t c n j t mid.inside_new some_ is under (inl (mid.over_base, less)))
             ∙ mid.others_ c n j some_ is some_j under;
       fresh = λ i more_ under. mid.fresh i (omega only more_) under;
+      below_ = λ i one_ two_. other i (let high = mid.over_base in omega only (two_, high)) ∙ mid.below_ i one_ two_;
     }
       where
         other : (i : ℕ) → i ≢ t → change m t (m u) i ≡ m i
@@ -202,6 +204,8 @@ mod _ (ψ : Map) (long : ℕ → ℕ) (m0 : Memory) (low_ base room bottom capac
       others_ = λ c1 n1 j some_1 is1 some_j under.
           rw (no_equal (c1 + j) c (inner_ c1 n1 j some_1 is1 some_j under)) (mid.others_ c1 n1 j some_1 is1 some_j under);
       fresh = mid.fresh;
+      below_ = λ i one_ two_.
+          rw (no_equal i c (let over = (spaces.inside_old c n some_ is).0 in omega only (one_, over))) (mid.below_ i one_ two_);
     }, grows)
       where
         φ' : Map
@@ -256,10 +260,14 @@ mod _ (ψ : Map) (long : ℕ → ℕ) (m0 : Memory) (low_ base room bottom capac
       others_ = λ c n j some_ is some_j under.
           same_m (c + j) (not_old t c n j a mid.inside_new some_ is under there) ∙ mid.others_ c n j some_ is some_j under;
       fresh = λ i more_ under. rw (no_equal i a (above i used_a more_ under)) (mid.fresh i more_ under);
+      below_ = λ i one_ two_. same_m i (not_here i two_ there) ∙ mid.below_ i one_ two_;
     }
       where
         there : (base ≤ a × a < base + room) ⊎ (bottom ≤ a)
         there = used_place t a mid.inside_new used_a
+        not_here : (i : ℕ) → i < base → (base ≤ a × a < base + room) ⊎ (bottom ≤ a) → i ≢ a
+        not_here i under (inl (a_, _)) at_ = omega only (under, a_, at_)
+        not_here i under (inr a_) at_ = let low = spaces.new_low in omega only (under, a_, low, at_)
         above : (i : ℕ) → Used t a → t ≤ i → i < base + room → i ≢ a
         above i (inl (_, b_)) more_ under at_ = omega only (b_, more_, at_)
         above i (inr (a_, _)) more_ under at_ = let low = spaces.new_low in omega only (a_, low, under, at_)

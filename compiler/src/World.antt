@@ -370,6 +370,47 @@ mod _ (labels : List String) (capacity transfers : ℕ) (entries : Index (ℕ ×
                 (old.0, old.1, subst (λ v. Stands ψ v old.0) (sym (same_ (c + suc j) (omega only (under, less, low)))) old.2))
               less few
 
+    -- The words below the heap in use and those between it and the stack may change.
+    pub rewritten : (r' : Regs) (m' : Memory)
+        → r' top ≡ r top
+        → r' limit ≡ r limit
+        → r' stack ≡ r stack
+        → ((i : ℕ) → first_space capacity ≤ i → i < r top → m' i ≡ m i)
+        → ((i : ℕ) → stack_floor capacity ≤ i → m' i ≡ m i)
+        → World ψ h frames r' m'
+    rewritten r' m' same_top same_limit same_stack same_ over = record {
+      zero_there = world.zero_there;
+      no_zero = world.no_zero;
+      some_size = world.some_size;
+      objects = λ c n some_ is.
+          subst (λ t. Object ψ h m' t c n) (sym same_top)
+            (by h (low world.half (world.in_half c n some_ is)) (world.objects c n some_ is));
+      disjoint = world.disjoint;
+      half = world.half;
+      in_half = world.in_half;
+      over_base = subst (λ t. base world.half ≤ t) (sym same_top) world.over_base;
+      under_limit = let old = world.under_limit in omega only (old, same_top, same_limit);
+      limit_inside = subst (λ t. t ≤ base world.half + space capacity) (sym same_limit) world.limit_inside;
+      stack_over = subst (λ t. stack_floor capacity ≤ t) (sym same_stack) world.stack_over;
+      frames_there = subst (λ p. Stack ψ frames p m') (sym same_stack)
+          (stack_kept ψ ψ frames (r stack) m m' (λ _ _ is. is)
+            (λ i more. over i (let high = world.stack_over in omega only (more, high))) world.frames_there);
+    }
+      where
+        low : (half : Bool) {c : ℕ} → base half ≤ c → first_space capacity ≤ c
+        low true less = omega only less
+        low false less = less
+        by : (h : Heap) {c n : ℕ} → first_space capacity ≤ c → Object ψ h m (r top) c n → Object ψ h m' (r top) c n
+        by h low_ (a_pair a b is_a is_b one_ two_ less few) =
+            a_pair a b is_a is_b
+              (subst (λ v. Stands ψ v a) (sym (same_ _ low_ (omega only less))) one_)
+              (subst (λ v. Stands ψ v b) (sym (same_ _ (omega only low_) (omega only less))) two_) less few
+        by h {c = c} low_ (a_closure count code k is at_c block_ sound small_ values less few) =
+            a_closure count code k is (same_ _ low_ (omega only less) ∙ at_c) block_ sound small_
+              (λ j under. let old = values j under in
+                (old.0, old.1, subst (λ v. Stands ψ v old.0) (sym (same_ (c + suc j) (omega only low_) (omega only (under, less)))) old.2))
+              less few
+
     pub low_limit : r limit ≤ stack_floor capacity
     low_limit = by world.half world.limit_inside
       where

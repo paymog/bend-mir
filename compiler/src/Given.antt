@@ -1,0 +1,162 @@
+-- Values of Bend in the registers of the driver, and how it takes them apart.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Prim.Native.String use String
+from BendMir.Bend use Term
+from BendMir.Code use Word, bits, cell, code, fields, label, nat, u32
+from BendMir.Emit use known_labels, label_number, number, one_deep, split_body, stack_floor
+from BendMir.Encoded use Valid
+from BendMir.Env use Value, both, unit_value
+from BendMir.Index use Index
+from BendMir.Machine use Frame, Heap, Item, body, both_items, fields_of, item, one, unpack
+from BendMir.Moves use Live, Map, mv, mv_both, place
+from BendMir.Packing use number_word, word_for
+from BendMir.Pieces use Kept
+from BendMir.Registers use Leads, Low, Memory, Post, Reg, Regs, kind, modulus, same_reg, slot, stack, top, x, y
+from BendMir.Represents use Rep, only_word, pair_fields
+use BendMir.Env
+use BendMir.Halves
+use BendMir.Kinds
+use BendMir.Moves
+use BendMir.World
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, false, false≢true, true
+from std.List use List, ◌++◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub is_plain : Word → Bool
+is_plain (_, cell _) = false
+is_plain _ = true
+
+mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) (few_labels : length labels < kind)
+    (capacity transfers : ℕ) (small : capacity ≤ kind) (entries : Index (ℕ × ℕ)) (exists : String → ℕ → Bool)
+    (arms : ℕ → Low) (index : Index Term) where
+  abbrev Stands : Map → ℕ → Word → Type 0
+  Stands = BendMir.World.Stands labels capacity transfers entries exists arms
+
+  abbrev Fits : Map → Heap → List Frame → Regs → Memory → Type 0
+  Fits = BendMir.World.World labels capacity transfers entries exists arms
+
+  -- This number stands for this value.
+  abbrev pub Means : Map → Heap → ℕ → Value → Type 0
+  Means ψ h v V = (w : Word) × Stands ψ v w × Rep index exists h w V
+
+  plain_back : (ψ : Map) (w' w : Word) → is_plain w ≡ true → w ≡ mv ψ w' → w' ≡ w
+  plain_back ψ (_, cell _) w plain is = absurd (false≢true (sym (ap is_plain is) ∙ plain))
+  plain_back ψ (_, code _) w _ is = sym is
+  plain_back ψ (_, u32 _) w _ is = sym is
+  plain_back ψ (_, nat _) w _ is = sym is
+  plain_back ψ (_, label _) w _ is = sym is
+  plain_back ψ (_, bits _ _) w _ is = sym is
+  plain_back ψ (_, fields _ _) w _ is = sym is
+
+  pub plain_number : (ψ : Map) (v : ℕ) (w : Word) → is_plain w ≡ true → Stands ψ v w
+      → (v ≡ number labels w) × Valid labels w
+  plain_number ψ v w plain (w', is_v, ok, _, is_w) =
+      let same_ = plain_back ψ w' w plain is_w in
+      (is_v ∙ ap (number labels) same_, subst (Valid labels) same_ ok)
+
+  pub stands_plain : (ψ : Map) (w : Word) → is_plain w ≡ true → Valid labels w → Stands ψ (number labels w) w
+  stands_plain ψ (_, cell _) never _ = absurd (false≢true never)
+  stands_plain ψ (depth, code n) _ ok = ((depth, code n), refl, ok, tt, refl)
+  stands_plain ψ (depth, u32 n) _ ok = ((depth, u32 n), refl, ok, tt, refl)
+  stands_plain ψ (depth, nat n) _ ok = ((depth, nat n), refl, ok, tt, refl)
+  stands_plain ψ (depth, label k) _ ok = ((depth, label k), refl, ok, tt, refl)
+  stands_plain ψ (depth, bits k n) _ ok = ((depth, bits k n), refl, ok, tt, refl)
+  stands_plain ψ (depth, fields k n) _ ok = ((depth, fields k n), refl, ok, tt, refl)
+
+  -- A value with one word, which has no address in it.
+  pub means_word : (ψ : Map) (h : Heap) (v : ℕ) (V : Value) (w : Word) → word_for V ≡ some w → is_plain w ≡ true
+      → Means ψ h v V → (v ≡ number labels w) × Valid labels w
+  means_word ψ h v V w is plain (w', stands, rep) =
+      plain_number ψ v w plain (subst (Stands ψ v) (only_word index exists w rep is) stands)
+
+  pub means_number : (ψ : Map) (h : Heap) (v n : ℕ) → n < modulus → Means ψ h v (BendMir.Env.number n) → v ≡ kind + n
+  means_number ψ h v n less it =
+      let is = (means_word ψ h v (BendMir.Env.number n) (0, u32 n) (number_word n less) refl it).0 in omega only is
+
+  pub means_label : (ψ : Map) (h : Heap) (v : ℕ) (k : String) → Means ψ h v (BendMir.Env.label k)
+      → v ≡ label_number labels k
+  means_label ψ h v k it =
+      let is = (means_word ψ h v (BendMir.Env.label k) (0, label k) refl refl it).0 in is ∙ omega
+
+  mod _ (ψ : Map) (h : Heap) (frames : List Frame) (r : Regs) (m : Memory) (world : Fits ψ h frames r m)
+      (d e : ℕ) (apart_e : eqb d e ≡ false) (s : Reg) (rest : Low) (Q : Post)
+      (apart_x : same_reg s x ≡ false) (apart_y : same_reg s y ≡ false) (apart_d : same_reg s (slot d) ≡ false) where
+    abbrev AfterTwo : Option (Word × Word) → Type 0
+    AfterTwo = BendMir.Halves.AfterSplit labels more begins capacity d e apart_e s rest r m Q
+
+    abbrev pub Parts : Value → Value → Type 0
+    Parts A B =
+        (r' : Regs) → Kept (BendMir.Halves.split_in labels more begins capacity d e apart_e s rest r m Q) r r'
+        → Means ψ h (r' (slot d)) A → Means ψ h (r' (slot e)) B → Leads capacity rest r' m Q
+
+    both_mean : (A B : Value) (a b a' b' : Word) → Valid labels a' → Valid labels b' → Live ψ a' → Live ψ b'
+        → a ≡ mv ψ a' → b ≡ mv ψ b' → Rep index exists h a A → Rep index exists h b B → Parts A B
+        → AfterTwo (some (a', b'))
+    both_mean A B a b a' b' ok_a ok_b live_a live_b is_a is_b rep_a rep_b after r' kept at_d at_e =
+        after r' kept (a, (a', at_d, ok_a, live_a, is_a), rep_a) (b, (b', at_e, ok_b, live_b, is_b), rep_b)
+
+    abbrev first_of : Option (Word × Word) → Word
+    first_of (some (a, _)) = a
+    first_of none = (0, cell 0)
+
+    abbrev second_of : Option (Word × Word) → Word
+    second_of (some (_, b)) = b
+    second_of none = (0, cell 0)
+
+    abbrev Goal : Type 0
+    Goal = Leads capacity (split_body (slot d) (slot e) s rest) r m Q
+
+    mod _ (A B : Value) (a b : Word) (rep_a : Rep index exists h a A) (rep_b : Rep index exists h b B) (after : Parts A B) where
+      atom : (w : Word) → r s ≡ number labels w → Valid labels w → Live ψ w → unpack (mv ψ w) ≡ some (a, b) → Goal
+      atom w is_w ok live is =
+          BendMir.Halves.atom_leads labels more begins capacity d e apart_e s rest r m Q few_labels apart_x apart_y apart_d w ok is_w
+            (by (unpack w) (BendMir.Kinds.both_valid labels more begins w ok) (BendMir.Moves.live_unpack ψ w live)
+              (sym (BendMir.Moves.mv_unpack ψ w) ∙ is))
+        where
+          by : (o : Option (Word × Word)) → BendMir.Kinds.Both labels more begins o → BendMir.Moves.LiveBoth ψ o
+              → mv_both ψ o ≡ some (a, b) → AfterTwo o
+          by none _ _ never = absurd (none-ne-some _ never)
+          by (some (a', b')) ok live is =
+              both_mean A B a b a' b' ok.0 ok.1 live.0 live.1 (sym (ap first_of is)) (sym (ap second_of is)) rep_a rep_b after
+
+      by_items : (c n : ℕ) → r s ≡ c → ψ c ≡ some n
+          → (o1 o2 : Option Item) → item h n ≡ o1 → item h (suc n) ≡ o2
+          → both_items o1 o2 ≡ some (a, b) → Goal
+      by_items c n at_s there (some (one a1)) (some (one b1)) is_a is_b is =
+          let found = BendMir.World.object_of labels capacity transfers entries exists arms ψ h frames r m world c n (one a1) there is_a in
+          let halves = BendMir.World.pair_at labels capacity transfers entries exists arms ψ h m (r top) c n a1 b1 found.1 is_a is_b in
+          let va = halves.0 in let vb = halves.1 in let less = halves.2 in
+          let one_ = BendMir.World.low_top labels capacity transfers entries exists arms ψ h frames r m world in
+          let two_ = world.stack_over in
+          let three_ = BendMir.World.stack_inside labels capacity transfers entries exists arms ψ frames (r stack) m world.frames_there in
+          BendMir.Halves.two_leads labels more begins capacity d e apart_e s rest r m Q few_labels apart_x apart_y apart_d small
+            c va.0 vb.0 at_s (omega only (less, one_, two_, three_)) va.1 vb.1
+            (both_mean A B a b va.0 vb.0 va.2 vb.2 va.3 vb.3 (sym (ap first_of is) ∙ va.4) (sym (ap second_of is) ∙ vb.4)
+              rep_a rep_b after)
+      by_items c n at_s _ (some (one _)) (some (body _ _)) _ _ never = absurd (none-ne-some _ never)
+      by_items c n at_s _ (some (one _)) none _ _ never = absurd (none-ne-some _ never)
+      by_items c n at_s _ (some (body _ _)) _ _ _ never = absurd (none-ne-some _ never)
+      by_items c n at_s _ none _ _ _ never = absurd (none-ne-some _ never)
+
+      by_word : (w : Word) → r s ≡ number labels w → Valid labels w → Live ψ w → fields_of h (mv ψ w) ≡ some (a, b) → Goal
+      by_word (zero, cell c) is_w ok live is =
+          by_items c live.0 (omega only is_w) live.1 (item h live.0) (item h (suc live.0)) refl refl
+            (subst (λ o. both_items (item h (place o)) (item h (suc (place o))) ≡ some (a, b)) live.1 is)
+      by_word (zero, code n) is_w ok live is = atom (zero, code n) is_w ok live is
+      by_word (zero, u32 n) is_w ok live is = atom (zero, u32 n) is_w ok live is
+      by_word (zero, nat n) is_w ok live is = atom (zero, nat n) is_w ok live is
+      by_word (zero, label k) is_w ok live is = atom (zero, label k) is_w ok live is
+      by_word (zero, bits k n) is_w ok live is = atom (zero, bits k n) is_w ok live is
+      by_word (zero, fields k n) is_w ok live is = atom (zero, fields k n) is_w ok live is
+      by_word (suc depth, t) is_w ok live is = atom (suc depth, t) is_w ok live is
+
+    -- The two halves of a pair go to slots `d` and `e`.
+    pub splits_value : (A B : Value) → Means ψ h (r s) (both A B) → Parts A B → Goal
+    splits_value A B (w, (w', is_v, ok, live, is_w), rep) after =
+        let parts = pair_fields index exists rep in
+        by_word A B parts.0 parts.1 parts.3 parts.4 after w' is_v ok live
+          (subst (λ w. fields_of h w ≡ some (parts.0, parts.1)) is_w parts.2)

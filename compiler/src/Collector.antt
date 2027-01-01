@@ -172,6 +172,10 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) (fe
   base_low true = omega
   base_low false = omega
 
+  low_base : (half : Bool) (i : ℕ) → i < first_space capacity → i < base half
+  low_base true i less = omega only less
+  low_base false i less = less
+
   some_space : 0 < space capacity
   some_space = omega only large
 
@@ -184,6 +188,7 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) (fe
         → ((i : ℕ) → i < n → Stands ψ' (r' (transfer i)) (ws i))
         → r' top + least_growth ≤ r' limit
         → r' block ≡ k
+        → ((i : ℕ) → i < first_space capacity → m' i ≡ m i)
         → Running r' m')
       (bottom : ℕ) (is_bottom : bottom + suc transfers ≡ r stack) (over_floor : stack_floor capacity ≤ bottom)
       (m0 : Memory)
@@ -289,7 +294,8 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) (fe
                     (ap (λ v. v % 2 ^ 32) (ap m' same_stack
                         ∙ BendMir.Collected.header_after labels more begins few_labels capacity transfers entries exists arms ψ φ (m0 bottom) (m' bottom) transfers k
                           (scanned_at bottom (omega) (omega only (high, stack_in))) header_there few k_low)
-                      ∙ BendMir.Simulation.header_block transfers k k_low))
+                      ∙ BendMir.Simulation.header_block transfers k k_low)
+                    (λ i less. mid.below_ i (low_base world.half i less) (low_base (other world.half) i less) ∙ same_low i (omega only less)))
 
     scans : (r' : Regs) → r' (slot 0) ≡ new → r' (slot 7) ≡ new + space capacity → r' stack ≡ bottom → r' block ≡ 5
         → r' top ≡ new → r' (slot 1) ≡ bottom → Running r' m0

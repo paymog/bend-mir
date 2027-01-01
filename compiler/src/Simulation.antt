@@ -8,7 +8,7 @@ from BendMir.Code use
     count_up, fields, function, give, has, in_a_cell, is_new, is_reachable, is_set, is_sound, jump, label, nat, operate,
     pack, pair, put, ranges, split, stuck, too_large, u32, used, word
 from BendMir.Emit use
-    Fact, Facts, all_valid, block_of_arguments, block_of_closure, block_of_return, collector, emit, entry_of, fact, go,
+    Fact, Facts, all_valid, block_of_arguments, block_of_closure, block_of_return, collector, emit, entry_of, fact, first_space, go,
     header, inner, is_fixed, is_label, is_pair, is_valid, known_labels, label_number, least_growth, load_all, most_needs,
     most_transfers, needs, number, pass, push, receive, somes, stack_floor, store_all, two_to_32, with_room
 from BendMir.Encoded use Valid, valid
@@ -117,6 +117,7 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) (fe
         → ((i : ℕ) → i < n → Stands ψ' (r' (transfer i)) (ws i))
         → r' top + least_growth ≤ r' limit
         → r' block ≡ k
+        → ((i : ℕ) → i < first_space capacity → m' i ≡ m i)
         → Running r' m')
       → Running r m
 
@@ -193,7 +194,7 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) (fe
         on_test (ltb (r limit) ((r top + suc need) % size))
           (λ _. collects ψ h frames k count ws (r4 r) m (BendMir.World.moved labels capacity transfers entries exists arms ψ h frames r m world (r4 r) refl refl refl) args less
             block_.1 refl (let plain : suc k - 1 ≡ k = omega in plain) refl
-            λ ψ' r' m' world' args' room' at_.
+            λ ψ' r' m' world' args' room' at_ _.
               starts k _ r' m' block_ at_
                 (on_test (ltb (r' limit) ((r' top + suc need) % size))
                   (λ over.
@@ -679,8 +680,10 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) (fe
         ws = good s reads.0
         low : Low
         low = emitted rest facts next
+        next_slot_apart : eqb d (suc d) ≡ false
+        next_slot_apart = no_equal d (suc d) (omega)
         AfterTwo : Option (Word × Word) → Type 0
-        AfterTwo = BendMir.Halves.AfterSplit labels more begins capacity d s low r m Running
+        AfterTwo = BendMir.Halves.AfterSplit labels more begins capacity d (suc d) next_slot_apart (slot s) low r m Running
         new2 : is_new (suc d) (add d set_) ≡ true
         new2 = by (is_set (suc d) (add d set_)) refl
           where
@@ -730,7 +733,7 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) (fe
         atom : (w : Word) → r (slot s) ≡ number labels w → Valid labels w → Live ψ w
             → After (splits (unpack (mv ψ w)) d rest slots h frames) → Goal
         atom w is_w ok live runs =
-            BendMir.Halves.atom_leads labels more begins capacity d s low r m Running few_labels apart_ w ok is_w
+            BendMir.Halves.atom_leads labels more begins capacity d (suc d) next_slot_apart (slot s) low r m Running few_labels refl refl apart_ w ok is_w
               (after_two (unpack w) (BendMir.Kinds.both_valid labels more begins w ok) (BendMir.Moves.live_unpack ψ w live)
                 (subst (λ o. After (splits o d rest slots h frames)) (BendMir.Moves.mv_unpack ψ w) runs))
         by_items : (c n : ℕ) → r (slot s) ≡ c → ψ c ≡ some n
@@ -742,7 +745,7 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) (fe
             let va = halves.0 in let vb = halves.1 in let less = halves.2 in
             let sizes = low_heap ψ h frames r m world in
             let one_ = sizes.0 in let two_ = sizes.1 in let three_ = sizes.2 in
-            BendMir.Halves.two_leads labels more begins capacity d s low r m Running few_labels apart_ small c va.0 vb.0
+            BendMir.Halves.two_leads labels more begins capacity d (suc d) next_slot_apart (slot s) low r m Running few_labels refl refl apart_ small c va.0 vb.0
               at_s (omega only (less, one_, two_, three_)) va.1 vb.1
               (two_set a b va.0 vb.0 va.2 vb.2 va.3 vb.3 va.4 vb.4 runs)
         by_items c n at_s _ (some (one a)) (some (body _ _)) _ _ never = absurd never

@@ -845,7 +845,7 @@ mod _ (book : Book) (index : Index Term) (is_indexed : (k : String) → get (nea
           by false _ = refl
 
   -- The word of a value without functions stands for it.
-  for_word : (h : Heap) (V : Value) (w : Word) → word_for V ≡ some w → Rep index exists h w V
+  pub for_word : (h : Heap) (V : Value) (w : Word) → word_for V ≡ some w → Rep index exists h w V
   for_word h (Value.label k) w is =
       subst (λ w. Rep index exists h w (Value.label k)) (some-injective _ _ is) (Rep.r_label k)
   for_word h (Value.closure _ _) w is = absurd (none-ne-some _ is)

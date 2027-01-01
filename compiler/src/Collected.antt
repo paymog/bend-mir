@@ -397,6 +397,7 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) (fe
       fresh = λ i more_ less.
           rw (yes_less i bottom (let under = spaces.new_low in omega only (less, under)))
             (no_less i (base (other world.half)) more_);
+      below_ = λ _ _ _. refl;
     }
       where
         in_stack : (i : ℕ) {A : Type 0}

@@ -14,7 +14,7 @@ from BendMir.Paired use atom_small, label_small, less_by, no_equal, no_less, yes
 from BendMir.Pieces use Kept, is_in, kept_put, made_in, slot_in, on_test, put_there, same_slot
 from BendMir.Operators use same_is
 from BendMir.Registers use
-    Cases, Leads, LeadsCase, Low, Memory, Post, Reg, Regs, kind, modulus, on, others, put, size,
+    Cases, Leads, LeadsCase, Low, Memory, Post, Reg, Regs, kind, modulus, on, others, put, same_reg, size,
     slot, wrong, x, y, z
 use native.Bool
 from native.Bool use eqb, ltb
@@ -28,9 +28,9 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) whe
   pub index_of : (j : String) (i : ℕ) → index_from 0 (known_labels ++ more) j ≡ i → index_from 0 labels j ≡ i
   index_of j i is = ap (λ l. index_from 0 l j) begins ∙ is
 
-  mod _ (capacity : ℕ) (d s : ℕ) (rest : Low) (r : Regs) (m : Memory) (Q : Post) where
+  mod _ (capacity : ℕ) (d e : ℕ) (apart_e : eqb d e ≡ false) (s : Reg) (rest : Low) (r : Regs) (m : Memory) (Q : Post) where
     abbrev pub split_in : List Reg
-    split_in = [ x, y, z, slot d, slot (suc d) ]
+    split_in = [ x, y, z, slot d, slot e ]
 
     abbrev Then : Post
     Then r m = Leads capacity rest r m Q
@@ -39,61 +39,61 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) whe
     abbrev pub AfterSplit : Option (Word × Word) → Type 0
     AfterSplit none = ⊥
     AfterSplit (some (a, b)) =
-        (r' : Regs) → Kept split_in r r' → r' (slot d) ≡ number labels a → r' (slot (suc d)) ≡ number labels b
+        (r' : Regs) → Kept split_in r r' → r' (slot d) ≡ number labels a → r' (slot e) ≡ number labels b
         → Leads capacity rest r' m Q
 
     first_in : is_in (slot d) split_in ≡ true
     first_in = rw (same_slot d) refl
 
-    second_in : is_in (slot (suc d)) split_in ≡ true
-    second_in = by (eqb (suc d) d)
+    second_in : is_in (slot e) split_in ≡ true
+    second_in = by (eqb e d)
       where
-        by : (b : Bool) → cond b true (cond (eqb (suc d) (suc d)) true false) ≡ true
+        by : (b : Bool) → cond b true (cond (eqb e e) true false) ≡ true
         by true = refl
-        by false = rw (same_slot (suc d)) refl
+        by false = rw (same_slot e) refl
 
     finish : (r' : Regs) (nb : ℕ) (a b : Word)
         → Kept split_in r r'
         → r' (slot d) ≡ number labels a
         → nb ≡ number labels b
         → AfterSplit (some (a, b))
-        → Then (put (slot (suc d)) nb r') m
+        → Then (put (slot e) nb r') m
     finish r' nb a b kept at_d is_b after =
-        after _ (kept_put split_in r r' (slot (suc d)) nb second_in kept)
-          (rw (no_equal d (suc d) (omega)) at_d) (put_there (suc d) nb r' ∙ is_b)
+        after _ (kept_put split_in r r' (slot e) nb second_in kept)
+          (rw apart_e at_d) (put_there e nb r' ∙ is_b)
 
     start : (n : ℕ) → Kept split_in r (put (slot d) n r)
     start n = kept_put split_in r r (slot d) n first_in (λ _ _. refl)
 
     abbrev the_cases : Cases
     the_cases =
-        on 1 (split_u32 (slot d) (slot (suc d)) (slot s))
-          (on 2 (split_nat (slot d) (slot (suc d)) (slot s))
-            (on 4 (split_bits (slot d) (slot (suc d)) (slot s))
-              (on 5 (split_fields (slot d) (slot (suc d)) (slot s)) (others wrong))))
+        on 1 (split_u32 (slot d) (slot e) s)
+          (on 2 (split_nat (slot d) (slot e) s)
+            (on 4 (split_bits (slot d) (slot e) s)
+              (on 5 (split_fields (slot d) (slot e) s) (others wrong))))
 
     abbrev Whole : Type 0
-    Whole = Leads capacity (split_body (slot d) (slot (suc d)) (slot s) rest) r m Q
+    Whole = Leads capacity (split_body (slot d) (slot e) s rest) r m Q
 
-    as_cell : r (slot s) < kind
-        → Leads capacity (split_cell (slot d) (slot (suc d)) (slot s)) r m Then
+    as_cell : r s < kind
+        → Leads capacity (split_cell (slot d) (slot e) s) r m Then
         → Whole
-    as_cell less it = rw (yes_less (r (slot s)) kind less) it
+    as_cell less it = rw (yes_less (r s) kind less) it
 
-    as_deep : one_deep ≤ r (slot s)
-        → Then (put (slot (suc d)) (known 0) (put (slot d) (less_by (r (slot s)) one_deep) r)) m
+    as_deep : one_deep ≤ r s
+        → Then (put (slot e) (known 0) (put (slot d) (less_by (r s) one_deep) r)) m
         → Whole
     as_deep deep it =
-        rw (no_less (r (slot s)) kind (omega only deep), no_less (r (slot s)) one_deep deep) it
+        rw (no_less (r s) kind (omega only deep), no_less (r s) one_deep deep) it
 
     as_kind : (k : ℕ)
-        → kind ≤ r (slot s)
-        → r (slot s) < one_deep
-        → r (slot s) / 2 ^ 59 ≡ k
+        → kind ≤ r s
+        → r s < one_deep
+        → r s / 2 ^ 59 ≡ k
         → LeadsCase capacity the_cases k (put x k r) m Then
         → Whole
     as_kind k more_ less is it =
-        rw (no_less (r (slot s)) kind more_, yes_less (r (slot s)) one_deep less)
+        rw (no_less (r s) kind more_, yes_less (r s) one_deep less)
           (subst (λ k. LeadsCase capacity the_cases k (put x k r) m Then) (sym is) it)
 
     kept_x : (k : ℕ) → Kept split_in r (put x k r)
@@ -104,18 +104,19 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) whe
     bit_number (suc zero) _ = let i = index_of "True" 2 refl in omega only i
     bit_number (suc (suc _)) never = absurd (omega only never)
 
-    mod _ (few_labels : length labels < kind) (apart_d : eqb s d ≡ false) where
-      still : (n k : ℕ) → put (slot d) n (put x k r) (slot s) ≡ r (slot s)
-      still n k = rw apart_d refl
+    mod _ (few_labels : length labels < kind) (apart_x : same_reg s x ≡ false)
+        (apart_y : same_reg s y ≡ false) (apart_d : same_reg s (slot d) ≡ false) where
+      still : (n k : ℕ) → put (slot d) n (put x k r) s ≡ r s
+      still n k = rw (apart_d, apart_x) refl
 
       -- A word that is not a cell.
-      pub atom_leads : (w : Word) → Valid labels w → r (slot s) ≡ number labels w → AfterSplit (unpack w) → Whole
+      pub atom_leads : (w : Word) → Valid labels w → r s ≡ number labels w → AfterSplit (unpack w) → Whole
       atom_leads (suc depth, a) ok is after =
           let small = atom_small labels more begins few_labels a ok.1 in
           let shallow = ok.0 in
           as_deep (omega only is)
             (finish _ (known 0) (depth, a) (0, label "()") (start _)
-              (put_there d (less_by (r (slot s)) one_deep) r ∙ omega only (is, small, shallow))
+              (put_there d (less_by (r s) one_deep) r ∙ omega only (is, small, shallow))
               (let i = index_of "()" 0 refl in omega only i) after)
       atom_leads (zero, cell _) ok is never = absurd never
       atom_leads (zero, code _) ok is never = absurd never
@@ -139,7 +140,7 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) whe
       atom_leads (zero, nat (suc (suc n))) ok is after =
           let less = ok.1.1 in
           as_kind 2 (omega only is) (omega only (is, less)) (omega only (is, less))
-            (rw (still (known 4) 2, no_equal (r (slot s)) (2 * kind + 1) (omega only is))
+            (rw (still (known 4) 2, no_equal (r s) (2 * kind + 1) (omega only is))
               (finish _ _ (0, label "Succ") (1, nat (suc n))
                 (kept_put split_in r (put x 2 r) (slot d) _ first_in (kept_x 2))
                 (put_there d (known 4) (put x 2 r) ∙ (let i = index_of "Succ" 4 refl in omega only i))
@@ -163,11 +164,11 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) whe
           less : n < two_to_32
           less = at_most_32 (suc k) n ok.1.1 ok.1.2
           bit : ℕ
-          bit = r (slot s) % 2 ^ 1
+          bit = put x 5 r s % 2 ^ 1
           r3 : Regs
           r3 = put (slot d) ((bit + (one_deep + known 1)) % size) (put y bit (put x 5 r))
           v : ℕ
-          v = less_by (r3 (slot s)) (5 * kind + two_to_32)
+          v = less_by (r3 s) (5 * kind + two_to_32)
           r4 : Regs
           r4 = put x v r3
           kept4 : Kept split_in r r4
@@ -176,16 +177,16 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) whe
                 (kept_put split_in r _ (slot d) _ first_in
                   (kept_put split_in r (put x 5 r) y bit refl (kept_x 5)))
           v_is : v ≡ k * two_to_32 + n
-          v_is = rw apart_d (omega only (is, less, few))
+          v_is = rw (apart_d, apart_y, apart_x) (omega only (is, less, few))
           at_d : r4 (slot d) ≡ number labels (bit_word (n % 2))
           at_d =
               put_there d ((bit + (one_deep + known 1)) % size) (put y bit (put x 5 r))
               ∙ (let small : n % 2 < 2 = omega in
                 let i = bit_number (n % 2) small in
-                omega only (i, is, less, few))
+                rw apart_x (omega only (i, is, less, few)))
           short : (k : ℕ) → n < 2 ^ suc k → v < two_to_32 → v ≡ k * two_to_32 + n
               → AfterSplit (unpack (zero, fields (suc k) n))
-              → Then (put (slot (suc d)) (2 * one_deep + known 5) r4) m
+              → Then (put (slot e) (2 * one_deep + known 5) r4) m
           short zero _ _ _ after =
               finish r4 _ (bit_word (n % 2)) (2, label "WNil") kept4 at_d
                 (let i = index_of "WNil" 5 refl in omega only i) after
@@ -197,7 +198,7 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) whe
                   let x1 = less_by v z1 in
                   let z2 = z1 / 2 ^ 1 in
                   let x2 = (x1 + z2) % size in
-                  put (slot (suc d)) ((x2 + (one_deep + 4 * kind)) % size)
+                  put (slot e) ((x2 + (one_deep + 4 * kind)) % size)
                     (put x x2 (put z z2 (put x x1 (put z z1 r4))))) m
           long zero _ _ over_ at _ = absurd (omega only (over_, at, less))
           long (suc k) few _ over_ at after =
@@ -208,7 +209,7 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) whe
                 at_d (omega only (at, less, few)) after
 
       pub two_leads : (small : capacity ≤ kind) (n : ℕ) (a b : Word)
-          → r (slot s) ≡ n
+          → r s ≡ n
           → suc n < capacity
           → m n ≡ number labels a
           → m (suc n) ≡ number labels b
@@ -219,13 +220,13 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) whe
             (omega only (is, inside_),
               (subst (λ i. i < capacity) (sym next_is) inside_,
                 finish r2 (m (r2 x)) a b
-                  (kept_put split_in r _ x _ refl (start (m (r (slot s)))))
-                  (put_there d (m (r (slot s))) r ∙ ap m is ∙ at_a)
+                  (kept_put split_in r _ x _ refl (start (m (r s))))
+                  (put_there d (m (r s)) r ∙ ap m is ∙ at_a)
                   (ap m next_is ∙ at_b) after))
         where
           r2 : Regs
-          r2 = put x ((put (slot d) (m (r (slot s))) r (slot s) + 1) % size) (put (slot d) (m (r (slot s))) r)
-          next_is : (put (slot d) (m (r (slot s))) r (slot s) + 1) % size ≡ suc n
+          r2 = put x ((put (slot d) (m (r s)) r s + 1) % size) (put (slot d) (m (r s)) r)
+          next_is : (put (slot d) (m (r s)) r s + 1) % size ≡ suc n
           next_is = rw apart_d (omega only (is, inside_, small))
 
   -- ---- A test for a label
