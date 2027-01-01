@@ -1,6 +1,6 @@
 -- A collection starts from a memory that holds a state of the block machine, and leaves one that does too.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
 from Prim.Native.String use String
 from BendMir.Code use Word, bits, cell, code, fields, label, nat, u32
 from BendMir.Copied use
@@ -355,6 +355,25 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) (fe
 
     pub sources0 : (c n j : ℕ) → 0 < c → ψ c ≡ some n → j < long h n → Old ψ (m0 (c + j))
     sources0 c n j some_ is less = object_old ψ h m0 (r top) c n (objects0 c n some_ is) j less
+
+    pub shape0 : (c n : ℕ) → 0 < c → ψ c ≡ some n
+        → ((long h n ≡ 2) × (m0 c % one_deep < 6 * kind))
+          ⊎ ((count : ℕ) × (k : ℕ) × (long h n ≡ suc count) × (m0 c ≡ header count k) × (count ≤ least_growth) × (k < two_to_32))
+    shape0 c n some_ is = by h (objects0 c n some_ is)
+      where
+        by : (h : Heap) → Object ψ h m0 (r top) c n
+            → ((long h n ≡ 2) × (m0 c % one_deep < 6 * kind))
+              ⊎ ((count : ℕ) × (k : ℕ) × (long h n ≡ suc count) × (m0 c ≡ header count k) × (count ≤ least_growth) × (k < two_to_32))
+        by h (BendMir.World.Object.a_pair a b is_a is_b (w', is_v, ok, _, _) two_ less few) =
+            inl (ap extent is_a, by_atom w' is_v ok)
+          where
+            by_atom : (w' : Word) → m0 c ≡ number labels w' → Valid labels w' → m0 c % one_deep < 6 * kind
+            by_atom (d, a) is_v ok =
+                let low_ = atom_small labels more begins few_labels a ok.1 in
+                let e = atom_number labels a in let it : m0 c ≡ d * one_deep + e = is_v in
+                omega only (low_, it)
+        by h (BendMir.World.Object.a_closure count c0 k is at_c block_ sound small_ values less few) =
+            inr (count, k, ap extent is, at_c, small_, block_.1)
 
     abbrev pub Copying : Map → (ℕ → ℕ) → (s q t : ℕ) → Memory → Type 0
     Copying φ from s q t m' =

@@ -54,6 +54,7 @@ pub mod Scanned
 pub mod Halves
 pub mod Arithmetic
 pub mod Simulation
+pub mod Collector
 pub mod Table
 pub mod Loop
 pub mod Start
