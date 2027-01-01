@@ -1,0 +1,323 @@
+-- Loops over slots, transfers and the words of an object.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌≤◌
+from Prim.Native.String use String
+from BendMir.Calls use both
+from BendMir.Code use Code, Ranges, Slot, Word, add, all_in, cell, has, is_new, is_set, nothing, used
+from BendMir.Emit use
+    Fact, Facts, fact, is_fixed, known_labels, load_all, number, pass, receive, store_all
+from BendMir.Encoded use Valid, valid
+from BendMir.Filled use Tidy, add_new, add_old, add_one
+from BendMir.Index use Index
+from BendMir.Machine use Slots, all_arguments, argument, in_order, set
+from BendMir.Moves use FixedFact, Live, Map, fixed_word, mv
+from BendMir.Paired use no_equal, yes_equal, yes_less
+from BendMir.Pieces use Kept, Right, kept_put, same_slot
+from BendMir.Registers use
+    Leads, Low, Memory, Post, Reg, Regs, block, change, kind, put as assign, size, slot, stack, top, transfer, x, y, z, limit
+use BendMir.Moves
+use BendMir.Registers
+use BendMir.World
+use native.Bool
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ (labels : List String) (capacity transfers : ℕ) (small : capacity ≤ kind) (entries : Index (ℕ × ℕ))
+    (exists : String → ℕ → Bool) (arms : ℕ → Low) where
+
+  abbrev Stands : Map → ℕ → Word → Type 0
+  Stands = BendMir.World.Stands labels capacity transfers entries exists arms
+
+  abbrev Saved : Map → List ℕ → Slots → (at : ℕ) → Memory → Type 0
+  Saved = BendMir.World.Saved labels capacity transfers entries exists arms
+
+  abbrev pub Good : Map → Ranges → Slots → Regs → Type 0
+  Good ψ set_ slots r = (s : ℕ) → is_set s set_ ≡ true → Stands ψ (r (slot s)) (slots s)
+
+  abbrev pub Known : Facts → Slots → Ranges → Type 0
+  Known facts slots set_ =
+      (s : ℕ) (f : Fact) → fact facts s ≡ some f
+      → (is_set s set_ ≡ true) × Right (some f) (slots s) × FixedFact (some f)
+
+  pub stands_at : (ψ : Map) {v v' : ℕ} (w : Word) → v' ≡ v → Stands ψ v w → Stands ψ v' w
+  stands_at ψ w same_ = subst (λ v. Stands ψ v w) (sym same_)
+
+  pub stands_for : (ψ : Map) {w w' : Word} (v : ℕ) → w' ≡ w → Stands ψ v w → Stands ψ v w'
+  stands_for ψ v same_ = subst (Stands ψ v) (sym same_)
+
+  -- ---- Slots
+
+  pub good_put : (ψ : Map) (set_ : Ranges) (slots : Slots) (r r' : Regs) (d : ℕ) (w : Word)
+      → Good ψ set_ slots r
+      → Stands ψ (r' (slot d)) w
+      → ((s : ℕ) → eqb s d ≡ false → r' (slot s) ≡ r (slot s))
+      → Good ψ (add d set_) (set slots d w) r'
+  good_put ψ set_ slots r r' d w good at_d same_ s there = by (eqb s d) refl
+    where
+      by : (b : Bool) → eqb s d ≡ b → Stands ψ (r' (slot s)) (cond b w (slots s))
+      by true is = stands_at ψ w (ap (λ s. r' (slot s)) ((native.Bool.eqb-eq-true_iff s d).0 is)) at_d
+      by false is = stands_at ψ (slots s) (same_ s is) (good s (add_one d s set_ there is))
+
+  pub good_kept : (ψ ψ' : Map) (set_ : Ranges) (slots : Slots) (r r' : Regs)
+      → BendMir.World.Grows labels capacity transfers entries exists arms ψ ψ'
+      → ((s : ℕ) → r' (slot s) ≡ r (slot s))
+      → Good ψ set_ slots r
+      → Good ψ' set_ slots r'
+  good_kept ψ ψ' set_ slots r r' more same_ good s there =
+      stands_at ψ' (slots s) (same_ s) (BendMir.World.stands_grown labels capacity transfers entries exists arms ψ ψ' (r (slot s)) (slots s) more (good s there))
+
+  pub known_put : (set_ : Ranges) (facts : Facts) (slots : Slots) (d : ℕ) (w : Word) (f : Fact)
+      → Tidy set_
+      → Known facts slots set_
+      → Right (some f) w
+      → FixedFact (some f)
+      → Known ((d, f) ∷ facts) (set slots d w) (add d set_)
+  known_put set_ facts slots d w f tidy known right_ fixed s g = by (eqb s d) refl
+    where
+      by : (b : Bool) → eqb s d ≡ b → cond b (some f) (fact facts s) ≡ some g
+          → (is_set s (add d set_) ≡ true) × Right (some g) (cond b w (slots s)) × FixedFact (some g)
+      by true here is =
+          (subst (λ s. is_set s (add d set_) ≡ true) (sym ((native.Bool.eqb-eq-true_iff s d).0 here)) (add_new d set_ tidy),
+            subst (λ o. Right o w) is right_, subst FixedFact is fixed)
+      by false _ is = let old = known s g is in (add_old d s set_ old.0, old.1, old.2)
+
+  -- A new slot is one about which nothing is known.
+  pub known_new : (set_ : Ranges) (facts : Facts) (slots : Slots) (d : ℕ) (w : Word)
+      → Known facts slots set_
+      → is_new d set_ ≡ true
+      → Known facts (set slots d w) (add d set_)
+  known_new set_ facts slots d w known new s g is = by (eqb s d) refl
+    where
+      old : (is_set s set_ ≡ true) × Right (some g) (slots s) × FixedFact (some g)
+      old = known s g is
+      by : (b : Bool) → eqb s d ≡ b
+          → (is_set s (add d set_) ≡ true) × Right (some g) (cond b w (slots s)) × FixedFact (some g)
+      by true here =
+          let there : is_set d set_ ≡ true =
+            subst (λ s. is_set s set_ ≡ true) ((native.Bool.eqb-eq-true_iff s d).0 here) old.0 in
+          absurd (false≢true (subst (λ b. cond b false true ≡ true) there new))
+      by false _ = (add_old d s set_ old.0, old.1, old.2)
+
+  -- ---- Loops over slots
+
+  or_right : (b c : Bool) → c ≡ true → cond b true c ≡ true
+  or_right true _ _ = refl
+  or_right false _ is = is
+
+  neither : (b c : Bool) → cond b true c ≡ false → (b ≡ false) × (c ≡ false)
+  neither true _ never = absurd (false≢true (sym never))
+  neither false _ is = (refl, is)
+
+  pub stores : (ψ : Map) (saved : List ℕ) (slots : Slots) (p : ℕ) (rest : Low) (r : Regs) (m : Memory) (Q : Post)
+      → r x ≡ p
+      → p + length saved ≤ capacity
+      → ((s : ℕ) → has s saved ≡ true → Stands ψ (r (slot s)) (slots s))
+      → ((r' : Regs) (m' : Memory)
+        → Kept [ x ] r r'
+        → r' x ≡ p + length saved
+        → Saved ψ saved slots p m'
+        → ((i : ℕ) → i < p → m' i ≡ m i)
+        → ((i : ℕ) → p + length saved ≤ i → m' i ≡ m i)
+        → Leads capacity rest r' m' Q)
+      → Leads capacity (store_all saved rest) r m Q
+  stores ψ [] slots p rest r m Q at_x room_ good after =
+      after r m (λ _ _. refl) (omega only at_x) tt (λ _ _. refl) (λ _ _. refl)
+  stores ψ (s ∷ more) slots p rest r m Q at_x room_ good after =
+      (omega only (at_x, room_),
+        stores ψ more slots (suc p) rest r1 m1 Q (omega only (at_x, room_, small)) (omega only room_)
+          (λ t there. good t (or_right (eqb t s) (has t more) there))
+          λ r' m' kept at_x' there under over.
+            after r' m'
+              (λ e outside. kept e outside ∙ kept_put [ x ] r r x ((r x + 1) % size) refl (λ _ _. refl) e outside)
+              (omega only at_x')
+              (stands_at ψ (slots s) (under p (omega) ∙ here) first, there)
+              (λ i less. under i (omega only less) ∙ other i (omega only less))
+              (λ i more_. over i (omega only more_) ∙ other i (omega only more_)))
+    where
+      r1 : Regs
+      r1 = assign x ((r x + 1) % size) r
+      m1 : Memory
+      m1 = change m (r x) (r (slot s))
+      first : Stands ψ (r (slot s)) (slots s)
+      first = good s (rw (same_slot s) refl)
+      here : m1 p ≡ r (slot s)
+      here = rw (yes_equal p (r x) (sym at_x)) refl
+      other : (i : ℕ) → i ≢ p → m1 i ≡ m i
+      other i differs = rw (no_equal i (r x) λ is. differs (is ∙ at_x)) refl
+
+  abbrev is_loaded : Reg → List ℕ → Bool
+  is_loaded BendMir.Registers.x saved = true
+  is_loaded (BendMir.Registers.slot s) saved = has s saved
+  is_loaded _ _ = false
+
+  pub loads : (ψ : Map) (saved : List ℕ) (slots : Slots) (p : ℕ) (rest : Low) (r : Regs) (m : Memory) (Q : Post)
+      → r x ≡ p
+      → p + length saved < capacity
+      → Saved ψ saved slots (suc p) m
+      → ((r' : Regs)
+        → ((s : ℕ) → has s saved ≡ true → Stands ψ (r' (slot s)) (slots s))
+        → r' x ≡ p + length saved
+        → ((e : Reg) → is_loaded e saved ≡ false → r' e ≡ r e)
+        → Leads capacity rest r' m Q)
+      → Leads capacity (load_all saved rest) r m Q
+  loads ψ [] slots p rest r m Q at_x room_ there after =
+      after r (λ s never. absurd (false≢true never)) (omega only at_x) (λ _ _. refl)
+  loads ψ (s ∷ more) slots p rest r m Q at_x room_ (first, there) after =
+      (omega only (next_is, room_),
+        loads ψ more slots (suc p) rest r2 m Q next_is (omega only room_) there
+          λ r' good at_x' kept. after r' (both_good r' good kept) (omega only at_x') (through r' kept))
+    where
+      r1 : Regs
+      r1 = assign x ((r x + 1) % size) r
+      r2 : Regs
+      r2 = assign (slot s) (m (r1 x)) r1
+      next_is : (r x + 1) % size ≡ suc p
+      next_is = omega only (at_x, room_, small)
+      both_good : (r' : Regs) → ((t : ℕ) → has t more ≡ true → Stands ψ (r' (slot t)) (slots t))
+          → ((e : Reg) → is_loaded e more ≡ false → r' e ≡ r2 e)
+          → (t : ℕ) → has t (s ∷ more) ≡ true → Stands ψ (r' (slot t)) (slots t)
+      both_good r' good kept t = by (has t more) (eqb t s) refl refl
+        where
+          by : (b c : Bool) → has t more ≡ b → eqb t s ≡ c → cond c true b ≡ true
+              → Stands ψ (r' (slot t)) (slots t)
+          by true _ is _ _ = good t is
+          by false true out is _ =
+              let same_ = (native.Bool.eqb-eq-true_iff t s).0 is in
+              stands_at ψ (slots t) (kept (slot t) out ∙ rw is (ap m next_is)) (stands_for ψ (m (suc p)) (ap slots same_) first)
+          by false false _ _ never = absurd (false≢true never)
+      through : (r' : Regs) → ((e : Reg) → is_loaded e more ≡ false → r' e ≡ r2 e)
+          → (e : Reg) → is_loaded e (s ∷ more) ≡ false → r' e ≡ r e
+      through r' kept BendMir.Registers.block _ = kept block refl
+      through r' kept BendMir.Registers.top _ = kept top refl
+      through r' kept BendMir.Registers.stack _ = kept stack refl
+      through r' kept BendMir.Registers.x never = absurd (false≢true (sym never))
+      through r' kept BendMir.Registers.y _ = kept y refl
+      through r' kept BendMir.Registers.z _ = kept z refl
+      through r' kept BendMir.Registers.limit _ = kept limit refl
+      through r' kept (BendMir.Registers.transfer i) _ = kept (transfer i) refl
+      through r' kept (BendMir.Registers.slot t) out =
+          let halves = neither (eqb t s) (has t more) out in
+          kept (slot t) halves.1 ∙ rw halves.0 refl
+
+  -- Registers of a loop from `first` on.
+  abbrev is_passed : ℕ → Reg → Bool
+  is_passed first (BendMir.Registers.transfer i) = cond (ltb i first) false true
+  is_passed _ _ = false
+
+  abbrev is_received : ℕ → Reg → Bool
+  is_received first (BendMir.Registers.slot i) = cond (ltb i first) false true
+  is_received _ _ = false
+
+  before_ : (i first : ℕ) → cond (ltb i first) false true ≡ false → i < first
+  before_ i first out = by (ltb i first) refl out
+    where
+      by : (b : Bool) → ltb i first ≡ b → cond b false true ≡ false → i < first
+      by true is _ = (native.Bool.ltb-eq-true_iff i first).0 is
+      by false _ never = absurd (false≢true (sym never))
+
+  pub nothing_stands : (ψ : Map) → ψ 0 ≡ some 0 → Stands ψ 0 nothing
+  nothing_stands ψ zero_there =
+      (nothing, omega, (omega, omega), (0, zero_there), ap (λ o. (0, cell (BendMir.Moves.place o))) (sym zero_there))
+
+  one_passed : (ψ : Map) (first : ℕ) (s : Slot) (more : List Slot) (slots : Slots) (v : ℕ) (r : Regs) (rest : Low)
+      (m : Memory) (Q : Post)
+      → Stands ψ v (argument slots s)
+      → ((r' : Regs)
+        → ((i : ℕ) → i < suc (length more)
+          → Stands ψ (r' (transfer (first + i))) (in_order (argument slots s ∷ all_arguments slots more) i))
+        → ((e : Reg) → is_passed first e ≡ false → r' e ≡ r e)
+        → Leads capacity rest r' m Q)
+      → (r' : Regs)
+      → ((i : ℕ) → i < length more
+        → Stands ψ (r' (transfer (suc first + i))) (in_order (all_arguments slots more) i))
+      → ((e : Reg) → is_passed (suc first) e ≡ false → r' e ≡ assign (transfer first) v r e)
+      → Leads capacity rest r' m Q
+  one_passed ψ first s more slots v r rest m Q is after r' there kept = after r' values through
+    where
+      values : (i : ℕ) → i < suc (length more)
+          → Stands ψ (r' (transfer (first + i))) (in_order (argument slots s ∷ all_arguments slots more) i)
+      values zero _ =
+          stands_at ψ (argument slots s)
+            (ap (λ i. r' (transfer i)) (let plain : first + 0 ≡ first = omega in plain)
+              ∙ kept (transfer first) (rw (yes_less first (suc first) omega) refl)
+              ∙ rw (same_slot first) refl)
+            is
+      values (suc i) less =
+          stands_at ψ (in_order (all_arguments slots more) i)
+            (ap (λ i. r' (transfer i)) (let plain : first + suc i ≡ suc first + i = omega in plain)) (there i (omega only less))
+      through : (e : Reg) → is_passed first e ≡ false → r' e ≡ r e
+      through BendMir.Registers.block _ = kept block refl
+      through BendMir.Registers.top _ = kept top refl
+      through BendMir.Registers.stack _ = kept stack refl
+      through BendMir.Registers.x _ = kept x refl
+      through BendMir.Registers.y _ = kept y refl
+      through BendMir.Registers.z _ = kept z refl
+      through BendMir.Registers.limit _ = kept limit refl
+      through (BendMir.Registers.slot t) _ = kept (slot t) refl
+      through (BendMir.Registers.transfer i) out =
+          let less = before_ i first out in
+          kept (transfer i) (rw (yes_less i (suc first) (omega only less)) refl)
+          ∙ rw (no_equal i first (omega only less)) refl
+
+  pub passes : (ψ : Map) (first : ℕ) (args : List Slot) (slots : Slots) (set_ : Ranges) (rest : Low) (r : Regs)
+      (m : Memory) (Q : Post)
+      → ψ 0 ≡ some 0
+      → Good ψ set_ slots r
+      → all_in (used args) set_ ≡ true
+      → ((r' : Regs)
+        → ((i : ℕ) → i < length args
+          → Stands ψ (r' (transfer (first + i))) (in_order (all_arguments slots args) i))
+        → ((e : Reg) → is_passed first e ≡ false → r' e ≡ r e)
+        → Leads capacity rest r' m Q)
+      → Leads capacity (pass first args rest) r m Q
+  passes ψ first [] slots set_ rest r m Q zero_there good there after = after r (λ i never. absurd (omega only never)) (λ _ _. refl)
+  passes ψ first (some s ∷ more) slots set_ rest r m Q zero_there good there after =
+      let halves = both (is_set s set_) _ there in
+      passes ψ (suc first) more slots set_ rest (assign (transfer first) (r (slot s)) r) m Q zero_there good halves.1
+        (one_passed ψ first (some s) more slots (r (slot s)) r rest m Q (good s halves.0) after)
+  passes ψ first (none ∷ more) slots set_ rest r m Q zero_there good there after =
+      passes ψ (suc first) more slots set_ rest (assign (transfer first) 0 r) m Q zero_there good there
+        (one_passed ψ first none more slots 0 r rest m Q (nothing_stands ψ zero_there) after)
+
+  pub receives : (first count : ℕ) (rest : Low) (r : Regs) (m : Memory) (Q : Post)
+      → ((r' : Regs)
+        → ((i : ℕ) → i < count → r' (slot (first + i)) ≡ r (transfer (first + i)))
+        → ((e : Reg) → is_received first e ≡ false → r' e ≡ r e)
+        → Leads capacity rest r' m Q)
+      → Leads capacity (receive first count rest) r m Q
+  receives first zero rest r m Q after = after r (λ i never. absurd (omega only never)) (λ _ _. refl)
+  receives first (suc count) rest r m Q after =
+      receives (suc first) count rest (assign (slot first) (r (transfer first)) r) m Q
+        λ r' there kept. after r' (values r' there kept) (through r' kept)
+    where
+      values : (r' : Regs)
+          → ((i : ℕ) → i < count → r' (slot (suc first + i)) ≡ r (transfer (suc first + i)))
+          → ((e : Reg) → is_received (suc first) e ≡ false → r' e ≡ assign (slot first) (r (transfer first)) r e)
+          → (i : ℕ) → i < suc count → r' (slot (first + i)) ≡ r (transfer (first + i))
+      values r' there kept zero _ =
+          subst (λ i. r' (slot i) ≡ r (transfer i)) (let plain : first ≡ first + 0 = omega in plain)
+            (kept (slot first) (rw (yes_less first (suc first) omega) refl) ∙ rw (same_slot first) refl)
+      values r' there kept (suc i) less =
+          subst (λ i. r' (slot i) ≡ r (transfer i)) (let plain : suc first + i ≡ first + suc i = omega in plain)
+            (there i (omega only less))
+      through : (r' : Regs)
+          → ((e : Reg) → is_received (suc first) e ≡ false → r' e ≡ assign (slot first) (r (transfer first)) r e)
+          → (e : Reg) → is_received first e ≡ false → r' e ≡ r e
+      through r' kept BendMir.Registers.block _ = kept block refl
+      through r' kept BendMir.Registers.top _ = kept top refl
+      through r' kept BendMir.Registers.stack _ = kept stack refl
+      through r' kept BendMir.Registers.x _ = kept x refl
+      through r' kept BendMir.Registers.y _ = kept y refl
+      through r' kept BendMir.Registers.z _ = kept z refl
+      through r' kept BendMir.Registers.limit _ = kept limit refl
+      through r' kept (BendMir.Registers.transfer t) _ = kept (transfer t) refl
+      through r' kept (BendMir.Registers.slot i) out =
+          let less = before_ i first out in
+          kept (slot i) (rw (yes_less i (suc first) (omega only less)) refl)
+          ∙ rw (no_equal i first (omega only less)) refl
+

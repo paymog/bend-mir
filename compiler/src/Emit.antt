@@ -89,8 +89,13 @@ is_valid_atom _ (fields k m) = (ltb 0 k && leb k 32) && ltb m (2 ^ k)
 abbrev pub is_valid : List String → Word → Bool
 is_valid labels (depth, a) = leb depth 3 && is_valid_atom labels a
 
+-- A constant names no cell. Zero stands for nothing.
+abbrev pub is_fixed : Word → Bool
+is_fixed (_, cell n) = eqb n 0
+is_fixed _ = true
+
 abbrev pub all_valid : List String → Code → Bool
-all_valid labels (put _ w rest) = is_valid labels w && all_valid labels rest
+all_valid labels (put _ w rest) = (is_valid labels w && is_fixed w) && all_valid labels rest
 all_valid labels (pair _ _ _ rest) = all_valid labels rest
 all_valid labels (split _ _ rest) = all_valid labels rest
 all_valid labels (choose _ k hit miss) = is_label k labels && (all_valid labels hit && all_valid labels miss)
@@ -1059,7 +1064,7 @@ abbrev pub routines_valid : List String → List Routine → Bool
 routines_valid _ [] = true
 routines_valid labels ((_, (_, c)) ∷ rest) = all_valid labels c && routines_valid labels rest
 
--- No block takes more than the heap has after a collection.
+-- No block takes more than the heap has after a collection, and frames are as small.
 abbrev pub most_needs : Code → ℕ
 most_needs (put _ _ rest) = most_needs rest
 most_needs (pair _ _ _ rest) = most_needs rest
@@ -1067,9 +1072,9 @@ most_needs (split _ _ rest) = most_needs rest
 most_needs (choose _ _ hit miss) = max (most_needs hit) (most_needs miss)
 most_needs (operate _ _ _ _ rest) = most_needs rest
 most_needs (close _ _ body rest) = max (max (needs body) (most_needs body)) (most_needs rest)
-most_needs (call _ _ _ _ rest) = max (needs rest) (most_needs rest)
-most_needs (apart _ _ _ _ body rest) =
-    max (max (needs body) (most_needs body)) (max (needs rest) (most_needs rest))
+most_needs (call _ _ _ saved rest) = max (length saved) (max (needs rest) (most_needs rest))
+most_needs (apart _ _ _ saved body rest) =
+    max (length saved) (max (max (needs body) (most_needs body)) (max (needs rest) (most_needs rest)))
 most_needs _ = 0
 
 abbrev pub all_small : List Routine → Bool
@@ -1077,12 +1082,16 @@ all_small [] = true
 all_small ((_, (_, c)) ∷ rest) =
     (leb (needs c) least_growth && leb (most_needs c) least_growth) && all_small rest
 
+abbrev pub after_blocks : List Routine → ℕ → ℕ
+after_blocks [] next = next
+after_blocks ((_, (_, c)) ∷ rest) next = after_blocks rest (suc (next + inner c))
+
 -- The registers exist, and the numbers fit.
 abbrev pub fits_machine : List String → List Routine → (capacity : ℕ) → Bool
 fits_machine labels routines capacity =
     let transfers = transfers_of routines in
     let slots = slots_of routines in
-    ((leb 16777216 capacity && leb capacity kind) && all_small routines)
+    ((leb 16777216 capacity && leb capacity kind) && (all_small routines && ltb (after_blocks routines first_routine) two_to_32))
     && ((begins_with known_labels labels && (ltb (length labels) kind && routines_valid labels routines))
       && (is_low transfers slots (begin capacity)
         && are_low transfers slots (cases_of labels routines capacity)))

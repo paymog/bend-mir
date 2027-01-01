@@ -44,6 +44,10 @@ pub mod Encoded
 pub mod Paired
 pub mod Pieces
 pub mod Kinds
+pub mod Moves
+pub mod Filled
+pub mod World
+pub mod Loops
 pub mod Halves
 pub mod Arithmetic
 pub mod Simulation

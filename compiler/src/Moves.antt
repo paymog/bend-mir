@@ -1,0 +1,615 @@
+-- A collection gives objects new addresses. A word with an address in the machine's memory stands for a
+-- word of the block machine, whose heap has no collector.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌%◌
+from Prim.Native.String use String
+from BendMir.Arithmetic use each
+from BendMir.Bend use same
+from BendMir.Code use
+    Atom, Operator, Packed, Word, add_nats, bit_of, bits, both_bits, cell, code, compare, compare_nats, deepest, divide_nats,
+    either_bits, fields, from_nat, halve, in_a_cell, is_unit, label, left_of_nats, meet, minus, multiply_nats,
+    nat, nat_limit, other_bits, pack, pack_bits, pack_fields, pack_pair, pack_succ, pack_u32, pack_unit, plus, quotient,
+    remainder, shift_down, shift_up, subtract_nats, times, to_nat, too_large, u32, word
+from BendMir.Emit use Fact, is_fixed, is_pair
+from BendMir.Machine use
+    Made, calculate, is_the_label, made, made_from, makes, met, nat_made, taken, too_many, unpack, untyped
+from BendMir.Operators use Answer, Shape, a_nat, a_u32, gives_nat, gives_nothing, gives_order, gives_u32, left, result, right
+from BendMir.Pieces use Right
+use native.Bool
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The object that is at an address.
+abbrev pub Map : Type 0
+Map = ℕ → Option ℕ
+
+abbrev pub place : Option ℕ → ℕ
+place (some n) = n
+place none = 0
+
+abbrev pub FixedFact : Option Fact → Type 0
+FixedFact (some (Fact.is v)) = is_fixed v ≡ true
+FixedFact _ = Unit
+
+mod _ (ψ : Map) where
+  abbrev pub mv_atom : Atom → Atom
+  mv_atom (cell c) = cell (place (ψ c))
+  mv_atom (code n) = code n
+  mv_atom (u32 n) = u32 n
+  mv_atom (nat n) = nat n
+  mv_atom (label k) = label k
+  mv_atom (bits k n) = bits k n
+  mv_atom (fields k n) = fields k n
+
+  abbrev pub mv : Word → Word
+  mv (depth, a) = (depth, mv_atom a)
+
+  abbrev pub LiveAtom : Atom → Type 0
+  LiveAtom (cell c) = (n : ℕ) × (ψ c ≡ some n)
+  LiveAtom _ = Unit
+
+  abbrev pub Live : Word → Type 0
+  Live (_, a) = LiveAtom a
+
+  -- ---- Pairs
+
+  abbrev pub mv_packed : Packed → Packed
+  mv_packed (word w) = word (mv w)
+  mv_packed too_large = too_large
+  mv_packed in_a_cell = in_a_cell
+
+  abbrev pub mv_both : Option (Word × Word) → Option (Word × Word)
+  mv_both (some (a, b)) = some (mv a, mv b)
+  mv_both none = none
+
+  on_cond : (b : Bool) {p q p' q' : Packed} → p' ≡ mv_packed p → q' ≡ mv_packed q → cond b p' q' ≡ mv_packed (cond b p q)
+  on_cond true one _ = one
+  on_cond false _ two = two
+
+  pub mv_unit : (w : Word) → is_unit (mv w) ≡ is_unit w
+  mv_unit (zero, cell _) = refl
+  mv_unit (zero, code _) = refl
+  mv_unit (zero, u32 _) = refl
+  mv_unit (zero, nat _) = refl
+  mv_unit (zero, label _) = refl
+  mv_unit (zero, bits _ _) = refl
+  mv_unit (zero, fields _ _) = refl
+  mv_unit (suc _, cell _) = refl
+  mv_unit (suc _, code _) = refl
+  mv_unit (suc _, u32 _) = refl
+  mv_unit (suc _, nat _) = refl
+  mv_unit (suc _, label _) = refl
+  mv_unit (suc _, bits _ _) = refl
+  mv_unit (suc _, fields _ _) = refl
+
+  mv_pack_unit : (w : Word) → pack_unit (mv w) ≡ mv_packed (pack_unit w)
+  mv_pack_unit (depth, a) = on_cond (ltb depth deepest) refl refl
+
+  mv_succ : (w : Word) → pack_succ (mv w) ≡ mv_packed (pack_succ w)
+  mv_succ (suc (suc zero), label k) = on_cond (same k "Zero") refl refl
+  mv_succ (suc zero, nat (suc n)) = on_cond (ltb (suc n) nat_limit) refl refl
+  mv_succ (suc zero, nat zero) = refl
+  mv_succ (zero, cell _) = refl
+  mv_succ (zero, code _) = refl
+  mv_succ (zero, u32 _) = refl
+  mv_succ (zero, nat _) = refl
+  mv_succ (zero, label _) = refl
+  mv_succ (zero, bits _ _) = refl
+  mv_succ (zero, fields _ _) = refl
+  mv_succ (suc zero, cell _) = refl
+  mv_succ (suc zero, code _) = refl
+  mv_succ (suc zero, u32 _) = refl
+  mv_succ (suc zero, label _) = refl
+  mv_succ (suc zero, bits _ _) = refl
+  mv_succ (suc zero, fields _ _) = refl
+  mv_succ (suc (suc zero), cell _) = refl
+  mv_succ (suc (suc zero), code _) = refl
+  mv_succ (suc (suc zero), u32 _) = refl
+  mv_succ (suc (suc zero), nat _) = refl
+  mv_succ (suc (suc zero), bits _ _) = refl
+  mv_succ (suc (suc zero), fields _ _) = refl
+  mv_succ (suc (suc (suc _)), cell _) = refl
+  mv_succ (suc (suc (suc _)), code _) = refl
+  mv_succ (suc (suc (suc _)), u32 _) = refl
+  mv_succ (suc (suc (suc _)), nat _) = refl
+  mv_succ (suc (suc (suc _)), label _) = refl
+  mv_succ (suc (suc (suc _)), bits _ _) = refl
+  mv_succ (suc (suc (suc _)), fields _ _) = refl
+
+  mv_bits : (w : Word) → pack_bits (mv w) ≡ mv_packed (pack_bits w)
+  mv_bits (zero, cell _) = refl
+  mv_bits (zero, code _) = refl
+  mv_bits (zero, u32 _) = refl
+  mv_bits (zero, nat _) = refl
+  mv_bits (zero, label _) = refl
+  mv_bits (zero, bits _ _) = refl
+  mv_bits (zero, fields _ _) = refl
+  mv_bits (suc _, cell _) = refl
+  mv_bits (suc _, code _) = refl
+  mv_bits (suc _, u32 _) = refl
+  mv_bits (suc _, nat _) = refl
+  mv_bits (suc _, label _) = refl
+  mv_bits (suc _, bits _ _) = refl
+  mv_bits (suc _, fields _ _) = refl
+
+  mv_u32 : (w : Word) → pack_u32 (mv w) ≡ mv_packed (pack_u32 w)
+  mv_u32 (suc zero, bits k m) = on_cond (eqb k 32) refl refl
+  mv_u32 (zero, cell _) = refl
+  mv_u32 (zero, code _) = refl
+  mv_u32 (zero, u32 _) = refl
+  mv_u32 (zero, nat _) = refl
+  mv_u32 (zero, label _) = refl
+  mv_u32 (zero, bits _ _) = refl
+  mv_u32 (zero, fields _ _) = refl
+  mv_u32 (suc zero, cell _) = refl
+  mv_u32 (suc zero, code _) = refl
+  mv_u32 (suc zero, u32 _) = refl
+  mv_u32 (suc zero, nat _) = refl
+  mv_u32 (suc zero, label _) = refl
+  mv_u32 (suc zero, fields _ _) = refl
+  mv_u32 (suc (suc _), cell _) = refl
+  mv_u32 (suc (suc _), code _) = refl
+  mv_u32 (suc (suc _), u32 _) = refl
+  mv_u32 (suc (suc _), nat _) = refl
+  mv_u32 (suc (suc _), label _) = refl
+  mv_u32 (suc (suc _), bits _ _) = refl
+  mv_u32 (suc (suc _), fields _ _) = refl
+
+  mv_fields : (bit : ℕ) (w : Word) → pack_fields bit (mv w) ≡ mv_packed (pack_fields bit w)
+  mv_fields bit (suc (suc zero), label k) = on_cond (same k "WNil") refl refl
+  mv_fields bit (suc zero, bits (suc k) m) = on_cond (ltb (suc k) 32) refl refl
+  mv_fields bit (suc zero, bits zero m) = refl
+  mv_fields bit (zero, cell _) = refl
+  mv_fields bit (zero, code _) = refl
+  mv_fields bit (zero, u32 _) = refl
+  mv_fields bit (zero, nat _) = refl
+  mv_fields bit (zero, label _) = refl
+  mv_fields bit (zero, bits _ _) = refl
+  mv_fields bit (zero, fields _ _) = refl
+  mv_fields bit (suc zero, cell _) = refl
+  mv_fields bit (suc zero, code _) = refl
+  mv_fields bit (suc zero, u32 _) = refl
+  mv_fields bit (suc zero, nat _) = refl
+  mv_fields bit (suc zero, label _) = refl
+  mv_fields bit (suc zero, fields _ _) = refl
+  mv_fields bit (suc (suc zero), cell _) = refl
+  mv_fields bit (suc (suc zero), code _) = refl
+  mv_fields bit (suc (suc zero), u32 _) = refl
+  mv_fields bit (suc (suc zero), nat _) = refl
+  mv_fields bit (suc (suc zero), bits _ _) = refl
+  mv_fields bit (suc (suc zero), fields _ _) = refl
+  mv_fields bit (suc (suc (suc _)), cell _) = refl
+  mv_fields bit (suc (suc (suc _)), code _) = refl
+  mv_fields bit (suc (suc (suc _)), u32 _) = refl
+  mv_fields bit (suc (suc (suc _)), nat _) = refl
+  mv_fields bit (suc (suc (suc _)), label _) = refl
+  mv_fields bit (suc (suc (suc _)), bits _ _) = refl
+  mv_fields bit (suc (suc (suc _)), fields _ _) = refl
+
+  mv_pair : (a b : Word) → pack_pair (mv a) (mv b) ≡ mv_packed (pack_pair a b)
+  mv_pair (zero, label k) b =
+      on_cond (same k "Succ") (mv_succ b)
+        (on_cond (same k "WCon") (mv_bits b) (on_cond (same k "U32") (mv_u32 b) refl))
+  mv_pair (suc zero, label k) b = by (bit_of k)
+    where
+      by : (o : Option ℕ)
+          → elim o [ some bit ↦ pack_fields bit (mv b) | none ↦ in_a_cell ]
+            ≡ mv_packed (elim o [ some bit ↦ pack_fields bit b | none ↦ in_a_cell ])
+      by (some bit) = mv_fields bit b
+      by none = refl
+  mv_pair (zero, cell _) b = refl
+  mv_pair (zero, code _) b = refl
+  mv_pair (zero, u32 _) b = refl
+  mv_pair (zero, nat _) b = refl
+  mv_pair (zero, bits _ _) b = refl
+  mv_pair (zero, fields _ _) b = refl
+  mv_pair (suc zero, cell _) b = refl
+  mv_pair (suc zero, code _) b = refl
+  mv_pair (suc zero, u32 _) b = refl
+  mv_pair (suc zero, nat _) b = refl
+  mv_pair (suc zero, bits _ _) b = refl
+  mv_pair (suc zero, fields _ _) b = refl
+  mv_pair (suc (suc _), cell _) b = refl
+  mv_pair (suc (suc _), code _) b = refl
+  mv_pair (suc (suc _), u32 _) b = refl
+  mv_pair (suc (suc _), nat _) b = refl
+  mv_pair (suc (suc _), label _) b = refl
+  mv_pair (suc (suc _), bits _ _) b = refl
+  mv_pair (suc (suc _), fields _ _) b = refl
+
+  pub mv_pack : (a b : Word) → pack (mv a) (mv b) ≡ mv_packed (pack a b)
+  mv_pack a b =
+      ap (λ (u : Bool). cond u (pack_unit (mv a)) (pack_pair (mv a) (mv b))) (mv_unit b)
+        ∙ on_cond (is_unit b) (mv_pack_unit a) (mv_pair a b)
+
+  abbrev LivePacked : Packed → Type 0
+  LivePacked (word w) = Live w
+  LivePacked _ = Unit
+
+  live_cond : (b : Bool) {p q : Packed} → LivePacked p → LivePacked q → LivePacked (cond b p q)
+  live_cond true one _ = one
+  live_cond false _ two = two
+
+  live_succ : (w : Word) → LivePacked (pack_succ w)
+  live_succ (suc (suc zero), label k) = live_cond (same k "Zero") tt tt
+  live_succ (suc zero, nat (suc n)) = live_cond (ltb (suc n) nat_limit) tt tt
+  live_succ (suc zero, nat zero) = tt
+  live_succ (zero, cell _) = tt
+  live_succ (zero, code _) = tt
+  live_succ (zero, u32 _) = tt
+  live_succ (zero, nat _) = tt
+  live_succ (zero, label _) = tt
+  live_succ (zero, bits _ _) = tt
+  live_succ (zero, fields _ _) = tt
+  live_succ (suc zero, cell _) = tt
+  live_succ (suc zero, code _) = tt
+  live_succ (suc zero, u32 _) = tt
+  live_succ (suc zero, label _) = tt
+  live_succ (suc zero, bits _ _) = tt
+  live_succ (suc zero, fields _ _) = tt
+  live_succ (suc (suc zero), cell _) = tt
+  live_succ (suc (suc zero), code _) = tt
+  live_succ (suc (suc zero), u32 _) = tt
+  live_succ (suc (suc zero), nat _) = tt
+  live_succ (suc (suc zero), bits _ _) = tt
+  live_succ (suc (suc zero), fields _ _) = tt
+  live_succ (suc (suc (suc _)), cell _) = tt
+  live_succ (suc (suc (suc _)), code _) = tt
+  live_succ (suc (suc (suc _)), u32 _) = tt
+  live_succ (suc (suc (suc _)), nat _) = tt
+  live_succ (suc (suc (suc _)), label _) = tt
+  live_succ (suc (suc (suc _)), bits _ _) = tt
+  live_succ (suc (suc (suc _)), fields _ _) = tt
+
+  live_bits : (w : Word) → LivePacked (pack_bits w)
+  live_bits (zero, cell _) = tt
+  live_bits (zero, code _) = tt
+  live_bits (zero, u32 _) = tt
+  live_bits (zero, nat _) = tt
+  live_bits (zero, label _) = tt
+  live_bits (zero, bits _ _) = tt
+  live_bits (zero, fields _ _) = tt
+  live_bits (suc _, cell _) = tt
+  live_bits (suc _, code _) = tt
+  live_bits (suc _, u32 _) = tt
+  live_bits (suc _, nat _) = tt
+  live_bits (suc _, label _) = tt
+  live_bits (suc _, bits _ _) = tt
+  live_bits (suc _, fields _ _) = tt
+
+  live_u32 : (w : Word) → LivePacked (pack_u32 w)
+  live_u32 (suc zero, bits k m) = live_cond (eqb k 32) tt tt
+  live_u32 (zero, cell _) = tt
+  live_u32 (zero, code _) = tt
+  live_u32 (zero, u32 _) = tt
+  live_u32 (zero, nat _) = tt
+  live_u32 (zero, label _) = tt
+  live_u32 (zero, bits _ _) = tt
+  live_u32 (zero, fields _ _) = tt
+  live_u32 (suc zero, cell _) = tt
+  live_u32 (suc zero, code _) = tt
+  live_u32 (suc zero, u32 _) = tt
+  live_u32 (suc zero, nat _) = tt
+  live_u32 (suc zero, label _) = tt
+  live_u32 (suc zero, fields _ _) = tt
+  live_u32 (suc (suc _), cell _) = tt
+  live_u32 (suc (suc _), code _) = tt
+  live_u32 (suc (suc _), u32 _) = tt
+  live_u32 (suc (suc _), nat _) = tt
+  live_u32 (suc (suc _), label _) = tt
+  live_u32 (suc (suc _), bits _ _) = tt
+  live_u32 (suc (suc _), fields _ _) = tt
+
+  live_fields : (bit : ℕ) (w : Word) → LivePacked (pack_fields bit w)
+  live_fields bit (suc (suc zero), label k) = live_cond (same k "WNil") tt tt
+  live_fields bit (suc zero, bits (suc k) m) = live_cond (ltb (suc k) 32) tt tt
+  live_fields bit (suc zero, bits zero m) = tt
+  live_fields bit (zero, cell _) = tt
+  live_fields bit (zero, code _) = tt
+  live_fields bit (zero, u32 _) = tt
+  live_fields bit (zero, nat _) = tt
+  live_fields bit (zero, label _) = tt
+  live_fields bit (zero, bits _ _) = tt
+  live_fields bit (zero, fields _ _) = tt
+  live_fields bit (suc zero, cell _) = tt
+  live_fields bit (suc zero, code _) = tt
+  live_fields bit (suc zero, u32 _) = tt
+  live_fields bit (suc zero, nat _) = tt
+  live_fields bit (suc zero, label _) = tt
+  live_fields bit (suc zero, fields _ _) = tt
+  live_fields bit (suc (suc zero), cell _) = tt
+  live_fields bit (suc (suc zero), code _) = tt
+  live_fields bit (suc (suc zero), u32 _) = tt
+  live_fields bit (suc (suc zero), nat _) = tt
+  live_fields bit (suc (suc zero), bits _ _) = tt
+  live_fields bit (suc (suc zero), fields _ _) = tt
+  live_fields bit (suc (suc (suc _)), cell _) = tt
+  live_fields bit (suc (suc (suc _)), code _) = tt
+  live_fields bit (suc (suc (suc _)), u32 _) = tt
+  live_fields bit (suc (suc (suc _)), nat _) = tt
+  live_fields bit (suc (suc (suc _)), label _) = tt
+  live_fields bit (suc (suc (suc _)), bits _ _) = tt
+  live_fields bit (suc (suc (suc _)), fields _ _) = tt
+
+  live_pair : (a b : Word) → LivePacked (pack_pair a b)
+  live_pair (zero, label k) b =
+      live_cond (same k "Succ") (live_succ b)
+        (live_cond (same k "WCon") (live_bits b) (live_cond (same k "U32") (live_u32 b) tt))
+  live_pair (suc zero, label k) b = by (bit_of k)
+    where
+      by : (o : Option ℕ) → LivePacked (elim o [ some bit ↦ pack_fields bit b | none ↦ in_a_cell ])
+      by (some bit) = live_fields bit b
+      by none = tt
+  live_pair (zero, cell _) b = tt
+  live_pair (zero, code _) b = tt
+  live_pair (zero, u32 _) b = tt
+  live_pair (zero, nat _) b = tt
+  live_pair (zero, bits _ _) b = tt
+  live_pair (zero, fields _ _) b = tt
+  live_pair (suc zero, cell _) b = tt
+  live_pair (suc zero, code _) b = tt
+  live_pair (suc zero, u32 _) b = tt
+  live_pair (suc zero, nat _) b = tt
+  live_pair (suc zero, bits _ _) b = tt
+  live_pair (suc zero, fields _ _) b = tt
+  live_pair (suc (suc _), cell _) b = tt
+  live_pair (suc (suc _), code _) b = tt
+  live_pair (suc (suc _), u32 _) b = tt
+  live_pair (suc (suc _), nat _) b = tt
+  live_pair (suc (suc _), label _) b = tt
+  live_pair (suc (suc _), bits _ _) b = tt
+  live_pair (suc (suc _), fields _ _) b = tt
+
+  pub live_pack : (a b w : Word) → Live a → pack a b ≡ word w → Live w
+  live_pack a b w live is =
+      subst LivePacked is (live_cond (is_unit b) (live_cond (ltb a.0 deepest) live tt) (live_pair a b))
+
+  -- A word with its parts, which is no address.
+  abbrev pub LiveBoth : Option (Word × Word) → Type 0
+  LiveBoth (some (a, b)) = Live a × Live b
+  LiveBoth none = Unit
+
+  mv_bit : (n : ℕ) → mv (BendMir.Machine.bit_word n) ≡ BendMir.Machine.bit_word n
+  mv_bit zero = refl
+  mv_bit (suc _) = refl
+
+  live_bit : (n : ℕ) → Live (BendMir.Machine.bit_word n)
+  live_bit zero = tt
+  live_bit (suc _) = tt
+
+  pub mv_unpack : (w : Word) → unpack (mv w) ≡ mv_both (unpack w)
+  mv_unpack (suc depth, a) = refl
+  mv_unpack (zero, nat zero) = refl
+  mv_unpack (zero, nat (suc zero)) = refl
+  mv_unpack (zero, nat (suc (suc n))) = refl
+  mv_unpack (zero, fields zero _) = refl
+  mv_unpack (zero, fields (suc zero) m) = ap (λ w. some (w, (2, label "WNil"))) (sym (mv_bit (m % 2)))
+  mv_unpack (zero, fields (suc (suc k)) m) = ap (λ w. some (w, (1, bits (suc k) (m / 2)))) (sym (mv_bit (m % 2)))
+  mv_unpack (zero, cell _) = refl
+  mv_unpack (zero, code _) = refl
+  mv_unpack (zero, u32 _) = refl
+  mv_unpack (zero, label _) = refl
+  mv_unpack (zero, bits _ _) = refl
+
+  pub live_unpack : (w : Word) → Live w → LiveBoth (unpack w)
+  live_unpack (suc depth, a) live = (live, tt)
+  live_unpack (zero, nat zero) _ = tt
+  live_unpack (zero, nat (suc zero)) _ = (tt, tt)
+  live_unpack (zero, nat (suc (suc n))) _ = (tt, tt)
+  live_unpack (zero, fields zero _) _ = tt
+  live_unpack (zero, fields (suc zero) m) _ = (live_bit (m % 2), tt)
+  live_unpack (zero, fields (suc (suc k)) m) _ = (live_bit (m % 2), tt)
+  live_unpack (zero, cell _) _ = tt
+  live_unpack (zero, code _) _ = tt
+  live_unpack (zero, label _) _ = tt
+  live_unpack (zero, u32 _) _ = (tt, tt)
+  live_unpack (zero, bits _ _) _ = (tt, tt)
+
+  -- ---- Operators
+
+  mv_taken : (s : Shape) (w : Word) → taken s (mv w) ≡ taken s w
+  mv_taken a_u32 (zero, cell _) = refl
+  mv_taken a_u32 (zero, code _) = refl
+  mv_taken a_u32 (zero, u32 _) = refl
+  mv_taken a_u32 (zero, nat _) = refl
+  mv_taken a_u32 (zero, label _) = refl
+  mv_taken a_u32 (zero, bits _ _) = refl
+  mv_taken a_u32 (zero, fields _ _) = refl
+  mv_taken a_u32 (suc _, cell _) = refl
+  mv_taken a_u32 (suc _, code _) = refl
+  mv_taken a_u32 (suc _, u32 _) = refl
+  mv_taken a_u32 (suc _, nat _) = refl
+  mv_taken a_u32 (suc _, label _) = refl
+  mv_taken a_u32 (suc _, bits _ _) = refl
+  mv_taken a_u32 (suc _, fields _ _) = refl
+  mv_taken a_nat (zero, cell _) = refl
+  mv_taken a_nat (zero, code _) = refl
+  mv_taken a_nat (zero, u32 _) = refl
+  mv_taken a_nat (zero, nat _) = refl
+  mv_taken a_nat (zero, label _) = refl
+  mv_taken a_nat (zero, bits _ _) = refl
+  mv_taken a_nat (zero, fields _ _) = refl
+  mv_taken a_nat (suc zero, cell _) = refl
+  mv_taken a_nat (suc zero, code _) = refl
+  mv_taken a_nat (suc zero, u32 _) = refl
+  mv_taken a_nat (suc zero, nat _) = refl
+  mv_taken a_nat (suc zero, label _) = refl
+  mv_taken a_nat (suc zero, bits _ _) = refl
+  mv_taken a_nat (suc zero, fields _ _) = refl
+  mv_taken a_nat (suc (suc _), cell _) = refl
+  mv_taken a_nat (suc (suc _), code _) = refl
+  mv_taken a_nat (suc (suc _), u32 _) = refl
+  mv_taken a_nat (suc (suc _), nat _) = refl
+  mv_taken a_nat (suc (suc _), label _) = refl
+  mv_taken a_nat (suc (suc _), bits _ _) = refl
+  mv_taken a_nat (suc (suc _), fields _ _) = refl
+
+  mv_met : (a b : Word) → met (mv a) (mv b) ≡ met a b
+  mv_met (zero, cell _) b = refl
+  mv_met (zero, code _) b = refl
+  mv_met (zero, u32 _) b = refl
+  mv_met (zero, nat _) b = refl
+  mv_met (zero, bits _ _) b = refl
+  mv_met (zero, fields _ _) b = refl
+  mv_met (suc _, cell _) b = refl
+  mv_met (suc _, code _) b = refl
+  mv_met (suc _, u32 _) b = refl
+  mv_met (suc _, nat _) b = refl
+  mv_met (suc _, label _) b = refl
+  mv_met (suc _, bits _ _) b = refl
+  mv_met (suc _, fields _ _) b = refl
+  mv_met (zero, label _) (zero, cell _) = refl
+  mv_met (zero, label _) (zero, code _) = refl
+  mv_met (zero, label _) (zero, u32 _) = refl
+  mv_met (zero, label _) (zero, nat _) = refl
+  mv_met (zero, label _) (zero, label _) = refl
+  mv_met (zero, label _) (zero, bits _ _) = refl
+  mv_met (zero, label _) (zero, fields _ _) = refl
+  mv_met (zero, label _) (suc _, cell _) = refl
+  mv_met (zero, label _) (suc _, code _) = refl
+  mv_met (zero, label _) (suc _, u32 _) = refl
+  mv_met (zero, label _) (suc _, nat _) = refl
+  mv_met (zero, label _) (suc _, label _) = refl
+  mv_met (zero, label _) (suc _, bits _ _) = refl
+  mv_met (zero, label _) (suc _, fields _ _) = refl
+
+  mv_from : (o : Operator) (a b : Word)
+      → made_from o (taken (left o) (mv a)) (taken (right o) (mv b)) ≡ made_from o (taken (left o) a) (taken (right o) b)
+  mv_from o a b = rw (mv_taken (left o) a, mv_taken (right o) b) refl
+
+  pub mv_calculate : (o : Operator) (a b : Word) → calculate o (mv a) (mv b) ≡ calculate o a b
+  mv_calculate meet a b = mv_met a b
+  mv_calculate plus a b = mv_from plus a b
+  mv_calculate minus a b = mv_from minus a b
+  mv_calculate times a b = mv_from times a b
+  mv_calculate compare a b = mv_from compare a b
+  mv_calculate both_bits a b = mv_from both_bits a b
+  mv_calculate either_bits a b = mv_from either_bits a b
+  mv_calculate other_bits a b = mv_from other_bits a b
+  mv_calculate halve a b = mv_from halve a b
+  mv_calculate quotient a b = mv_from quotient a b
+  mv_calculate remainder a b = mv_from remainder a b
+  mv_calculate shift_up a b = mv_from shift_up a b
+  mv_calculate shift_down a b = mv_from shift_down a b
+  mv_calculate from_nat a b = mv_from from_nat a b
+  mv_calculate to_nat a b = mv_from to_nat a b
+  mv_calculate add_nats a b = mv_from add_nats a b
+  mv_calculate subtract_nats a b = mv_from subtract_nats a b
+  mv_calculate multiply_nats a b = mv_from multiply_nats a b
+  mv_calculate compare_nats a b = mv_from compare_nats a b
+  mv_calculate divide_nats a b = mv_from divide_nats a b
+  mv_calculate left_of_nats a b = mv_from left_of_nats a b
+
+  abbrev FixedMade : Made → Type 0
+  FixedMade (makes w) = (mv w ≡ w) × Live w
+  FixedMade _ = Unit
+
+  fixed_nat : (n : ℕ) → FixedMade (nat_made n)
+  fixed_nat zero = (refl, tt)
+  fixed_nat (suc n) = by (ltb n nat_limit)
+    where
+      by : (b : Bool) → FixedMade (cond b (makes (0, nat (suc n))) too_many)
+      by true = (refl, tt)
+      by false = tt
+
+  fixed_made : (a : Answer) → FixedMade (made a)
+  fixed_made (gives_u32 _) = (refl, tt)
+  fixed_made (gives_nat n) = fixed_nat n
+  fixed_made (gives_order _) = (refl, tt)
+  fixed_made gives_nothing = tt
+
+  fixed_from : (o : Operator) (p q : Option ℕ) → FixedMade (made_from o p q)
+  fixed_from o (some a) (some b) = fixed_made (result o a b)
+  fixed_from o (some _) none = tt
+  fixed_from o none _ = tt
+
+  fixed_met : (a b : Word) → FixedMade (met a b)
+  fixed_met (zero, label i) (zero, label j) = by (BendMir.Bend.is_quantity i && BendMir.Bend.is_quantity j)
+    where
+      by : (b : Bool) → FixedMade (cond b (makes (0, label (BendMir.Bend.meet i j))) untyped)
+      by true = (refl, tt)
+      by false = tt
+  fixed_met (zero, cell _) b = tt
+  fixed_met (zero, code _) b = tt
+  fixed_met (zero, u32 _) b = tt
+  fixed_met (zero, nat _) b = tt
+  fixed_met (zero, bits _ _) b = tt
+  fixed_met (zero, fields _ _) b = tt
+  fixed_met (suc _, cell _) b = tt
+  fixed_met (suc _, code _) b = tt
+  fixed_met (suc _, u32 _) b = tt
+  fixed_met (suc _, nat _) b = tt
+  fixed_met (suc _, label _) b = tt
+  fixed_met (suc _, bits _ _) b = tt
+  fixed_met (suc _, fields _ _) b = tt
+  fixed_met (zero, label _) (zero, cell _) = tt
+  fixed_met (zero, label _) (zero, code _) = tt
+  fixed_met (zero, label _) (zero, u32 _) = tt
+  fixed_met (zero, label _) (zero, nat _) = tt
+  fixed_met (zero, label _) (zero, bits _ _) = tt
+  fixed_met (zero, label _) (zero, fields _ _) = tt
+  fixed_met (zero, label _) (suc _, cell _) = tt
+  fixed_met (zero, label _) (suc _, code _) = tt
+  fixed_met (zero, label _) (suc _, u32 _) = tt
+  fixed_met (zero, label _) (suc _, nat _) = tt
+  fixed_met (zero, label _) (suc _, label _) = tt
+  fixed_met (zero, label _) (suc _, bits _ _) = tt
+  fixed_met (zero, label _) (suc _, fields _ _) = tt
+
+  -- What an operator makes is no address.
+  pub fixed_result : (o : Operator) (a b w : Word) → calculate o a b ≡ makes w → (mv w ≡ w) × Live w
+  fixed_result o a b w is =
+      subst FixedMade is (each (λ _. FixedMade) a b (fixed_met a b)
+        (λ o. fixed_from o (taken (left o) a) (taken (right o) b)) o)
+
+  -- ---- Labels and facts
+
+  pub mv_label : (k : String) (w : Word) → is_the_label k (mv w) ≡ is_the_label k w
+  mv_label k (zero, cell _) = refl
+  mv_label k (zero, code _) = refl
+  mv_label k (zero, u32 _) = refl
+  mv_label k (zero, nat _) = refl
+  mv_label k (zero, label _) = refl
+  mv_label k (zero, bits _ _) = refl
+  mv_label k (zero, fields _ _) = refl
+  mv_label k (suc _, cell _) = refl
+  mv_label k (suc _, code _) = refl
+  mv_label k (suc _, u32 _) = refl
+  mv_label k (suc _, nat _) = refl
+  mv_label k (suc _, label _) = refl
+  mv_label k (suc _, bits _ _) = refl
+  mv_label k (suc _, fields _ _) = refl
+
+  mod _ (zero_there : ψ 0 ≡ some 0) (only_zero : (c : ℕ) → ψ c ≡ some 0 → c ≡ 0) where
+    pub fixed_word : (w : Word) → is_fixed w ≡ true → (mv w ≡ w) × Live w
+    fixed_word (depth, cell c) is =
+        let zero_ = (native.Bool.eqb-eq-true_iff c 0).0 is in
+        subst (λ c. (mv (depth, cell c) ≡ (depth, cell c)) × Live (depth, cell c)) (sym zero_)
+          (ap (λ o. (depth, cell (place o))) zero_there, (0, zero_there))
+    fixed_word (_, code _) _ = (refl, tt)
+    fixed_word (_, u32 _) _ = (refl, tt)
+    fixed_word (_, nat _) _ = (refl, tt)
+    fixed_word (_, label _) _ = (refl, tt)
+    fixed_word (_, bits _ _) _ = (refl, tt)
+    fixed_word (_, fields _ _) _ = (refl, tt)
+
+    -- A fact about a word of the block machine is one about the machine's word.
+    pub right_back : (f : Option Fact) (w : Word) → Live w → FixedFact f → Right f (mv w) → Right f w
+    right_back none w _ _ _ = tt
+    right_back (some is_pair) w _ _ it = sym (mv_unit w) ∙ it
+    right_back (some (Fact.is v)) w live fixed it = by w v live fixed it
+      where
+        by : (w v : Word) → Live w → is_fixed v ≡ true → mv w ≡ v → w ≡ v
+        by (depth, cell c) v (n, is_n) fixed it =
+            let here : (depth, cell n) ≡ v = ap (λ o. (depth, cell (place o))) (sym is_n) ∙ it in
+            let zero_ : n ≡ 0 =
+              (native.Bool.eqb-eq-true_iff n 0).0 (subst (λ v. is_fixed v ≡ true) (sym here) fixed) in
+            ap (λ c. (depth, cell c)) (only_zero c (is_n ∙ ap some zero_) ∙ sym zero_) ∙ here
+        by (_, code _) v _ _ it = it
+        by (_, u32 _) v _ _ it = it
+        by (_, nat _) v _ _ it = it
+        by (_, label _) v _ _ it = it
+        by (_, bits _ _) v _ _ it = it
+        by (_, fields _ _) v _ _ it = it

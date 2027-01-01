@@ -84,7 +84,7 @@ far_down n k far less =
     native.Nat.div-eq_of_lt (omega only (most, less))
 
 -- `meet` has a rule of its own, and the other operators share one.
-each : (P : Operator → Made → Type 0) (a b : Word)
+pub each : (P : Operator → Made → Type 0) (a b : Word)
     → P meet (met a b)
     → ((o : Operator) → P o (made_from o (taken (left o) a) (taken (right o) b)))
     → (o : Operator)

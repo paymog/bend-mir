@@ -1,0 +1,498 @@
+-- What the machine's memory holds while it runs a state of the block machine.
+
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Prim.Native.String use String
+from BendMir.Code use
+    Code, Ranges, Word, apart, broken, call, choose, close, give, is_sound, jump, operate, pair, put, split, stuck
+from BendMir.Emit use
+    all_valid, block_of_arguments, block_of_closure, block_of_return, first_space, header, inner, known_labels, least_growth,
+    most_needs, most_transfers, needs, number, second_space, space, stack_floor, two_to_32
+from BendMir.Encoded use Valid
+from BendMir.Filled use Tidy
+from BendMir.Index use Index
+from BendMir.Machine use Frame, Heap, Item, Slots, body, frame, grow, heap, item, one
+use BendMir.Machine
+from BendMir.Moves use Live, LiveAtom, Map, mv, mv_atom, place
+from BendMir.Paired use no_less, yes_less
+from BendMir.Registers use Low, Memory, Regs, kind, limit, stack, top
+use native.Bool
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ (labels : List String) (capacity transfers : ℕ) (entries : Index (ℕ × ℕ)) (exists : String → ℕ → Bool) (arms : ℕ → Low) where
+
+  -- ---- Blocks
+
+  abbrev pub Is_block : ℕ → Low → Type 0
+  Is_block k low = (0 < k) × (k < two_to_32) × (arms k ≡ low)
+
+  abbrev pub arguments_block : ℕ → Code → ℕ → Low
+  arguments_block = block_of_arguments (stack_floor capacity) labels entries
+
+  abbrev pub closure_block : ℕ → Code → ℕ → Low
+  closure_block = block_of_closure (stack_floor capacity) labels entries
+
+  abbrev pub return_block : ℕ → List ℕ → Code → ℕ → Low
+  return_block = block_of_return (stack_floor capacity) labels entries
+
+  -- The blocks inside this code are where the emitter put them.
+  abbrev pub Sits : Code → (next : ℕ) → Type 0
+  Sits (give _) next = Unit
+  Sits stuck next = Unit
+  Sits broken next = Unit
+  Sits (put _ _ rest) next = Sits rest next
+  Sits (pair _ _ _ rest) next = Sits rest next
+  Sits (split _ _ rest) next = Sits rest next
+  Sits (choose _ _ hit miss) next = Sits hit next × Sits miss (next + inner hit)
+  Sits (operate _ _ _ _ rest) next = Sits rest next
+  Sits (close _ captures c rest) next =
+      Is_block next (closure_block (length captures) c (suc next))
+      × Sits c (suc next) × Sits rest (suc (next + inner c))
+  Sits (jump _ _) next = Unit
+  Sits (call _ _ d saved rest) next = Is_block next (return_block d saved rest (suc next)) × Sits rest (suc next)
+  Sits (apart captures args d saved c rest) next =
+      Is_block next (arguments_block (length captures + length args) c (suc next))
+      × Sits c (suc next)
+      × Is_block (suc (next + inner c)) (return_block d saved rest (suc (suc (next + inner c))))
+      × Sits rest (suc (suc (next + inner c)))
+
+  -- Code that may run with these slots set, and whose blocks start at `next`.
+  pub record Sound (c : Code) (set_ : Ranges) (next : ℕ) : Type 0 where
+    pub tidy : Tidy set_
+    pub reads_set : is_sound exists c set_ ≡ true
+    pub has_numbers : all_valid labels c ≡ true
+    pub sits : Sits c next
+    pub takes_few : needs c ≤ least_growth
+    pub all_take_few : most_needs c ≤ least_growth
+    pub few_transfers : most_transfers c ≤ transfers
+
+  -- ---- Words in memory
+
+  -- This number stands for this word of the block machine.
+  abbrev pub Stands : Map → ℕ → Word → Type 0
+  Stands ψ v w = (w' : Word) × (v ≡ number labels w') × Valid labels w' × Live ψ w' × (w ≡ mv ψ w')
+
+  abbrev pub Grows : Map → Map → Type 0
+  Grows ψ ψ' = (c n : ℕ) → ψ c ≡ some n → ψ' c ≡ some n
+
+  live_grown : (ψ ψ' : Map) → Grows ψ ψ' → (w : Word) → Live ψ w → Live ψ' w × (mv ψ w ≡ mv ψ' w)
+  live_grown ψ ψ' more (depth, BendMir.Code.cell c) (n, is) =
+      let is' = more c n is in
+      ((n, is'), ap (λ o. (depth, BendMir.Code.cell (place o))) (is ∙ sym is'))
+  live_grown ψ ψ' more (_, BendMir.Code.code _) _ = (tt, refl)
+  live_grown ψ ψ' more (_, BendMir.Code.u32 _) _ = (tt, refl)
+  live_grown ψ ψ' more (_, BendMir.Code.nat _) _ = (tt, refl)
+  live_grown ψ ψ' more (_, BendMir.Code.label _) _ = (tt, refl)
+  live_grown ψ ψ' more (_, BendMir.Code.bits _ _) _ = (tt, refl)
+  live_grown ψ ψ' more (_, BendMir.Code.fields _ _) _ = (tt, refl)
+
+  pub stands_grown : (ψ ψ' : Map) (v : ℕ) (w : Word) → Grows ψ ψ' → Stands ψ v w → Stands ψ' v w
+  stands_grown ψ ψ' v w more (w', is_v, ok, live, is_w) =
+      let new = live_grown ψ ψ' more w' live in (w', is_v, ok, new.0, is_w ∙ new.1)
+
+  -- ---- Objects
+
+  -- The object at address `c` is the one at `n` in the block machine's heap.
+  pub data Object (ψ : Map) (h : Heap) (m : Memory) (top_ c n : ℕ) : Type 0 where
+    a_pair : (a b : Word)
+        → item h n ≡ some (one a)
+        → item h (suc n) ≡ some (one b)
+        → Stands ψ (m c) a
+        → Stands ψ (m (suc c)) b
+        → suc (suc c) ≤ top_
+        → suc (suc n) ≤ BendMir.Machine.size h
+        → Object ψ h m top_ c n
+    a_closure : (count : ℕ) (code : Code) (k : ℕ)
+        → item h n ≡ some (body count code)
+        → m c ≡ header count k
+        → Is_block k (closure_block count code (suc k))
+        → Sound code [ (0, suc count) ] (suc k)
+        → count ≤ least_growth
+        → ((j : ℕ) → j < count → (w : Word) × (item h (n + suc j) ≡ some (one w)) × Stands ψ (m (c + suc j)) w)
+        → c + suc count ≤ top_
+        → n + suc count ≤ BendMir.Machine.size h
+        → Object ψ h m top_ c n
+
+  abbrev pub extent : Option Item → ℕ
+  extent (some (body count _)) = suc count
+  extent _ = 2
+
+  -- What a new object has.
+  pub new_at : (h : Heap) (count : ℕ) (new : ℕ → Option Item) (i j : ℕ) → i ≡ BendMir.Machine.size h + j
+      → item (grow h count new) i ≡ new j
+  new_at (heap n f) count new i j is =
+      rw (no_less i n (omega only is), (let plain : i - n ≡ j = omega only is in plain)) refl
+
+  pub size_grown : (h : Heap) (count : ℕ) (new : ℕ → Option Item) (n : ℕ) → n ≤ BendMir.Machine.size h + count
+      → n ≤ BendMir.Machine.size (grow h count new)
+  size_grown (heap _ _) count new n less = less
+
+  pub object_ends : (ψ : Map) (h : Heap) (m : Memory) (top_ c n : ℕ) → Object ψ h m top_ c n
+      → (c + extent (item h n) ≤ top_) × (n < BendMir.Machine.size h) × (c < top_)
+  object_ends ψ h m top_ c n (a_pair a b is_a _ _ _ less few) =
+      (subst (λ o. c + extent o ≤ top_) (sym is_a) (omega only less), omega only few, omega only less)
+  object_ends ψ h m top_ c n (a_closure count code k is _ _ _ _ _ less few) =
+      (subst (λ o. c + extent o ≤ top_) (sym is) less, omega only few, omega only less)
+
+  pub grown_same : (h : Heap) (count : ℕ) (new : ℕ → Option Item) (i : ℕ) → i < BendMir.Machine.size h
+      → item (grow h count new) i ≡ item h i
+  grown_same (heap n f) count new i less = rw (yes_less i n less) refl
+
+  grown_more : (h : Heap) (count : ℕ) (new : ℕ → Option Item) (n : ℕ) → n ≤ BendMir.Machine.size h
+      → n ≤ BendMir.Machine.size (grow h count new)
+  grown_more (heap _ _) count new n less = omega only less
+
+  pub object_kept : (ψ ψ' : Map) (h : Heap) (count : ℕ) (new : ℕ → Option Item) (m m' : Memory) (top_ top' c n : ℕ)
+      → Grows ψ ψ'
+      → ((i : ℕ) → i < top_ → m' i ≡ m i)
+      → top_ ≤ top'
+      → Object ψ h m top_ c n
+      → Object ψ' (grow h count new) m' top' c n
+  object_kept ψ ψ' h count new m m' top_ top' c n more same_ higher (a_pair a b is_a is_b one_ two_ less few) =
+      a_pair a b
+        (grown_same h count new n (omega only few) ∙ is_a) (grown_same h count new (suc n) few ∙ is_b)
+        (subst (λ v. Stands ψ' v a) (sym (same_ c (omega only less))) (stands_grown ψ ψ' (m c) a more one_))
+        (subst (λ v. Stands ψ' v b) (sym (same_ (suc c) less)) (stands_grown ψ ψ' (m (suc c)) b more two_))
+        (omega only (less, higher)) (grown_more h count new (suc (suc n)) few)
+  object_kept ψ ψ' h count new m m' top_ top' c n more same_ higher
+      (a_closure captures code k is at_c block_ sound small_ there less few) =
+      a_closure captures code k
+        (grown_same h count new n (omega only few) ∙ is) (same_ c (omega only less) ∙ at_c) block_ sound small_
+        (λ j under. let old = there j under in
+          (old.0, grown_same h count new (n + suc j) (omega only (under, few)) ∙ old.1,
+            subst (λ v. Stands ψ' v old.0) (sym (same_ (c + suc j) (omega only (under, less))))
+              (stands_grown ψ ψ' (m (c + suc j)) old.0 more old.2)))
+        (omega only (less, higher)) (grown_more h count new (n + suc captures) few)
+
+  -- ---- The stack
+
+  abbrev pub Saved : Map → List ℕ → Slots → (at : ℕ) → Memory → Type 0
+  Saved ψ [] slots p m = Unit
+  Saved ψ (s ∷ rest) slots p m = Stands ψ (m p) (slots s) × Saved ψ rest slots (suc p) m
+
+  -- The last frame goes back to the driver.
+  abbrev pub Stack : Map → List Frame → (at : ℕ) → Memory → Type 0
+  Stack ψ [] p m = (m p ≡ header 0 0) × (suc p ≡ capacity)
+  Stack ψ (frame d saved rest slots ∷ frames) p m =
+      ((k : ℕ)
+        × (m p ≡ header (length saved) k)
+        × Is_block k (return_block d saved rest (suc k))
+        × Sound rest (BendMir.Code.add d (BendMir.Code.ranges saved)) (suc k))
+      × (length saved ≤ least_growth)
+      × Saved ψ saved slots (suc p) m
+      × Stack ψ frames (p + suc (length saved)) m
+
+  pub saved_kept : (ψ ψ' : Map) (saved : List ℕ) (slots : Slots) (p : ℕ) (m m' : Memory)
+      → Grows ψ ψ'
+      → ((i : ℕ) → p ≤ i → m' i ≡ m i)
+      → Saved ψ saved slots p m
+      → Saved ψ' saved slots p m'
+  saved_kept ψ ψ' [] slots p m m' more same_ _ = tt
+  saved_kept ψ ψ' (s ∷ rest) slots p m m' more same_ (here, later) =
+      (subst (λ v. Stands ψ' v (slots s)) (sym (same_ p (omega))) (stands_grown ψ ψ' (m p) (slots s) more here),
+        saved_kept ψ ψ' rest slots (suc p) m m' more (λ i over. same_ i (omega only over)) later)
+
+  pub stack_kept : (ψ ψ' : Map) (frames : List Frame) (p : ℕ) (m m' : Memory)
+      → Grows ψ ψ'
+      → ((i : ℕ) → p ≤ i → m' i ≡ m i)
+      → Stack ψ frames p m
+      → Stack ψ' frames p m'
+  stack_kept ψ ψ' [] p m m' more same_ (is, last) = (same_ p (omega) ∙ is, last)
+  stack_kept ψ ψ' (frame d saved rest slots ∷ frames) p m m' more same_ ((k, is, block_, sound), small_, there, later) =
+      ((k, same_ p (omega) ∙ is, block_, sound), small_,
+        saved_kept ψ ψ' saved slots (suc p) m m' more (λ i over. same_ i (omega only over)) there,
+        stack_kept ψ ψ' frames (p + suc (length saved)) m m' more (λ i over. same_ i (omega only over)) later)
+
+  pub stack_inside : (ψ : Map) (frames : List Frame) (p : ℕ) (m : Memory) → Stack ψ frames p m → p < capacity
+  stack_inside ψ [] p m (_, last) = omega only last
+  stack_inside ψ (frame d saved rest slots ∷ frames) p m (_, _, _, later) =
+      let less = stack_inside ψ frames (p + suc (length saved)) m later in omega only less
+
+  -- ---- The whole memory
+
+  -- Where the space in use begins.
+  abbrev pub base : Bool → ℕ
+  base false = first_space capacity
+  base true = second_space capacity
+
+  -- The space in use is below the stack.
+  pub record World (ψ : Map) (h : Heap) (frames : List Frame) (r : Regs) (m : Memory) : Type 0 where
+    pub zero_there : ψ 0 ≡ some 0
+    pub no_zero : item h 0 ≡ none
+    pub some_size : 0 < BendMir.Machine.size h
+    pub objects : (c n : ℕ) → 0 < c → ψ c ≡ some n → Object ψ h m (r top) c n
+    pub disjoint : (c c' n n' : ℕ) → 0 < c → ψ c ≡ some n → ψ c' ≡ some n' → c < c' → c + extent (item h n) ≤ c'
+    pub half : Bool
+    pub in_half : (c n : ℕ) → 0 < c → ψ c ≡ some n → base half ≤ c
+    pub over_base : base half ≤ r top
+    pub under_limit : r top ≤ r limit
+    pub limit_inside : r limit ≤ base half + space capacity
+    pub stack_over : stack_floor capacity ≤ r stack
+    pub frames_there : Stack ψ frames (r stack) m
+
+  -- This address has an object too.
+  abbrev pub also : Map → (at n : ℕ) → Map
+  also ψ at_ n c = cond (eqb c at_) (some n) (ψ c)
+
+  pub also_there : (ψ : Map) (at_ n : ℕ) → also ψ at_ n at_ ≡ some n
+  also_there ψ at_ n = rw ((native.Bool.eqb-eq-true_iff at_ at_).1 refl) refl
+
+  -- ---- What an object has
+
+  abbrev addr : Word → Option ℕ
+  addr (zero, BendMir.Code.cell n) = some n
+  addr _ = none
+
+  pub cell_back : (ψ : Map) (v n : ℕ) → Stands ψ v (0, BendMir.Code.cell n) → (ψ v ≡ some n) × (v < kind)
+  cell_back ψ v n (w', is_v, ok, live, is_w) = by w' is_v ok live (ap addr is_w)
+    where
+      by : (w' : Word) → v ≡ number labels w' → Valid labels w' → Live ψ w' → some n ≡ addr (mv ψ w') → (ψ v ≡ some n) × (v < kind)
+      by (zero, BendMir.Code.cell c) is_v ok (n', is) same_ =
+          let at_ : v ≡ c = omega only is_v in
+          let less = ok.1 in
+          (ap ψ at_ ∙ is ∙ ap some (sym (some-injective _ _ same_ ∙ ap place is)), omega only (at_, less))
+      by (zero, BendMir.Code.code _) _ _ _ never = absurd (none-ne-some n (sym never))
+      by (zero, BendMir.Code.u32 _) _ _ _ never = absurd (none-ne-some n (sym never))
+      by (zero, BendMir.Code.nat _) _ _ _ never = absurd (none-ne-some n (sym never))
+      by (zero, BendMir.Code.label _) _ _ _ never = absurd (none-ne-some n (sym never))
+      by (zero, BendMir.Code.bits _ _) _ _ _ never = absurd (none-ne-some n (sym never))
+      by (zero, BendMir.Code.fields _ _) _ _ _ never = absurd (none-ne-some n (sym never))
+      by (suc _, _) _ _ _ never = absurd (none-ne-some n (sym never))
+
+  abbrev word_of : Option Item → Word
+  word_of (some (one w)) = w
+  word_of _ = BendMir.Code.nothing
+
+  abbrev is_one : Option Item → Bool
+  is_one (some (one _)) = true
+  is_one _ = false
+
+  pub pair_at : (ψ : Map) (h : Heap) (m : Memory) (top_ c n : ℕ) (a b : Word)
+      → Object ψ h m top_ c n
+      → item h n ≡ some (one a)
+      → item h (suc n) ≡ some (one b)
+      → Stands ψ (m c) a × Stands ψ (m (suc c)) b × (suc (suc c) ≤ top_)
+  pair_at ψ h m top_ c n a b (a_pair a' b' is_a is_b one_ two_ less few) is_a' is_b' =
+      (subst (Stands ψ (m c)) (ap word_of (sym is_a ∙ is_a')) one_,
+        subst (Stands ψ (m (suc c))) (ap word_of (sym is_b ∙ is_b')) two_, less)
+  pair_at ψ h m top_ c n a b (a_closure count code k is _ _ _ _ _ _ _) is_a' _ =
+      absurd (false≢true (ap is_one (sym is ∙ is_a')))
+
+  abbrev pub Closure_at : Map → Heap → Memory → (top_ c n count : ℕ) → Code → Type 0
+  Closure_at ψ h m top_ c n count code =
+      ((k : ℕ)
+        × (m c ≡ header count k)
+        × Is_block k (closure_block count code (suc k))
+        × Sound code [ (0, suc count) ] (suc k))
+      × (count ≤ least_growth)
+      × ((j : ℕ) → j < count → (w : Word) × (item h (n + suc j) ≡ some (one w)) × Stands ψ (m (c + suc j)) w)
+      × (c + suc count ≤ top_)
+
+  abbrev count_in : Option Item → ℕ
+  count_in (some (body count _)) = count
+  count_in _ = 0
+
+  abbrev code_in : Option Item → Code
+  code_in (some (body _ code)) = code
+  code_in _ = stuck
+
+  pub closure_at : (ψ : Map) (h : Heap) (m : Memory) (top_ c n count : ℕ) (code : Code)
+      → Object ψ h m top_ c n
+      → item h n ≡ some (body count code)
+      → Closure_at ψ h m top_ c n count code
+  closure_at ψ h m top_ c n count code (a_pair _ _ is_a _ _ _ _ _) is =
+      absurd (false≢true (ap is_one (sym is ∙ is_a)))
+  closure_at ψ h m top_ c n count code (a_closure count' code' k is' at_c block_ sound small_ values less few) is =
+      subst (λ count. Closure_at ψ h m top_ c n count code) (ap count_in (sym is' ∙ is))
+        (subst (λ code. Closure_at ψ h m top_ c n count' code) (ap code_in (sym is' ∙ is))
+          ((k, at_c, block_, sound), small_, values, less))
+
+  mod _ (ψ : Map) (h : Heap) (frames : List Frame) (r : Regs) (m : Memory) (world : World ψ h frames r m) where
+    pub moved : (r' : Regs) → r' top ≡ r top → r' limit ≡ r limit → r' stack ≡ r stack → World ψ h frames r' m
+    moved r' same_top same_limit same_stack = record {
+      zero_there = world.zero_there;
+      no_zero = world.no_zero;
+      some_size = world.some_size;
+      objects = λ c n some_ is. subst (λ t. Object ψ h m t c n) (sym same_top) (world.objects c n some_ is);
+      disjoint = world.disjoint;
+      half = world.half;
+      in_half = world.in_half;
+      over_base = subst (λ t. base world.half ≤ t) (sym same_top) world.over_base;
+      under_limit = let old = world.under_limit in omega only (old, same_top, same_limit);
+      limit_inside = subst (λ t. t ≤ base world.half + space capacity) (sym same_limit) world.limit_inside;
+      stack_over = subst (λ t. stack_floor capacity ≤ t) (sym same_stack) world.stack_over;
+      frames_there = subst (λ p. Stack ψ frames p m) (sym same_stack) world.frames_there;
+    }
+
+    -- Another stack, and nothing below it has changed.
+    pub restacked : (frames' : List Frame) (r' : Regs) (m' : Memory)
+        → r' top ≡ r top
+        → r' limit ≡ r limit
+        → ((i : ℕ) → i < stack_floor capacity → m' i ≡ m i)
+        → stack_floor capacity ≤ r' stack
+        → Stack ψ frames' (r' stack) m'
+        → World ψ h frames' r' m'
+    restacked frames' r' m' same_top same_limit same_ over there = record {
+      zero_there = world.zero_there;
+      no_zero = world.no_zero;
+      some_size = world.some_size;
+      objects = λ c n some_ is.
+          subst (λ t. Object ψ h m' t c n) (sym same_top) (by h (world.objects c n some_ is));
+      disjoint = world.disjoint;
+      half = world.half;
+      in_half = world.in_half;
+      over_base = subst (λ t. base world.half ≤ t) (sym same_top) world.over_base;
+      under_limit = let old = world.under_limit in omega only (old, same_top, same_limit);
+      limit_inside = subst (λ t. t ≤ base world.half + space capacity) (sym same_limit) world.limit_inside;
+      stack_over = over;
+      frames_there = there;
+    }
+      where
+        low : r top ≤ stack_floor capacity
+        low = let one_ = world.under_limit in let two_ = world.limit_inside in by world.half one_ two_
+          where
+            by : (half : Bool) → r top ≤ r limit → r limit ≤ base half + space capacity → r top ≤ stack_floor capacity
+            by true one_ two_ = omega only (one_, two_)
+            by false one_ two_ = omega only (one_, two_)
+        by : (h : Heap) {c n : ℕ} → Object ψ h m (r top) c n → Object ψ h m' (r top) c n
+        by h (a_pair a b is_a is_b one_ two_ less few) =
+            a_pair a b is_a is_b
+              (subst (λ v. Stands ψ v a) (sym (same_ _ (omega only (less, low)))) one_)
+              (subst (λ v. Stands ψ v b) (sym (same_ _ (omega only (less, low)))) two_) less few
+        by h {c = c} (a_closure count code k is at_c block_ sound small_ values less few) =
+            a_closure count code k is (same_ _ (omega only (less, low)) ∙ at_c) block_ sound small_
+              (λ j under. let old = values j under in
+                (old.0, old.1, subst (λ v. Stands ψ v old.0) (sym (same_ (c + suc j) (omega only (under, less, low)))) old.2))
+              less few
+
+    pub low_limit : r limit ≤ stack_floor capacity
+    low_limit = by world.half world.limit_inside
+      where
+        by : (half : Bool) → r limit ≤ base half + space capacity → r limit ≤ stack_floor capacity
+        by true two_ = omega only two_
+        by false two_ = omega only two_
+
+    pub low_top : r top ≤ stack_floor capacity
+    low_top = by world.half world.under_limit world.limit_inside
+      where
+        by : (half : Bool) → r top ≤ r limit → r limit ≤ base half + space capacity → r top ≤ stack_floor capacity
+        by true one_ two_ = omega only (one_, two_)
+        by false one_ two_ = omega only (one_, two_)
+
+    pub also_grows : Grows ψ (also ψ (r top) (BendMir.Machine.size h))
+    also_grows c n is = by (eqb c (r top)) refl
+      where
+        never : (c : ℕ) → c ≡ r top → ψ c ≡ some n → ⊥
+        never zero at_ _ = above_zero world.half world.over_base
+          where
+            above_zero : (half : Bool) → base half ≤ r top → ⊥
+            above_zero true old = absurd (omega only (old, at_))
+            above_zero false old = absurd (omega only (old, at_))
+        never (suc c) at_ is =
+            let less = (object_ends ψ h m (r top) (suc c) n (world.objects (suc c) n (omega) is)).2 in
+            absurd (omega only (less, at_))
+        by : (b : Bool) → eqb c (r top) ≡ b → cond b (some (BendMir.Machine.size h)) (ψ c) ≡ some n
+        by true here = absurd (never c ((native.Bool.eqb-eq-true_iff c (r top)).0 here) is)
+        by false _ = is
+
+    pub only_zero : (c : ℕ) → ψ c ≡ some 0 → c ≡ 0
+    only_zero zero _ = refl
+    only_zero (suc c) is = by h world.no_zero (world.objects (suc c) 0 (omega) is)
+      where
+        by : (h : Heap) → item h 0 ≡ none → Object ψ h m (r top) (suc c) 0 → suc c ≡ 0
+        by h none_ (a_pair a _ is_a _ _ _ _ _) = absurd (none-ne-some (one a) (sym none_ ∙ is_a))
+        by h none_ (a_closure count code _ is _ _ _ _ _ _ _) =
+            absurd (none-ne-some (body count code) (sym none_ ∙ is))
+
+    -- Where an object is that has something in it.
+    pub object_of : (c n : ℕ) (it : Item) → ψ c ≡ some n → item h n ≡ some it → (0 < c) × Object ψ h m (r top) c n
+    object_of zero n it is there =
+        let zero_ : 0 ≡ n = some-injective _ _ (sym world.zero_there ∙ is) in
+        absurd (none-ne-some it (sym world.no_zero ∙ ap (item h) zero_ ∙ there))
+    object_of (suc c) n it is there = (omega, world.objects (suc c) n (omega) is)
+
+    -- The same with a new object at the end of the heap.
+    pub with_object : (count : ℕ) (new : ℕ → Option Item) (r' : Regs) (m' : Memory)
+        → 0 < count
+        → r' top ≡ r top + count
+        → r' limit ≡ r limit
+        → r' stack ≡ r stack
+        → r top + count ≤ r limit
+        → ((i : ℕ) → i < r top → m' i ≡ m i)
+        → ((i : ℕ) → stack_floor capacity ≤ i → m' i ≡ m i)
+        → Object (also ψ (r top) (BendMir.Machine.size h)) (grow h count new) m' (r top + count) (r top)
+          (BendMir.Machine.size h)
+        → World (also ψ (r top) (BendMir.Machine.size h)) (grow h count new) frames r' m'
+    with_object count new r' m' some_ is_top same_limit same_stack room_ under over object = record {
+      zero_there = by_map 0 0 world.zero_there;
+      no_zero = grown_same h count new 0 world.some_size ∙ world.no_zero;
+      some_size = grown_more h count new 1 (let old = world.some_size in omega only old);
+      objects = λ c n there is. subst (λ t. Object ψ' h' m' t c n) (sym is_top) (by_case c n there (eqb c (r top)) refl is);
+      disjoint = λ c c' n n' there is is' less.
+          apart_ c c' n n' there less (eqb c (r top)) refl (eqb c' (r top)) refl is is';
+      half = world.half;
+      in_half = λ c n there is. above c n there (eqb c (r top)) refl is;
+      over_base = let old = world.over_base in omega only (old, is_top);
+      under_limit = omega only (is_top, same_limit, room_);
+      limit_inside = subst (λ t. t ≤ base world.half + space capacity) (sym same_limit) world.limit_inside;
+      stack_over = subst (λ t. stack_floor capacity ≤ t) (sym same_stack) world.stack_over;
+      frames_there = subst (λ p. Stack ψ' frames p m') (sym same_stack)
+          (stack_kept ψ ψ' frames (r stack) m m' by_map
+            (λ i more. over i (let high = world.stack_over in omega only (more, high))) world.frames_there);
+    }
+      where
+        ψ' : Map
+        ψ' = also ψ (r top) (BendMir.Machine.size h)
+        h' : Heap
+        h' = grow h count new
+        by_map : Grows ψ ψ'
+        by_map = also_grows
+        new_one : (n : ℕ) → some (BendMir.Machine.size h) ≡ some n → n ≡ BendMir.Machine.size h
+        new_one n is = sym (some-injective _ _ is)
+        by_case : (c n : ℕ) → 0 < c → (b : Bool) → eqb c (r top) ≡ b
+            → cond b (some (BendMir.Machine.size h)) (ψ c) ≡ some n → Object ψ' h' m' (r top + count) c n
+        by_case c n there true here is =
+            subst (λ c. Object ψ' h' m' (r top + count) c n) (sym ((native.Bool.eqb-eq-true_iff c (r top)).0 here))
+              (subst (λ n. Object ψ' h' m' (r top + count) (r top) n) (sym (new_one n is)) object)
+        by_case c n there false _ is =
+            object_kept ψ ψ' h count new m m' (r top) (r top + count) c n by_map under (omega) (world.objects c n there is)
+        old_extent : (c n : ℕ) → 0 < c → ψ c ≡ some n → c + extent (item h' n) ≤ r top
+        old_extent c n there is =
+            let ends = object_ends ψ h m (r top) c n (world.objects c n there is) in
+            subst (λ o. c + extent o ≤ r top) (sym (grown_same h count new n ends.1)) ends.0
+        under_top : (c n : ℕ) → ψ c ≡ some n → c < r top ⊎ (c ≡ 0)
+        under_top zero n is = inr refl
+        under_top (suc c) n is = inl (object_ends ψ h m (r top) (suc c) n (world.objects (suc c) n (omega) is)).2
+        apart_ : (c c' n n' : ℕ) → 0 < c → c < c' → (a : Bool) → eqb c (r top) ≡ a → (b : Bool) → eqb c' (r top) ≡ b
+            → cond a (some (BendMir.Machine.size h)) (ψ c) ≡ some n
+            → cond b (some (BendMir.Machine.size h)) (ψ c') ≡ some n'
+            → c + extent (item h' n) ≤ c'
+        apart_ c c' n n' there less true here b here' is is' = last_ b here' is'
+          where
+            at_top : c ≡ r top
+            at_top = (native.Bool.eqb-eq-true_iff c (r top)).0 here
+            not_over : c' < r top ⊎ (c' ≡ 0) → c + extent (item h' n) ≤ c'
+            not_over (inl low) = absurd (omega only (low, less, at_top))
+            not_over (inr zero_) = absurd (omega only (zero_, less))
+            last_ : (b : Bool) → eqb c' (r top) ≡ b → cond b (some (BendMir.Machine.size h)) (ψ c') ≡ some n'
+                → c + extent (item h' n) ≤ c'
+            last_ true here' _ =
+                let too = (native.Bool.eqb-eq-true_iff c' (r top)).0 here' in absurd (omega only (too, less, at_top))
+            last_ false _ is' = not_over (under_top c' n' is')
+        apart_ c c' n n' there less false _ true here' is is' =
+            let at_top = (native.Bool.eqb-eq-true_iff c' (r top)).0 here' in
+            subst (λ c'. c + extent (item h' n) ≤ c') (sym at_top) (old_extent c n there is)
+        apart_ c c' n n' there less false _ false _ is is' =
+            let ends = object_ends ψ h m (r top) c n (world.objects c n there is) in
+            subst (λ o. c + extent o ≤ c') (sym (grown_same h count new n ends.1)) (world.disjoint c c' n n' there is is' less)
+        above : (c n : ℕ) → 0 < c → (b : Bool) → eqb c (r top) ≡ b
+            → cond b (some (BendMir.Machine.size h)) (ψ c) ≡ some n → base world.half ≤ c
+        above c n there true here _ =
+            let at_top = (native.Bool.eqb-eq-true_iff c (r top)).0 here in
+            let old = world.over_base in omega only (old, at_top)
+        above c n there false _ is = world.in_half c n there is
