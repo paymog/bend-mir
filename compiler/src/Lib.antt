@@ -48,6 +48,9 @@ pub mod Moves
 pub mod Filled
 pub mod World
 pub mod Loops
+pub mod Copied
+pub mod Collected
+pub mod Scanned
 pub mod Halves
 pub mod Arithmetic
 pub mod Simulation

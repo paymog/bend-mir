@@ -1,0 +1,498 @@
+-- The blocks of the collector that scan and copy.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.String use String
+from BendMir.Collected use passed, passed_new, passed_stack
+from BendMir.Copied use
+    Mid, Old, Plain, Renamed, Spaces, Used, forward, from_also, mark, marked, moved_to, of_cell, plain, push, same_, seen_as, with_cell
+from BendMir.Emit use copy_word, header, least_growth, one_deep, scan_block, scan_word, two_to_32
+use BendMir.Emit
+from BendMir.Moves use Map
+from BendMir.Paired use no_equal, no_less, yes_equal, yes_less
+from BendMir.Pieces use on_test
+from BendMir.Registers use
+    Leads, Low, Memory, Post, Reg, Regs, block, change, kind, put as assign, reg, size, slot, stack, sum, top, word, x, y, z
+use native.Bool
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, false≢true, true
+from std.List use List
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ (labels : List String) (transfers capacity : ℕ) (arms : ℕ → Low) (Running : Post)
+    (enter : (r : Regs) (m : Memory) → 0 < r block → Leads capacity (arms (r block)) r m Running → Running r m)
+    (at_5 : arms 5 ≡ scan_block labels transfers capacity)
+    (at_6 : arms 6 ≡ copy_word labels transfers capacity)
+    (ψ : Map) (long : ℕ → ℕ) (m0 : Memory) (low_ base room bottom : ℕ)
+    (spaces : Spaces ψ long m0 low_ base room bottom capacity)
+    (bottom_in : bottom < capacity) (small : capacity ≤ kind)
+    (shape : (c n : ℕ) → 0 < c → ψ c ≡ some n
+      → ((long n ≡ 2) × (m0 c % one_deep < 6 * kind))
+        ⊎ ((count : ℕ) × (k : ℕ) × (long n ≡ suc count) × (m0 c ≡ header count k) × (count ≤ least_growth) × (k < two_to_32)))
+    (old_words : (c n j : ℕ) → 0 < c → ψ c ≡ some n → j < long n → Old ψ (m0 (c + j))) where
+
+  pub runs_block : (k : ℕ) (low : Low) (r : Regs) (m : Memory) → r block ≡ k → 0 < k → arms k ≡ low
+      → Leads capacity low r m Running → Running r m
+  runs_block k low r m is some_ at_k it =
+      enter r m (omega only (is, some_))
+        (subst (λ low. Leads capacity low r m Running) (sym (ap arms is ∙ at_k)) it)
+
+  abbrev pub Copies : Map → (ℕ → ℕ) → (ℕ → Bool) → ℕ → Memory → Type 0
+  Copies = Mid ψ long m0 low_ base room bottom capacity
+
+  abbrev Use : ℕ → ℕ → Type 0
+  Use = Used ψ long m0 low_ base room bottom capacity
+
+  -- The registers that the scan does not change.
+  abbrev pub Still : Regs → Type 0
+  Still r = (r (slot 0) ≡ base) × (r (slot 7) ≡ base + room) × (r stack ≡ bottom)
+
+  used_low : (t a : ℕ) → t ≤ base + room → Use t a → a < capacity
+  used_low t a high (inl (_, b_)) = let low = spaces.new_low in omega only (b_, high, low, bottom_in)
+  used_low t a high (inr (_, b_)) = b_
+
+  -- After the word at `a`, the scan goes on.
+  abbrev After : (ℕ → Bool) → (a t : ℕ) → Type 0
+  After seen a t =
+      (φ : Map) (from : ℕ → ℕ) (t' : ℕ) (r : Regs) (m : Memory)
+      → Copies φ from (mark seen a) t' m
+      → Still r
+      → r block ≡ 5
+      → r top ≡ t'
+      → r (slot 1) ≡ suc a
+      → Running r m
+
+  -- ---- The end of a copy
+
+  -- `c` has its copy at `c'`, and the word at `a` names it.
+  moves : (φ : Map) (from : ℕ → ℕ) (seen : ℕ → Bool) (t a c c' n d : ℕ) (m m1 : Memory) (A G F H : ℕ)
+      → Copies φ from seen t m
+      → Use t a
+      → 0 < c
+      → ψ c ≡ some n
+      → base ≤ c'
+      → c' + long n ≤ t
+      → ((j : ℕ) → j < long n → from (c' + j) ≡ c + j)
+      → ((c2 n2 : ℕ) → 0 < c2 → φ c2 ≡ some n2 → c2 + long n2 ≤ c')
+      → m0 (from a) ≡ d * one_deep + c
+      → m1 ≡ m
+      → A ≡ c → G ≡ 7 * kind + c' → F ≡ a → H ≡ d * one_deep + c'
+      → Copies (with_cell φ c' n) from (mark seen a) t (change (change m1 A G) F H)
+  moves φ from seen t a c c' n d m m1 A G F H mid used_a some_ is low_' ends it_from below at_a same_m is_a is_g is_f is_h =
+      let new = forward ψ long m0 low_ base room bottom capacity spaces φ from seen t c c' n m mid some_ is low_' ends it_from
+        below in
+      subst (Copies (with_cell φ c' n) from (mark seen a) t)
+        (λ i. change (change (sym same_m i) (sym is_a i) (sym is_g i)) (sym is_f i) (sym is_h i))
+        (marked ψ long m0 low_ base room bottom capacity spaces (with_cell φ c' n) from seen t a
+          (change m c (7 * kind + c')) (change (change m c (7 * kind + c')) a (d * one_deep + c')) new.0 used_a
+          (λ i differs. rw (no_equal i a differs) refl)
+          (moved_to d c c' n at_a some_
+            (let old = (spaces.inside_old c n some_ is).1 in let one_ = spaces.old_low in let two_ = spaces.few in
+              let more_ = spaces.some_long n in omega only (old, one_, two_, more_))
+            (let there = spaces.base_there in omega only (there, low_'))
+            (let one_ = mid.inside_new in let two_ = spaces.new_low in let three_ = spaces.few in
+              let more_ = spaces.some_long n in omega only (ends, one_, two_, three_, more_))
+            is (rw (yes_equal c' c' refl) refl) (rw (yes_equal a a refl) refl)))
+
+  -- ---- A closure, word by word
+
+  mod _ (seen : ℕ → Bool) (φ : Map) (a c n d t0 : ℕ) (some_ : 0 < c) (is : ψ c ≡ some n) (over_ : base ≤ t0)
+      (fits_ : t0 + long n ≤ base + room)
+      (below : (c2 n2 : ℕ) → 0 < c2 → φ c2 ≡ some n2 → c2 + long n2 ≤ t0)
+      (used_a : Use t0 a) (deep : d ≤ 3) (after : After seen a t0) where
+    -- This many words are left to copy.
+    abbrev pub Loop : ℕ → Type 0
+    Loop left =
+        (done_ : ℕ) (from : ℕ → ℕ) (r : Regs) (m : Memory)
+        → done_ + left ≡ long n
+        → Copies φ from seen (t0 + done_) m
+        → m0 (from a) ≡ d * one_deep + c
+        → ((j : ℕ) → j < done_ → from (t0 + j) ≡ c + j)
+        → m c ≡ m0 c
+        → Still r
+        → r block ≡ 6
+        → r top ≡ t0 + done_
+        → r (slot 1) ≡ a
+        → r (slot 2) ≡ d * one_deep
+        → r (slot 3) ≡ c
+        → r (slot 4) ≡ left
+        → r (slot 5) ≡ c + done_
+        → r (slot 6) ≡ t0
+        → Running r m
+
+    c_in : c + long n ≤ bottom
+    c_in = let one_ = (spaces.inside_old c n some_ is).1 in let two_ = spaces.old_low in omega only (one_, two_)
+
+    high_ : base + room ≤ bottom
+    high_ = spaces.new_low
+
+    a_in : a < capacity
+    a_in = used_low t0 a (omega only fits_) used_a
+
+    no_more : Loop 0
+    no_more done_ from r m sum_ mid at_a it_from whole still is_6 is_top is_scan is_scanned is_old is_left is_from is_new =
+        runs_block 6 (copy_word labels transfers capacity) r m is_6 (omega) at_6
+          (on_test (eqb (r (slot 4)) 0)
+            (λ _.
+              let all_ : done_ ≡ long n = omega only sum_ in
+              (let more_ = spaces.some_long n in omega only (is_old, c_in, bottom_in, more_), (omega only (is_scan, a_in),
+                after (with_cell φ t0 n) from (t0 + done_) _ _
+                  (moves φ from seen (t0 + done_) a c t0 n d m m _ _ _ _ mid (used_t used_a) some_ is over_ (omega only all_)
+                    (λ j less. it_from j (omega only (less, all_))) below at_a refl is_old
+                    (omega only (is_new, fits_, high_, bottom_in, small))
+                    is_scan (omega only (is_scanned, is_new, fits_, high_, bottom_in, small, deep)))
+                  still refl is_top (omega only (is_scan, a_in, small)))))
+            (λ more_. absurd ((native.Bool.eqb-eq-false_iff _ _).0 more_ is_left)))
+      where
+        used_t : Use t0 a → Use (t0 + done_) a
+        used_t (inl (a_, b_)) = inl (a_, omega only b_)
+        used_t (inr it) = inr it
+
+    one_more : (left : ℕ) → Loop left → Loop (suc left)
+    one_more left deeper done_ from r m sum_ mid at_a it_from whole still is_6 is_top is_scan is_scanned is_old is_left is_from is_new =
+        runs_block 6 (copy_word labels transfers capacity) r m is_6 (omega) at_6
+          (on_test (eqb (r (slot 4)) 0)
+            (λ zero_. let it = (native.Bool.eqb-eq-true_iff _ _).0 zero_ in absurd (omega only (it, is_left)))
+            (λ _.
+              (omega only (is_from, sum_, c_in, bottom_in), (omega only (is_top, sum_, fits_, high_, bottom_in),
+                deeper (suc done_) (from_also from (t0 + done_) (c + done_)) _ _ (omega only sum_)
+                  (subst (Copies φ (from_also from (t0 + done_) (c + done_)) seen (t0 + suc done_))
+                    (λ i. change m (sym is_top i) (m (sym is_from i)))
+                    (subst (λ t. Copies φ (from_also from (t0 + done_) (c + done_)) seen t (change m (t0 + done_) (m (c + done_))))
+                      (let p : suc (t0 + done_) ≡ t0 + suc done_ = omega in p)
+                      (push ψ long m0 low_ base room bottom capacity spaces φ from seen (t0 + done_) (c + done_) m mid
+                        (omega only (sum_, fits_)) (unchanged done_ sum_ mid.others_)
+                        (old_words c n done_ some_ is (omega only sum_)))))
+                  (ap m0 (rw (no_equal a (t0 + done_) (a_not_top used_a)) refl) ∙ at_a)
+                  (λ j less. by_last j less (eqb j done_) refl)
+                  (rw (no_equal c (r top) c_not_top) whole)
+                  still is_6 (omega only (is_top, sum_, fits_, high_, bottom_in, small)) is_scan is_scanned is_old
+                  (omega only (is_left, sum_, c_in, bottom_in, small)) (omega only (is_from, sum_, c_in, bottom_in, small))
+                  is_new))))
+      where
+        c_not_top : c ≢ r top
+        c_not_top at_ =
+            BendMir.Copied.not_old ψ long m0 low_ base room bottom capacity spaces t0 c n 0 (t0 + done_) (omega only fits_)
+              some_ is (spaces.some_long n) (inl (omega only over_, omega only (sum_, fits_))) (omega only (at_, is_top))
+        a_not_top : Use t0 a → a ≢ t0 + done_
+        a_not_top (inl (_, b_)) at_ = omega only (b_, at_)
+        a_not_top (inr (b_, _)) at_ = omega only (b_, at_, sum_, fits_, high_)
+        unchanged : (i : ℕ) → i + suc left ≡ long n
+            → ((c n j : ℕ) → 0 < c → ψ c ≡ some n → 0 < j → j < long n → m (c + j) ≡ m0 (c + j))
+            → m (c + i) ≡ m0 (c + i)
+        unchanged zero _ _ = subst (λ i. m i ≡ m0 i) (let p : c ≡ c + 0 = omega in p) whole
+        unchanged (suc i) sum_ others_ = others_ c n (suc i) some_ is (omega) (omega only sum_)
+        by_last : (j : ℕ) → j < suc done_ → (b : Bool) → eqb j done_ ≡ b
+            → from_also from (t0 + done_) (c + done_) (t0 + j) ≡ c + j
+        by_last j less true is_last =
+            let at_ = (native.Bool.eqb-eq-true_iff j done_).0 is_last in
+            rw (yes_equal (t0 + j) (t0 + done_) (omega only at_)) (omega only at_)
+        by_last j less false not_last =
+            let at_ = (native.Bool.eqb-eq-false_iff j done_).0 not_last in
+            rw (no_equal (t0 + j) (t0 + done_) (omega only at_)) (it_from j (omega only (less, at_)))
+
+    pub copies_on : (left : ℕ) → Loop left
+    copies_on zero = no_more
+    copies_on (suc left) = one_more left (copies_on left)
+
+  -- ---- One word
+
+  -- A pair's two words, and then its new address.
+  abbrev pair_rest : Low
+  pair_rest =
+      BendMir.Registers.write top (reg y) (
+        BendMir.Registers.set x (sum (reg (slot 3)) (word 1)) (
+          BendMir.Registers.fetch y x (
+            BendMir.Registers.set top (sum (reg top) (word 1)) (
+              BendMir.Registers.write top (reg y) (
+                BendMir.Registers.set top (sum (reg top) (word 1)) (
+                  BendMir.Emit.move_there labels transfers capacity (slot 6) (BendMir.Emit.next_word labels transfers capacity)))))))
+
+  -- What the scan does with the word at `a`.
+  one_word : (φ : Map) (from : ℕ → ℕ) (seen : ℕ → Bool) (t a : ℕ) (r : Regs) (m : Memory)
+      → Copies φ from seen t m
+      → Use t a
+      → seen a ≡ false
+      → Still r
+      → r block ≡ 5
+      → r top ≡ t
+      → r (slot 1) ≡ a
+      → After seen a t
+      → Leads capacity (scan_word labels transfers capacity) r m Running
+  one_word φ from seen t a r m mid used_a unseen still is_5 is_top is_scan after =
+      (omega only (is_scan, a_in), by (mid.sources a used_a))
+    where
+      a_in : a < capacity
+      a_in = used_low t a mid.inside_new used_a
+      high_ : base + room ≤ bottom
+      high_ = spaces.new_low
+      there : m (r (slot 1)) ≡ m0 (from a)
+      there = ap m is_scan ∙ subst (λ b. cond b (Renamed ψ φ (m0 (from a)) (m a)) (m a ≡ m0 (from a))) unseen (mid.words a used_a)
+      r1 : Regs
+      r1 = assign x (m (r (slot 1)) % 2 ^ 62) (assign (slot 2) (m (r (slot 1))) r)
+      Rest : Type 0
+      Rest = cond (eqb (r1 x) 0) (Leads capacity (BendMir.Emit.next_word labels transfers capacity) r1 m Running)
+          (cond (ltb (r1 x) kind) (Leads capacity (BendMir.Emit.scan_cell labels transfers capacity) r1 m Running)
+            (Leads capacity (BendMir.Emit.next_word labels transfers capacity) r1 m Running))
+      skips : Renamed ψ φ (m0 (from a)) (m a) → Leads capacity (BendMir.Emit.next_word labels transfers capacity) r1 m Running
+      skips it =
+          after φ from t _ m
+            (marked ψ long m0 low_ base room bottom capacity spaces φ from seen t a m m mid used_a (λ _ _. refl) it)
+            still is_5 is_top (omega only (is_scan, a_in, small))
+      by : Old ψ (m0 (from a)) → Rest
+      by (plain d e is less p) =
+          let x_is : r1 x ≡ e = omega only (there, is, less) in
+          let it = skips (same_ d e is less p (ap m (sym is_scan) ∙ there)) in
+          on_test (eqb (r1 x) 0) (λ _. it)
+            (λ not_zero. on_test (ltb (r1 x) kind)
+              (λ low. absurd (not_low p x_is ((native.Bool.eqb-eq-false_iff _ _).0 not_zero) ((native.Bool.ltb-eq-true_iff _ _).0 low)))
+              (λ _. it))
+        where
+          not_low : Plain e → r1 x ≡ e → r1 x ≢ 0 → r1 x < kind → ⊥
+          not_low (inl zero_) x_is not_zero _ = not_zero (x_is ∙ zero_)
+          not_low (inr more_) x_is _ low = omega only (more_, x_is, low)
+      by (of_cell d c n is deep some_ less there_c) =
+          on_test (eqb (r1 x) 0) (λ zero_. let it = (native.Bool.eqb-eq-true_iff _ _).0 zero_ in absurd (omega only (it, x_is, some_)))
+            (λ _. on_test (ltb (r1 x) kind) (λ _. (c_low, cell_case (mid.olds c n some_ there_c)))
+              (λ more_. let it = (native.Bool.ltb-eq-false_iff _ _).0 more_ in absurd (omega only (it, x_is, less))))
+        where
+          x_is : r1 x ≡ c
+          x_is = omega only (there, is, less)
+          c_in : c + long n ≤ bottom
+          c_in = let one_ = (spaces.inside_old c n some_ there_c).1 in let two_ = spaces.old_low in omega only (one_, two_)
+          c_low : r1 x < capacity
+          c_low = let more_ = spaces.some_long n in omega only (x_is, c_in, more_, bottom_in)
+          r2 : Regs
+          r2 = assign (slot 2) ((m (r (slot 1)) + (size - r1 x)) % size) (assign (slot 3) (r1 x) r1)
+          scanned_is : r2 (slot 2) ≡ d * one_deep
+          scanned_is = omega only (there, is, x_is, less, deep)
+          r3 : Regs
+          r3 = assign z (m (r1 x) % 2 ^ 62) (assign y (m (r1 x)) r2)
+          Cell : Type 0
+          Cell = cond (ltb (r3 z) (6 * kind)) (Leads capacity (BendMir.Emit.copy_pair labels transfers capacity) r3 m Running)
+              (cond (ltb (r3 z) (7 * kind)) (Leads capacity (BendMir.Emit.copy_closure labels transfers capacity) r3 m Running)
+                (Leads capacity (BendMir.Emit.follow_copied labels transfers capacity) r3 m Running))
+          below : (c2 n2 : ℕ) → 0 < c2 → φ c2 ≡ some n2 → c2 + long n2 ≤ t
+          below c2 n2 some_2 is2 = (mid.copies c2 n2 some_2 is2).1
+          from_c : m0 (from a) ≡ d * one_deep + c
+          from_c = is
+          cell_case : (m c ≡ m0 c) ⊎ ((c' : ℕ) × (0 < c') × (m c ≡ 7 * kind + c') × (φ c' ≡ some n)) → Cell
+          cell_case (inr (c', some_', at_c, is')) =
+              on_test (ltb (r3 z) (6 * kind))
+                (λ low. let it = (native.Bool.ltb-eq-true_iff _ _).0 low in absurd (omega only (it, z_is)))
+                (λ _. on_test (ltb (r3 z) (7 * kind))
+                  (λ low. let it = (native.Bool.ltb-eq-true_iff _ _).0 low in absurd (omega only (it, z_is)))
+                  (λ _.
+                    (omega only (is_scan, a_in),
+                      after φ from t _ _
+                        (marked ψ long m0 low_ base room bottom capacity spaces φ from seen t a m _ mid used_a
+                          (λ i differs. rw (no_equal i (r (slot 1)) (λ at_. differs (at_ ∙ is_scan))) refl)
+                          (moved_to d c c' n is some_ less some_' c'_low there_c is'
+                            (rw (yes_equal a (r (slot 1)) (sym is_scan)) (omega only (scanned_is, z_is, c'_low, deep)))))
+                        still is_5 is_top (omega only (is_scan, a_in, small)))))
+            where
+              c'_low : c' < kind
+              c'_low = let it = below c' n some_' is' in let more_ = spaces.some_long n in
+                  let one_ = mid.inside_new in let few_ = spaces.few in omega only (it, more_, one_, high_, few_)
+              z_is : r3 z ≡ 7 * kind + c'
+              z_is = let at_ : m (r1 x) ≡ 7 * kind + c' = ap m x_is ∙ at_c in omega only (at_, c'_low)
+          cell_case (inl whole) = by_shape (shape c n some_ there_c)
+            where
+              at_old : m (r1 x) ≡ m0 c
+              at_old = ap m x_is ∙ whole
+              by_shape : ((long n ≡ 2) × (m0 c % one_deep < 6 * kind))
+                  ⊎ ((count : ℕ) × (k : ℕ) × (long n ≡ suc count) × (m0 c ≡ header count k) × (count ≤ least_growth) × (k < two_to_32))
+                  → Cell
+              by_shape (inr (count, k, long_, is_header, small_, k_low)) =
+                  on_test (ltb (r3 z) (6 * kind))
+                    (λ low. let it = (native.Bool.ltb-eq-true_iff _ _).0 low in absurd (omega only (it, z_is)))
+                    (λ _. on_test (ltb (r3 z) (7 * kind))
+                      (λ _. on_test (ltb (r (slot 7)) _) (λ _. tt) (λ no.
+                        let it = (native.Bool.ltb-eq-false_iff _ _).0 no in
+                        let fits_ : t + long n ≤ base + room =
+                          omega only (it, left_is, long_, at_end_, is_top, top_low, small, small_, bottom_in) in
+                        copies_on seen φ a c n d t some_ there_c mid.over_base fits_ below used_a deep after (long n) 0 from _ m
+                          (omega) (subst (λ t. Copies φ from seen t m) (let p : t ≡ t + 0 = omega in p) mid) is
+                          (λ j never. absurd (omega only never)) whole still refl (omega only is_top) is_scan scanned_is x_is
+                          (omega only (left_is, long_)) (omega only x_is) is_top))
+                      (λ more_. let it = (native.Bool.ltb-eq-false_iff _ _).0 more_ in absurd (omega only (it, z_is, small_, k_low))))
+                where
+                  at_end_ : r (slot 7) ≡ base + room
+                  at_end_ = still.1
+                  top_low : t ≤ bottom
+                  top_low = let one_ = mid.inside_new in omega only (one_, high_)
+                  z_is : r3 z ≡ header count k
+                  z_is = omega only (at_old, is_header, small_, k_low)
+                  left_is : (r3 z / 2 ^ 32 + (size - 805306367)) % size ≡ suc count
+                  left_is = omega only (z_is, small_, k_low)
+              by_shape (inl (long_, low)) =
+                  on_test (ltb (r3 z) (6 * kind))
+                    (λ _. on_test (ltb (r (slot 7)) _) (λ _. tt) (λ no.
+                      let it = (native.Bool.ltb-eq-false_iff _ _).0 no in
+                      let fits_ : t + 2 ≤ base + room = omega only (it, at_end_, is_top, top_low, small, bottom_in) in
+                      pair_copied fits_))
+                    (λ more_. let it = (native.Bool.ltb-eq-false_iff _ _).0 more_ in absurd (omega only (it, z_is, low)))
+                where
+                  at_end_ : r (slot 7) ≡ base + room
+                  at_end_ = still.1
+                  top_low : t ≤ bottom
+                  top_low = let one_ = mid.inside_new in omega only (one_, high_)
+                  z_is : r3 z ≡ m0 c % one_deep
+                  z_is = ap (λ v. v % 2 ^ 62) at_old
+                  r4 : Regs
+                  r4 = assign x ((r top + 2) % size) (assign (slot 6) (r top) r3)
+                  pair_copied : t + 2 ≤ base + room → Leads capacity pair_rest r4 m Running
+                  pair_copied fits_ =
+                      (omega only (is_top, fits_, high_, bottom_in), (omega only (x_is, c_in, long_, bottom_in, small),
+                        (omega only (is_top, fits_, high_, bottom_in, small), (omega only (x_is, c_in, long_, bottom_in),
+                          (omega only (is_scan, a_in),
+                            after (with_cell φ t n) f2 (suc (suc t)) _ _
+                              (moves φ f2 seen (suc (suc t)) a c t n d m2 _ _ _ _ _ second (used_more used_a) some_ there_c
+                                mid.over_base (omega only long_) (λ j less. placed j (omega only (less, long_))) below
+                                (ap m0 kept_a ∙ is) same_m x_is
+                                (omega only (is_top, top_low, bottom_in, small)) is_scan
+                                (omega only (scanned_is, is_top, top_low, bottom_in, small, deep)))
+                              still is_5 (omega only (is_top, top_low, bottom_in, small)) (omega only (is_scan, a_in, small)))))))
+                    where
+                      f1 : ℕ → ℕ
+                      f1 = from_also from t c
+                      f2 : ℕ → ℕ
+                      f2 = from_also f1 (suc t) (c + 1)
+                      m1 : Memory
+                      m1 = change m t (m c)
+                      m2 : Memory
+                      m2 = change m1 (suc t) (m1 (c + 1))
+                      first : Copies φ f1 seen (suc t) m1
+                      first =
+                          push ψ long m0 low_ base room bottom capacity spaces φ from seen t c m mid (omega only fits_) whole
+                            (subst (λ i. Old ψ (m0 i)) (let p : c + 0 ≡ c = omega in p)
+                              (old_words c n 0 some_ there_c (omega only long_)))
+                      second : Copies φ f2 seen (suc (suc t)) m2
+                      second =
+                          push ψ long m0 low_ base room bottom capacity spaces φ f1 seen (suc t) (c + 1) m1 first (omega only fits_)
+                            (first.others_ c n 1 some_ there_c (omega) (omega only long_))
+                            (old_words c n 1 some_ there_c (omega only long_))
+                      used_more : Use t a → Use (suc (suc t)) a
+                      used_more (inl (a_, b_)) = inl (a_, omega only b_)
+                      used_more (inr it) = inr it
+                      not_at : Use t a → (i : ℕ) → t ≤ i → i < base + room → a ≢ i
+                      not_at (inl (_, b_)) i more_ _ at_ = omega only (b_, more_, at_)
+                      not_at (inr (b_, _)) i _ under at_ = omega only (b_, under, at_, high_)
+                      kept_a : f2 a ≡ from a
+                      kept_a =
+                          rw (no_equal a (suc t) (not_at used_a (suc t) (omega) (omega only fits_)),
+                            no_equal a t (not_at used_a t (omega) (omega only fits_))) refl
+                      placed : (j : ℕ) → j < 2 → f2 (t + j) ≡ c + j
+                      placed zero _ = rw (no_equal (t + 0) (suc t) (omega), yes_equal (t + 0) t (omega)) (omega)
+                      placed (suc zero) _ = rw (yes_equal (t + 1) (suc t) (omega)) refl
+                      placed (suc (suc j)) never = absurd (omega only never)
+                      next_top : (r top + 1) % size ≡ suc t
+                      next_top = omega only (is_top, top_low, bottom_in, small)
+                      next_old : (r1 x + 1) % size ≡ c + 1
+                      next_old = omega only (x_is, c_in, bottom_in, small)
+                      same_m : change (change m (r top) (m (r1 x))) ((r top + 1) % size)
+                          (change m (r top) (m (r1 x)) ((r1 x + 1) % size)) ≡ m2
+                      same_m = λ i. change (change m (is_top i) (m (x_is i))) (next_top i)
+                          (change m (is_top i) (m (x_is i)) (next_old i))
+
+  -- ---- The whole scan
+
+  mod _ (finish : (φ : Map) (from : ℕ → ℕ) (t : ℕ) (r : Regs) (m : Memory)
+      → Copies φ from (passed bottom capacity t) t m → Still r → r block ≡ 7 → r top ≡ t → Running r m) where
+    abbrev scan_low : Low
+    scan_low = scan_block labels transfers capacity
+
+    -- The new space, of which this many words may still be filled and scanned.
+    abbrev New : ℕ → Type 0
+    New left =
+        (q t : ℕ) (φ : Map) (from : ℕ → ℕ) (r : Regs) (m : Memory)
+        → q + left ≡ base + room → base ≤ q → q ≤ t
+        → Copies φ from (passed bottom capacity q) t m
+        → Still r → r block ≡ 5 → r top ≡ t → r (slot 1) ≡ q
+        → Running r m
+
+    at_top_ : (q t : ℕ) (φ : Map) (from : ℕ → ℕ) (r : Regs) (m : Memory) → q ≡ t
+        → Copies φ from (passed bottom capacity q) t m
+        → Still r → r top ≡ t
+        → Running (assign block 7 r) m
+    at_top_ q t φ from r m same_q mid still is_top =
+        finish φ from t _ m (subst (λ q. Copies φ from (passed bottom capacity q) t m) same_q mid) still refl is_top
+
+    new_scan : (left : ℕ) → ((q : ℕ) → q + left ≡ base + room → q < base + room → (left' : ℕ) × (suc q + left' ≡ base + room) × New left')
+        → New left
+    new_scan left deeper q t φ from r m sum_ over_ under_ mid still is_5 is_top is_scan =
+        runs_block 5 scan_low r m is_5 (omega) at_5
+          (on_test (eqb (r (slot 1)) capacity)
+            (λ yes. let it = (native.Bool.eqb-eq-true_iff _ _).0 yes in
+              absurd (omega only (it, is_scan, under_, inside_, high_, bottom_in)))
+            (λ _. on_test (eqb (r (slot 1)) (r top))
+              (λ yes. let it = (native.Bool.eqb-eq-true_iff _ _).0 yes in
+                at_top_ q t φ from r m (omega only (it, is_scan, is_top)) mid still is_top)
+              (λ no.
+                let it = (native.Bool.eqb-eq-false_iff _ _).0 no in
+                let less : q < t = omega only (it, is_scan, is_top, under_) in
+                one_word φ from (passed bottom capacity q) t q r m mid (inl (over_, less))
+                  (rw (yes_less q bottom (omega only (less, inside_, high_))) (no_less q q (omega)))
+                  still is_5 is_top is_scan
+                  λ φ' from' t' r' m' mid' still' is_5' is_top' is_scan'.
+                    let next_ = deeper q sum_ (omega only (less, inside_)) in
+                    next_.2 (suc q) t' φ' from' r' m' next_.1 (omega only over_) (grown t' φ' from' m' mid' (omega only (less, inside_)))
+                      (seen_as ψ long m0 low_ base room bottom capacity φ' from' (mark (passed bottom capacity q) q)
+                        (passed bottom capacity (suc q)) t' m'
+                        (passed_new bottom capacity q (omega only (less, inside_, high_))) mid')
+                      still' is_5' is_top' is_scan')))
+      where
+        inside_ : t ≤ base + room
+        inside_ = mid.inside_new
+        high_ : base + room ≤ bottom
+        high_ = spaces.new_low
+        -- A word that the scan has passed is below the top.
+        grown : (t' : ℕ) (φ' : Map) (from' : ℕ → ℕ) (m' : Memory) → Copies φ' from' (mark (passed bottom capacity q) q) t' m'
+            → q < base + room → suc q ≤ t'
+        grown t' φ' from' m' mid' low = by (ltb q t') refl
+          where
+            by : (b : Bool) → ltb q t' ≡ b → suc q ≤ t'
+            by true is = (native.Bool.ltb-eq-true_iff q t').0 is
+            by false is =
+                let more_ = (native.Bool.ltb-eq-false_iff q t').0 is in
+                absurd (false≢true
+                  (sym (mid'.fresh q more_ low) ∙ rw (yes_equal q q refl) refl))
+
+    scans_new : (left : ℕ) → New left
+    scans_new zero = new_scan zero (λ q sum_ less. absurd (omega only (sum_, less)))
+    scans_new (suc left) = new_scan (suc left) (λ q sum_ _. (left, omega only sum_, scans_new left))
+
+    -- The stack, of which this many words are left.
+    abbrev pub Rest_of_stack : ℕ → Type 0
+    Rest_of_stack left =
+        (s t : ℕ) (φ : Map) (from : ℕ → ℕ) (r : Regs) (m : Memory)
+        → s + left ≡ capacity → bottom ≤ s → t < s
+        → Copies φ from (passed bottom s base) t m
+        → Still r → r block ≡ 5 → r top ≡ t → r (slot 1) ≡ s
+        → Running r m
+
+    pub scans_stack : (left : ℕ) → Rest_of_stack left
+    scans_stack zero s t φ from r m sum_ over_ under_ mid still is_5 is_top is_scan =
+        runs_block 5 scan_low r m is_5 (omega) at_5
+          (on_test (eqb (r (slot 1)) capacity)
+            (λ _. scans_new room base t φ from _ m refl (omega) mid.over_base
+              (subst (λ s. Copies φ from (passed bottom s base) t m) (let p : s ≡ capacity = omega only sum_ in p) mid)
+              still is_5 is_top still.0)
+            (λ no. absurd ((native.Bool.eqb-eq-false_iff _ _).0 no (omega only (is_scan, sum_)))))
+    scans_stack (suc left) s t φ from r m sum_ over_ under_ mid still is_5 is_top is_scan =
+        runs_block 5 scan_low r m is_5 (omega) at_5
+          (on_test (eqb (r (slot 1)) capacity)
+            (λ yes. let it = (native.Bool.eqb-eq-true_iff _ _).0 yes in absurd (omega only (it, is_scan, sum_)))
+            (λ _. on_test (eqb (r (slot 1)) (r top))
+              (λ yes. let it = (native.Bool.eqb-eq-true_iff _ _).0 yes in absurd (omega only (it, is_scan, is_top, under_)))
+              (λ _.
+                one_word φ from (passed bottom s base) t s r m mid (inr (over_, omega only sum_))
+                  (rw (no_less s bottom over_) (no_less s s (omega)))
+                  still is_5 is_top is_scan
+                  λ φ' from' t' r' m' mid' still' is_5' is_top' is_scan'.
+                    scans_stack left (suc s) t' φ' from' r' m' (omega only sum_) (omega only over_)
+                      (let one_ = mid'.inside_new in let two_ = spaces.new_low in omega only (one_, two_, over_))
+                      (seen_as ψ long m0 low_ base room bottom capacity φ' from' (mark (passed bottom s base) s)
+                        (passed bottom (suc s) base) t' m' (passed_stack bottom s base over_) mid')
+                      still' is_5' is_top' is_scan')))

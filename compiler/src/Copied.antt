@@ -1,0 +1,272 @@
+-- What the memory holds while the collector copies. Every word of the new space came from an address of the
+-- old one. A word keeps its old value until the scan reaches it.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from BendMir.Emit use one_deep
+from BendMir.Moves use Map
+from BendMir.Paired use no_equal, yes_equal
+from BendMir.Registers use Memory, change, kind
+use native.Bool
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, false≢true, true
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use none, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub Plain : ℕ → Type 0
+Plain a = (a ≡ 0) ⊎ (kind ≤ a)
+
+-- A word that the scan may meet.
+pub data Old (ψ : Map) (v : ℕ) : Type 0 where
+  plain : (d a : ℕ) → v ≡ d * one_deep + a → a < one_deep → Plain a → Old ψ v
+  of_cell : (d c n : ℕ) → v ≡ d * one_deep + c → d ≤ 3 → 0 < c → c < kind → ψ c ≡ some n → Old ψ v
+
+-- The same word after the scan.
+pub data Renamed (ψ φ : Map) (v v' : ℕ) : Type 0 where
+  same_ : (d a : ℕ) → v ≡ d * one_deep + a → a < one_deep → Plain a → v' ≡ v → Renamed ψ φ v v'
+  moved_to : (d c c' n : ℕ) → v ≡ d * one_deep + c → 0 < c → c < kind → 0 < c' → c' < kind
+      → ψ c ≡ some n → φ c' ≡ some n → v' ≡ d * one_deep + c' → Renamed ψ φ v v'
+
+pub renamed_grown : (ψ φ φ' : Map) (v v' : ℕ) → ((c n : ℕ) → φ c ≡ some n → φ' c ≡ some n)
+    → Renamed ψ φ v v' → Renamed ψ φ' v v'
+renamed_grown ψ φ φ' v v' more (same_ d a is less p is') = same_ d a is less p is'
+renamed_grown ψ φ φ' v v' more (moved_to d c c' n is a_ b_ c_ d_ old new is') =
+    moved_to d c c' n is a_ b_ c_ d_ old (more c' n new) is'
+
+abbrev pub from_also : (ℕ → ℕ) → (t u : ℕ) → ℕ → ℕ
+from_also from t u i = cond (eqb i t) u (from i)
+
+abbrev pub mark : (ℕ → Bool) → ℕ → ℕ → Bool
+mark seen a i = cond (eqb i a) true (seen i)
+
+abbrev pub with_cell : Map → (c n : ℕ) → Map
+with_cell φ c n i = cond (eqb i c) (some n) (φ i)
+
+on_equal : (i a : ℕ) {P : Bool → Type 0} → (i ≡ a → P true) → (i ≢ a → P false) → P (eqb i a)
+on_equal i a {P = P} one two = by (eqb i a) refl
+  where
+    by : (b : Bool) → eqb i a ≡ b → P b
+    by true is = one ((native.Bool.eqb-eq-true_iff i a).0 is)
+    by false is = two ((native.Bool.eqb-eq-false_iff i a).0 is)
+
+-- The old space begins at `low_`, the new one at `base`, and the stack at `bottom`. `long n` is how many
+-- words object `n` has.
+mod _ (ψ : Map) (long : ℕ → ℕ) (m0 : Memory) (low_ base room bottom capacity : ℕ) where
+  abbrev pub Used : (top_ i : ℕ) → Type 0
+  Used top_ i = ((base ≤ i) × (i < top_)) ⊎ ((bottom ≤ i) × (i < capacity))
+
+  pub record Spaces : Type 0 where
+    pub apart_ : (i : ℕ) → low_ ≤ i → i < low_ + room → (i < base) ⊎ (base + room ≤ i)
+    pub old_low : low_ + room ≤ bottom
+    pub new_low : base + room ≤ bottom
+    pub base_there : 0 < base
+    pub few : bottom ≤ kind
+    pub inside_old : (c n : ℕ) → 0 < c → ψ c ≡ some n → (low_ ≤ c) × (c + long n ≤ low_ + room)
+    pub old_apart : (c c' n n' : ℕ) → 0 < c → ψ c ≡ some n → ψ c' ≡ some n' → c < c' → c + long n ≤ c'
+    pub some_long : (n : ℕ) → 0 < long n
+
+  pub record Mid (φ : Map) (from : ℕ → ℕ) (seen : ℕ → Bool) (top_ : ℕ) (m : Memory) : Type 0 where
+    pub zero_to : φ 0 ≡ some 0
+    pub over_base : base ≤ top_
+    pub inside_new : top_ ≤ base + room
+    pub words : (i : ℕ) → Used top_ i → cond (seen i) (Renamed ψ φ (m0 (from i)) (m i)) (m i ≡ m0 (from i))
+    pub sources : (i : ℕ) → Used top_ i → Old ψ (m0 (from i))
+    pub stays : (i : ℕ) → bottom ≤ i → from i ≡ i
+    pub copies : (c n : ℕ) → 0 < c → φ c ≡ some n
+        → (base ≤ c) × (c + long n ≤ top_) × (0 < from c) × (ψ (from c) ≡ some n)
+          × ((j : ℕ) → j < long n → from (c + j) ≡ from c + j)
+    pub new_apart : (c c' n n' : ℕ) → 0 < c → φ c ≡ some n → φ c' ≡ some n' → c < c' → c + long n ≤ c'
+    pub olds : (c n : ℕ) → 0 < c → ψ c ≡ some n
+        → (m c ≡ m0 c) ⊎ ((c' : ℕ) × (0 < c') × (m c ≡ 7 * kind + c') × (φ c' ≡ some n))
+    pub others_ : (c n j : ℕ) → 0 < c → ψ c ≡ some n → 0 < j → j < long n → m (c + j) ≡ m0 (c + j)
+    pub fresh : (i : ℕ) → top_ ≤ i → i < base + room → seen i ≡ false
+
+  mod _ (spaces : Spaces) where
+    -- An address in the old space is not one in use.
+    pub not_old : (top_ c n j i : ℕ) → top_ ≤ base + room → 0 < c → ψ c ≡ some n → j < long n
+        → (base ≤ i × i < base + room) ⊎ (bottom ≤ i) → c + j ≢ i
+    not_old top_ c n j i high some_ is less where_ =
+        by (spaces.apart_ (c + j) (omega only old.0) (omega only (old.1, less))) where_
+      where
+        old : (low_ ≤ c) × (c + long n ≤ low_ + room)
+        old = spaces.inside_old c n some_ is
+        by : (c + j < base) ⊎ (base + room ≤ c + j) → (base ≤ i × i < base + room) ⊎ (bottom ≤ i) → c + j ≢ i
+        by (inl under) (inl (a_, b_)) at_ = omega only (under, a_, at_)
+        by (inr over) (inl (a_, b_)) at_ = omega only (over, b_, at_)
+        by _ (inr c_) at_ = let two_ = old.1 in let low = spaces.old_low in omega only (c_, two_, less, low, at_)
+
+    used_place : (top_ i : ℕ) → top_ ≤ base + room → Used top_ i → (base ≤ i × i < base + room) ⊎ (bottom ≤ i)
+    used_place top_ i high (inl (a_, b_)) = inl (a_, omega only (b_, high))
+    used_place top_ i high (inr (a_, _)) = inr a_
+
+    -- One more word at the top, which is as it was at the start.
+    pub push : (φ : Map) (from : ℕ → ℕ) (seen : ℕ → Bool) (t u : ℕ) (m : Memory)
+        → Mid φ from seen t m
+        → t < base + room
+        → m u ≡ m0 u
+        → Old ψ (m0 u)
+        → Mid φ (from_also from t u) seen (suc t) (change m t (m u))
+    push φ from seen t u m mid less same_u old_u = record {
+      zero_to = mid.zero_to;
+      over_base = let low = mid.over_base in omega only low;
+      inside_new = less;
+      words = λ i used.
+          on_equal i t
+            {P = λ b. cond (seen i) (Renamed ψ φ (m0 (cond b u (from i))) (cond b (m u) (m i)))
+              (cond b (m u) (m i) ≡ m0 (cond b u (from i)))}
+            (λ is. rw (ap seen is ∙ mid.fresh t (omega) less) same_u)
+            (λ differs. mid.words i (smaller i used differs));
+      sources = λ i used.
+          on_equal i t {P = λ b. Old ψ (m0 (cond b u (from i)))} (λ _. old_u) (λ differs. mid.sources i (smaller i used differs));
+      stays = λ i high. rw (no_equal i t (above i high)) (mid.stays i high);
+      copies = λ c n some_ is.
+          let old = mid.copies c n some_ is in
+          let long_ = spaces.some_long n in
+          let ends = old.1 in
+          let here : from_also from t u c ≡ from c = rw (no_equal c t (omega only (ends, long_))) refl in
+          (old.0, omega only ends, subst (λ v. 0 < v) (sym here) old.2, ap ψ here ∙ old.3,
+            λ j under.
+              (rw (no_equal (c + j) t (omega only (ends, under))) refl) ∙ old.4 j under ∙ ap (λ v. v + j) (sym here));
+      new_apart = mid.new_apart;
+      olds = λ c n some_ is.
+          let at_ : c ≢ t = λ same_c.
+            not_old t c n 0 t mid.inside_new some_ is (spaces.some_long n) (inl (mid.over_base, less)) (omega only same_c) in
+          subst (λ v. (v ≡ m0 c) ⊎ ((c' : ℕ) × (0 < c') × (v ≡ 7 * kind + c') × (φ c' ≡ some n)))
+            (sym (other c at_)) (mid.olds c n some_ is);
+      others_ = λ c n j some_ is some_j under.
+          other (c + j) (not_old t c n j t mid.inside_new some_ is under (inl (mid.over_base, less)))
+            ∙ mid.others_ c n j some_ is some_j under;
+      fresh = λ i more_ under. mid.fresh i (omega only more_) under;
+    }
+      where
+        other : (i : ℕ) → i ≢ t → change m t (m u) i ≡ m i
+        other i differs = rw (no_equal i t differs) refl
+        above : (i : ℕ) → bottom ≤ i → i ≢ t
+        above i high is = let low = spaces.new_low in omega only (high, low, less, is)
+        smaller : (i : ℕ) → Used (suc t) i → i ≢ t → Used t i
+        smaller i (inl (a_, b_)) differs = inl (a_, omega only (b_, differs))
+        smaller i (inr it) _ = inr it
+
+    -- The object at `c` has its copy at `c'`.
+    pub forward : (φ : Map) (from : ℕ → ℕ) (seen : ℕ → Bool) (t c c' n : ℕ) (m : Memory)
+        → Mid φ from seen t m
+        → 0 < c
+        → ψ c ≡ some n
+        → base ≤ c'
+        → c' + long n ≤ t
+        → ((j : ℕ) → j < long n → from (c' + j) ≡ c + j)
+        → ((c2 n2 : ℕ) → 0 < c2 → φ c2 ≡ some n2 → c2 + long n2 ≤ c')
+        → Mid (with_cell φ c' n) from seen t (change m c (7 * kind + c'))
+          × ((c2 n2 : ℕ) → φ c2 ≡ some n2 → with_cell φ c' n c2 ≡ some n2)
+    forward φ from seen t c c' n m mid some_ is low_' ends it_from below = (record {
+      zero_to = grows 0 0 mid.zero_to;
+      over_base = mid.over_base;
+      inside_new = mid.inside_new;
+      words = λ i used.
+          let same_i : change m c (7 * kind + c') i ≡ m i =
+            rw (no_equal i c (λ at_. not_old t c n 0 i mid.inside_new some_ is (spaces.some_long n)
+              (used_place t i mid.inside_new used) (omega only at_))) refl in
+          subst (λ v. cond (seen i) (Renamed ψ φ' (m0 (from i)) v) (v ≡ m0 (from i))) (sym same_i)
+            (word_grown (seen i) (mid.words i used));
+      sources = mid.sources;
+      stays = mid.stays;
+      copies = λ c2 n2 some_2.
+          on_equal c2 c'
+            {P = λ b. cond b (some n) (φ c2) ≡ some n2
+              → (base ≤ c2) × (c2 + long n2 ≤ t) × (0 < from c2) × (ψ (from c2) ≡ some n2)
+                × ((j : ℕ) → j < long n2 → from (c2 + j) ≡ from c2 + j)}
+            (λ at_ is2.
+              subst (λ c2. (base ≤ c2) × (c2 + long n2 ≤ t) × (0 < from c2) × (ψ (from c2) ≡ some n2)
+                  × ((j : ℕ) → j < long n2 → from (c2 + j) ≡ from c2 + j)) (sym at_)
+                (subst (λ n2. (base ≤ c') × (c' + long n2 ≤ t) × (0 < from c') × (ψ (from c') ≡ some n2)
+                    × ((j : ℕ) → j < long n2 → from (c' + j) ≡ from c' + j)) (some-injective _ _ is2)
+                  (low_', ends, omega only (first, some_), ap ψ first ∙ is,
+                    λ j under. it_from j under ∙ ap (λ v. v + j) (sym first))))
+            (λ _ is2. mid.copies c2 n2 some_2 is2);
+      new_apart = λ c1 c2 n1 n2 some_1.
+          on_equal c1 c' {P = λ b. cond b (some n) (φ c1) ≡ some n1 → φ' c2 ≡ some n2 → c1 < c2 → c1 + long n1 ≤ c2}
+            (λ at_1 _. on_equal c2 c' {P = λ b. cond b (some n) (φ c2) ≡ some n2 → c1 < c2 → c1 + long n1 ≤ c2}
+              (λ at_2 _ less. absurd (omega only (at_1, at_2, less)))
+              (λ _ is2 less.
+                let old = below c2 n2 (omega only less) is2 in absurd (omega only (at_1, old, less))))
+            (λ _ is1. on_equal c2 c' {P = λ b. cond b (some n) (φ c2) ≡ some n2 → c1 < c2 → c1 + long n1 ≤ c2}
+              (λ at_2 _ _. let old = below c1 n1 some_1 is1 in omega only (old, at_2))
+              (λ _ is2 less. mid.new_apart c1 c2 n1 n2 some_1 is1 is2 less));
+      olds = λ c1 n1 some_1 is1.
+          on_equal c1 c
+            {P = λ b. (cond b (7 * kind + c') (m c1) ≡ m0 c1)
+              ⊎ ((c2 : ℕ) × (0 < c2) × (cond b (7 * kind + c') (m c1) ≡ 7 * kind + c2) × (φ' c2 ≡ some n1))}
+            (λ at_. inr (c', let there = spaces.base_there in omega only (there, low_'), refl,
+              rw (yes_equal c' c' refl) (sym is ∙ ap ψ (sym at_) ∙ is1)))
+            (λ _. old_grown n1 (m c1) (m0 c1) (mid.olds c1 n1 some_1 is1));
+      others_ = λ c1 n1 j some_1 is1 some_j under.
+          rw (no_equal (c1 + j) c (inner_ c1 n1 j some_1 is1 some_j under)) (mid.others_ c1 n1 j some_1 is1 some_j under);
+      fresh = mid.fresh;
+    }, grows)
+      where
+        φ' : Map
+        φ' = with_cell φ c' n
+        first : from c' ≡ c
+        first = ap from (let p : c' ≡ c' + 0 = omega in p) ∙ it_from 0 (spaces.some_long n) ∙ (let p : c + 0 ≡ c = omega in p)
+        grows : (c2 n2 : ℕ) → φ c2 ≡ some n2 → with_cell φ c' n c2 ≡ some n2
+        grows c2 n2 is2 = rw (no_equal c2 c' (never c2 is2)) is2
+          where
+            never : (c2 : ℕ) → φ c2 ≡ some n2 → c2 ≢ c'
+            never zero _ at_ = let there = spaces.base_there in omega only (there, low_', at_)
+            never (suc c2) is2 at_ =
+                let old = below (suc c2) n2 (omega) is2 in let more_ = spaces.some_long n2 in omega only (old, more_, at_)
+        word_grown : (b : Bool) {v v' : ℕ} → cond b (Renamed ψ φ v v') (v' ≡ v) → cond b (Renamed ψ φ' v v') (v' ≡ v)
+        word_grown true {v = v} {v' = v'} it = renamed_grown ψ φ φ' v v' grows it
+        word_grown false it = it
+        old_grown : (n1 v v0 : ℕ) → (v ≡ v0) ⊎ ((c2 : ℕ) × (0 < c2) × (v ≡ 7 * kind + c2) × (φ c2 ≡ some n1))
+            → (v ≡ v0) ⊎ ((c2 : ℕ) × (0 < c2) × (v ≡ 7 * kind + c2) × (φ' c2 ≡ some n1))
+        old_grown n1 v v0 (inl it) = inl it
+        old_grown n1 v v0 (inr (c2, some_2, at_, is2)) = inr (c2, some_2, at_, grows c2 n1 is2)
+        inner_ : (c1 n1 j : ℕ) → 0 < c1 → ψ c1 ≡ some n1 → 0 < j → j < long n1 → c1 + j ≢ c
+        inner_ c1 n1 j some_1 is1 some_j under at_ =
+            let over = spaces.old_apart c1 c n1 n some_1 is1 is (omega only (at_, some_j)) in
+            omega only (over, under, at_)
+
+    -- The scan leaves this word behind.
+    pub marked : (φ : Map) (from : ℕ → ℕ) (seen : ℕ → Bool) (t a : ℕ) (m m' : Memory)
+        → Mid φ from seen t m
+        → Used t a
+        → ((i : ℕ) → i ≢ a → m' i ≡ m i)
+        → Renamed ψ φ (m0 (from a)) (m' a)
+        → Mid φ from (mark seen a) t m'
+    marked φ from seen t a m m' mid used_a same_m here = record {
+      zero_to = mid.zero_to;
+      over_base = mid.over_base;
+      inside_new = mid.inside_new;
+      words = λ i used.
+          on_equal i a
+            {P = λ b. cond (cond b true (seen i)) (Renamed ψ φ (m0 (from i)) (m' i)) (m' i ≡ m0 (from i))}
+            (λ at_. subst (λ i. Renamed ψ φ (m0 (from i)) (m' i)) (sym at_) here)
+            (λ differs.
+              subst (λ v. cond (seen i) (Renamed ψ φ (m0 (from i)) v) (v ≡ m0 (from i))) (sym (same_m i differs))
+                (mid.words i used));
+      sources = mid.sources;
+      stays = mid.stays;
+      copies = mid.copies;
+      new_apart = mid.new_apart;
+      olds = λ c n some_ is.
+          subst (λ v. (v ≡ m0 c) ⊎ ((c' : ℕ) × (0 < c') × (v ≡ 7 * kind + c') × (φ c' ≡ some n)))
+            (sym (same_m c λ at_. not_old t c n 0 a mid.inside_new some_ is (spaces.some_long n) there (omega only at_)))
+            (mid.olds c n some_ is);
+      others_ = λ c n j some_ is some_j under.
+          same_m (c + j) (not_old t c n j a mid.inside_new some_ is under there) ∙ mid.others_ c n j some_ is some_j under;
+      fresh = λ i more_ under. rw (no_equal i a (above i used_a more_ under)) (mid.fresh i more_ under);
+    }
+      where
+        there : (base ≤ a × a < base + room) ⊎ (bottom ≤ a)
+        there = used_place t a mid.inside_new used_a
+        above : (i : ℕ) → Used t a → t ≤ i → i < base + room → i ≢ a
+        above i (inl (_, b_)) more_ under at_ = omega only (b_, more_, at_)
+        above i (inr (a_, _)) more_ under at_ = let low = spaces.new_low in omega only (a_, low, under, at_)
+
+  -- Only what `seen` says about each address counts.
+  pub seen_as : (φ : Map) (from : ℕ → ℕ) (seen seen' : ℕ → Bool) (t : ℕ) (m : Memory)
+      → ((i : ℕ) → seen' i ≡ seen i)
+      → Mid φ from seen t m
+      → Mid φ from seen' t m
+  seen_as φ from seen seen' t m same_s = subst (λ s. Mid φ from s t m) (λ i a. sym (same_s a) i)
