@@ -1,0 +1,186 @@
+-- What a piece of register code does when it may also ask Linux. `Leads` is the same without calls.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from BendMir.Behaves use is_interrupted, are_octets
+from BendMir.Registers use
+    Cases, Leads, LeadsCase, Low, Memory, Regs, Request, ask, byte, calculate, change, closes, computed, divide, done,
+    fetch, gets_flags, gets_time, holds, input_byte, input_size, inside, kind, leave, measures, modulus, on, opens,
+    others, overflow, put, reads, reads_at, result, select, set, size, when, worth, write, writes, writes_at, wrong
+from RattleDenotation.Platform use Event, Exchange, SystemRequest, replied, requested
+from RattleGuarantees.Calls use calls_of, count
+from RattleIntegers.Integer use ℤ, negsuc, pos
+from RattleLinux.SystemCalls use may_open
+from RattleLinux.Translation use is_path
+from RattleLinuxInputs.Inputs use Inputs, terminated
+from native.Bool use eqb
+from native.List use get_or, length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+-- ---- Bytes of the array
+
+abbrev pub byte_of : Memory → ℕ → ℕ
+byte_of m i = m (i / 8) / 256 ^ (i % 8) % 256
+
+abbrev pub bytes_from : Memory → (at count : ℕ) → List ℕ
+bytes_from m at zero = []
+bytes_from m at (suc n) = byte_of m at ∷ bytes_from m (suc at) n
+
+-- ---- Linux's calls
+
+-- The call that Linux sees, with these numbers and these sent bytes.
+abbrev pub asked : Request → (a b c count : ℕ) → (sent : List ℕ) → SystemRequest
+asked writes a b c n sent = record { name = "write"; arguments = [ a, n ]; sent = [ sent ] }
+asked gets_time a b c n sent = record { name = "clock_gettime"; arguments = [ a ]; sent = [] }
+asked opens a b c n sent = record { name = "openat"; arguments = [ 4294967196, a, b ]; sent = [ sent ] }
+asked reads a b c n sent = record { name = "read"; arguments = [ a, n ]; sent = [] }
+asked reads_at a b c n sent = record { name = "pread64"; arguments = [ a, n, c ]; sent = [] }
+asked writes_at a b c n sent = record { name = "pwrite64"; arguments = [ a, n, c ]; sent = [ sent ] }
+asked measures a b c n sent = record { name = "fstat"; arguments = [ a ]; sent = [] }
+asked gets_flags a b c n sent = record { name = "fcntl_getfl"; arguments = [ a, 3 ]; sent = [] }
+asked closes a b c n sent = record { name = "close"; arguments = [ a ]; sent = [] }
+
+-- How much of the array a call may fill.
+abbrev pub room_for : Request → (count : ℕ) → ℕ
+room_for gets_time _ = 16
+room_for reads n = n
+room_for reads_at n = n
+room_for measures _ = 144
+room_for _ _ = 0
+
+mod _ (capacity : ℕ) where
+  -- When Rattle's Linux takes a call.
+  abbrev pub Takes : Request → (a b at count : ℕ) → (sent : List ℕ) → Type 0
+  Takes gets_time a b at n sent = (a < 2) × (at + 16 ≤ 8 * capacity)
+  Takes opens a b at n sent =
+      (0 < n) × (at + n ≤ 8 * capacity) × (may_open a b ≡ true) × (is_path sent ≡ true)
+  Takes measures a b at n sent = at + 144 ≤ 8 * capacity
+  Takes gets_flags a b at n sent = Unit
+  Takes closes a b at n sent = Unit
+  Takes _ a b at n sent = (0 < n) × (at + n ≤ 8 * capacity)
+
+-- The results of a call that succeeds, and how many bytes it then gives.
+abbrev pub Succeeds : Request → (count n given : ℕ) → Type 0
+Succeeds writes count n given = n ≤ count
+Succeeds writes_at count n given = n ≤ count
+Succeeds reads count n given = (n ≤ count) × (n ≤ given)
+Succeeds reads_at count n given = (n ≤ count) × (n ≤ given)
+Succeeds gets_time count n given = (n ≡ 0) × (given ≡ 16)
+Succeeds measures count n given = (n ≡ 0) × (given ≡ 144)
+Succeeds closes count n given = n ≡ 0
+Succeeds opens count n given = n < modulus
+Succeeds gets_flags count n given = n < modulus
+
+abbrev pub first_of : List (List ℕ) → List ℕ
+first_of received = get_or received 0 []
+
+abbrev pub Gives : Request → (count : ℕ) → (received : List (List ℕ)) → ℤ → Type 0
+Gives q count received (pos n) = Succeeds q count n (length (first_of received))
+Gives q count received (negsuc m) = m < 4095
+
+-- The memory after a call put these bytes at `at`, where it had this much room.
+abbrev pub Filled : Memory → Memory → (at room : ℕ) → List ℕ → Type 0
+Filled m m' at room bytes =
+    ((i : ℕ) → (room ≡ 0) ⊎ ((8 * i + 8 ≤ at) ⊎ (at + room ≤ 8 * i)) → m' i ≡ m i)
+    × ((j : ℕ) → j < length bytes → byte_of m' (at + j) ≡ get_or bytes j 0)
+
+abbrev pub word_of : ℤ → ℕ
+word_of (pos n) = n
+word_of (negsuc m) = 18446744073709551615 - m
+
+abbrev pub marks : List Event → ℕ
+marks h = count is_interrupted (calls_of h)
+
+abbrev pub part_of : Inputs → ℕ → List ℕ
+part_of input part = cond (eqb part 0) (terminated input.arguments) (terminated input.environment)
+
+abbrev pub Later : Type 1
+Later = List Event → Regs → Memory → Type 0
+
+-- `Whole` tells which statuses and whole traces are good. Linux interrupts at most `most` calls.
+mod _ (capacity : ℕ) (input : Inputs) (Whole : ℕ → List Event → Type 0) (most : ℕ) where
+  -- This trace is the start of a good one.
+  abbrev pub Open : List Event → Type 0
+  Open h = (status : ℕ) × (later : List Event) × Whole status (h ++ later)
+
+  abbrev mutual
+    pub Acts : Low → List Event → Regs → Memory → Later → Type 0
+    Acts done h r m Q = Q h r m
+    Acts overflow h r m Q = Unit
+    Acts wrong h r m Q = ⊥
+    Acts (set d e rest) h r m Q = Acts rest h (put d (result r e) r) m Q
+    Acts (fetch d a rest) h r m Q = (r a < capacity) × Acts rest h (put d (m (r a)) r) m Q
+    Acts (write a v rest) h r m Q = (r a < capacity) × Acts rest h r (change m (r a) (worth r v)) Q
+    Acts (when t hit miss rest) h r m Q =
+        cond (holds r t) (Acts hit h r m λ h r m. Acts rest h r m Q) (Acts miss h r m λ h r m. Acts rest h r m Q)
+    Acts (inside first rest) h r m Q = Acts first h r m λ h r m. Acts rest h r m Q
+    Acts (calculate o d a b rest) h r m Q =
+        Acts rest h (put d (kind + computed o (r a % modulus) (r b % modulus)) r) m Q
+    Acts (divide d e a b rest) h r m Q =
+        (0 < r b) × Acts rest h (put e (r a % r b) (put d (r a / r b) r)) m Q
+    Acts (select a cases rest) h r m Q = ActsCase cases (r a) h r m λ h r m. Acts rest h r m Q
+    Acts (leave a) h r m Q = Whole (r a % 256) h
+    Acts (ask q d a b c at n rest) h r m Q =
+        let sent = bytes_from m (r at) (r n) in
+        let it = asked q (r a % modulus) (r b % modulus) (r c) (r n) sent in
+        Takes capacity q (r a % modulus) (r b % modulus) (r at) (r n) sent
+        × Open (h ++ [ requested 0 it ])
+        × ((received : List (List ℕ)) (result : ℤ) (m' : Memory)
+          → (let h' = h ++ [ requested 0 it, replied 0 (record { request = it; received = received; result = result }) ] in
+            Gives q (r n) received result
+            → are_octets (first_of received) ≡ true
+            → Filled m m' (r at) (room_for q (r n)) (first_of received)
+            → marks h' ≤ most
+            → Open h' × Acts rest h' (put d (word_of result) r) m' Q))
+    Acts (input_size d part rest) h r m Q =
+        (r part < 2) × Acts rest h (put d (length (part_of input (r part))) r) m Q
+    Acts (input_byte d part index rest) h r m Q =
+        (r part < 2) × (r index < length (part_of input (r part)))
+        × Acts rest h (put d (get_or (part_of input (r part)) (r index) 0) r) m Q
+    Acts (byte d at rest) h r m Q = (r at < 8 * capacity) × Acts rest h (put d (byte_of m (r at)) r) m Q
+
+    pub ActsCase : Cases → ℕ → List Event → Regs → Memory → Later → Type 0
+    ActsCase (others c) n h r m Q = Acts c h r m Q
+    ActsCase (on key c more) n h r m Q = cond (eqb n key) (Acts c h r m Q) (ActsCase more n h r m Q)
+
+  either : (b : Bool) {X Y V W : Type 0} → (X → V) → (Y → W) → cond b X Y → cond b V W
+  either true one _ it = one it
+  either false _ two it = two it
+
+  mutual
+    -- Code that asks nothing keeps the history.
+    pub acts : (low : Low) (h : List Event) (r : Regs) (m : Memory) (P : Regs → Memory → Type 0) (Q : Later)
+        → ((r : Regs) (m : Memory) → P r m → Q h r m)
+        → Leads capacity low r m P
+        → Acts low h r m Q
+    acts done h r m P Q more it = more r m it
+    acts overflow h r m P Q more it = tt
+    acts wrong h r m P Q more it = it
+    acts (set d e rest) h r m P Q more it = acts rest h _ m P Q more it
+    acts (fetch d a rest) h r m P Q more (small, it) = (small, acts rest h _ m P Q more it)
+    acts (write a v rest) h r m P Q more (small, it) = (small, acts rest h r _ P Q more it)
+    acts (when t hit miss rest) h r m P Q more it =
+        either (holds r t)
+          (acts hit h r m _ (λ h r m. Acts rest h r m Q) (λ r m it. acts rest h r m P Q more it))
+          (acts miss h r m _ (λ h r m. Acts rest h r m Q) (λ r m it. acts rest h r m P Q more it)) it
+    acts (inside first rest) h r m P Q more it =
+        acts first h r m _ (λ h r m. Acts rest h r m Q) (λ r m it. acts rest h r m P Q more it) it
+    acts (calculate o d a b rest) h r m P Q more it = acts rest h _ m P Q more it
+    acts (divide d e a b rest) h r m P Q more (some_, it) = (some_, acts rest h _ m P Q more it)
+    acts (select a cases rest) h r m P Q more it =
+        acts_case cases (r a) h r m _ (λ h r m. Acts rest h r m Q) (λ r m it. acts rest h r m P Q more it) it
+    acts (leave _) h r m P Q more never = absurd never
+    acts (ask _ _ _ _ _ _ _ _) h r m P Q more never = absurd never
+    acts (input_size _ _ _) h r m P Q more never = absurd never
+    acts (input_byte _ _ _ _) h r m P Q more never = absurd never
+    acts (byte _ _ _) h r m P Q more never = absurd never
+
+    pub acts_case : (cases : Cases) (n : ℕ) (h : List Event) (r : Regs) (m : Memory) (P : Regs → Memory → Type 0) (Q : Later)
+        → ((r : Regs) (m : Memory) → P r m → Q h r m)
+        → LeadsCase capacity cases n r m P
+        → ActsCase cases n h r m Q
+    acts_case (others c) n h r m P Q more it = acts c h r m P Q more it
+    acts_case (on key c rest) n h r m P Q more it =
+        either (eqb n key) (acts c h r m P Q more) (acts_case rest n h r m P Q more) it
