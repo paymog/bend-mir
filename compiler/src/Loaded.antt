@@ -1,0 +1,428 @@
+-- Linux's loader puts the arguments and the environment where the program looks for them.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from BendMir.Acts use part_of
+from BendMir.Inputs use HasInputs
+from BendMir.Emit use crate_of, limits
+from RattleGuarantees.Crates use link
+from RattleIntegers.Integer use pos
+from RattleLanguage.Layout.Scalars use int_layout, pointer_layout
+from RattleLinux.SystemCalls use linux_calls
+from RattleLinuxHost.Statics {0} use
+    bounds_first, bounds_static, bytes_first, bytes_static, first_of, pointers_static, with_three
+from RattleDescriptions.Io.Inputs {0} use
+    AreStrings, bounds_type, bounds_value, byte_value, bytes_type, bytes_value, input_bounds
+from RattleTriples.Locations use offset_by
+from RattleLinuxInputs.Inputs use Inputs, input_bytes, terminated
+from RattleDenotation.Context use Context, type_layout
+from RattleDenotation.Program use Program
+from RattleLanguage.Bytes use Bytes, digits, from_offset, in_range, number_bytes, overwrite, range
+from RattleLanguage.Layout use Layout
+from RattleLanguage.Layout.Shapes use aggregate_layout, array_shape, elements, encode_fields
+from RattleLanguage.Options use all, bind, only_if
+from RattleLanguage.Proofs.Bytes use
+    overwrite_inside, overwrite_outside, read_written_number, read_written_provenance, same_type_iff
+from RattleLanguage.Syntax use Constant, Function, Static, StaticId, Ty, u8
+from RattleLanguage.Target use Target, address_space, little_endian, max_type_size, x86_64
+from RattleLanguage.Types use Concrete, Declarations, array_of
+from RattleLanguage.Value use
+    Pointer, Value, Values, aggregate, fits, no_provenance, ptr, to_bits, to_block, to_values, uninit
+from RattleMachine.Statics use Placement, add_static, add_statics, initial_memory, value_of_constant
+from RattleMemory.Memory use Block, Memory, holds_static, is_clear_of, load_bytes, new_block, pointer_into, static
+from RattleMemory.Result use Result, assume, done, require, required, ◌>>=◌, ◌>>◌
+use native.Bool
+from native.Bool use eqb, leb, ltb
+from native.List use get_elem?, get_or, length, length-append
+use BendMir.Calls
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Option use Option, none, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- What a successful step did
+
+was_done : {A B : Type 0} (r : Result A) (next : A → Result B) (y : B)
+    → (r >>= next) ≡ done y
+    → (a : A) × (r ≡ done a) × (next a ≡ done y)
+was_done (done a) next y e = (a, refl, e)
+was_done _ next y e = absurd (cc only e)
+
+was_there : {A B : Type 0} (o : Option A) (next : A → Result B) (y : B)
+    → (required o >>= next) ≡ done y
+    → (a : A) × (o ≡ some a) × (next a ≡ done y)
+was_there (some a) next y e = (a, refl, e)
+was_there none next y e = absurd (cc only e)
+
+was_true : {B : Type 0} (t : Bool) (next : Result B) (y : B)
+    → (require t >> next) ≡ done y
+    → (t ≡ true) × (next ≡ done y)
+was_true true next y e = (refl, e)
+was_true false next y e = absurd (cc only e)
+
+was_assumed : {B : Type 0} (t : Bool) (next : Result B) (y : B)
+    → (assume t >> next) ≡ done y
+    → (t ≡ true) × (next ≡ done y)
+was_assumed true next y e = (refl, e)
+was_assumed false next y e = absurd (cc only e)
+
+same_done : {A : Type 0} (a b : A) → ◌≡◌ {A = Result A} (done a) (done b) → a ≡ b
+same_done a b e = cc only e
+
+was_found : {A B : Type 0} (o : Option A) (next : A → Option B) (y : B)
+    → bind o next ≡ some y
+    → (a : A) × (o ≡ some a) × (next a ≡ some y)
+was_found (some a) next y e = (a, refl, e)
+was_found none next y e = absurd (cc only e)
+
+was_kept : {A : Type 0} (t : Bool) (a b : A) → only_if t a ≡ some b → (t ≡ true) × (a ≡ b)
+was_kept true a b e = (refl, some-injective a b e)
+was_kept false a b e = absurd (cc only e)
+
+-- ---- One static
+
+mod _ (P : Program) (placement : Placement P.declarations.target) where
+  abbrev here_ : Context
+  here_ = record { declarations = P.declarations; environment = [] }
+
+  abbrev pub item_of : StaticId → Ty → Constant → Static
+  item_of id ty initial = record { id = id; terms = []; type = ty; initial = initial; writable = false }
+
+  abbrev contents_of : Static → Context → Layout → Option Bytes
+  contents_of item context layout =
+      bind (value_of_constant P placement item.id context item.initial) (layout.encode (placement.of_nans item.id))
+
+  abbrev pub block_of : StaticId → (length_ : ℕ) → Bytes → Block
+  block_of id length_ bytes =
+      let r = range (placement.of_static id) length_ in
+      record (new_block (static id) r (overwrite r bytes λ _. uninit)) { writable = false }
+
+  pub record Added (id : StaticId) (ty : Ty) (initial : Constant) (memory later : Memory) : Type 0 where
+    pub layout : Layout
+    pub bytes : Bytes
+    pub laid_out : type_layout here_ ty ≡ some layout
+    pub encoded : contents_of (item_of id ty initial) here_ layout ≡ some bytes
+    pub aligned : placement.of_static id % layout.align ≡ 0
+    pub below : placement.of_static id + layout.size < address_space P.declarations.target
+    pub is : memory ++ [ block_of id layout.size bytes ] ≡ later
+
+  pub was_added : (id : StaticId) (ty : Ty) (initial : Constant) (memory later : Memory)
+      → add_static P placement contents_of (item_of id ty initial) memory ≡ done later
+      → Added id ty initial memory later
+  was_added id ty initial memory later e =
+      let fresh_ = was_true (all (λ old. not (holds_static id old)) memory) _ later e in
+      let layout = was_there (type_layout here_ ty) _ later fresh_.1 in
+      let bytes = was_there (contents_of (item_of id ty initial) here_ layout.0) _ later layout.2 in
+      let start = placement.of_static id in
+      let r = range start layout.0.size in
+      let block = block_of id layout.0.size bytes.0 in
+      let allocated = was_done _ _ later bytes.2 in
+      let one = was_assumed (ltb 0 start && eqb (start % layout.0.align) 0) _ allocated.0 allocated.1 in
+      let two = was_assumed (ltb (start + layout.0.size) (address_space P.declarations.target)) _ allocated.0 one.1 in
+      let three = was_assumed (all (is_clear_of r) memory) _ allocated.0 two.1 in
+      record {
+        layout = layout.0;
+        bytes = bytes.0;
+        laid_out = layout.1;
+        encoded = bytes.1;
+        aligned = (native.Bool.eqb-eq-true_iff _ 0).0 (BendMir.Calls.both (ltb 0 start) _ one.0).1;
+        below = (native.Bool.ltb-eq-true_iff _ _).0 two.0;
+        is = ap (λ z. z.1) (same_done _ _ three.1) ∙ same_done _ _ allocated.2;
+      }
+
+  pub chain : (x y z : Static) (statics : Memory)
+      → add_statics P placement contents_of [ x, y, z ] [] ≡ done statics
+      → (m1 : Memory) × (m2 : Memory) × (add_static P placement contents_of x [] ≡ done m1)
+        × (add_static P placement contents_of y m1 ≡ done m2) × (add_static P placement contents_of z m2 ≡ done statics)
+  chain x y z statics e =
+      let more = λ (items : List Static) (memory : Memory). add_statics P placement contents_of items memory in
+      let first = was_done (add_static P placement contents_of x []) (more [ y, z ]) statics e in
+      let second = was_done (add_static P placement contents_of y first.0) (more [ z ]) statics first.2 in
+      let third = was_done (add_static P placement contents_of z second.0) (more []) statics second.2 in
+      (first.0, second.0, first.1, second.1, third.1 ∙ third.2)
+
+  abbrev pub read_at : StaticId → (length_ : ℕ) → Bytes → (at n : ℕ) → Bytes
+  read_at id length_ bytes at n =
+      overwrite (range 0 n) (from_offset (placement.of_static id + at) (block_of id length_ bytes).contents) λ _. uninit
+
+  loads_block : (id length_ : ℕ) (bytes : Bytes) (statics : List Block) (k at n align : ℕ)
+      → get_elem? statics k ≡ some (block_of id length_ bytes)
+      → 0 < n
+      → at + n ≤ length_
+      → (placement.of_static id + at) % align ≡ 0
+      → load_bytes statics (pointer_into k (placement.of_static id + at)) n align ≡ done (read_at id length_ bytes at n)
+  loads_block id length_ bytes statics k at n align there some_ inside aligned =
+      let start = placement.of_static id in
+      let above : leb start (start + at) ≡ true = (native.Bool.leb-eq-true_iff _ _).1 omega in
+      let below : leb (start + at + n) (start + length_) ≡ true = (native.Bool.leb-eq-true_iff _ _).1 (omega only inside) in
+      rw ((native.Bool.eqb-eq-true_iff _ 0).1 aligned, (native.Bool.eqb-eq-false_iff n 0).1 (omega only some_), there, above, below) refl
+
+  read_is : (id length_ : ℕ) (bytes : Bytes) (at n j : ℕ) → at + n ≤ length_ → j < n
+      → read_at id length_ bytes at n j ≡ bytes (at + j)
+  read_is id length_ bytes at n j inside less =
+      let start = placement.of_static id in
+      ap (read_at id length_ bytes at n) {x = j} {y = 0 + j} omega
+      ∙ overwrite_inside (range 0 n) (from_offset (start + at) (block_of id length_ bytes).contents) (λ _. uninit) j less
+      ∙ ap (block_of id length_ bytes).contents {x = start + at + j} {y = start + (at + j)} omega
+      ∙ overwrite_inside (range start length_) bytes (λ _. uninit) (at + j) (omega only (inside, less))
+
+-- ---- The bytes of an array
+
+mod _ {A : Type 0} (element : Layout) (value : A → Value) (bytes_of : A → Bytes) (Good : A → Type 0)
+    (gives : (nans : ℕ) (a : A) (out : Bytes) → element.encode nans (value a) ≡ some out → (out ≡ bytes_of a) × Good a) where
+  fields_at : (nans start : ℕ) (items : List A) (out : Bytes)
+      → encode_fields nans (elements element start (length items)) (to_values (map value items)) ≡ some out
+      → (k : ℕ) → k < length items → (otherwise : A)
+      → Good (get_or items k otherwise)
+        × ((j : ℕ) → j < element.size → out (start + k * element.size + j) ≡ bytes_of (get_or items k otherwise) j)
+  fields_at nans start [] out e k less _ = absurd (omega only less)
+  fields_at nans start (a ∷ items) out e zero _ otherwise =
+      let one = was_found (element.encode (nans / 256 ^ start) (value a)) _ out e in
+      let two = was_found (encode_fields nans (elements element (start + element.size) (length items)) (to_values (map value items))) _ out one.2 in
+      let is = some-injective _ out two.2 in
+      let head_ = gives _ a one.0 one.1 in
+      (head_.1, λ j inside.
+        ap out {x = start + 0 * element.size + j} {y = start + j} omega
+        ∙ sym (λ i. is i (start + j))
+        ∙ overwrite_inside (range start element.size) one.0 two.0 j inside
+        ∙ λ i. head_.0 i j)
+  fields_at nans start (a ∷ items) out e (suc k) less otherwise =
+      let one = was_found (element.encode (nans / 256 ^ start) (value a)) _ out e in
+      let two = was_found (encode_fields nans (elements element (start + element.size) (length items)) (to_values (map value items))) _ out one.2 in
+      let is = some-injective _ out two.2 in
+      let size_ = element.size in
+      let later = fields_at nans (start + size_) items two.0 two.1 k (omega only less) otherwise in
+      (later.0, λ j inside.
+        let more : suc k * size_ ≡ size_ + k * size_ = grind in
+        let p = k * size_ in
+        let at_ : start + suc k * size_ + j ≡ start + size_ + p + j = omega only more in
+        let past : ltb (start + size_ + p + j) (start + size_) ≡ false =
+          (native.Bool.ltb-eq-false_iff _ _).1 omega in
+        ap out at_
+        ∙ sym (λ i. is i (start + size_ + p + j))
+        ∙ overwrite_outside (range start size_) one.0 two.0 (start + size_ + p + j)
+            (rw (past) (never (leb start (start + size_ + p + j))))
+        ∙ later.1 j inside)
+    where
+      never : (b : Bool) → (b && false) ≡ false
+      never true = refl
+      never false = refl
+
+-- The bytes of an array that the program can hold.
+mod _ (declarations : Declarations) where
+  abbrev context_ : Context
+  context_ = record { declarations = declarations; environment = [] }
+
+  array_bytes : (c : Concrete) (element : Layout) (count nans : ℕ) (values : Values) (layout : Layout) (out : Bytes)
+      → (bind (only_if (leb (count * element.size) (max_type_size declarations.target)) (array_shape element count))
+          λ shape. some (aggregate_layout declarations.target c shape)) ≡ some layout
+      → layout.encode nans (aggregate c 0 values) ≡ some out
+      → (layout.size ≡ count * element.size) × (layout.align ≡ element.align)
+        × (encode_fields nans (elements element 0 count) values ≡ some out)
+  array_bytes c element count nans values layout out found encoded =
+      let shape = was_found (only_if (leb (count * element.size) (max_type_size declarations.target)) (array_shape element count))
+        (λ shape. some (aggregate_layout declarations.target c shape)) layout found in
+      let is = (was_kept (leb (count * element.size) (max_type_size declarations.target)) (array_shape element count) shape.0 shape.1).1 in
+      let same_ : aggregate_layout declarations.target c (array_shape element count) ≡ layout =
+        ap (aggregate_layout declarations.target c) is ∙ some-injective _ layout shape.2 in
+      let now = subst (λ (l : Layout). l.encode nans (aggregate c 0 values) ≡ some out) (sym same_) encoded in
+      (ap (λ (l : Layout). l.size) (sym same_), ap (λ (l : Layout). l.align) (sym same_),
+        kept (encode_fields nans (elements element 0 count) values) (rw ((same_type_iff c c).1 refl) at now))
+    where
+      kept : (o : Option Bytes) → bind o (λ b. some b) ≡ some out → o ≡ some out
+      kept (some _) e = e
+      kept none e = e
+
+-- ---- The two kinds of elements
+
+abbrev byte_layout : Layout
+byte_layout = int_layout x86_64 u8
+
+abbrev address_layout : Layout
+address_layout = pointer_layout x86_64 1
+
+byte_gives : (nans n : ℕ) (out : Bytes) → byte_layout.encode nans (Value.int u8 (pos n)) ≡ some out
+    → (out ≡ digits n no_provenance) × n < 256
+byte_gives nans n out e =
+    let it = was_kept (fits u8 (pos n)) (number_bytes little_endian 1 (to_bits u8 (pos n)) no_provenance) out e in
+    let small : n < 256 = (let fits_ = it.0 in grind_qf only fits_) in
+    let same_ : to_bits u8 (pos n) ≡ n = grind_qf only small in
+    (sym it.1 ∙ ap (λ n. digits n no_provenance) same_, small)
+
+address_gives : {A : Type 0} (to : A → Pointer) (nans : ℕ) (a : A) (out : Bytes) → address_layout.encode nans (ptr (to a)) ≡ some out
+    → (out ≡ digits (to a).address (to a).provenance) × (to a).address < 256 ^ 8
+address_gives to nans a out e =
+    let p = to a in
+    let it = was_kept (leb 1 p.address && ltb p.address (256 ^ 8)) (number_bytes little_endian 8 p.address p.provenance) out e in
+    (sym it.1, (native.Bool.ltb-eq-true_iff _ _).0 (BendMir.Calls.both (leb 1 p.address) _ it.0).1)
+
+from_first : (c : Concrete) (o : Option Value) (v : Value)
+    → (bind {B = Concrete × Value} o λ v. some (c, v)) ≡ some (c, v) → o ≡ some v
+from_first c (some w) v e = ap some (λ i. (some-injective (c, w) (c, v) e i).1)
+from_first c none v e = absurd (cc only e)
+
+early : (a b : List ℕ) (i : ℕ) → i < length a → get_or (a ++ b) i 0 ≡ get_or a i 0
+early [] b i less = absurd (omega only less)
+early (n ∷ a) b zero _ = refl
+early (n ∷ a) b (suc i) less = early a b i (omega only less)
+
+late : (a b : List ℕ) (i : ℕ) → get_or (a ++ b) (length a + i) 0 ≡ get_or b i 0
+late [] b i = ap (λ (i : ℕ). get_or b i 0) {x = 0 + i} {y = i} omega
+late (n ∷ a) b i = ap (λ (i : ℕ). get_or (n ∷ (a ++ b)) i 0) {x = suc (length a) + i} {y = suc (length a + i)} omega ∙ late a b i
+
+in_bytes : (input : Inputs) (k : ℕ) → k < 3
+    → get_or (input_bounds input) k (true, 0)
+      ≡ (true, get_or [ 0, length (terminated input.arguments), length (input_bytes input) ] k 0)
+in_bytes input zero _ = refl
+in_bytes input (suc zero) _ = refl
+in_bytes input (suc (suc zero)) _ = refl
+in_bytes input (suc (suc (suc k))) less = absurd (omega only less)
+
+-- ---- The program's three statics
+
+mod _ (f : Function) (input : Inputs) where
+  abbrev base : Program
+  base = link x86_64 limits linux_calls [ crate_of f ]
+
+  abbrev P : Program
+  P = with_three input base
+
+  mod _ (placement : Placement P.declarations.target) (are_strings : AreStrings input) where
+    pub record Three (statics : List Block) : Type 0 where
+      pub bytes : Bytes
+      pub bounds : Bytes
+      pub middle : Block
+      pub other : holds_static 2001 middle ≡ false
+      pub is : statics ≡ [ block_of P placement 2000 (length (input_bytes input)) bytes, middle, block_of P placement 2001 48 bounds ]
+      pub aligned : placement.of_static 2001 % 8 ≡ 0
+      pub bytes_below : placement.of_static 2000 + length (input_bytes input) < 256 ^ 8
+      pub bounds_below : placement.of_static 2001 + 48 < 256 ^ 8
+      pub byte_at : (k : ℕ) → k < length (input_bytes input)
+          → (bytes k ≡ digits (get_or (input_bytes input) k 0) no_provenance 0) × get_or (input_bytes input) k 0 < 256
+      pub bound_at : (k : ℕ) → k < 3
+          → let to = placement.of_static 2000 + get_or [ 0, length (terminated input.arguments), length (input_bytes input) ] k 0 in
+            (to < 256 ^ 8) × ((j : ℕ) → j < 8 → bounds (8 * k + j) ≡ digits to (to_block 0) j)
+
+    from_added : (statics m1 m2 : List Block)
+        → Added P placement 2000 (bytes_static input).type (bytes_static input).initial [] m1
+        → Added P placement 2002 (pointers_static input).type (pointers_static input).initial m1 m2
+        → Added P placement 2001 (bounds_static input).type (bounds_static input).initial m2 statics
+        → Three statics
+    from_added statics m1 m2 a b c =
+        let items = input_bytes input in
+        let start = placement.of_static 2000 in
+        let list = first_of P placement 2002 1 in
+        let to = λ (bound : Bool × ℕ). offset_by (cond bound.0 (first_of P placement 2000 0) list) bound.1 in
+        let value_a = from_first (bytes_type input) (value_of_constant P placement 2000 (here_ P placement) (bytes_static input).initial) (bytes_value input) (bytes_first P placement input are_strings) in
+        let value_c = from_first bounds_type (value_of_constant P placement 2001 (here_ P placement) (bounds_static input).initial) (bounds_value input (first_of P placement 2000 0) list)
+          (bounds_first P placement input 0 refl 1 refl) in
+        let encoded_a = subst (λ (o : Option Value). bind o (a.layout.encode (placement.of_nans 2000)) ≡ some a.bytes) value_a a.encoded in
+        let encoded_c = subst (λ (o : Option Value). bind o (c.layout.encode (placement.of_nans 2001)) ≡ some c.bytes) value_c c.encoded in
+        let array_a = array_bytes P.declarations (bytes_type input) byte_layout (length items) (placement.of_nans 2000)
+          (to_values (map byte_value items)) a.layout a.bytes a.laid_out encoded_a in
+        let array_c = array_bytes P.declarations bounds_type address_layout 6 (placement.of_nans 2001)
+          (to_values (map (λ bound. ptr (to bound)) (input_bounds input))) c.layout c.bytes c.laid_out encoded_c in
+        let size_a : a.layout.size ≡ length items = array_a.0 ∙ omega in
+        let fields_a = fields_at byte_layout byte_value (λ n. digits n no_provenance) (λ n. n < 256) byte_gives
+          (placement.of_nans 2000) 0 items a.bytes array_a.2 in
+        let fields_c = fields_at address_layout (λ bound. ptr (to bound)) (λ bound. digits (to bound).address (to bound).provenance)
+          (λ bound. (to bound).address < 256 ^ 8) (address_gives to) (placement.of_nans 2001) 0 (input_bounds input) c.bytes array_c.2 in
+        record {
+          bytes = a.bytes;
+          bounds = c.bytes;
+          middle = block_of P placement 2002 b.layout.size b.bytes;
+          other = refl;
+          is = sym c.is
+            ∙ ap (λ (m : List Block). m ++ [ block_of P placement 2001 c.layout.size c.bytes ]) (sym b.is ∙
+                ap (λ (m : List Block). m ++ [ block_of P placement 2002 b.layout.size b.bytes ]) (sym a.is))
+            ∙ ap (λ (n : ℕ). [ block_of P placement 2000 n a.bytes, block_of P placement 2002 b.layout.size b.bytes,
+                block_of P placement 2001 c.layout.size c.bytes ]) size_a
+            ∙ ap (λ (n : ℕ). [ block_of P placement 2000 (length items) a.bytes, block_of P placement 2002 b.layout.size b.bytes,
+                block_of P placement 2001 n c.bytes ]) array_c.0;
+          aligned = subst (λ (n : ℕ). placement.of_static 2001 % n ≡ 0) array_c.1 c.aligned;
+          bytes_below = subst (λ (n : ℕ). start + n < 256 ^ 8) size_a a.below;
+          bounds_below = subst (λ (n : ℕ). placement.of_static 2001 + n < 256 ^ 8) array_c.0 c.below;
+          byte_at = λ k less. let it = fields_a k less 0 in
+            (ap a.bytes {x = k} {y = 0 + k * 1 + 0} omega ∙ it.1 0 omega, it.0);
+          bound_at = λ k less.
+            let it = fields_c k (omega only less) (true, 0) in
+            let now = subst (λ (bound : Bool × ℕ). (to bound).address < 256 ^ 8
+              × ((j : ℕ) → j < 8 → c.bytes (0 + k * 8 + j) ≡ digits (to bound).address (to bound).provenance j)) (in_bytes input k less) it in
+            (now.0, λ j inside. ap c.bytes {x = 8 * k + j} {y = 0 + k * 8 + j} omega ∙ now.1 j inside);
+        }
+
+    pub three : (statics : List Block) → initial_memory P placement ≡ done statics → Three statics
+    three statics e =
+        let after_check = was_done (add_statics P placement (λ _ _ _. some λ _. uninit) P.statics [])
+          (λ _. add_statics P placement (contents_of P placement) P.statics []) statics e in
+        let it = chain P placement (bytes_static input) (pointers_static input) (bounds_static input) statics after_check.2 in
+        from_added statics it.0 it.1
+          (was_added P placement 2000 (bytes_static input).type (bytes_static input).initial [] it.0 it.2)
+          (was_added P placement 2002 (pointers_static input).type (pointers_static input).initial it.0 it.1 it.3)
+          (was_added P placement 2001 (bounds_static input).type (bounds_static input).initial it.1 statics it.4)
+
+    abbrev spots : ℕ → ℕ
+    spots i = placement.of_static 2000 + get_or [ 0, length (terminated input.arguments), length (input_bytes input) ] i 0
+
+    abbrev all_of : length (input_bytes input) ≡ length (terminated input.arguments) + length (terminated input.environment)
+    all_of = length-append (terminated input.arguments) (terminated input.environment)
+
+    next_ : (part : ℕ) → part < 2 → spots (part + 1) ≡ spots part + length (part_of input part)
+    next_ zero _ = omega
+    next_ (suc zero) _ = omega only all_of
+    next_ (suc (suc _)) less = absurd (omega only less)
+
+    within_ : (part index : ℕ) → part < 2 → index < length (part_of input part)
+        → (k : ℕ) × (spots part + index ≡ placement.of_static 2000 + k) × (k < length (input_bytes input))
+          × (get_or (input_bytes input) k 0 ≡ get_or (part_of input part) index 0)
+    within_ zero index _ less =
+        (index, omega, omega only (all_of, less), early (terminated input.arguments) (terminated input.environment) index less)
+    within_ (suc zero) index _ less =
+        (length (terminated input.arguments) + index, omega, omega only (all_of, less),
+          late (terminated input.arguments) (terminated input.environment) index)
+    within_ (suc (suc _)) _ less _ = absurd (omega only less)
+
+    from_three : (statics : List Block) → Three statics → HasInputs statics input
+    from_three statics it =
+        let items = input_bytes input in
+        let first = block_of P placement 2000 (length items) it.bytes in
+        let last = block_of P placement 2001 48 it.bounds in
+        let all_three : List Block = [ first, it.middle, last ] in
+        subst (λ (s : List Block). HasInputs s input) {x = all_three} {y = statics} (sym it.is) (record {
+          at_bounds = 2;
+          at_bytes = 0;
+          bounds = last;
+          bytes = first;
+          spots = spots;
+          found = rw (it.other) refl;
+          bounds_there = refl;
+          bytes_there = refl;
+          next = next_;
+          small = λ i less. (it.bound_at i less).0;
+          bounds_small = let under = it.bounds_below in omega only under;
+          points = λ i less.
+            let to = it.bound_at i less in
+            let agrees = λ (j : ℕ) (inside : j < 8).
+              read_is P placement 2001 48 it.bounds (8 * i) 8 j (omega only less) inside ∙ to.1 j inside in
+            (read_at P placement 2001 48 it.bounds (8 * i) 8,
+              loads_block P placement 2001 48 it.bounds all_three 2 (8 * i) 8 8 refl omega (omega only less)
+                (let even = it.aligned in omega only even),
+              read_written_number little_endian 8 (spots i) (to_block 0) _ to.0 agrees,
+              read_written_provenance little_endian 8 (spots i) (to_block 0) _ omega agrees);
+          holds = λ part index less inside.
+            let at_ = within_ part index less inside in
+            let given = read_at P placement 2000 (length items) it.bytes at_.0 1 in
+            let byte_ = it.byte_at at_.0 at_.2 in
+            let n = get_or items at_.0 0 in
+            let agrees = λ (j : ℕ) (one : j < 1).
+              read_is P placement 2000 (length items) it.bytes at_.0 1 j (omega only at_.2) one
+              ∙ ap it.bytes {x = at_.0 + j} {y = at_.0} (omega only one) ∙ byte_.0
+              ∙ ap (digits n no_provenance) {x = 0} {y = j} (omega only one) in
+            (given,
+              ap (λ a. load_bytes all_three (pointer_into 0 a) 1 1) at_.1
+                ∙ loads_block P placement 2000 (length items) it.bytes all_three 0 at_.0 1 1 refl omega (omega only at_.2) omega,
+              read_written_number little_endian 1 n no_provenance given (byte_.1) agrees ∙ ap some at_.3,
+              subst (λ n. n < 256) at_.3 byte_.1);
+        })
+
+    pub has_inputs : (statics : List Block) → initial_memory P placement ≡ done statics → HasInputs statics input
+    has_inputs statics e = from_three statics (three statics e)
