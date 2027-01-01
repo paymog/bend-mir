@@ -1,309 +1,201 @@
--- A call that Bend evaluates to a number makes the block code end with that number.
+-- The block code of a program does what Bend's evaluation does, from its first routine and in each closure.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ
 from Prim.Native.String use String
-from BendMir.Bend use Argument, Book, Evaluates, Term, app, get, once, ref, same, spine
-from BendMir.Big use all_fit
-from BendMir.Bits use bits as binary
+from BendMir.Bend use Book, Term, ref, same
 from BendMir.Calls use both as split_and
-from BendMir.Code use
-    Code, Word, body_of, count_up, body_with, constant, function_code, is_sound, is_usable,
-    all_usable, numbered, u32, wrapper
-from BendMir.Emit use Name, Routine, callees, gather, is_among, is_closed, routines_of
-from BendMir.Env use
-    Calls, Enters, Env, Gives, Head, Heads, Invokes, PartGives, Trees, Value, bare, named, number,
-    word_value
-from BendMir.Evaluation use gives_number, with_base
-from BendMir.Follow use constant_ok, trees_ok
-from BendMir.Machine use Ends, Slots, empty, in_order, state
-from BendMir.Numbers use u32_term
-from BendMir.Packing use number_word, word_for
-from BendMir.Registers use modulus
-from BendMir.Represents use Rep, RepAll, RepEnv, RepSlot, is_whole, only_word, sound_whole
+from BendMir.Code use Code, Word, body_of, function_code, is_sound
+from BendMir.Emit use Name, Routine, callees, gather, is_among, is_closed, is_seen, routines_of, turned
+from BendMir.Env use Calls, Enters, Env, Gives, Value, bare
+from BendMir.Follow use Goes, closure_entry, enters_ok, trees_ok
+from BendMir.Index use Index, emptied, fork, bucket, index_of, insert, is_before, near
+from BendMir.Machine use Ends, Heap, Slots, empty, into_word, state
+from BendMir.Near use Thinned, dropped, kept, near_get, near_kept, nothing_left
 from BendMir.Operators use same_is
-from BendMir.Simulate use operate_at
-from BendMir.Words use word_of
+from BendMir.Represents use Rep, RepAll, RepEnv, is_whole, sound_whole
 from native-text.TextPositions use compare_refl
 from native.Bool use eqb, eqb-eq-true_iff
-from native.List use length
 from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
-from std.List use List, [], append_assoc, append-nil, map, ◌++◌, ◌∷◌
-from std.Option use some
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
-abbrev pub numbers : List ℕ → List Argument
-numbers = map λ n. (once, u32_term n)
-
-abbrev pub number_words : List ℕ → List Word
-number_words = map λ n. (0, u32 n)
-
-abbrev pub AllSmall : List ℕ → Type 0
-AllSmall [] = Unit
-AllSmall (n ∷ rest) = (n < modulus) × AllSmall rest
-
--- ---- The constant of a number
-
-digits_same : (xs : List Bool) → constant (word_of xs) ≡ word_for (word_value xs)
-digits_same [] = refl
-digits_same (true ∷ rest) = rw (digits_same rest) refl
-digits_same (false ∷ rest) = rw (digits_same rest) refl
-
-number_constant : (n : ℕ) → n < modulus → constant (u32_term n) ≡ some (0, u32 n)
-number_constant n small =
-    (let is = digits_same (binary n) in rw is refl) ∙ number_word n small
-
 abbrev pub code_of : Book → String → ℕ → Code
-code_of book k n = function_code book (body_of book k) n
+code_of book k n = function_code (index_of book) (body_of (near (index_of book) k) k) n
 
--- ---- What the arguments of a call give
-
-mod _ (book : Book) (exists : String → ℕ → Bool) where
-  data Words : List Word → List Value → Type 0 where
-    w_none : Words [] []
-    w_some : (w : Word) (V : Value) (ws : List Word) (Vs : List Value)
-        → Rep book exists empty w V
-        → Words ws Vs
-        → Words (w ∷ ws) (V ∷ Vs)
-
-  one_more : {ws : List Word} {Vs : List Value} (w : Word) (V : Value)
-      → Words ws Vs
-      → Rep book exists empty w V
-      → Words (ws ++ [ w ]) (Vs ++ [ V ])
-  one_more w V Words.w_none it = Words.w_some w V [] [] it Words.w_none
-  one_more w V (Words.w_some v U ws Vs first rest) it =
-      Words.w_some v U _ _ first (one_more w V rest it)
-
-  in_slots : {ws : List Word} {Vs : List Value} (g : Slots) (bound first : ℕ)
-      → ((i : ℕ) → g (first + i) ≡ in_order ws i)
-      → first + length ws ≤ bound
-      → Words ws Vs
-      → RepAll book exists empty g bound (numbered first (length ws)) Vs
-  in_slots g bound first at_ room Words.w_none = RepAll.a_none g bound
-  in_slots g bound first at_ room (Words.w_some w V ws Vs it rest) =
-      RepAll.a_some g bound (some first) V _ Vs
-        (RepSlot.s_live g bound first V (omega only room)
-          (subst (λ w. Rep book exists empty w V)
-            (sym (let is : first ≡ first + 0 = omega in ap g is ∙ at_ 0)) it))
-        (in_slots g bound (suc first)
-          (λ i. let is : suc first + i ≡ first + suc i = omega in ap g is ∙ at_ (suc i))
-          (omega only room) rest)
-
-  -- What a function applied to these numbers gives.
-  record Applied (f : Term) (k : String) (ws : List Word) : Type 0 where
-    head : (E : Env) (H : Head) (Vs : List Value)
-        → Heads book f E H Vs
-        → (H ≡ named k) × Words ws Vs
-    value : (E : Env) (V : Value)
-        → Gives book f E V
-        → (Vs : List Value) × Words ws Vs × Calls book k Vs V
-
-  of_name : (k : String) → Applied (ref k) k []
-  of_name k = record { head = head_; value = value_; }
-    where
-      head_ : (E : Env) (H : Head) (Vs : List Value)
-          → Heads book (ref k) E H Vs
-          → (H ≡ named k) × Words [] Vs
-      head_ _ _ _ (Heads.h_ref _ _) = (refl, Words.w_none)
-      head_ _ _ _ (Heads.h_node _ _ never) = absurd (false≢true never)
-      head_ _ _ _ (Heads.h_other _ _ _ never _) = absurd (false≢true never)
-      value_ : (E : Env) (V : Value)
-          → Gives book (ref k) E V
-          → (Vs : List Value) × Words [] Vs × Calls book k Vs V
-      value_ _ _ (Gives.g_ref _ _ _ it) = ([], Words.w_none, it)
-      value_ _ _ (Gives.g_node _ _ never) = absurd (false≢true never)
-      value_ _ _ (Gives.g_type _ _ never) = absurd (false≢true never)
-
-  of_app : (f : Term) (k : String) (ws : List Word) (n : ℕ)
-      → n < modulus
-      → Applied f k ws
-      → Applied (app once f (u32_term n)) k (ws ++ [ (0, u32 n) ])
-  of_app f k ws n small it = record { head = head_; value = value_; }
-    where
-      part : (E : Env) (V : Value) → PartGives book once (u32_term n) E V → Rep book exists empty (0, u32 n) V
-      part E V (PartGives.p_live _ _ _ _ _ given) =
-          constant_ok book exists (0, u32 n) empty (u32_term n) E V (0, u32 n) (number_constant n small) given
-      part E V (PartGives.p_dead _ _ _ never) = absurd (false≢true (sym never))
-      head_ : (E : Env) (H : Head) (Vs : List Value)
-          → Heads book (app once f (u32_term n)) E H Vs
-          → (H ≡ named k) × Words (ws ++ [ (0, u32 n) ]) Vs
-      head_ E H Vs (Heads.h_app _ _ _ _ _ Ys V _ first second is) =
-          let before = it.head E H Ys first in
-          (before.0, subst (Words (ws ++ [ (0, u32 n) ])) (sym is) (one_more _ V before.1 (part E V second)))
-      head_ _ _ _ (Heads.h_node _ _ never) = absurd (false≢true never)
-      head_ _ _ _ (Heads.h_other _ _ _ never _) = absurd (false≢true never)
-      called : (H : Head) (Vs : List Value) (V : Value) → H ≡ named k → Invokes book H Vs V → Calls book k Vs V
-      called H Vs V is by_ = inner (subst (λ H. Invokes book H Vs V) is by_)
-        where
-          inner : Invokes book (named k) Vs V → Calls book k Vs V
-          inner (Invokes.i_named _ _ _ calls) = calls
-      value_ : (E : Env) (V : Value)
-          → Gives book (app once f (u32_term n)) E V
-          → (Vs : List Value) × Words (ws ++ [ (0, u32 n) ]) Vs × Calls book k Vs V
-      value_ E V (Gives.g_app _ _ _ _ H Vs _ heads by_) =
-          let known = head_ E H Vs heads in (Vs, known.1, called H Vs V known.0 by_)
-      value_ _ _ (Gives.g_node _ _ never) = absurd (false≢true never)
-      value_ _ _ (Gives.g_type _ _ never) = absurd (false≢true never)
-
-  of_spine : (ns : List ℕ) (f : Term) (k : String) (ws : List Word)
-      → AllSmall ns
-      → Applied f k ws
-      → Applied (spine f (numbers ns)) k (ws ++ number_words ns)
-  of_spine [] f k ws _ it = subst (Applied f k) (sym (append-nil ws)) it
-  of_spine (n ∷ rest) f k ws small it =
-      subst (Applied (spine (app once f (u32_term n)) (numbers rest)) k)
-        (append_assoc ws [ (0, u32 n) ] (number_words rest))
-        (of_spine rest (app once f (u32_term n)) k (ws ++ [ (0, u32 n) ]) small.1
-          (of_app f k ws n small.0 it))
-
-  -- A call's value is that of a body, also for an operator.
-  body_gives : (k : String) (Vs : List Value) (V : Value)
-      → Calls book k Vs V
-      → (t : Term) × (body_of book k ≡ some t) × Trees book t bare Vs V
-  body_gives k Vs V (Calls.c_body _ t _ _ _ is it) = (t, is, it)
-  body_gives k _ _ (Calls.c_operator _ o a b is small_a small_b) =
-      (wrapper k, ap (λ o. body_with o k (get book k)) is,
-        Trees.t_node _ _ _ _ _ refl
-          (Enters.n_lam once _ _ _ _ _
-            (Trees.t_node _ _ _ _ _ refl
-              (Enters.n_lam once _ _ _ _ _ (operate_at book k o a b is small_a small_b)))))
-
-  length_words : (ns : List ℕ) → length (number_words ns) ≡ length ns
-  length_words [] = refl
-  length_words (_ ∷ rest) = ap suc (length_words rest)
-
-  pub entry_ends :
-      (sound : (k : String) (n : ℕ) → exists k n ≡ true → is_whole exists (code_of book k n) ≡ true)
-      (k : String) (ns : List ℕ) (n : ℕ)
-      → AllSmall ns
-      → n < modulus
-      → exists k (length ns) ≡ true
-      → Gives book (spine (ref k) (numbers ns)) bare (number n)
-      → Ends (code_of book) (0, u32 n)
-        (state (code_of book k (length ns)) (in_order (number_words ns)) empty [])
-  entry_ends sound k ns n small_all small there it =
-      let ws = number_words ns in
-      let call = (of_spine ns (ref k) k [] small_all (of_name k)).value bare (number n) it in
-      let found = body_gives k call.0 (number n) call.2 in
-      let tree = trees_ok book exists (0, u32 n) sound found.2 in
-      let long = length_words ns in
-      let slots = subst (λ m. RepAll book exists empty (in_order ws) (length ns) (numbered 0 m) call.0) long
-        (in_slots (in_order ws) (length ns) 0
-          (λ i. let is : 0 + i ≡ i = omega in ap (in_order ws) is) (omega only long) call.1) in
-      let same_code = ap (λ body. function_code book body (length ns)) found.1 in
-      subst (λ c. Ends (code_of book) (0, u32 n) (state c (in_order ws) empty [])) (sym same_code)
-        (tree [] (numbered 0 (length ns)) (length ns) empty (in_order ws) [] (RepEnv.e_bare _ _) slots
-          (λ h w _ rep. only_word book exists (0, u32 n) rep (number_word n small))
-          (subst (λ c. is_whole exists c ≡ true) same_code (sound k (length ns) there)))
-
-word_usable : (xs : List Bool) → is_usable [] (word_of xs) ≡ true
-word_usable [] = refl
-word_usable (_ ∷ rest) = rw (word_usable rest) refl
-
-usable_spine : (ns : List ℕ) (f : Term)
-    → is_usable [] f ≡ true
-    → is_usable [] (spine f (numbers ns)) ≡ true
-usable_spine [] f is = is
-usable_spine (n ∷ rest) f is =
-    usable_spine rest (app once f (u32_term n)) (rw (is, word_usable (binary n)) refl)
+abbrev pub exists_in : List Routine → String → ℕ → Bool
+exists_in routines k n = is_among (k, n) (near (index_of routines) k)
 
 -- ---- The routines
 
+among_thinned : {k : String} (n : ℕ) {xs ys : List Routine}
+    → Thinned k xs ys
+    → is_among (k, n) ys ≡ is_among (k, n) xs
+among_thinned n nothing_left = refl
+among_thinned {k = k} n (kept one xs ys it) =
+    ap (λ b. cond (same one.0 k && eqb one.1.0 n) true b) (among_thinned n it)
+among_thinned n (dropped one xs ys off it) = rw off (among_thinned n it)
+
+pub exists_is : (routines : List Routine) (k : String) (n : ℕ)
+    → exists_in routines k n ≡ is_among (k, n) routines
+exists_is routines k n = among_thinned n (near_kept routines k)
+
+near_emptied : {A B : Type 0} (index : Index A) (k : String) → near (emptied {B = B} index) k ≡ []
+near_emptied (bucket _) k = refl
+near_emptied {B = B} (fork pivot before after) k =
+    by (is_before k pivot) (near_emptied {B = B} before k) (near_emptied {B = B} after k)
+  where
+    by : (b : Bool) {x y : List (String × B)} → x ≡ [] → y ≡ [] → cond b x y ≡ []
+    by true is _ = is
+    by false _ is = is
+
+turned_last : (xs : List Routine) (one : Routine) (later : List Routine)
+    → turned (xs ++ [ one ]) later ≡ one ∷ turned xs later
+turned_last [] one later = refl
+turned_last (x ∷ xs) one later = turned_last xs one (x ∷ later)
+
 mod _ (book : Book) where
+  abbrev index : Index Term
+  index = index_of book
+
   abbrev pub AllRight : List Routine → Type 0
   AllRight [] = Unit
-  AllRight ((k, n, c) ∷ rest) = (c ≡ code_of book k n) × AllRight rest
+  AllRight ((k, (n, c)) ∷ rest) = (c ≡ code_of book k n) × AllRight rest
 
-  right_more : (found : List Routine) (k : String) (n : ℕ)
-      → AllRight found
-      → AllRight (found ++ [ (k, n, code_of book k n) ])
-  right_more [] k n _ = (refl, tt)
-  right_more (_ ∷ rest) k n it = (it.0, right_more rest k n it.1)
+  turned_right : (xs later : List Routine) → AllRight xs → AllRight later → AllRight (turned xs later)
+  turned_right [] later _ it = it
+  turned_right (x ∷ xs) later own it = turned_right xs (x ∷ later) own.1 (own.0, it)
 
-  gather_right : (steps : ℕ) (names : List Name) (found : List Routine)
+  gather_right : (steps : ℕ) (names : List Name) (seen : Index ℕ) (found : List Routine)
       → AllRight found
-      → AllRight (gather steps book names found)
-  gather_right zero names found it = it
-  gather_right (suc steps) [] found it = it
-  gather_right (suc steps) ((k, n) ∷ rest) found it =
-      elim (is_among (k, n) found)
-        as (λ b. AllRight (cond b (gather steps book rest found)
-          (gather steps book (callees (code_of book k n) ++ rest) (found ++ [ (k, n, code_of book k n) ])))) [
-            | true ↦ gather_right steps rest found it
-            | false ↦ gather_right steps (callees (code_of book k n) ++ rest) _ (right_more found k n it)
+      → AllRight (gather steps index names seen found)
+  gather_right zero names seen found it = it
+  gather_right (suc steps) [] seen found it = it
+  gather_right (suc steps) ((k, n) ∷ rest) seen found it =
+      elim (is_seen n (near seen k) k)
+        as (λ b. AllRight (cond b (gather steps index rest seen found)
+          (gather steps index (callees (code_of book k n) ++ rest) (insert k n seen)
+            ((k, (n, code_of book k n)) ∷ found)))) [
+            | true ↦ gather_right steps rest seen found it
+            | false ↦
+                gather_right steps (callees (code_of book k n) ++ rest) (insert k n seen)
+                  ((k, (n, code_of book k n)) ∷ found) (refl, it)
           ]
 
-  pub routines_right : (k : String) (n : ℕ) → AllRight (routines_of book k n)
-  routines_right k n = gather_right 1000000 [ (k, n) ] [] tt
+  pub routines_right : (k : String) → AllRight (routines_of book k)
+  routines_right k = turned_right _ [] (gather_right 1000000 [ (k, 0) ] (emptied index) [] tt) tt
 
-  gather_keeps : (steps : ℕ) (names : List Name) (found : List Routine)
-      → (more : List Routine) × (gather steps book names found ≡ found ++ more)
-  gather_keeps zero names found = ([], sym (append-nil found))
-  gather_keeps (suc steps) [] found = ([], sym (append-nil found))
-  gather_keeps (suc steps) ((k, n) ∷ rest) found =
-      by (is_among (k, n) found) (gather_keeps steps rest found)
-        (gather_keeps steps (callees (code_of book k n) ++ rest) (found ++ [ (k, n, code_of book k n) ]))
+  gather_keeps : (steps : ℕ) (names : List Name) (seen : Index ℕ) (found : List Routine)
+      → (more : List Routine) × (gather steps index names seen found ≡ more ++ found)
+  gather_keeps zero names seen found = ([], refl)
+  gather_keeps (suc steps) [] seen found = ([], refl)
+  gather_keeps (suc steps) ((k, n) ∷ rest) seen found =
+      by (is_seen n (near seen k) k) (gather_keeps steps rest seen found)
+        (gather_keeps steps (callees (code_of book k n) ++ rest) (insert k n seen)
+          ((k, (n, code_of book k n)) ∷ found))
     where
       by : (b : Bool) {x y : List Routine}
-          → ((more : List Routine) × (x ≡ found ++ more))
-          → ((more : List Routine) × (y ≡ (found ++ [ (k, n, code_of book k n) ]) ++ more))
-          → (more : List Routine) × (cond b x y ≡ found ++ more)
+          → ((more : List Routine) × (x ≡ more ++ found))
+          → ((more : List Routine) × (y ≡ more ++ ((k, (n, code_of book k n)) ∷ found)))
+          → (more : List Routine) × (cond b x y ≡ more ++ found)
       by true it _ = it
-      by false _ it = ((k, n, code_of book k n) ∷ it.0, it.1 ∙ append_assoc found _ it.0)
+      by false _ it =
+          (it.0 ++ [ (k, (n, code_of book k n)) ], it.1 ∙ sym (append_assoc it.0 [ (k, (n, code_of book k n)) ] found))
 
-  pub entry_first : (k : String) (n : ℕ)
-      → (more : List Routine) × (routines_of book k n ≡ (k, n, code_of book k n) ∷ more)
-  entry_first k n = gather_keeps 999999 (callees (code_of book k n) ++ []) [ (k, n, code_of book k n) ]
+  gather_first : (steps : ℕ) (k : String) (n : ℕ) (rest : List Name) (seen : Index ℕ) (found : List Routine)
+      → near seen k ≡ []
+      → gather (suc steps) index ((k, n) ∷ rest) seen found
+        ≡ gather steps index (callees (code_of book k n) ++ rest) (insert k n seen) ((k, (n, code_of book k n)) ∷ found)
+  gather_first steps k n rest seen found is =
+      ap (λ (names : List (String × ℕ)).
+          cond (is_seen n names k) (gather steps index rest seen found)
+            (gather steps index (callees (code_of book k n) ++ rest) (insert k n seen)
+              ((k, (n, code_of book k n)) ∷ found))) is
+
+  pub entry_first : (k : String)
+      → (more : List Routine) × (routines_of book k ≡ (k, (0, code_of book k 0)) ∷ more)
+  entry_first k =
+      let one : Routine = (k, (0, code_of book k 0)) in
+      let rest = gather_keeps 999999 (callees (code_of book k 0) ++ []) (insert k 0 (emptied index)) [ one ] in
+      let none_seen = near_emptied {B = ℕ} index k in
+      let found : gather 1000000 index [ (k, 0) ] (emptied index) [] ≡ rest.0 ++ [ one ] =
+        gather_first 999999 k 0 [] (emptied index) [] none_seen ∙ rest.1 in
+      (turned rest.0 [],
+        ap (λ xs. turned xs []) found ∙ turned_last rest.0 one [])
 
   same_itself : (k : String) → same k k ≡ true
   same_itself k = rw (compare_refl k) refl
 
-  entry_among : (k : String) (n : ℕ) → is_among (k, n) (routines_of book k n) ≡ true
-  entry_among k n =
-      let first = entry_first k n in
-      let here : eqb n n ≡ true = (eqb-eq-true_iff n n).1 refl in
-      ap (is_among (k, n)) first.1 ∙ rw (same_itself k, here) refl
+  entry_exists : (k : String) → exists_in (routines_of book k) k 0 ≡ true
+  entry_exists k =
+      exists_is (routines_of book k) k 0 ∙ ap (is_among (k, 0)) (entry_first k).1 ∙ rw (same_itself k) refl
 
   sound_among : (part all_ : List Routine) (k : String) (n : ℕ)
-      → is_closed part all_ ≡ true
+      → is_closed part (index_of all_) ≡ true
       → AllRight part
       → is_among (k, n) part ≡ true
-      → is_whole (λ k n. is_among (k, n) all_) (code_of book k n) ≡ true
+      → is_whole (exists_in all_) (code_of book k n) ≡ true
   sound_among [] all_ k n _ _ never = absurd (false≢true never)
-  sound_among ((j, m, c) ∷ rest) all_ k n closed right_ among =
-      let exists = λ (k : String) (n : ℕ). is_among (k, n) all_ in
-      let halves = split_and (is_sound exists c (count_up 0 m)) _ closed in
+  sound_among ((j, (m, c)) ∷ rest) all_ k n closed right_ among =
+      let halves = split_and (is_sound (exists_in all_) c [ (0, m) ]) _ closed in
       by (same j k && eqb m n) refl among (sound_among rest all_ k n halves.1 right_.1)
-        (sound_whole exists c _ halves.0)
+        (sound_whole (exists_in all_) c _ halves.0)
     where
       by : (b : Bool)
           → (same j k && eqb m n) ≡ b
           → cond b true (is_among (k, n) rest) ≡ true
-          → (is_among (k, n) rest ≡ true → is_whole (λ k n. is_among (k, n) all_) (code_of book k n) ≡ true)
-          → is_whole (λ k n. is_among (k, n) all_) c ≡ true
-          → is_whole (λ k n. is_among (k, n) all_) (code_of book k n) ≡ true
+          → (is_among (k, n) rest ≡ true → is_whole (exists_in all_) (code_of book k n) ≡ true)
+          → is_whole (exists_in all_) c ≡ true
+          → is_whole (exists_in all_) (code_of book k n) ≡ true
       by true is _ _ here =
           let both_of = split_and _ _ is in
-          subst (λ c. is_whole (λ k n. is_among (k, n) all_) c ≡ true)
+          subst (λ c. is_whole (exists_in all_) c ≡ true)
             (right_.0 ∙ ap (λ k. code_of book k m) (same_is j k both_of.0)
               ∙ ap (code_of book k) ((eqb-eq-true_iff m n).0 both_of.1)) here
       by false _ later rest_sound _ = rest_sound later
 
--- ---- The block code of a program
+  -- ---- What the code does
 
--- Every call that Bend evaluates to a number, with numbers that fit wherever an operator gets them.
-pub blocks_end : (user : Book) (name : String) (ns : List ℕ) (n : ℕ)
-    → all_usable (with_base user) ≡ true
-    → (let routines = routines_of (with_base user) name (length ns) in is_closed routines routines ≡ true)
-    → AllSmall ns
-    → n < modulus
-    → (it : Evaluates (with_base user) (spine (ref name) (numbers ns)) (u32_term n))
-    → all_fit it ≡ true
-    → Ends (code_of (with_base user)) (0, u32 n)
-      (state (code_of (with_base user) name (length ns)) (in_order (number_words ns)) empty [])
-blocks_end user name ns n usable closed small_all small it fit =
-    let book = with_base user in
-    let routines = routines_of book name (length ns) in
-    entry_ends book (λ k n. is_among (k, n) routines)
-      (λ k n. sound_among book routines routines k n closed (routines_right book name (length ns))) name ns n
-      small_all small (entry_among book name (length ns))
-      (gives_number user usable n it fit (usable_spine ns (ref name) refl))
+  mod _ (main : String)
+      (closed : is_closed (routines_of book main) (index_of (routines_of book main)) ≡ true) where
+    abbrev pub exists : String → ℕ → Bool
+    exists = exists_in (routines_of book main)
+
+    -- The words that stand for a value.
+    abbrev pub Stands : Heap → Word → Value → Type 0
+    Stands = Rep index exists
+
+    sound : (k : String) (n : ℕ) → exists k n ≡ true → is_whole exists (code_of book k n) ≡ true
+    sound k n there =
+        sound_among (routines_of book main) (routines_of book main) k n closed (routines_right main)
+          (sym (exists_is (routines_of book main) k n) ∙ there)
+
+    mod _ (Good : Word → Heap → Type 0) where
+      main_runs : (V : Value) (f : Slots)
+          → Calls book main [] V
+          → ((h : Heap) (w : Word) → Stands h w V → Good w h)
+          → Ends (code_of book) Good (state (code_of book main 0) f empty [])
+      main_runs V f (Calls.c_body _ t _ _ _ is it) good =
+          let own : body_of (near index main) main ≡ body_of book main = rw (near_get book main) refl in
+          let same_code = ap (λ body. function_code index body 0) (own ∙ is) in
+          subst (λ c. Ends (code_of book) Good (state c f empty [])) (sym same_code)
+            (trees_ok book index (near_get book) exists Good sound it [] [] 0 empty f [] (RepEnv.e_bare _ _)
+              (RepAll.a_none _ _) (λ h w _ rep. good h w rep)
+              (subst (λ c. is_whole exists c ≡ true) same_code (sound main 0 (entry_exists main))))
+
+      pub main_ends : (V : Value) (f : Slots)
+          → Gives book (ref main) bare V
+          → ((h : Heap) (w : Word) → Stands h w V → Good w h)
+          → Ends (code_of book) Good (state (code_of book main 0) f empty [])
+      main_ends V f (Gives.g_ref _ _ _ it) good = main_runs V f it good
+      main_ends _ _ (Gives.g_node _ _ never) _ = absurd (false≢true never)
+      main_ends _ _ (Gives.g_type _ _ never) _ = absurd (false≢true never)
+
+      pub closure_ends : (t : Term) (E : Env) (X V : Value) (h : Heap) (w x : Word)
+          → Enters book t E X [] V
+          → Stands h w (Value.closure t E)
+          → Stands h x X
+          → ((h : Heap) (w : Word) → Stands h w V → Good w h)
+          → Goes book index (near_get book) exists Good (into_word (code_of book) w [ x ] h [])
+      closure_ends t E X V h w x it function_ argument good =
+          closure_entry book index (near_get book) exists Good [] w x function_
+            (enters_ok book index (near_get book) exists Good sound it) argument (λ h w _ rep. good h w rep)

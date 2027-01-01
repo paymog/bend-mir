@@ -812,7 +812,7 @@ mod _ (book : Book) (index : Index Term) (is_indexed : (k : String) → get (nea
 
   -- ---- Closures and operators
 
-  closure_entry : {t : Term} {E : Env} {X V : Value} {h : Heap} (others : List Frame) (w x : Word)
+  pub closure_entry : {t : Term} {E : Env} {X V : Value} {h : Heap} (others : List Frame) (w x : Word)
       → Rep index exists h w (Value.closure t E)
       → EnterOk t E X [] V
       → Rep index exists h x X
@@ -1296,7 +1296,7 @@ mod _ (book : Book) (index : Index Term) (is_indexed : (k : String) → get (nea
               invokes_ok it head (xs ++ pending) d' ends h' f' frames rep
                 (add_all ys (keep_all index exists later all_)) (later_rest ends later ok))
 
-      enters_ok : {t : Term} {E : Env} {X : Value} {Xs : List Value} {V : Value}
+      pub enters_ok : {t : Term} {E : Env} {X : Value} {Xs : List Value} {V : Value}
           → Enters book t E X Xs V
           → EnterOk t E X Xs V
       enters_ok (Enters.n_lam q t E X Xs V it) scope x pending d h f frames env rep all_ ok whole =

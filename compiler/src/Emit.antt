@@ -1013,7 +1013,7 @@ abbrev pub is_seen : ℕ → List (String × ℕ) → String → Bool
 is_seen _ [] _ = false
 is_seen n ((j, m) ∷ rest) k = cond (same j k && eqb m n) true (is_seen n rest k)
 
-abbrev turned : List Routine → List Routine → List Routine
+abbrev pub turned : List Routine → List Routine → List Routine
 turned [] later = later
 turned (one ∷ rest) later = turned rest (one ∷ later)
 
