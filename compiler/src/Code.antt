@@ -291,8 +291,8 @@ abbrev pub look : List (String × Operator) → String → Option Operator
 look [] _ = none
 look ((j, o) ∷ rest) k = cond (same j k) (some o) (look rest k)
 
-abbrev pub operator_of : String → Option Operator
-operator_of = look (
+abbrev pub operators : List (String × Operator)
+operators =
     ("U32.add", plus) ∷
     ("U32.sub", minus) ∷
     ("U32.mul", times) ∷
@@ -309,16 +309,22 @@ operator_of = look (
     ("Nat.mul", multiply_nats) ∷
     ("Nat.cmp", compare_nats) ∷
     ("Nat.div", divide_nats) ∷
-    ("Nat.mod", left_of_nats) ∷ [])
+    ("Nat.mod", left_of_nats) ∷ []
+
+abbrev pub operator_of : String → Option Operator
+operator_of = look operators
 
 -- An operator on one number, which gets it twice.
-abbrev pub unary_of : String → Option Operator
-unary_of = look (
+abbrev pub unaries : List (String × Operator)
+unaries =
     ("U32.shl", plus) ∷
     ("U32.shr", halve) ∷
     ("U32.from__nat", from_nat) ∷
     ("U32.to__nat", to_nat) ∷
-    ("Nat.double", add_nats) ∷ [])
+    ("Nat.double", add_nats) ∷ []
+
+abbrev pub unary_of : String → Option Operator
+unary_of = look unaries
 
 -- An operator as a function value.
 abbrev pub wrapper : String → Term
@@ -328,10 +334,13 @@ abbrev pub unary_wrapper : String → Term
 unary_wrapper k = lam once (app once (ref k) (var 0))
 
 -- `Nat.divmod` counts down, so its body is two operators.
-abbrev pub both_parts : Term
-both_parts =
+abbrev pub divided : Term
+divided =
     let part = λ (k : String). app once (app once (ref k) (var 1)) (var 0) in
-    lam once (lam once (tup once (lab "Tuple") (tup once (part "Nat.div") (tup once (part "Nat.mod") (lab "()")))))
+    tup once (lab "Tuple") (tup once (part "Nat.div") (tup once (part "Nat.mod") (lab "()")))
+
+abbrev pub both_parts : Term
+both_parts = lam once (lam once divided)
 
 abbrev pub body_with : Option Operator → String → Option Term → Option Term
 body_with (some _) k _ = some (wrapper k)

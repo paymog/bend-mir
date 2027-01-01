@@ -7,7 +7,7 @@ from BendMir.Bend use
     is_value, lab, lam, lett, live, many, mat, min, needs_more, once, prj, reaches, ref, rfl, rwt,
     same, sig, spine, stuck, substitute, takes, tup, typ, var, walk
 from BendMir.Calls use both
-from BendMir.Code use is_usable, flag_of, operator_of, wrapper
+from BendMir.Code use divided, flag_of, is_usable, operator_of, unary_of, unary_wrapper
 from BendMir.Env use
     Enters, Env, Trees, Value, at, bare, closure, if_live, is_leaf, is_node, is_type, junk, label, push
 from std.Bool use Bool, cond, false, false≢true, true
@@ -242,6 +242,11 @@ live_field erased q _ = refl
 live_field once q it = it
 live_field many q _ = refl
 
+-- A definition that the compiler replaces, with the term that it puts under two λs.
+pub data Double : String → (inner : Term) → Type 0 where
+  an_operator : (k : String) (o : _) → operator_of k ≡ some o → Double k (app once (app once (ref k) (var 1)) (var 0))
+  both_divided : Double "Nat.divmod" divided
+
 -- ---- The relation
 
 mod _ (book : Book) where
@@ -267,12 +272,12 @@ mod _ (book : Book) where
           → BendMir.Bend.get book k ≡ some body
           → ((ys : List Argument) → walk body [] (xs ++ ys) ≡ walk t e ys)
           → Same (closure t E) v
-      s_operator : (k : String) (o : _) → operator_of k ≡ some o → Same (closure (wrapper k) bare) (ref k)
-      s_operand : (k : String) (o : _) (q : Quantity) (A : Value) (a : Term)
-          → operator_of k ≡ some o
+      s_single : (k : String) (o : _) → unary_of k ≡ some o → Same (closure (unary_wrapper k) bare) (ref k)
+      s_double : (k : String) (inner : Term) → Double k inner → Same (closure (lam once (lam once inner)) bare) (ref k)
+      s_doubled : (k : String) (inner : Term) (q : Quantity) (A : Value) (a : Term)
+          → Double k inner
           → SameIf q A a
-          → Same (closure (lam once (app once (app once (ref k) (var 1)) (var 0))) (push A bare))
-            (app q (ref k) a)
+          → Same (closure (lam once inner) (push A bare)) (app q (ref k) a)
       s_junk : (t : Term) → is_type t ≡ true → Same junk t
 
     pub data SameIf : Quantity → Value → Term → Type 0 where

@@ -1,6 +1,6 @@
 -- Evaluation with environments gives what BendTT's evaluation gives.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌, ◌%◌, ◌*◌, ◌+◌, ◌-◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌, ◌%◌, ◌/◌
 from Prim.Native.String use String
 from BendMir.Bend use
     Argument, Book, Quantity, Term, all, ann, app, bound, efq, enu, eql, erased, field, get,
@@ -11,31 +11,49 @@ from BendMir.Big use fits, is_settled, spine_joins
 from BendMir.Bits use bits
 from BendMir.Calls use both, result_of
 from BendMir.Code use
-    Operator, body_of, compare, is_usable, minus, operator_of, plus, times, wrapper
+    Operator, body_of, divide_nats, divided, is_usable, left_of_nats, operator_of, unary_of, unary_wrapper
 from BendMir.Env use
-    Calls, Enters, Env, Feeds, Gives, Head, Heads, Invokes, One, PartGives, Trees, Value, at, bare,
-    bit_value, closure, comparison, held, if_live, invokes_more, is_leaf, is_node, is_other,
-    is_type, junk, label, named, number, operated, push, trees_more, unit_value, word_value, written
+    Calls, Enters, Env, Feeds, Gives, Head, Heads, Invokes, One, PartGives, Trees, Value, answered, at, bare,
+    bit_value, closure, held, if_live, invokes_more, is_leaf, is_node, is_other,
+    is_type, junk, label, named, nat_value, number, operator_body, push, trees_more, unary_body, unit_value,
+    valued, word_value, written
 from BendMir.Low use Low, LowMeets, LowPart, partial_spine, still, still_part, up, up_meets, up_part
+from BendMir.Naturals use couple
 from BendMir.Numbers use u32_term
-from BendMir.Registers use modulus
+from BendMir.Operators use
+    Answer, Shape as Kept, a_nat, a_u32, gives_nat, gives_nothing, gives_order, gives_u32, in_range, left, result, right, same_is
+from BendMir.Results use answer_term, term_of
 from BendMir.Same use
-    Same, SameAll, SameEnv, SameIf, Shape, Walked, a_leaf, a_look, a_node, alive_of, call_is_called,
+    Double, Same, SameAll, SameEnv, SameIf, Shape, Walked, a_leaf, a_look, a_node, alive_of, an_operator, both_divided, call_is_called,
     enter, if_alive, if_dead, is_called, leaf_not_node, like, live_field, not_called, look, look_if,
     more_same, no_same, node_kept, same_label, same_pair, shape, walked, w_lands, w_stuck, w_waits
 from BendMir.Substitution use one_after, substitute_var
-from BendMir.Words use bit, unit, word_of
+from BendMir.Words use bit, unit, width, word_of
 from std.Bool use Bool, cond, false, false≢true, true
 from std.List use List, [], append_assoc, append-nil, ◌++◌, ◌∷◌
 from std.Option use Option, none, some, some-injective
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
-abbrev pub shown : Operator → ℕ → ℕ → Term
-shown plus a b = u32_term ((a + b) % modulus)
-shown minus a b = u32_term ((a + (modulus - b)) % modulus)
-shown times a b = u32_term ((a * b) % modulus)
-shown compare a b = tup once (lab (comparison a b)) unit
-shown Operator.meet a b = tup erased efq unit
+abbrev pub left_of : {k : String} {inner : Term} → Double k inner → Kept
+left_of (an_operator _ o _) = left o
+left_of both_divided = a_nat
+
+abbrev pub right_of : {k : String} {inner : Term} → Double k inner → Kept
+right_of (an_operator _ o _) = right o
+right_of both_divided = a_nat
+
+abbrev pub double_value : {k : String} {inner : Term} → Double k inner → (a b : ℕ) → Value
+double_value (an_operator _ o _) a b = answered (result o a b)
+double_value both_divided a b =
+    Value.both (label "Tuple") (Value.both (nat_value (a / b)) (Value.both (nat_value (a % b)) unit_value))
+
+abbrev pub double_term : {k : String} {inner : Term} → Double k inner → (a b : ℕ) → Term
+double_term (an_operator _ o _) a b = answer_term (result o a b)
+double_term both_divided a b = couple (width (a / b)) (width (a % b))
+
+pub data Native : String → Type 0 where
+  takes_two : (k : String) (inner : Term) → Double k inner → Native k
+  takes_one : (k : String) (o : Operator) → unary_of k ≡ some o → Native k
 
 cons_not_nil : {A : Type 0} {x : A} {xs : List A} → x ∷ xs ≡ [] → ⊥
 cons_not_nil is = false≢true (ap (λ list. elim list [ [] ↦ true | _ ∷ _ ↦ false ]) is)
@@ -205,17 +223,41 @@ mod _ (book : Book) where
       pair_same _ _ _ _ refl (Same.s_label "WCon") (pair_same _ _ _ _ refl (bit_same x)
         (pair_same _ _ _ _ (word_is_value xs) (word_same xs) unit_same))
 
+  same_nat : (n : ℕ) (V : Value) → Same book V (width n) → V ≡ nat_value n
+  same_nat zero V it = boxed "Zero" V unit unit_value same_unit it
+  same_nat (suc n) V it = boxed "Succ" V _ _ (λ X it. beside X _ _ _ _ (same_nat n) same_unit it) it
+
+  same_valued : (s : Kept) (n : ℕ) (V : Value) → Same book V (term_of s n) → V ≡ valued s n
+  same_valued a_u32 n V it = same_number n V it
+  same_valued a_nat n V it = same_nat n V it
+
   number_same : (n : ℕ) → Same book (number n) (u32_term n)
   number_same n =
       pair_same _ _ _ _ refl (Same.s_label "U32")
         (pair_same _ _ _ _ (word_is_value (bits n)) (word_same (bits n)) unit_same)
 
-  shown_same : (o : Operator) (a b : ℕ) → Same book (operated o a b) (shown o a b)
-  shown_same plus a b = number_same _
-  shown_same minus a b = number_same _
-  shown_same times a b = number_same _
-  shown_same compare a b = pair_same _ _ _ _ refl (Same.s_label _) unit_same
-  shown_same Operator.meet a b = Same.s_both erased junk unit_value efq unit (if_dead erased _ _ refl) unit_same
+  width_is_value : (n : ℕ) → is_value book (width n) ≡ true
+  width_is_value zero = refl
+  width_is_value (suc n) = rw (width_is_value n) refl
+
+  nat_same : (n : ℕ) → Same book (nat_value n) (width n)
+  nat_same zero = pair_same _ _ _ _ refl (Same.s_label "Zero") unit_same
+  nat_same (suc n) =
+      pair_same _ _ _ _ refl (Same.s_label "Succ") (pair_same _ _ _ _ (width_is_value n) (nat_same n) unit_same)
+
+  answered_same : (r : Answer) → Same book (answered r) (answer_term r)
+  answered_same (gives_u32 n) = number_same n
+  answered_same (gives_nat n) = nat_same n
+  answered_same (gives_order k) = pair_same _ _ _ _ refl (Same.s_label k) unit_same
+  answered_same gives_nothing = Same.s_both erased junk unit_value efq unit (if_dead erased _ _ refl) unit_same
+
+  double_same : {k : String} {inner : Term} (d : Double k inner) (a b : ℕ)
+      → Same book (double_value d a b) (double_term d a b)
+  double_same (an_operator _ o _) a b = answered_same (result o a b)
+  double_same both_divided a b =
+      pair_same _ _ _ _ refl (Same.s_label "Tuple")
+        (pair_same _ _ _ _ (width_is_value (a / b)) (nat_same (a / b))
+          (pair_same _ _ _ _ (width_is_value (a % b)) (nat_same (a % b)) unit_same))
 
   found_in : (body : Option Term) (xs : List Argument)
       → waits book body xs ≡ true
@@ -360,20 +402,76 @@ mod _ (book : Book) where
   if_live_of (PartGives.p_live q _ _ _ l _) = rw l refl
   if_live_of (PartGives.p_dead q _ _ l) = rw l refl
 
-  pub operate_at : (k : String) (o : Operator) (a b : ℕ)
-      → operator_of k ≡ some o
-      → a < modulus
-      → b < modulus
-      → Trees book (app once (app once (ref k) (var 1)) (var 0)) (push (number b) (push (number a) bare)) []
-        (operated o a b)
-  operate_at k o a b is small_a small_b =
-      let E = push (number b) (push (number a) bare) in
-      Trees.t_leaf _ E (named k) (number a ∷ number b ∷ []) [] (operated o a b) refl
-        (Heads.h_app once (app once (ref k) (var 1)) (var 0) E (named k) [ number a ] (number b) _
-          (Heads.h_app once (ref k) (var 1) E (named k) [] (number a) _ (Heads.h_ref k E)
-            (PartGives.p_live once (var 1) E (number a) refl (Gives.g_var 1 E)) refl)
-          (PartGives.p_live once (var 0) E (number b) refl (Gives.g_var 0 E)) refl)
+  abbrev Given : (A B : Value) → Env
+  Given A B = push B (push A bare)
+
+  heads_two : (k : String) (A B : Value)
+      → Heads book (app once (app once (ref k) (var 1)) (var 0)) (Given A B) (named k) (A ∷ B ∷ [])
+  heads_two k A B =
+      let E = Given A B in
+      Heads.h_app once (app once (ref k) (var 1)) (var 0) E (named k) [ A ] B _
+        (Heads.h_app once (ref k) (var 1) E (named k) [] A _ (Heads.h_ref k E)
+          (PartGives.p_live once (var 1) E A refl (Gives.g_var 1 E)) refl)
+        (PartGives.p_live once (var 0) E B refl (Gives.g_var 0 E)) refl
+
+  gives_two : (k : String) (A B V : Value)
+      → Calls book k (A ∷ B ∷ []) V
+      → PartGives book once (app once (app once (ref k) (var 1)) (var 0)) (Given A B) V
+  gives_two k A B V it =
+      PartGives.p_live once _ _ V refl
+        (Gives.g_app _ _ _ _ (named k) (A ∷ B ∷ []) V (heads_two k A B) (Invokes.i_named k _ _ it))
+
+  pub double_at : {k : String} {inner : Term} (d : Double k inner) (a b : ℕ)
+      → in_range (left_of d) a
+      → in_range (right_of d) b
+      → Trees book inner (Given (valued (left_of d) a) (valued (right_of d) b)) [] (double_value d a b)
+  double_at (an_operator k o is) a b small_a small_b =
+      Trees.t_leaf _ _ (named k) _ [] _ refl (heads_two k _ _)
         (Invokes.i_named k _ _ (Calls.c_operator k o a b is small_a small_b))
+  double_at both_divided a b _ _ =
+      let E = Given (nat_value a) (nat_value b) in
+      let V = double_value both_divided a b in
+      Trees.t_leaf divided E (held V) [] [] V refl
+        (Heads.h_other divided E V refl
+          (Gives.g_tup once _ _ E _ _ (PartGives.p_live once _ E _ refl (Gives.g_lab "Tuple" E))
+            (Gives.g_tup once _ _ E _ _
+              (gives_two "Nat.div" _ _ _ (Calls.c_operator "Nat.div" divide_nats a b refl tt tt))
+              (Gives.g_tup once _ _ E _ _
+                (gives_two "Nat.mod" _ _ _ (Calls.c_operator "Nat.mod" left_of_nats a b refl tt tt))
+                (Gives.g_lab "()" E)))))
+        (Invokes.i_held V [] V (Feeds.f_none V))
+
+  pub single_at : (k : String) (o : Operator) (a : ℕ)
+      → unary_of k ≡ some o
+      → in_range (left o) a
+      → Trees book (app once (ref k) (var 0)) (push (valued (left o) a) bare) [] (answered (result o a a))
+  single_at k o a is small =
+      let E = push (valued (left o) a) bare in
+      Trees.t_leaf _ E (named k) [ valued (left o) a ] [] _ refl
+        (Heads.h_app once (ref k) (var 0) E (named k) [] _ _ (Heads.h_ref k E)
+          (PartGives.p_live once (var 0) E _ refl (Gives.g_var 0 E)) refl)
+        (Invokes.i_named k _ _ (Calls.c_unary k o a is small))
+
+  -- What the compiler runs for a name.
+  data Kind (k : String) : Type 0 where
+    a_double : (inner : Term) → Double k inner → body_of book k ≡ some (lam once (lam once inner)) → Kind k
+    a_single : (o : Operator) → unary_of k ≡ some o → Kind k
+    no_native : body_of book k ≡ get book k → Kind k
+
+  kind_of : (k : String) → Kind k
+  kind_of k = by (unary_of k) (same k "Nat.divmod") (operator_of k) refl refl refl
+    where
+      by : (u : Option Operator) (b : Bool) (o : Option Operator)
+          → unary_of k ≡ u
+          → same k "Nat.divmod" ≡ b
+          → operator_of k ≡ o
+          → Kind k
+      by (some u) _ _ is _ _ = a_single u is
+      by none true _ no_u is _ =
+          a_double divided (subst (λ k. Double k divided) (sym (same_is k "Nat.divmod" is)) both_divided)
+            (rw (no_u, is) refl)
+      by none false (some o) _ _ is = a_double _ (an_operator k o is) (operator_body book k o is)
+      by none false none no_u off no_o = no_native (rw (no_u, off, no_o) refl)
 
   -- ---- The simulation
 
@@ -382,28 +480,40 @@ mod _ (book : Book) where
 
   mod _
       (usable_body : (k : String) (body : Term) → get book k ≡ some body → is_usable [] body ≡ true)
-      (early : (k : String) (o : Operator) (body : Term) (r : Term)
-        → operator_of k ≡ some o
+      (early : (k : String) (body : Term) (r : Term)
+        → Native k
         → get book k ≡ some body
         → walk body [] [] ≡ reaches r
         → ⊥)
-      (early_one : (k : String) (o : Operator) (body : Term) (x : Argument) (r : Term)
-        → operator_of k ≡ some o
+      (early_one : (k : String) (inner body : Term) (x : Argument) (r : Term)
+        → Double k inner
         → get book k ≡ some body
         → walk body [] [ x ] ≡ reaches r
         → ⊥)
-      (enough : (k : String) (o : Operator) (x y : Argument)
-        → operator_of k ≡ some o
+      (enough : (k : String) (inner : Term) (x y : Argument)
+        → Double k inner
         → waits book (get book k) (x ∷ y ∷ []) ≡ true
         → ⊥)
-      (right : (n : ℕ) (k : String) (o : Operator) (body : Term) (x y : Argument) (r v : Term)
-        → operator_of k ≡ some o
+      (enough_one : (k : String) (o : Operator) (x : Argument)
+        → unary_of k ≡ some o
+        → waits book (get book k) [ x ] ≡ true
+        → ⊥)
+      (right_two : (n : ℕ) (k : String) (inner : Term) (d : Double k inner) (body : Term) (x y : Argument) (r v : Term)
         → get book k ≡ some body
         → fits k (x ∷ y ∷ []) ≡ true
         → walk body [] (x ∷ y ∷ []) ≡ reaches r
         → Low book true n r v
-        → (a : ℕ) × (b : ℕ) × (live x.0 ≡ true) × (live y.0 ≡ true) × (x.1 ≡ u32_term a)
-          × (y.1 ≡ u32_term b) × (a < modulus) × (b < modulus) × (v ≡ shown o a b)) where
+        → (a : ℕ) × (b : ℕ) × (live x.0 ≡ true) × (live y.0 ≡ true) × (x.1 ≡ term_of (left_of d) a)
+          × (y.1 ≡ term_of (right_of d) b) × in_range (left_of d) a × in_range (right_of d) b
+          × (v ≡ double_term d a b))
+      (right_one : (n : ℕ) (k : String) (o : Operator) (body : Term) (x : Argument) (r v : Term)
+        → unary_of k ≡ some o
+        → get book k ≡ some body
+        → fits k [ x ] ≡ true
+        → walk body [] [ x ] ≡ reaches r
+        → Low book true n r v
+        → (a : ℕ) × (live x.0 ≡ true) × (x.1 ≡ term_of (left o) a) × in_range (left o) a
+          × (v ≡ answer_term (result o a a))) where
     data Found (t : Term) (E : Env) (v : Term) : Type 0 where
       found : (h : Head) (Xs : List Value) (V : Value)
           → Heads book t E h Xs
@@ -768,45 +878,61 @@ mod _ (book : Book) where
                   ∙ subst (λ b. walk b [] (xs ++ [ (q, y) ]) ≡ reaches r) same_body
                     (subst (λ list. walk other [] (list ++ [ (q, y) ]) ≡ reaches r) (sym same_call.1) lands)) it in
               (last.0, entered t E Y last.0 node last.1, last.2)
-      met_next q _ Y _ y v (Same.s_operator k o is) given it = by v it
+      met_next q _ Y _ y v (Same.s_single k o is) given it = by v it
         where
           by : (v : Term)
               → LowMeets book true (suc n) q (ref k) y v
-              → (V : Value) × One book (closure (wrapper k) bare) Y V × Same book V v
+              → (V : Value) × One book (closure (unary_wrapper k) bare) Y V × Same book V v
+          by _ (LowMeets.l_more _ _ _ _ it) = absurd (enough_one k o (q, y) is it)
+          by v (LowMeets.l_call _ _ j ys _ _ body r _ is_call in_book fit lands it) =
+              let same_call = one_call k j [] ys is_call in
+              let own = right_one n k o body (q, y) r v is (ap (get book) same_call.0 ∙ in_book)
+                (subst (λ j. fits j [ (q, y) ] ≡ true) (sym same_call.0)
+                  (subst (λ list. fits j (list ++ [ (q, y) ]) ≡ true) (sym same_call.1) fit))
+                (subst (λ list. walk body [] (list ++ [ (q, y) ]) ≡ reaches r) (sym same_call.1) lands) it in
+              let is_Y : Y ≡ valued (left o) own.0 = same_valued (left o) own.0 Y
+                (subst (Same book Y) own.2 (alive_of book q Y y own.1 given).1) in
+              let V = answered (result o own.0 own.0) in
+              (V,
+                Enters.n_lam once _ bare Y [] _
+                  (subst (λ Y. Trees book (app once (ref k) (var 0)) (push Y bare) [] V) (sym is_Y)
+                    (single_at k o own.0 is own.3)),
+                subst (Same book V) (sym own.4) (answered_same (result o own.0 own.0)))
+      met_next q _ Y _ y v (Same.s_double k inner d) given it = by v it
+        where
+          by : (v : Term)
+              → LowMeets book true (suc n) q (ref k) y v
+              → (V : Value) × One book (closure (lam once (lam once inner)) bare) Y V × Same book V v
           by _ (LowMeets.l_more _ _ _ _ _) =
-              (closure (lam once (app once (app once (ref k) (var 1)) (var 0))) (push Y bare),
-                Enters.n_lam once _ bare Y [] _ (Trees.t_stop _ _ refl), Same.s_operand k o q Y y is given)
+              (closure (lam once inner) (push Y bare), Enters.n_lam once _ bare Y [] _ (Trees.t_stop _ _ refl),
+                Same.s_doubled k inner q Y y d given)
           by v (LowMeets.l_call _ _ j ys _ _ body r _ is_call in_book _ lands _) =
               let same_call = one_call k j [] ys is_call in
-              absurd (early_one k o body (q, y) r is (ap (get book) same_call.0 ∙ in_book)
+              absurd (early_one k inner body (q, y) r d (ap (get book) same_call.0 ∙ in_book)
                 (subst (λ list. walk body [] (list ++ [ (q, y) ]) ≡ reaches r) (sym same_call.1) lands))
-      met_next q _ Y _ y v (Same.s_operand k o p A a is first) given it = by v it
+      met_next q _ Y _ y v (Same.s_doubled k inner p A a d first) given it = by v it
         where
           by : (v : Term)
               → LowMeets book true (suc n) q (app p (ref k) a) y v
-              → (V : Value)
-                × One book (closure (lam once (app once (app once (ref k) (var 1)) (var 0))) (push A bare)) Y V
-                × Same book V v
-          by _ (LowMeets.l_more _ _ _ _ it) =
-              absurd (enough k o (p, a) (q, y) is (both _ _ it).1)
+              → (V : Value) × One book (closure (lam once inner) (push A bare)) Y V × Same book V v
+          by _ (LowMeets.l_more _ _ _ _ it) = absurd (enough k inner (p, a) (q, y) d (both _ _ it).1)
           by v (LowMeets.l_call _ _ j ys _ _ body r _ is_call in_book fit lands it) =
               let same_call = one_call k j [ (p, a) ] ys is_call in
-              let own = right n k o body (p, a) (q, y) r v is (ap (get book) same_call.0 ∙ in_book)
+              let own = right_two n k inner d body (p, a) (q, y) r v (ap (get book) same_call.0 ∙ in_book)
                 (subst (λ j. fits j ((p, a) ∷ (q, y) ∷ []) ≡ true) (sym same_call.0)
                   (subst (λ list. fits j (list ++ [ (q, y) ]) ≡ true) (sym same_call.1) fit))
                 (subst (λ list. walk body [] (list ++ [ (q, y) ]) ≡ reaches r) (sym same_call.1) lands) it in
-              let is_A : A ≡ number own.0 = same_number own.0 A
+              let is_A : A ≡ valued (left_of d) own.0 = same_valued (left_of d) own.0 A
                 (subst (Same book A) own.4 (alive_of book p A a own.2 first).1) in
-              let is_Y : Y ≡ number own.1 = same_number own.1 Y
+              let is_Y : Y ≡ valued (right_of d) own.1 = same_valued (right_of d) own.1 Y
                 (subst (Same book Y) own.5 (alive_of book q Y y own.3 given).1) in
-              (operated o own.0 own.1,
+              let V = double_value d own.0 own.1 in
+              (V,
                 Enters.n_lam once _ (push A bare) Y [] _
-                  (subst (λ Y. Trees book (app once (app once (ref k) (var 1)) (var 0)) (push Y (push A bare)) []
-                      (operated o own.0 own.1)) (sym is_Y)
-                    (subst (λ A. Trees book (app once (app once (ref k) (var 1)) (var 0))
-                        (push (number own.1) (push A bare)) [] (operated o own.0 own.1)) (sym is_A)
-                      (operate_at k o own.0 own.1 is own.6 own.7))),
-                subst (Same book (operated o own.0 own.1)) (sym own.8) (shown_same o own.0 own.1))
+                  (subst (λ Y. Trees book inner (push Y (push A bare)) [] V) (sym is_Y)
+                    (subst (λ A. Trees book inner (push (valued (right_of d) own.1) (push A bare)) [] V) (sym is_A)
+                      (double_at d own.0 own.1 own.6 own.7))),
+                subst (Same book V) (sym own.8) (double_same d own.0 own.1))
 
       other_found : (t : Term) (E : Env) (V : Value) (v : Term)
           → is_other t ≡ true
@@ -829,17 +955,11 @@ mod _ (book : Book) where
       ref_found : (k : String) (E : Env) (V : Value) (v : Term) → Calls book k [] V → Same book V v → Found (ref k) E v
       ref_found k E V v it same = found (named k) [] V (Heads.h_ref k E) (Invokes.i_named k [] V it) same
 
-      no_operator : (k : String) (body : Term)
-          → operator_of k ≡ none
-          → get book k ≡ some body
-          → body_of book k ≡ some body
-      no_operator k body is in_book = rw is in_book
-
       ref_next : (k : String) (E : Env) (v : Term) → Low' (suc n) (ref k) v → Found (ref k) E v
-      ref_next k E v it = by (operator_of k) refl v it
+      ref_next k E v it = by (kind_of k) v it
         where
           wait : (body : Term)
-              → operator_of k ≡ none
+              → body_of book k ≡ some body
               → get book k ≡ some body
               → is_partial (walk body [] []) ≡ true
               → Walked book body bare [] [] []
@@ -848,26 +968,28 @@ mod _ (book : Book) where
           wait body is in_book it (w_lands _ _ _ _ _ _ _ _ _ _ never _) =
               absurd (false≢true (sym (ap is_partial never) ∙ it))
           wait body is in_book it (w_waits u flags D d trees node env usable now later) =
-              ref_found k E (closure u D) (ref k)
-                (Calls.c_body k body [] _ (rw is refl) (no_operator k body is in_book) trees)
+              ref_found k E (closure u D) (ref k) (Calls.c_body k body [] _ refl is trees)
                 (Same.s_waits u (ref k) flags D d k body [] node env usable refl in_book later)
-          by : (o : Option Operator) → operator_of k ≡ o → (v : Term) → Low' (suc n) (ref k) v → Found (ref k) E v
-          by _ _ _ (Low.l_settled _ _ never) = absurd (false≢true never)
-          by (some o) is _ (Low.l_partial _ _ _) =
-              ref_found k E (closure (wrapper k) bare) (ref k)
-                (Calls.c_body k (wrapper k) [] _ (rw is refl) (rw is refl) (Trees.t_stop _ _ refl))
-                (Same.s_operator k o is)
-          by none is _ (Low.l_partial _ _ it) =
+          by : Kind k → (v : Term) → Low' (suc n) (ref k) v → Found (ref k) E v
+          by _ _ (Low.l_settled _ _ never) = absurd (false≢true never)
+          by (a_double inner d is) _ (Low.l_partial _ _ _) =
+              ref_found k E (closure (lam once (lam once inner)) bare) (ref k)
+                (Calls.c_body k _ [] _ refl is (Trees.t_stop _ _ refl)) (Same.s_double k inner d)
+          by (a_single o is) _ (Low.l_partial _ _ _) =
+              ref_found k E (closure (unary_wrapper k) bare) (ref k)
+                (Calls.c_body k _ [] _ refl (unary_body book k o is) (Trees.t_stop _ _ refl)) (Same.s_single k o is)
+          by (no_native is) _ (Low.l_partial _ _ it) =
               let own = found_in (get book k) [] it in
-              wait own.0 is own.1 own.2
+              wait own.0 (is ∙ own.1) own.1 own.2
                 (walked book own.0 [] bare [] [] [] SameEnv.e_none (usable_body k own.0 own.1) no_same)
-          by (some o) is v (Low.l_unfolds _ _ body r _ in_book lands _) =
-              absurd (early k o body r is in_book lands)
-          by none is v (Low.l_unfolds _ _ body r _ in_book lands it) =
+          by (a_double inner d _) v (Low.l_unfolds _ _ body r _ in_book lands _) =
+              absurd (early k body r (takes_two k inner d) in_book lands)
+          by (a_single o is) v (Low.l_unfolds _ _ body r _ in_book lands _) =
+              absurd (early k body r (takes_one k o is) in_book lands)
+          by (no_native is) v (Low.l_unfolds _ _ body r _ in_book lands it) =
               let last = run_body body [] bare [] [] [] r v SameEnv.e_none (usable_body k body in_book) no_same
                 lands it in
-              ref_found k E last.0 v
-                (Calls.c_body k body [] _ (rw is refl) (no_operator k body is in_book) last.1) last.2
+              ref_found k E last.0 v (Calls.c_body k body [] _ refl (is ∙ in_book) last.1) last.2
 
       func_next : Func (suc n)
       func_next (var i) flags E e v env usable it =

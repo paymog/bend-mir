@@ -9,23 +9,30 @@ from BendMir.Bend use
     prj, reaches, ref, rfl, rwt, same, sig, spine, splits, step, stuck, substitute, takes, tup, typ,
     unannotate, var, waits, walk
 from BendMir.Calls use both, is_reached, partial_value, result_of
-from BendMir.Recognize use is_number
+from BendMir.Code use operator_of, unary_of
+from BendMir.Operators use a_nat, left, right
+from BendMir.Recognize use is_shape
 from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
--- ---- The type of `U32`'s operations
+-- ---- The types of the operators
 
-abbrev pub is_native : String → Bool
-is_native k =
-    cond (same k "U32.add") true
-      (cond (same k "U32.sub") true (cond (same k "U32.mul") true (same k "U32.cmp")))
+abbrev pub first_fits : String → Argument → Bool
+first_fits k x = elim (unary_of k) [ some o ↦ is_shape (left o) x.1 | none ↦ true ]
 
--- Bend's type checker gives this: the operations only get `U32` values.
+abbrev pub both_fit : String → (x y : Argument) → Bool
+both_fit k x y = elim (operator_of k) [
+  | some o ↦ is_shape (left o) x.1 && is_shape (right o) y.1
+  | none ↦ cond (same k "Nat.divmod") (is_shape a_nat x.1 && is_shape a_nat y.1) true
+]
+
+-- Bend's type checker gives this: the operators only get values of their types.
 abbrev pub fits : String → List Argument → Bool
-fits k (x ∷ y ∷ _) = cond (is_native k) (is_number x.1 && is_number y.1) true
-fits _ _ = true
+fits _ [] = true
+fits k (x ∷ []) = first_fits k x
+fits k (x ∷ y ∷ _) = first_fits k x && both_fit k x y
 
 abbrev pub step_fits : {book : Book} {t u : Term} → Step book t u → Bool
 step_fits (calls k xs _ _ _ _ _) = fits k xs
@@ -383,11 +390,11 @@ mod _ (book : Book) (strict : Bool) where
       always : (s : Bool) → if_strict s true ≡ true
       always true = refl
       always false = refl
-  fits_before k (x ∷ []) z _ = always strict
+  fits_before k (x ∷ []) z it = by strict it
     where
-      always : (s : Bool) → if_strict s true ≡ true
-      always true = refl
-      always false = refl
+      by : (s : Bool) → if_strict s (first_fits k x && both_fit k x z) ≡ true → if_strict s (first_fits k x) ≡ true
+      by true it = (both _ _ it).0
+      by false _ = refl
   fits_before k (x ∷ y ∷ rest) z it = it
 
   other_head : (q : Quantity) (f h x v : Term)

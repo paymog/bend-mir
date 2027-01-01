@@ -1,27 +1,28 @@
--- A term has at most one value, and what Bend's four `U32` operations give.
+-- A term has at most one value, and what a call of an operator gives.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌
 from Prim.Native.String use String
 from BendMir.Base use base
 from BendMir.Bend use
     Argument, Book, Evaluates, Outcome, Quantity, Term, accepts, all, ann, app, bound, efq, enu,
-    eql, erased, get, is_partial, is_partial_call, is_value, lab, lam, lett, live, many, mat, min,
+    eql, erased, get, is_partial, is_partial_call, is_value, lab, lam, lett, live, many, mat, min, needs_more,
     once, prj, reaches, ref, rfl, rwt, same, sig, spine, stuck, takes, tup, typ, var, waits, walk
-from BendMir.Big use fits, in_one, is_native, itself
-from BendMir.Bits use bits
+from BendMir.Big use both_fit, fits, in_one, itself, walk_on, with_more
 from BendMir.Calls use both, is_reached, result_of
-from BendMir.Code use Operator, compare, minus, operator_of, plus, times
-from BendMir.Compared use cmp_u32
+from BendMir.Code use Operator, operator_of, operators, unaries, unary_of
 from BendMir.Low use Low, LowMeets, LowPart, low, partial_spine, still, up, up_meets
-from BendMir.Numbers use add_u32, mul_u32, sub_u32, u32_term
-from BendMir.Recognize use is_number, number_is, number_of, same_is
-from BendMir.Registers use modulus
-from BendMir.Same use Label, Pair, a_label, a_pair, label_of, no_label, no_pair, not_called, pair_of
-from BendMir.Simulate use one_call, settled_value, shown, word_is_value
+from BendMir.Naturals use divmod_gives
+from BendMir.Operators use a_nat, in_range, left, looked, result, right
+from BendMir.Recognize use amount, is_shape, shape_is
+from BendMir.Results use one_gives, term_of, two_give, answer_term, value_answer, value_of
+from BendMir.Same use
+    Double, Label, Pair, a_label, a_pair, an_operator, both_divided, label_of, no_label, no_pair, not_called, pair_of
+from BendMir.Simulate use
+    Native, double_term, left_of, one_call, right_of, settled_value, takes_one, takes_two
 from native.List use length
 from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Option use none, none-ne-some, some, some-injective
+from std.Option use none, some, some-injective
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 abbrev label_name : Term → String
@@ -172,17 +173,30 @@ fed efq (suc _) = true
 fed (app _ f (var _)) n = cond (takes f) (fed f (suc n)) true
 fed _ _ = true
 
--- Whether a walk with this many arguments never gets to a leaf.
-abbrev hungry : Term → ℕ → Bool
-hungry (lam _ f) zero = true
-hungry (lam _ f) (suc n) = hungry f n
-hungry (prj h) zero = true
-hungry (prj h) (suc n) = hungry h (suc (suc n))
-hungry (mat _ h m) zero = true
-hungry (mat _ h m) (suc n) = hungry h n && hungry m (suc n)
-hungry efq _ = true
-hungry (app _ f (var _)) n = cond (takes f) (hungry f (suc n)) false
-hungry _ _ = false
+-- Whether a walk never gets to a leaf. A flag is `false` for an argument that is dead.
+abbrev refuses : Term → List Bool → Bool
+refuses (lam p f) [] = true
+refuses (lam p f) (b ∷ bs) = cond (cond b false (live p)) true (refuses f bs)
+refuses (prj h) [] = true
+refuses (prj h) (b ∷ bs) = cond b (refuses h (true ∷ true ∷ bs)) true
+refuses (mat _ h m) [] = true
+refuses (mat _ h m) (b ∷ bs) = cond b (refuses h bs && refuses m (true ∷ bs)) true
+refuses efq _ = true
+refuses (app _ f (var _)) bs = cond (takes f) (refuses f (true ∷ bs)) false
+refuses _ _ = false
+
+data Flagged : List Bool → List Argument → Type 0 where
+  no_flags : Flagged [] []
+  any : (x : Argument) (bs : List Bool) (xs : List Argument) → Flagged bs xs → Flagged (true ∷ bs) (x ∷ xs)
+  dead : (x : Argument) (bs : List Bool) (xs : List Argument)
+      → live x.0 ≡ false
+      → Flagged bs xs
+      → Flagged (false ∷ bs) (x ∷ xs)
+
+dead_refused : (p q : Quantity) (x : Term) → live p ≡ true → live q ≡ false → accepts p q x ≡ false
+dead_refused erased q x never _ = absurd (false≢true never)
+dead_refused once q x _ is = is
+dead_refused many q x _ is = rw is refl
 
 never_waits : (t : Term) (e : List Term) (xs : List Argument)
     → fed t (length xs) ≡ true
@@ -271,32 +285,53 @@ never_waits (eql a b c) e xs it = refl
 never_waits rfl e xs it = refl
 never_waits (rwt a b c) e xs it = refl
 
-never_lands : (t : Term) (e : List Term) (xs : List Argument)
-    → hungry t (length xs) ≡ true
+never_lands : (t : Term) (e : List Term) (bs : List Bool) (xs : List Argument)
+    → Flagged bs xs
+    → refuses t bs ≡ true
     → is_reached (walk t e xs) ≡ false
-never_lands (lam p f) e [] it = refl
-never_lands (lam p f) e (x ∷ xs) it =
+never_lands (lam p f) e _ _ no_flags it = refl
+never_lands (lam p f) e _ _ (any x bs xs fl) it =
     elim (accepts p x.0 x.1) as (λ b. is_reached (cond b (walk f (x.1 ∷ e) xs) stuck) ≡ false) [
-      | true ↦ never_lands f (x.1 ∷ e) xs it
+      | true ↦ never_lands f (x.1 ∷ e) bs xs fl it
       | false ↦ refl
     ]
-never_lands (prj h) e [] it = refl
-never_lands (prj h) e ((q, x) ∷ xs) it = by x (pair_of h e q xs x) (λ ys. never_lands h e ys)
+never_lands (lam p f) e _ _ (dead x bs xs off fl) it = by (live p) refl it (never_lands f (x.1 ∷ e) bs xs fl)
+  where
+    by : (b : Bool)
+        → live p ≡ b
+        → cond b true (refuses f bs) ≡ true
+        → (refuses f bs ≡ true → is_reached (walk f (x.1 ∷ e) xs) ≡ false)
+        → is_reached (cond (accepts p x.0 x.1) (walk f (x.1 ∷ e) xs) stuck) ≡ false
+    by true is _ _ = rw (dead_refused p x.0 x.1 is off) refl
+    by false _ it rest =
+        elim (accepts p x.0 x.1) as (λ b. is_reached (cond b (walk f (x.1 ∷ e) xs) stuck) ≡ false) [
+          | true ↦ rest it
+          | false ↦ refl
+        ]
+never_lands (prj h) e _ _ no_flags it = refl
+never_lands (prj h) e _ _ (any (q, x) bs xs fl) it =
+    by x (pair_of h e q xs x) (λ one two. never_lands h e (true ∷ true ∷ bs) (one ∷ two ∷ xs) (any one _ _ (any two _ _ fl)) it)
   where
     by : (x : Term)
         → Pair h e q xs x
-        → ((ys : List Argument) → hungry h (length ys) ≡ true → is_reached (walk h e ys) ≡ false)
+        → ((one two : Argument) → is_reached (walk h e (one ∷ two ∷ xs)) ≡ false)
         → is_reached (walk (prj h) e ((q, x) ∷ xs)) ≡ false
     by x (no_pair _ is) _ = rw is refl
     by _ (a_pair r a b) rest =
         elim (live q)
             as (λ c. is_reached (cond c (walk h e ((BendMir.Bend.field r q, a) ∷ (q, b) ∷ xs)) stuck) ≡ false) [
-              | true ↦ rest _ it
+              | true ↦ rest _ _
               | false ↦ refl
             ]
-never_lands (mat k h m) e [] it = refl
-never_lands (mat k h m) e ((q, x) ∷ xs) it =
-    by x (label_of k h m e q xs x) (never_lands h e xs (both _ _ it).0) (λ x. never_lands m e ((q, x) ∷ xs) (both _ _ it).1)
+never_lands (prj h) e _ _ (dead (q, x) bs xs off fl) it = by x (pair_of h e q xs x)
+  where
+    by : (x : Term) → Pair h e q xs x → is_reached (walk (prj h) e ((q, x) ∷ xs)) ≡ false
+    by x (no_pair _ is) = rw is refl
+    by _ (a_pair r a b) = rw off refl
+never_lands (mat k h m) e _ _ no_flags it = refl
+never_lands (mat k h m) e _ _ (any (q, x) bs xs fl) it =
+    by x (label_of k h m e q xs x) (never_lands h e bs xs fl (both _ _ it).0)
+      (λ x. never_lands m e (true ∷ bs) ((q, x) ∷ xs) (any (q, x) bs xs fl) (both _ _ it).1)
   where
     by : (x : Term)
         → Label k h m e q xs x
@@ -314,292 +349,304 @@ never_lands (mat k h m) e ((q, x) ∷ xs) it =
                 ])
             | false ↦ refl
           ]
-never_lands efq e [] it = refl
-never_lands efq e (x ∷ xs) it = refl
-never_lands (app q f (var i)) e xs it = by (takes f) it (never_lands f e ((q, bound e i) ∷ xs))
+never_lands (mat k h m) e _ _ (dead (q, x) bs xs off fl) it = by x (label_of k h m e q xs x)
+  where
+    by : (x : Term) → Label k h m e q xs x → is_reached (walk (mat k h m) e ((q, x) ∷ xs)) ≡ false
+    by x (no_label _ is) = rw is refl
+    by _ (a_label j) = rw off refl
+never_lands efq e _ [] fl it = refl
+never_lands efq e _ (x ∷ xs) fl it = refl
+never_lands (app q f (var i)) e bs xs fl it =
+    by (takes f) it (never_lands f e (true ∷ bs) ((q, bound e i) ∷ xs) (any _ bs xs fl))
   where
     by : (b : Bool)
-        → cond b (hungry f (suc (length xs))) false ≡ true
-        → (hungry f (suc (length xs)) ≡ true → is_reached (walk f e ((q, bound e i) ∷ xs)) ≡ false)
+        → cond b (refuses f (true ∷ bs)) false ≡ true
+        → (refuses f (true ∷ bs) ≡ true → is_reached (walk f e ((q, bound e i) ∷ xs)) ≡ false)
         → is_reached (cond b (walk f e ((q, bound e i) ∷ xs))
             (reaches (spine (BendMir.Bend.substitute (bound e) (app q f (var i))) xs))) ≡ false
     by true it rest = rest it
     by false it _ = absurd (false≢true it)
-never_lands (app q f (ref k)) e xs it = absurd (false≢true it)
-never_lands (app q f (ann a b)) e xs it = absurd (false≢true it)
-never_lands (app q f (lam p g)) e xs it = absurd (false≢true it)
-never_lands (app q f (app p a b)) e xs it = absurd (false≢true it)
-never_lands (app q f (tup p a b)) e xs it = absurd (false≢true it)
-never_lands (app q f (prj h)) e xs it = absurd (false≢true it)
-never_lands (app q f (lab k)) e xs it = absurd (false≢true it)
-never_lands (app q f (mat k h m)) e xs it = absurd (false≢true it)
-never_lands (app q f efq) e xs it = absurd (false≢true it)
-never_lands (app q f (lett p a b)) e xs it = absurd (false≢true it)
-never_lands (app q f (typ a)) e xs it = absurd (false≢true it)
-never_lands (app q f (min a b)) e xs it = absurd (false≢true it)
-never_lands (app q f (all p a b)) e xs it = absurd (false≢true it)
-never_lands (app q f (sig p a b)) e xs it = absurd (false≢true it)
-never_lands (app q f (enu ks)) e xs it = absurd (false≢true it)
-never_lands (app q f (eql a b c)) e xs it = absurd (false≢true it)
-never_lands (app q f rfl) e xs it = absurd (false≢true it)
-never_lands (app q f (rwt a b c)) e xs it = absurd (false≢true it)
-never_lands (var i) e xs it = absurd (false≢true it)
-never_lands (ref k) e xs it = absurd (false≢true it)
-never_lands (ann a b) e xs it = absurd (false≢true it)
-never_lands (tup p a b) e xs it = absurd (false≢true it)
-never_lands (lab k) e xs it = absurd (false≢true it)
-never_lands (lett p a b) e xs it = absurd (false≢true it)
-never_lands (typ a) e xs it = absurd (false≢true it)
-never_lands (min a b) e xs it = absurd (false≢true it)
-never_lands (all p a b) e xs it = absurd (false≢true it)
-never_lands (sig p a b) e xs it = absurd (false≢true it)
-never_lands (enu ks) e xs it = absurd (false≢true it)
-never_lands (eql a b c) e xs it = absurd (false≢true it)
-never_lands rfl e xs it = absurd (false≢true it)
-never_lands (rwt a b c) e xs it = absurd (false≢true it)
+never_lands (app q f (ref k)) e bs xs fl it = absurd (false≢true it)
+never_lands (app q f (ann a b)) e bs xs fl it = absurd (false≢true it)
+never_lands (app q f (lam p g)) e bs xs fl it = absurd (false≢true it)
+never_lands (app q f (app p a b)) e bs xs fl it = absurd (false≢true it)
+never_lands (app q f (tup p a b)) e bs xs fl it = absurd (false≢true it)
+never_lands (app q f (prj h)) e bs xs fl it = absurd (false≢true it)
+never_lands (app q f (lab k)) e bs xs fl it = absurd (false≢true it)
+never_lands (app q f (mat k h m)) e bs xs fl it = absurd (false≢true it)
+never_lands (app q f efq) e bs xs fl it = absurd (false≢true it)
+never_lands (app q f (lett p a b)) e bs xs fl it = absurd (false≢true it)
+never_lands (app q f (typ a)) e bs xs fl it = absurd (false≢true it)
+never_lands (app q f (min a b)) e bs xs fl it = absurd (false≢true it)
+never_lands (app q f (all p a b)) e bs xs fl it = absurd (false≢true it)
+never_lands (app q f (sig p a b)) e bs xs fl it = absurd (false≢true it)
+never_lands (app q f (enu ks)) e bs xs fl it = absurd (false≢true it)
+never_lands (app q f (eql a b c)) e bs xs fl it = absurd (false≢true it)
+never_lands (app q f rfl) e bs xs fl it = absurd (false≢true it)
+never_lands (app q f (rwt a b c)) e bs xs fl it = absurd (false≢true it)
+never_lands (var i) e bs xs fl it = absurd (false≢true it)
+never_lands (ref k) e bs xs fl it = absurd (false≢true it)
+never_lands (ann a b) e bs xs fl it = absurd (false≢true it)
+never_lands (tup p a b) e bs xs fl it = absurd (false≢true it)
+never_lands (lab k) e bs xs fl it = absurd (false≢true it)
+never_lands (lett p a b) e bs xs fl it = absurd (false≢true it)
+never_lands (typ a) e bs xs fl it = absurd (false≢true it)
+never_lands (min a b) e bs xs fl it = absurd (false≢true it)
+never_lands (all p a b) e bs xs fl it = absurd (false≢true it)
+never_lands (sig p a b) e bs xs fl it = absurd (false≢true it)
+never_lands (enu ks) e bs xs fl it = absurd (false≢true it)
+never_lands (eql a b c) e bs xs fl it = absurd (false≢true it)
+never_lands rfl e bs xs fl it = absurd (false≢true it)
+never_lands (rwt a b c) e bs xs fl it = absurd (false≢true it)
 
 -- ---- The operators
 
-pub by_operator : (P : String → Operator → Type 0)
-    → P "U32.add" plus
-    → P "U32.sub" minus
-    → P "U32.mul" times
-    → P "U32.cmp" compare
-    → (k : String) (o : Operator)
-    → operator_of k ≡ some o
-    → P k o
-by_operator P add sub mul cmp k o is =
-    first (same k "U32.add") (same k "U32.sub") (same k "U32.mul") (same k "U32.cmp") refl refl refl refl is
+-- Nothing happens before all arguments are there, and a live use of a dead argument gives nothing.
+abbrev wants_two : Term → Bool
+wants_two t =
+    refuses t [] && (refuses t [ true ]
+      && (fed t 2 && (refuses t (false ∷ true ∷ []) && refuses t (true ∷ false ∷ []))))
+
+abbrev wants_one : Term → Bool
+wants_one t = refuses t [] && (fed t 1 && refuses t [ false ])
+
+abbrev Found_two : String → Type 0
+Found_two k = (body : Term) × (get base k ≡ some body) × (wants_two body ≡ true)
+
+abbrev Found_one : String → Type 0
+Found_one k = (body : Term) × (get base k ≡ some body) × (wants_one body ≡ true)
+
+two_found : (k : String) (o : Operator) → operator_of k ≡ some o → Found_two k
+two_found k o = looked (λ k _. Found_two k) operators k o
+      ((_, refl, refl),
+      ((_, refl, refl),
+      ((_, refl, refl),
+      ((_, refl, refl),
+      ((_, refl, refl),
+      ((_, refl, refl),
+      ((_, refl, refl),
+      ((_, refl, refl),
+      ((_, refl, refl),
+      ((_, refl, refl),
+      ((_, refl, refl),
+      ((_, refl, refl),
+      ((_, refl, refl),
+      ((_, refl, refl),
+      ((_, refl, refl),
+      ((_, refl, refl),
+      ((_, refl, refl),
+      tt)))))))))))))))))
+
+one_found : (k : String) (o : Operator) → unary_of k ≡ some o → Found_one k
+one_found k o = looked (λ k _. Found_one k) unaries k o
+      ((_, refl, refl),
+      ((_, refl, refl),
+      ((_, refl, refl),
+      ((_, refl, refl),
+      ((_, refl, refl),
+      tt)))))
+
+double_found : {k : String} {inner : Term} → Double k inner → Found_two k
+double_found (an_operator k o is) = two_found k o is
+double_found both_divided = (_, refl, refl)
+
+fit_shapes : {k : String} {inner : Term} (d : Double k inner) (x y : Argument)
+    → both_fit k x y ≡ true
+    → (is_shape (left_of d) x.1 ≡ true) × (is_shape (right_of d) y.1 ≡ true)
+fit_shapes (an_operator k o is) x y it =
+    both _ _ (subst (λ u. elim u [
+      | some o ↦ is_shape (left o) x.1 && is_shape (right o) y.1
+      | none ↦ cond (same k "Nat.divmod") (is_shape a_nat x.1 && is_shape a_nat y.1) true
+    ] ≡ true) is it)
+fit_shapes both_divided x y it = both _ _ it
+
+not_reached : {r : Term} (out : Outcome) → is_reached out ≡ false → out ≡ reaches r → ⊥
+not_reached out no_leaf lands = false≢true (sym no_leaf ∙ ap is_reached lands)
+
+-- A call that ends with one more argument waits for it.
+waits_first : (body r : Term) (x y : Argument)
+    → refuses body [ true ] ≡ true
+    → walk body [] (x ∷ y ∷ []) ≡ reaches r
+    → is_partial (walk body [] [ x ]) ≡ true
+waits_first body r x y early lands =
+    by (walk body [] [ x ]) (walk_on body [] [ x ] [ y ]) (never_lands body [] _ _ (any x [] [] no_flags) early)
   where
-    found : (name : String) (made : Operator)
-        → same k name ≡ true
-        → some made ≡ some o
-        → P name made
-        → P k o
-    found name made is_name is_made it =
-        subst (P k) (some-injective _ _ is_made)
-          (subst (λ k. P k made) (sym (same_is k name is_name)) it)
-    first : (a b c d : Bool)
-        → same k "U32.add" ≡ a
-        → same k "U32.sub" ≡ b
-        → same k "U32.mul" ≡ c
-        → same k "U32.cmp" ≡ d
-        → cond a (some plus) (cond b (some minus) (cond c (some times) (cond d (some compare) none))) ≡ some o
-        → P k o
-    first true _ _ _ a _ _ _ made = found "U32.add" plus a made add
-    first false true _ _ _ b _ _ made = found "U32.sub" minus b made sub
-    first false false true _ _ _ c _ made = found "U32.mul" times c made mul
-    first false false false true _ _ _ d made = found "U32.cmp" compare d made cmp
-    first false false false false _ _ _ _ made = absurd (none-ne-some _ made)
+    by : (o : Outcome)
+        → with_more o (walk body [] (x ∷ y ∷ [])) [ y ] ≡ walk body [] (x ∷ y ∷ [])
+        → is_reached o ≡ false
+        → is_partial o ≡ true
+    by needs_more _ _ = refl
+    by stuck is _ = absurd (false≢true (ap is_reached (is ∙ lands)))
+    by (reaches _) _ never = absurd (false≢true (sym never))
 
-abbrev body_named : String → Term
-body_named k = elim (get base k) [ some body ↦ body | none ↦ efq ]
-
-native_name : (k : String) (o : Operator) → operator_of k ≡ some o → is_native k ≡ true
-native_name = by_operator (λ k _. is_native k ≡ true) refl refl refl refl
+-- An argument that a walk needs is live.
+alive_when : (q : Quantity) → (live q ≡ false → ⊥) → live q ≡ true
+alive_when q it = by (live q) refl
+  where
+    by : (b : Bool) → live q ≡ b → b ≡ true
+    by true _ = refl
+    by false is = absurd (it is)
 
 mod _ (book : Book)
     (has : (k : String) (body : Term) → get base k ≡ some body → get book k ≡ some body) where
-  body_is : (k : String) (o : Operator)
-      → operator_of k ≡ some o
-      → get book k ≡ some (body_named k)
-  body_is =
-      by_operator (λ k _. get book k ≡ some (body_named k)) (has "U32.add" _ refl) (has "U32.sub" _ refl)
-        (has "U32.mul" _ refl) (has "U32.cmp" _ refl)
+  same_body : (k : String) (body other : Term) → get base k ≡ some body → get book k ≡ some other → other ≡ body
+  same_body k body other is in_book = some-injective _ _ (sym in_book ∙ has k body is)
 
-  same_body : (k : String) (o : Operator) (body : Term)
-      → operator_of k ≡ some o
-      → get book k ≡ some body
-      → body ≡ body_named k
-  same_body k o body is in_book = some-injective _ _ (sym in_book ∙ body_is k o is)
+  first_wanted : {k : String} → Native k → (body : Term) × (get base k ≡ some body) × (refuses body [] ≡ true)
+  first_wanted (takes_two k inner d) =
+      let own = double_found d in (own.0, own.1, (both _ _ own.2).0)
+  first_wanted (takes_one k o is) = let own = one_found k o is in (own.0, own.1, (both _ _ own.2).0)
 
-  not_reached : {r : Term} (out : Outcome) → is_reached out ≡ false → out ≡ reaches r → ⊥
-  not_reached out no_leaf lands = false≢true (sym no_leaf ∙ ap is_reached lands)
-
-  pub early : (k : String) (o : Operator) (body : Term) (r : Term)
-      → operator_of k ≡ some o
+  pub early : (k : String) (body : Term) (r : Term)
+      → Native k
       → get book k ≡ some body
       → walk body [] [] ≡ reaches r
       → ⊥
-  early k o body r is in_book lands =
-      not_reached _ (never_lands (body_named k) [] [] (by_operator (λ k _. hungry (body_named k) 0 ≡ true)
-          refl refl refl refl k o is))
-        (subst (λ b. walk b [] [] ≡ reaches r) (same_body k o body is in_book) lands)
+  early k body r native in_book lands =
+      let own = first_wanted native in
+      not_reached _ (never_lands own.0 [] [] [] no_flags own.2)
+        (subst (λ b. walk b [] [] ≡ reaches r) (same_body k own.0 body own.1 in_book) lands)
 
-  pub early_one : (k : String) (o : Operator) (body : Term) (x : Argument) (r : Term)
-      → operator_of k ≡ some o
+  pub early_one : (k : String) (inner body : Term) (x : Argument) (r : Term)
+      → Double k inner
       → get book k ≡ some body
       → walk body [] [ x ] ≡ reaches r
       → ⊥
-  early_one k o body x r is in_book lands =
-      not_reached _ (never_lands (body_named k) [] [ x ] (by_operator (λ k _. hungry (body_named k) 1 ≡ true)
-          refl refl refl refl k o is))
-        (subst (λ b. walk b [] [ x ] ≡ reaches r) (same_body k o body is in_book) lands)
+  early_one k inner body x r d in_book lands =
+      let own = double_found d in
+      not_reached _ (never_lands own.0 [] _ _ (any x [] [] no_flags) (both _ _ (both _ _ own.2).1).0)
+        (subst (λ b. walk b [] [ x ] ≡ reaches r) (same_body k own.0 body own.1 in_book) lands)
 
-  pub enough : (k : String) (o : Operator) (x y : Argument)
-      → operator_of k ≡ some o
+  pub enough : (k : String) (inner : Term) (x y : Argument)
+      → Double k inner
       → waits book (get book k) (x ∷ y ∷ []) ≡ true
       → ⊥
-  enough k o x y is waiting =
-      false≢true (sym (never_waits (body_named k) [] (x ∷ y ∷ [])
-          (by_operator (λ k _. fed (body_named k) 2 ≡ true) refl refl refl refl k o is))
-        ∙ subst (λ b. waits book b (x ∷ y ∷ []) ≡ true) (body_is k o is) waiting)
+  enough k inner x y d waiting =
+      let own = double_found d in
+      false≢true (sym (never_waits own.0 [] (x ∷ y ∷ []) (both _ _ (both _ _ (both _ _ own.2).1).1).0)
+        ∙ subst (λ b. waits book b (x ∷ y ∷ []) ≡ true) (has k own.0 own.1) waiting)
 
-  abbrev Lives : String → Operator → Type 0
-  Lives k _ = (p q : Quantity) (a b : ℕ)
-      → is_reached (walk (body_named k) [] ((p, u32_term a) ∷ (q, u32_term b) ∷ [])) ≡ true
-      → (live p ≡ true) × (live q ≡ true)
+  pub enough_one : (k : String) (o : Operator) (x : Argument)
+      → unary_of k ≡ some o
+      → waits book (get book k) [ x ] ≡ true
+      → ⊥
+  enough_one k o x is waiting =
+      let own = one_found k o is in
+      false≢true (sym (never_waits own.0 [] [ x ] (both _ _ (both _ _ own.2).1).0)
+        ∙ subst (λ b. waits book b [ x ] ≡ true) (has k own.0 own.1) waiting)
 
-  abbrev Waits : String → Operator → Type 0
-  Waits k _ = (p : Quantity) (a : ℕ)
-      → live p ≡ true
-      → is_partial (walk (body_named k) [] [ (p, u32_term a) ]) ≡ true
-
-  lives_add : Lives "U32.add" plus
-  lives_add erased erased a b it = absurd (false≢true it)
-  lives_add erased once a b it = absurd (false≢true it)
-  lives_add erased many a b it = absurd (false≢true it)
-  lives_add once erased a b it = absurd (false≢true it)
-  lives_add once once a b it = (refl, refl)
-  lives_add once many a b it = (refl, refl)
-  lives_add many erased a b it = absurd (false≢true it)
-  lives_add many once a b it = (refl, refl)
-  lives_add many many a b it = (refl, refl)
-
-  waits_add : Waits "U32.add" plus
-  waits_add erased a l = absurd (false≢true l)
-  waits_add once a l = refl
-  waits_add many a l = refl
-
-  lives_sub : Lives "U32.sub" minus
-  lives_sub erased erased a b it = absurd (false≢true it)
-  lives_sub erased once a b it = absurd (false≢true it)
-  lives_sub erased many a b it = absurd (false≢true it)
-  lives_sub once erased a b it = absurd (false≢true it)
-  lives_sub once once a b it = (refl, refl)
-  lives_sub once many a b it = (refl, refl)
-  lives_sub many erased a b it = absurd (false≢true it)
-  lives_sub many once a b it = (refl, refl)
-  lives_sub many many a b it = (refl, refl)
-
-  waits_sub : Waits "U32.sub" minus
-  waits_sub erased a l = absurd (false≢true l)
-  waits_sub once a l = refl
-  waits_sub many a l = refl
-
-  lives_mul : Lives "U32.mul" times
-  lives_mul erased erased a b it = absurd (false≢true it)
-  lives_mul erased once a b it = absurd (false≢true it)
-  lives_mul erased many a b it = absurd (false≢true it)
-  lives_mul once erased a b it = absurd (false≢true it)
-  lives_mul once once a b it = (refl, refl)
-  lives_mul once many a b it = (refl, refl)
-  lives_mul many erased a b it = absurd (false≢true it)
-  lives_mul many once a b it = (refl, refl)
-  lives_mul many many a b it = (refl, refl)
-
-  waits_mul : Waits "U32.mul" times
-  waits_mul erased a l = absurd (false≢true l)
-  waits_mul once a l = refl
-  waits_mul many a l = refl
-
-  lives_cmp : Lives "U32.cmp" compare
-  lives_cmp erased erased a b it = absurd (false≢true it)
-  lives_cmp erased once a b it = absurd (false≢true it)
-  lives_cmp erased many a b it = absurd (false≢true it)
-  lives_cmp once erased a b it = absurd (false≢true it)
-  lives_cmp once once a b it = (refl, refl)
-  lives_cmp once many a b it = (refl, refl)
-  lives_cmp many erased a b it = absurd (false≢true it)
-  lives_cmp many once a b it = (refl, refl)
-  lives_cmp many many a b it = (refl, refl)
-
-  waits_cmp : Waits "U32.cmp" compare
-  waits_cmp erased a l = absurd (false≢true l)
-  waits_cmp once a l = refl
-  waits_cmp many a l = refl
-
-  lives : (k : String) (o : Operator) → operator_of k ≡ some o → Lives k o
-  lives = by_operator Lives lives_add lives_sub lives_mul lives_cmp
-
-  waits_one : (k : String) (o : Operator) → operator_of k ≡ some o → Waits k o
-  waits_one = by_operator Waits waits_add waits_sub waits_mul waits_cmp
-
-  pub number_value : (n : ℕ) → is_value book (u32_term n) ≡ true
-  number_value n = rw (word_is_value book (bits n)) refl
-
-  shown_value : (o : Operator) (a b : ℕ) → is_value book (shown o a b) ≡ true
-  shown_value plus a b = number_value ((a + b) % modulus)
-  shown_value minus a b = number_value ((a + (modulus - b)) % modulus)
-  shown_value times a b = number_value ((a * b) % modulus)
-  shown_value compare a b = refl
-  shown_value Operator.meet a b = refl
-
-  abbrev Shows : String → Operator → Type 0
-  Shows k o = (p q : Quantity) (a b : ℕ)
+  double_gives : {k : String} {inner : Term} (d : Double k inner) (p q : Quantity) (a b : ℕ)
       → live p ≡ true
       → live q ≡ true
-      → a < modulus
-      → b < modulus
-      → Evaluates book (spine (ref k) ((p, u32_term a) ∷ (q, u32_term b) ∷ [])) (shown o a b)
+      → in_range (left_of d) a
+      → in_range (right_of d) b
+      → Evaluates book (app q (app p (ref k) (term_of (left_of d) a)) (term_of (right_of d) b)) (double_term d a b)
+  double_gives (an_operator k o is) p q a b l m s t = two_give book has k o is p q a b l m s t
+  double_gives both_divided p q a b l m _ _ = divmod_gives book has p q a b l m (Evaluates.done _) (Evaluates.done _)
 
-  shows : (k : String) (o : Operator) → operator_of k ≡ some o → Shows k o
-  shows =
-      by_operator Shows
-        (λ p q a b l m s t. add_u32 book has p q _ _ a b l m s t (Evaluates.done _) (Evaluates.done _))
-        (λ p q a b l m s t. sub_u32 book has p q _ _ a b l m s t (Evaluates.done _) (Evaluates.done _))
-        (λ p q a b l m s t. mul_u32 book has p q _ _ a b l m s t (Evaluates.done _) (Evaluates.done _))
-        (λ p q a b l m s t. cmp_u32 book has p q a b l m s t)
+  double_is_value : {k : String} {inner : Term} (d : Double k inner) (a b : ℕ) → is_value book (double_term d a b) ≡ true
+  double_is_value (an_operator k o is) a b = value_answer book has (result o a b)
+  double_is_value both_divided a b = rw (value_of book has a_nat (a / b), value_of book has a_nat (a % b)) refl
 
-  -- What a call of an operator gives.
-  gives_shown : (n : ℕ) (k : String) (o : Operator) (p q : Quantity) (a b : ℕ) (r v : Term)
-      → operator_of k ≡ some o
-      → fits k ((p, u32_term a) ∷ (q, u32_term b) ∷ []) ≡ true
-      → live p ≡ true
+  -- A call that ends gives what the small steps give.
+  settles : (n : ℕ) (k : String) (xs : List Argument) (q : Quantity) (x body r v w : Term)
+      → is_value book (spine (ref k) xs) ≡ true
+      → is_value book x ≡ true
       → live q ≡ true
-      → a < modulus
-      → b < modulus
-      → walk (body_named k) [] ((p, u32_term a) ∷ (q, u32_term b) ∷ []) ≡ reaches r
+      → is_value book w ≡ true
+      → get book k ≡ some body
+      → fits k (xs ++ [ (q, x) ]) ≡ true
+      → walk body [] (xs ++ [ (q, x) ]) ≡ reaches r
       → Low book true n r v
-      → v ≡ shown o a b
-  gives_shown n k o p q a b r v is fit live_p live_q small_a small_b lands it =
-      let f = app p (ref k) (u32_term a) in
-      let waiting : is_value book f ≡ true =
-        rw (live_p, number_value a, body_is k o is) (waits_one k o is p a live_p) in
+      → Evaluates book (app q (spine (ref k) xs) x) w
+      → v ≡ w
+  settles n k xs q x body r v w waiting value_x live_q value_w in_book fit lands it shows =
+      let f = spine (ref k) xs in
       let one = low book true (itself book true f waiting) in
-      let two = low book true (itself book true (u32_term b) (number_value b)) in
+      let two = low book true (itself book true x value_x) in
       let high = suc n + (one.0 + two.0) in
-      let ours : Low book true (suc high) (app q f (u32_term b)) v =
-        Low.l_applied high q f (u32_term b) f (u32_term b) v (up book true high omega one.1)
+      let ours : Low book true (suc high) (app q f x) v =
+        Low.l_applied high q f x f x v (up book true high omega one.1)
           (LowPart.l_alive high q _ _ live_q (up book true high omega two.1))
-          (up_meets book true high omega (LowMeets.l_call n q k [ (p, u32_term a) ] f (u32_term b) (body_named k) r v refl
-            (body_is k o is) fit lands it)) in
-      let theirs = low book false (in_one book false (shows k o is p q a b live_p live_q small_a small_b) refl
-        (shown_value o a b)) in
-      one_value book true false ours theirs.1
+          (up_meets book true high omega (LowMeets.l_call n q k xs f x body r v refl in_book fit lands it)) in
+      one_value book true false ours (low book false (in_one book false shows refl value_w)).1
 
-  pub right : (n : ℕ) (k : String) (o : Operator) (body : Term) (x y : Argument) (r v : Term)
-      → operator_of k ≡ some o
+  pub right_two : (n : ℕ) (k : String) (inner : Term) (d : Double k inner) (body : Term) (x y : Argument) (r v : Term)
       → get book k ≡ some body
       → fits k (x ∷ y ∷ []) ≡ true
       → walk body [] (x ∷ y ∷ []) ≡ reaches r
       → Low book true n r v
-      → (a : ℕ) × (b : ℕ) × (live x.0 ≡ true) × (live y.0 ≡ true) × (x.1 ≡ u32_term a)
-        × (y.1 ≡ u32_term b) × (a < modulus) × (b < modulus) × (v ≡ shown o a b)
-  right n k o body (p, x) (q, y) r v is in_book fit lands it =
-      let numbers = both _ _ (subst (λ b. cond b (is_number x && is_number y) true ≡ true)
-        (native_name k o is) fit) in
-      let a = number_of x % modulus in
-      let b = number_of y % modulus in
-      let is_x : x ≡ u32_term a = number_is x numbers.0 in
-      let is_y : y ≡ u32_term b = number_is y numbers.1 in
-      let lands_so : walk (body_named k) [] ((p, u32_term a) ∷ (q, u32_term b) ∷ []) ≡ reaches r =
-        subst (λ y. walk (body_named k) [] ((p, u32_term a) ∷ (q, y) ∷ []) ≡ reaches r) is_y
-          (subst (λ x. walk (body_named k) [] ((p, x) ∷ (q, y) ∷ []) ≡ reaches r) is_x
-            (subst (λ b. walk b [] ((p, x) ∷ (q, y) ∷ []) ≡ reaches r) (same_body k o body is in_book) lands)) in
-      let fit_so : fits k ((p, u32_term a) ∷ (q, u32_term b) ∷ []) ≡ true =
-        subst (λ y. fits k ((p, u32_term a) ∷ (q, y) ∷ []) ≡ true) is_y
-          (subst (λ x. fits k ((p, x) ∷ (q, y) ∷ []) ≡ true) is_x fit) in
-      let alive = lives k o is p q a b (ap is_reached lands_so) in
-      (a, b, alive.0, alive.1, is_x, is_y, omega, omega,
-        gives_shown n k o p q a b r v is fit_so alive.0 alive.1 omega omega lands_so it)
+      → (a : ℕ) × (b : ℕ) × (live x.0 ≡ true) × (live y.0 ≡ true) × (x.1 ≡ term_of (left_of d) a)
+        × (y.1 ≡ term_of (right_of d) b) × in_range (left_of d) a × in_range (right_of d) b
+        × (v ≡ double_term d a b)
+  right_two n k inner d body (p, x) (q, y) r v in_book fit lands it =
+      let own = double_found d in
+      let wants = both _ _ (both _ _ own.2).1 in
+      let refused = both _ _ (both _ _ wants.1).1 in
+      let is_body = same_body k own.0 body own.1 in_book in
+      let lands_so : walk own.0 [] ((p, x) ∷ (q, y) ∷ []) ≡ reaches r =
+        subst (λ b. walk b [] ((p, x) ∷ (q, y) ∷ []) ≡ reaches r) is_body lands in
+      let live_p = alive_when p (λ off. not_reached _
+        (never_lands own.0 [] _ _ (dead (p, x) _ _ off (any (q, y) [] [] no_flags)) refused.0) lands_so) in
+      let live_q = alive_when q (λ off. not_reached _
+        (never_lands own.0 [] _ _ (any (p, x) _ _ (dead (q, y) [] [] off no_flags)) refused.1) lands_so) in
+      let shapes = fit_shapes d (p, x) (q, y) (both _ _ fit).1 in
+      let one = shape_is (left_of d) x shapes.0 in
+      let two = shape_is (right_of d) y shapes.1 in
+      let a = amount (left_of d) x in
+      let b = amount (right_of d) y in
+      let value_x : is_value book x ≡ true =
+        subst (λ t. is_value book t ≡ true) (sym one.0) (value_of book has (left_of d) a) in
+      let value_y : is_value book y ≡ true =
+        subst (λ t. is_value book t ≡ true) (sym two.0) (value_of book has (right_of d) b) in
+      let waiting : is_value book (app p (ref k) x) ≡ true =
+        rw (live_p, value_x, has k own.0 own.1) (waits_first own.0 r (p, x) (q, y) wants.0 lands_so) in
+      let shows : Evaluates book (app q (app p (ref k) x) y) (double_term d a b) =
+        subst (λ y. Evaluates book (app q (app p (ref k) x) y) (double_term d a b)) (sym two.0)
+          (subst (λ x. Evaluates book (app q (app p (ref k) x) (term_of (right_of d) b)) (double_term d a b)) (sym one.0)
+            (double_gives d p q a b live_p live_q one.1 two.1)) in
+      (a, b, live_p, live_q, one.0, two.0, one.1, two.1,
+        settles n k [ (p, x) ] q y body r v _ waiting value_y live_q (double_is_value d a b) in_book fit lands it shows)
+
+  pub right_one : (n : ℕ) (k : String) (o : Operator) (body : Term) (x : Argument) (r v : Term)
+      → unary_of k ≡ some o
+      → get book k ≡ some body
+      → fits k [ x ] ≡ true
+      → walk body [] [ x ] ≡ reaches r
+      → Low book true n r v
+      → (a : ℕ) × (live x.0 ≡ true) × (x.1 ≡ term_of (left o) a) × in_range (left o) a
+        × (v ≡ answer_term (result o a a))
+  right_one n k o body (p, x) r v is in_book fit lands it =
+      let own = one_found k o is in
+      let wants = both _ _ own.2 in
+      let is_body = same_body k own.0 body own.1 in_book in
+      let lands_so : walk own.0 [] [ (p, x) ] ≡ reaches r =
+        subst (λ b. walk b [] [ (p, x) ] ≡ reaches r) is_body lands in
+      let live_p = alive_when p (λ off. not_reached _
+        (never_lands own.0 [] _ _ (dead (p, x) [] [] off no_flags) (both _ _ wants.1).1) lands_so) in
+      let one = shape_is (left o) x
+        (subst (λ u. elim u [ some o ↦ is_shape (left o) x | none ↦ true ] ≡ true) is fit) in
+      let a = amount (left o) x in
+      let value_x : is_value book x ≡ true =
+        subst (λ t. is_value book t ≡ true) (sym one.0) (value_of book has (left o) a) in
+      let waiting : is_value book (ref k) ≡ true = rw (has k own.0 own.1) (waits_none own.0 wants.0 lands_so) in
+      let shows : Evaluates book (app p (ref k) x) (answer_term (result o a a)) =
+        subst (λ x. Evaluates book (app p (ref k) x) (answer_term (result o a a))) (sym one.0)
+          (one_gives book has k o is p a live_p one.1) in
+      (a, live_p, one.0, one.1,
+        settles n k [] p x body r v _ waiting value_x live_p (value_answer book has (result o a a)) in_book fit lands it shows)
+    where
+      waits_none : (body : Term)
+          → refuses body [] ≡ true
+          → walk body [] [ (p, x) ] ≡ reaches r
+          → is_partial (walk body [] []) ≡ true
+      waits_none body early lands =
+          by (walk body [] []) (walk_on body [] [] [ (p, x) ]) (never_lands body [] [] [] no_flags early)
+        where
+          by : (o : Outcome)
+              → with_more o (walk body [] [ (p, x) ]) [ (p, x) ] ≡ walk body [] [ (p, x) ]
+              → is_reached o ≡ false
+              → is_partial o ≡ true
+          by needs_more _ _ = refl
+          by stuck is _ = absurd (false≢true (ap is_reached (is ∙ lands)))
+          by (reaches _) _ never = absurd (false≢true (sym never))

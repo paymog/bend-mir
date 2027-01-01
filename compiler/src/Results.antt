@@ -1,0 +1,101 @@
+-- What Bend's definitions of the operators give, as one theorem for all of them.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌
+use Prim.Native.Nat.compare
+from Prim.Native.String use String
+from BendMir.Base use base
+from BendMir.Bend use Book, Evaluates, Quantity, Term, app, done, efq, erased, get, is_value, lab, live, once, ref, tup
+from BendMir.Code use Operator, operator_of, operators, unaries, unary_of
+from BendMir.Compared use cmp_u32
+from BendMir.Division use div_u32, mod_u32
+from BendMir.Naturals use
+    add_gives, cmp_gives, couple, div_gives, divmod_gives, double_gives, mod_gives, mul_gives, order, order_term, sub_gives
+from BendMir.Numbers use
+    add_u32, and_u32, down_u32, from_nat_u32, mul_u32, or_u32, shift_down_u32, shift_up_u32, sub_u32, to_nat_u32,
+    u32_term, up_u32, xor_u32
+from BendMir.Operators use
+    Answer, Shape, a_nat, a_u32, above_named, below_named, comparison, gives_nat, gives_nothing, gives_order, gives_u32, in_range, left, looked,
+    result, right
+from BendMir.Words use unit, value_width, value_word, width, word_of
+from native.Bool use ltb
+from std.Bool use cond, true
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub term_of : Shape → ℕ → Term
+term_of a_u32 n = u32_term n
+term_of a_nat n = width n
+
+abbrev pub answer_term : Answer → Term
+answer_term (gives_u32 n) = u32_term n
+answer_term (gives_nat n) = width n
+answer_term (gives_order k) = order_term k
+answer_term gives_nothing = tup erased efq unit
+
+pub order_is : (a b : ℕ) → order a b ≡ comparison a b
+order_is zero zero = refl
+order_is zero (suc b) = below_named 0 (suc b) omega
+order_is (suc a) zero = above_named (suc a) 0 omega
+order_is (suc a) (suc b) = order_is a b ∙ rw (compare.suc-suc (suc a) b, compare.suc-suc (suc b) a) refl
+
+mod _ (book : Book)
+    (has : (k : String) (body : Term) → get base k ≡ some body → get book k ≡ some body) where
+  pub value_of : (s : Shape) (n : ℕ) → is_value book (term_of s n) ≡ true
+  value_of a_u32 n = rw (value_word book has (BendMir.Bits.bits n)) refl
+  value_of a_nat n = value_width book has n
+
+  pub value_answer : (r : Answer) → is_value book (answer_term r) ≡ true
+  value_answer (gives_u32 n) = value_of a_u32 n
+  value_answer (gives_nat n) = value_of a_nat n
+  value_answer (gives_order k) = refl
+  value_answer gives_nothing = refl
+
+  abbrev Two : String → Operator → Type 0
+  Two k o = (p q : Quantity) (a b : ℕ)
+      → live p ≡ true
+      → live q ≡ true
+      → in_range (left o) a
+      → in_range (right o) b
+      → Evaluates book (app q (app p (ref k) (term_of (left o) a)) (term_of (right o) b)) (answer_term (result o a b))
+
+  abbrev One : String → Operator → Type 0
+  One k o = (p : Quantity) (a : ℕ)
+      → live p ≡ true
+      → in_range (left o) a
+      → Evaluates book (app p (ref k) (term_of (left o) a)) (answer_term (result o a a))
+
+  compared : Two "Nat.cmp" BendMir.Code.compare_nats
+  compared p q a b l m _ _ =
+      subst (λ k. Evaluates book (app q (app p (ref "Nat.cmp") (width a)) (width b)) (order_term k)) (order_is a b)
+        (cmp_gives book has p q a b l m (done _) (done _))
+
+  pub two_give : (k : String) (o : Operator) → operator_of k ≡ some o → Two k o
+  two_give k o = looked Two operators k o
+      ((λ p q a b l m s t. add_u32 book has p q a b l m s t (done _) (done _)),
+      ((λ p q a b l m s t. sub_u32 book has p q a b l m s t (done _) (done _)),
+      ((λ p q a b l m s t. mul_u32 book has p q a b l m s t (done _) (done _)),
+      ((λ p q a b l m s t. cmp_u32 book has p q a b l m s t (done _) (done _)),
+      ((λ p q a b l m s t. and_u32 book has p q a b l m s t (done _) (done _)),
+      ((λ p q a b l m s t. or_u32 book has p q a b l m s t (done _) (done _)),
+      ((λ p q a b l m s t. xor_u32 book has p q a b l m s t (done _) (done _)),
+      ((λ p q a b l m s t. div_u32 book has p q a b l m s t (done _) (done _)),
+      ((λ p q a b l m s t. mod_u32 book has p q a b l m s t (done _) (done _)),
+      ((λ p q a b l m s _. shift_up_u32 book has p q a b l m s (done _) (done _)),
+      ((λ p q a b l m s _. shift_down_u32 book has p q a b l m s (done _) (done _)),
+      ((λ p q a b l m _ _. add_gives book has p q a b l m (done _) (done _)),
+      ((λ p q a b l m _ _. sub_gives book has p q a b l m (done _) (done _)),
+      ((λ p q a b l m _ _. mul_gives book has p q a b l m (done _) (done _)),
+      (compared,
+      ((λ p q a b l m _ _. div_gives book has p q a b l m (done _) (done _)),
+      ((λ p q a b l m _ _. mod_gives book has p q a b l m (done _) (done _)),
+      tt)))))))))))))))))
+
+  pub one_gives : (k : String) (o : Operator) → unary_of k ≡ some o → One k o
+  one_gives k o = looked One unaries k o
+      ((λ p a l s. up_u32 book has p a l s (done _)),
+      ((λ p a l s. down_u32 book has p a l s (done _)),
+      ((λ p a l _. from_nat_u32 book has p a l (done _)),
+      ((λ p a l s. to_nat_u32 book has p a l s (done _)),
+      ((λ p a l _. double_gives book has p a l (done _)),
+      tt)))))

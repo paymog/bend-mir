@@ -24,6 +24,7 @@ pub mod Same
 pub mod Simulate
 pub mod Compared
 pub mod Division
+pub mod Results
 pub mod Natives
 pub mod Recognize
 pub mod Evaluation
