@@ -4,11 +4,14 @@ from Prim.Native.Nat use suc, ℕ, ◌-◌, ◌<◌, ◌^◌
 from BendMir.Array use limit
 from BendMir.Calls use both
 from BendMir.Registers use
+    ands, ask, bound, byte, byte_at, call_of, closes, divide, gets_flags, gets_time, input_byte, input_size, leave, measures, opens, ors,
+    power, product, reads, reads_at, shifted, writes, writes_at, xors, Request,
     Arithmetic, Cases, Expr, adds, multiplies, subtracts, Low, Reg, Source, Test, are_low,
     calculate, difference, done, equal, fetch, from, high_bits, inside, is_expr, is_low, is_reg,
     is_source, is_test, local, low_bits, lower, lower_cases, on, others, overflow, reg, rvalue,
     select, set, sum, tested, under, value, when, word, write, wrong
-from RattleLanguage.Syntax use Body, Local, bool, skip, int, raw_pointer, u32, usize
+from RattleLanguage.Syntax use ◌⨾◌, Body, Local, Rvalue, addr, address_of, assign, binary, bool, cast, copy, deref, further, intrinsic,
+    load, sub, truncating_cast, wrapping, skip, int, isize, raw_pointer, u8, u32, u64, usize
 from RattleTypeCheck.Bodies use arms_by, body_by
 from RattleTypeCheck.OpenTerms use Open, Site, scalar
 from RattleTypeCheck.Reports use arms_reports_ok, reports_ok
@@ -17,7 +20,7 @@ use native.Bits
 use native.Bool
 from native.Bool use ltb
 from std.Bool use true, ◌&&◌
-from std.List use List, []
+from std.List use List, [], ◌∷◌
 from std.Option use Option, some
 from std.Path use refl, ◌≡◌
 
@@ -29,7 +32,13 @@ mod _ (site : Site) (result : Open) (locals : List Open) (found : Local → Opti
     (array : found 0 ≡ some (scalar raw_pointer))
     (register : (a : Reg) → is_reg transfers slots a ≡ true → found (local transfers a) ≡ some W)
     (flag : found 7 ≡ some (scalar bool))
-    (halves : (found 8 ≡ some (scalar (int u32))) × (found 9 ≡ some (scalar (int u32))) × (found 10 ≡ some (scalar (int u32)))) where
+    (halves : (found 8 ≡ some (scalar (int u32))) × (found 9 ≡ some (scalar (int u32))) × (found 10 ≡ some (scalar (int u32))))
+    (byte_ : found 11 ≡ some (scalar (int u8)))
+    (pointer_ : found 12 ≡ some (scalar raw_pointer))
+    (longs : (found 13 ≡ some (scalar (int u64))) × (found 14 ≡ some (scalar isize)) × (found 16 ≡ some (scalar (int u64))))
+    (offset_ : found 17 ≡ some W)
+    (gives_byte : result ≡ scalar (int u8))
+    (has_inputs : site.headers.is_static 2001 ≡ true) where
   abbrev Typed : ℕ → Body → Type 0
   Typed depth body = body_by site result [] locals found depth body ≡ true
 
@@ -57,6 +66,40 @@ mod _ (site : Site) (result : Open) (locals : List Open) (found : Local → Opti
       let two = both (ltb k 64) (is_reg transfers slots a) good in
       let less_k = (native.Bool.ltb-eq-true_iff k 64).0 two.0 in
       rw (register a two.1, is_x86, (native.Bool.ltb-eq-true_iff k limit).1 (omega only less_k)) refl
+  expr_typed (shifted k a) good =
+      let two = both (ltb k 64) (is_reg transfers slots a) good in
+      let less_k = (native.Bool.ltb-eq-true_iff k 64).0 two.0 in
+      rw (register a two.1, is_x86, (native.Bool.ltb-eq-true_iff k limit).1 (omega only less_k)) refl
+  expr_typed (product a b) good =
+      let two = both (is_reg transfers slots a) (is_reg transfers slots b) good in
+      rw (register a two.0, register b two.1) refl
+  expr_typed (power a) good = rw (register a good, is_x86) refl
+
+  call_typed : (q : Request) → rvalue_has site [] found (scalar isize) (call_of transfers q) ≡ true
+  call_typed writes = rw (halves.0, pointer_, longs.0, is_x86) refl
+  call_typed gets_time = rw (halves.0, pointer_, is_x86) refl
+  call_typed opens = rw (halves.0, halves.1, pointer_, longs.0, is_x86) refl
+  call_typed reads = rw (halves.0, pointer_, longs.0, is_x86) refl
+  call_typed reads_at = rw (halves.0, pointer_, longs.0, longs.2, is_x86) refl
+  call_typed writes_at = rw (halves.0, pointer_, longs.0, longs.2, is_x86) refl
+  call_typed measures = rw (halves.0, pointer_, is_x86) refl
+  call_typed gets_flags = rw (halves.0, is_x86) refl
+  call_typed closes = rw (halves.0, is_x86) refl
+
+  sets : (d : Local) (ty : Open) (v : Rvalue) (depth : ℕ) (tail : Body)
+      → found d ≡ some ty
+      → rvalue_has site [] found ty v ≡ true
+      → Typed depth tail
+      → Typed depth (assign d v ⨾ tail)
+  sets d ty v depth tail is has later = rw (is, has, later) refl
+
+  bound_typed : (after_ : ℕ) (part : Reg) (depth : ℕ) (tail : Body)
+      → ltb after_ limit ≡ true
+      → is_reg transfers slots part ≡ true
+      → Typed depth tail
+      → Typed depth (bound transfers after_ part tail)
+  bound_typed after_ part depth tail small good later =
+      rw (offset_, register part good, pointer_, has_inputs, later, is_x86, small) refl
 
   test_typed : (t : Test) → is_test transfers slots t ≡ true
       → rvalue_has site [] found (scalar bool) (tested transfers t) ≡ true
@@ -113,6 +156,73 @@ mod _ (site : Site) (result : Open) (locals : List Open) (found : Local → Opti
             rw (register d good_d, register a good_a, register b good_b, halves.0, halves.1, halves.2, later, is_x86) refl
         by multiplies later good_d good_a good_b =
             rw (register d good_d, register a good_a, register b good_b, halves.0, halves.1, halves.2, later, is_x86) refl
+        by ands later good_d good_a good_b =
+            rw (register d good_d, register a good_a, register b good_b, halves.0, halves.1, halves.2, later, is_x86) refl
+        by ors later good_d good_a good_b =
+            rw (register d good_d, register a good_a, register b good_b, halves.0, halves.1, halves.2, later, is_x86) refl
+        by xors later good_d good_a good_b =
+            rw (register d good_d, register a good_a, register b good_b, halves.0, halves.1, halves.2, later, is_x86) refl
+    low_typed (divide d e a b rest) depth tail good later =
+        let these = both _ (is_low transfers slots rest) good in
+        let regs = both ((is_reg transfers slots d && is_reg transfers slots e) && (is_reg transfers slots a && is_reg transfers slots b)) _ these.0 in
+        let halves_ = both (is_reg transfers slots d && is_reg transfers slots e) _ regs.0 in
+        let one = both (is_reg transfers slots d) (is_reg transfers slots e) halves_.0 in
+        let two = both (is_reg transfers slots a) (is_reg transfers slots b) halves_.1 in
+        rw (register d one.0, register e one.1, register a two.0, register b two.1, low_typed rest depth tail these.1 later) refl
+    low_typed (leave a) depth tail good later = rw (byte_, register a good, gives_byte) refl
+    low_typed (ask q d a b c place count rest) depth tail good later =
+        let these = both _ (is_low transfers slots rest) good in
+        let regs = both (is_reg transfers slots d && (is_reg transfers slots a && is_reg transfers slots b)) _ these.0 in
+        let one = both (is_reg transfers slots d) _ regs.0 in
+        let two = both (is_reg transfers slots a) (is_reg transfers slots b) one.1 in
+        let three = both (is_reg transfers slots c) _ regs.1 in
+        let four = both (is_reg transfers slots place) (is_reg transfers slots count) three.1 in
+        let t0 : Body = lower transfers rest tail in
+        let t1 : Body = assign (local transfers d) (truncating_cast isize usize (copy 14)) ⨾ t0 in
+        let t2 : Body = assign 14 (call_of transfers q) ⨾ t1 in
+        let t3 : Body = assign 16 (truncating_cast usize (int u64) (copy (local transfers c))) ⨾ t2 in
+        let t4 : Body = assign 13 (truncating_cast usize (int u64) (copy (local transfers count))) ⨾ t3 in
+        let t5 : Body = assign 12 (address_of (byte_at transfers place)) ⨾ t4 in
+        let t6 : Body = assign 10 (truncating_cast usize (int u32) (copy (local transfers c))) ⨾ t5 in
+        let t7 : Body = assign 9 (truncating_cast usize (int u32) (copy (local transfers b))) ⨾ t6 in
+        sets 8 (scalar (int u32)) (truncating_cast usize (int u32) (copy (local transfers a))) depth t7 halves.0 (rw (register a two.0) refl)
+          (sets 9 (scalar (int u32)) (truncating_cast usize (int u32) (copy (local transfers b))) depth t6 halves.1 (rw (register b two.1) refl)
+            (sets 10 (scalar (int u32)) (truncating_cast usize (int u32) (copy (local transfers c))) depth t5 halves.2 (rw (register c three.0) refl)
+              (sets 12 (scalar raw_pointer) (address_of (byte_at transfers place)) depth t4 pointer_ (rw (array, register place four.0) refl)
+                (sets 13 (scalar (int u64)) (truncating_cast usize (int u64) (copy (local transfers count))) depth t3 longs.0 (rw (register count four.1) refl)
+                  (sets 16 (scalar (int u64)) (truncating_cast usize (int u64) (copy (local transfers c))) depth t2 longs.2 (rw (register c three.0) refl)
+                    (sets 14 (scalar isize) (call_of transfers q) depth t1 longs.1 (call_typed q)
+                      (sets (local transfers d) W (truncating_cast isize usize (copy 14)) depth t0 (register d one.0) (rw (longs.1) refl)
+                        (low_typed rest depth tail these.1 later))))))))
+    low_typed (input_size d part rest) depth tail good later =
+        let these = both _ (is_low transfers slots rest) good in
+        let regs = both (is_reg transfers slots d && is_reg transfers slots part) _ these.0 in
+        let two = both (is_reg transfers slots d) (is_reg transfers slots part) regs.0 in
+        let minus = binary (sub wrapping) usize (copy 17) (copy (local transfers d)) in
+        let end_ : Body = assign (local transfers d) minus ⨾ lower transfers rest tail in
+        let second : Body = assign 17 (intrinsic addr [ copy 12 ]) ⨾ end_ in
+        let first_ : Body = assign (local transfers d) (intrinsic addr [ copy 12 ]) ⨾ bound transfers 1 part second in
+        bound_typed 0 part depth first_ refl two.1
+          (sets (local transfers d) W (intrinsic addr [ copy 12 ]) depth (bound transfers 1 part second) (register d two.0)
+            (rw pointer_ refl)
+            (bound_typed 1 part depth second refl two.1
+              (sets 17 W (intrinsic addr [ copy 12 ]) depth end_ offset_ (rw pointer_ refl)
+                (sets (local transfers d) W minus depth (lower transfers rest tail) (register d two.0)
+                  (rw (offset_, register d two.0) refl) (low_typed rest depth tail these.1 later)))))
+    low_typed (input_byte d part index rest) depth tail good later =
+        let these = both _ (is_low transfers slots rest) good in
+        let one = both (is_reg transfers slots d) _ these.0 in
+        let two = both (is_reg transfers slots part) (is_reg transfers slots index) one.1 in
+        let value_ = load (further (deref (copy 12) (int u8)) (copy (local transfers index))) in
+        let end_ : Body = assign (local transfers d) (cast (int u8) usize (copy 11)) ⨾ lower transfers rest tail in
+        bound_typed 0 part depth (assign 11 value_ ⨾ end_) refl two.0
+          (sets 11 (scalar (int u8)) value_ depth end_ byte_ (rw (pointer_, register index two.1) refl)
+            (sets (local transfers d) W (cast (int u8) usize (copy 11)) depth (lower transfers rest tail) (register d one.0)
+              (rw (byte_) refl) (low_typed rest depth tail these.1 later)))
+    low_typed (byte d place rest) depth tail good later =
+        let these = both _ (is_low transfers slots rest) good in
+        let two = both (is_reg transfers slots d) (is_reg transfers slots place) these.0 in
+        rw (register d two.0, register place two.1, array, byte_, low_typed rest depth tail these.1 later) refl
     low_typed (select a cases rest) depth tail good later =
         let these = both (is_reg transfers slots a) (are_low transfers slots cases && is_low transfers slots rest) good in
         let two = both (are_low transfers slots cases) (is_low transfers slots rest) these.1 in
@@ -127,6 +237,19 @@ mod _ (site : Site) (result : Open) (locals : List Open) (found : Local → Opti
         let two = both (is_low transfers slots c) (are_low transfers slots more) these.1 in
         rw (low_typed c depth skip two.0 refl, cases_typed more depth two.1) refl
 
+call_reports : (transfers : ℕ) (q : Request) (tail : Body)
+    → reports_ok tail ≡ true
+    → reports_ok (assign 14 (call_of transfers q) ⨾ tail) ≡ true
+call_reports t writes tail ok = ok
+call_reports t gets_time tail ok = ok
+call_reports t opens tail ok = ok
+call_reports t reads tail ok = ok
+call_reports t reads_at tail ok = ok
+call_reports t writes_at tail ok = ok
+call_reports t measures tail ok = ok
+call_reports t gets_flags tail ok = ok
+call_reports t closes tail ok = ok
+
 mutual
   pub low_reports : (transfers : ℕ) (low : Low) (tail : Body)
       → reports_ok tail ≡ true
@@ -139,6 +262,9 @@ mutual
   low_reports t (set d (difference _ _) rest) tail ok = low_reports t rest tail ok
   low_reports t (set d (low_bits _ _) rest) tail ok = low_reports t rest tail ok
   low_reports t (set d (high_bits _ _) rest) tail ok = low_reports t rest tail ok
+  low_reports t (set d (shifted _ _) rest) tail ok = low_reports t rest tail ok
+  low_reports t (set d (product _ _) rest) tail ok = low_reports t rest tail ok
+  low_reports t (set d (power _) rest) tail ok = low_reports t rest tail ok
   low_reports t (fetch d a rest) tail ok = low_reports t rest tail ok
   low_reports t (write a v rest) tail ok = low_reports t rest tail ok
   low_reports t (when (equal _ _) hit miss rest) tail ok =
@@ -149,6 +275,15 @@ mutual
   low_reports t (calculate adds d a b rest) tail ok = low_reports t rest tail ok
   low_reports t (calculate subtracts d a b rest) tail ok = low_reports t rest tail ok
   low_reports t (calculate multiplies d a b rest) tail ok = low_reports t rest tail ok
+  low_reports t (calculate ands d a b rest) tail ok = low_reports t rest tail ok
+  low_reports t (calculate ors d a b rest) tail ok = low_reports t rest tail ok
+  low_reports t (calculate xors d a b rest) tail ok = low_reports t rest tail ok
+  low_reports t (divide d e a b rest) tail ok = low_reports t rest tail ok
+  low_reports t (leave a) tail ok = refl
+  low_reports t (ask q d a b c place count rest) tail ok = call_reports t q (assign (local t d) (truncating_cast isize usize (copy 14)) ⨾ lower t rest tail) (low_reports t rest tail ok)
+  low_reports t (input_size d part rest) tail ok = low_reports t rest tail ok
+  low_reports t (input_byte d part index rest) tail ok = low_reports t rest tail ok
+  low_reports t (byte d place rest) tail ok = low_reports t rest tail ok
   low_reports t (select a cases rest) tail ok = rw (cases_report t cases) (low_reports t rest tail ok)
 
   pub cases_report : (transfers : ℕ) (cases : Cases) → arms_reports_ok (lower_cases transfers cases) ≡ true
