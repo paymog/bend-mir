@@ -291,7 +291,8 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) (fe
       (((0, label k), ((0, label k), (let i_ = BendMir.Halves.index_of labels more begins k i is in omega only i_),
         (omega, short_valid k there), tt, refl), Rep.r_label k), refl)
 
-  mod _ (ψ : Map) (h : Heap) (frames : List Frame) (r : Regs) (m : Memory) (world : Fits ψ h frames r m)
+  -- The registers of the heap may be older.
+  mod _ (ψ : Map) (h : Heap) (frames : List Frame) (r0 r : Regs) (m : Memory) (world : Fits ψ h frames r0 m)
       (d e : ℕ) (apart_e : eqb d e ≡ false) (s : Reg) (rest : Low) (Q : Post)
       (apart_x : same_reg s x ≡ false) (apart_y : same_reg s y ≡ false) (apart_d : same_reg s (slot d) ≡ false) where
     abbrev AfterTwo : Option (Word × Word) → Type 0
@@ -336,12 +337,12 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) (fe
           → (o1 o2 : Option Item) → item h n ≡ o1 → item h (suc n) ≡ o2
           → both_items o1 o2 ≡ some (a, b) → Goal
       by_items c n at_s there (some (one a1)) (some (one b1)) is_a is_b is =
-          let found = BendMir.World.object_of labels capacity transfers entries exists arms ψ h frames r m world c n (one a1) there is_a in
-          let halves = BendMir.World.pair_at labels capacity transfers entries exists arms ψ h m (r top) c n a1 b1 found.1 is_a is_b in
+          let found = BendMir.World.object_of labels capacity transfers entries exists arms ψ h frames r0 m world c n (one a1) there is_a in
+          let halves = BendMir.World.pair_at labels capacity transfers entries exists arms ψ h m (r0 top) c n a1 b1 found.1 is_a is_b in
           let va = halves.0 in let vb = halves.1 in let less = halves.2 in
-          let one_ = BendMir.World.low_top labels capacity transfers entries exists arms ψ h frames r m world in
+          let one_ = BendMir.World.low_top labels capacity transfers entries exists arms ψ h frames r0 m world in
           let two_ = world.stack_over in
-          let three_ = BendMir.World.stack_inside labels capacity transfers entries exists arms ψ frames (r stack) m world.frames_there in
+          let three_ = BendMir.World.stack_inside labels capacity transfers entries exists arms ψ frames (r0 stack) m world.frames_there in
           BendMir.Halves.two_leads labels more begins capacity d e apart_e s rest r m Q few_labels apart_x apart_y apart_d small
             c va.0 vb.0 at_s (omega only (less, one_, two_, three_)) va.1 vb.1
             (both_mean A B a b va.0 vb.0 va.2 vb.2 va.3 vb.3 (sym (ap first_of is) ∙ va.4) (sym (ap second_of is) ∙ vb.4)

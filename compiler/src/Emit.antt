@@ -618,27 +618,37 @@ mod _ (labels : List String) (transfers capacity : ℕ) where
           when (under (reg top) (reg y)) done overflow (
             write top (reg gathered) (set top (sum (reg top) (word 1)) done))))
 
+  abbrev pub take_byte : Low
+  take_byte =
+      set bytes (value (reg its_rest)) (
+        set gathered (high_bits 8 gathered) (
+          set spare (shifted 56 spare) (
+            set gathered (sum (reg gathered) (reg spare)) (
+              set count (sum (reg count) (word 1)) (
+                set x (low_bits 3 count) (
+                  when (equal (reg x) (word 0))
+                    (inside push_word (set gathered (value (word 0)) done)) done done))))))
+
+  abbrev pub take_rest : Low
+  take_rest = split_body its_rest its_label bytes take_byte
+
+  abbrev pub take_cell : Low
+  take_cell = split_body spare bytes its_rest take_rest
+
+  abbrev pub take_if_any : Low
+  take_if_any = is_labelled "Con" take_cell (set padded (value (reg count)) (set block (value (word 2)) done))
+
   abbrev pub gather_bytes : Low
-  gather_bytes = split_body its_label its_rest bytes (
-      is_labelled "Con"
-        (split_body spare bytes its_rest (
-          split_body its_rest its_label bytes (
-            set bytes (value (reg its_rest)) (
-              set gathered (high_bits 8 gathered) (
-                set spare (shifted 56 spare) (
-                  set gathered (sum (reg gathered) (reg spare)) (
-                    set count (sum (reg count) (word 1)) (
-                      set x (low_bits 3 count) (
-                        when (equal (reg x) (word 0))
-                          (inside push_word (set gathered (value (word 0)) done)) done done)))))))))
-        (set padded (value (reg count)) (set block (value (word 2)) done)))
+  gather_bytes = split_body its_label its_rest bytes take_if_any
+
+  abbrev pub all_padded : Low
+  all_padded =
+      set padded (value (reg start)) (set start (shifted 3 start) (set block (value (word 3)) done))
 
   abbrev pub pad_word : Low
   pad_word = set x (low_bits 3 padded) (
       when (equal (reg x) (word 0))
-        (when (equal (reg padded) (reg count)) done push_word (
-          set padded (value (reg start)) (
-            set start (shifted 3 start) (set block (value (word 3)) done))))
+        (when (equal (reg padded) (reg count)) done push_word all_padded)
         (set gathered (high_bits 8 gathered) (set padded (sum (reg padded) (word 1)) done))
         done)
 
