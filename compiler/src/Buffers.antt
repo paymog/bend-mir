@@ -1,0 +1,324 @@
+-- A run of bytes in the array: how Linux reads it, and how Linux fills it.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from BendMir.Acts use Filled, byte_of, bytes_from
+from BendMir.Array use Holds, Placed, array_block, get_last, outside, set_last, within
+use BendMir.Calls
+from BendMir.Behaves use are_octets
+from BendMir.Registers use Memory, size
+from RattleLanguage.Bytes use Bytes, digits, from_list, from_offset, in_range, overwrite, range
+from RattleLanguage.Layout.Scalars use is_byte
+from RattleLanguage.Options use all
+from RattleLanguage.Value use byte, no_provenance, uninit
+use RattleMemory.Memory
+from RattleMemory.Memory use Block, pointer_into
+from RattleMemory.Result use done
+from RattleMachine.World use sent_numbers
+use native.Bool
+use native.Nat
+from native.Nat use div-div-eq-div-mul, pow-succ'
+from native.Bool use eqb, leb, ltb
+from native.List use get_or, length
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌, ◌||◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Digits
+
+quotient_twice : (n j : ℕ) → n / 256 ^ suc j ≡ n / 256 / 256 ^ j
+quotient_twice n j = sym (div-div-eq-div-mul n 256 (256 ^ j) ∙ ap (λ k. n / k) (sym (pow-succ' 256 j)))
+
+pub digit_is : (n j : ℕ) → digits n no_provenance j ≡ byte (n / 256 ^ j % 256) no_provenance
+digit_is n zero = let is : n / 1 ≡ n = omega in rw is refl
+digit_is n (suc j) = rw (quotient_twice n j) (digit_is (n / 256) j)
+
+abbrev packed : (count : ℕ) → (ℕ → ℕ) → ℕ
+packed zero b = 0
+packed (suc count) b = b 0 + 256 * packed count (λ i. b (suc i))
+
+packed_digit : (count : ℕ) (b : ℕ → ℕ) (j : ℕ) → ((j : ℕ) → j < count → b j < 256) → j < count
+    → packed count b / 256 ^ j % 256 ≡ b j
+packed_digit zero b j low less = absurd (omega only less)
+packed_digit (suc count) b zero low less =
+    let p = packed count (λ i. b (suc i)) in
+    let first = low 0 (omega) in
+    let is : (b 0 + 256 * p) / 1 % 256 ≡ b 0 = omega only first in is
+packed_digit (suc count) b (suc j) low less =
+    let p = packed count (λ i. b (suc i)) in
+    let first = low 0 (omega) in
+    let is : (b 0 + 256 * p) / 256 ≡ p = omega only first in
+    rw (quotient_twice (b 0 + 256 * p) j, is)
+      (packed_digit count (λ i. b (suc i)) j (λ j less. low (suc j) (omega only less)) (omega only less))
+
+packed_low : (b : ℕ → ℕ) → ((j : ℕ) → j < 8 → b j < 256) → packed 8 b < size
+packed_low b low =
+    let b0 = low 0 (omega) in let b1 = low 1 (omega) in let b2 = low 2 (omega) in let b3 = low 3 (omega) in
+    let b4 = low 4 (omega) in let b5 = low 5 (omega) in let b6 = low 6 (omega) in let b7 = low 7 (omega) in
+    omega only (b0, b1, b2, b3, b4, b5, b6, b7)
+
+-- ---- Bytes of the array
+
+pub holds_byte : (capacity start : ℕ) (contents : Bytes) (m : Memory) → Holds capacity start contents m
+    → (k : ℕ) → k < 8 * capacity → contents (start + k) ≡ byte (byte_of m k) no_provenance
+holds_byte capacity start contents m holds k less =
+    let is : start + k ≡ start + 8 * (k / 8) + k % 8 = omega in
+    ap contents is ∙ holds (k / 8) (k % 8) (omega only less) (omega) ∙ digit_is (m (k / 8)) (k % 8)
+
+by_bytes : (capacity start : ℕ) (contents : Bytes) (m : Memory)
+    → ((k : ℕ) → k < 8 * capacity → contents (start + k) ≡ byte (byte_of m k) no_provenance)
+    → Holds capacity start contents m
+by_bytes capacity start contents m each i j less small =
+    let is : start + 8 * i + j ≡ start + (8 * i + j) = omega in
+    let at_ : (8 * i + j) / 8 ≡ i = omega only small in
+    let in_ : (8 * i + j) % 8 ≡ j = omega only small in
+    ap contents is ∙ each (8 * i + j) (omega only (less, small))
+      ∙ ap (λ k. byte (m k / 256 ^ ((8 * i + j) % 8) % 256) no_provenance) at_
+      ∙ ap (λ k. byte (m i / 256 ^ k % 256) no_provenance) in_
+      ∙ sym (digit_is (m i) j)
+
+accesses_run : (capacity start at n : ℕ) (contents : Bytes) (statics : List Block)
+    → at + n ≤ 8 * capacity
+    → RattleMemory.Memory.access (statics ++ [ array_block capacity start contents ])
+        (pointer_into (length statics) (start + at)) n
+      ≡ done (length statics, array_block capacity start contents)
+accesses_run capacity start at n contents statics small =
+    let above : leb start (start + at) ≡ true = (native.Bool.leb-eq-true_iff _ _).1 omega in
+    let below : leb (start + at + n) (start + 8 * capacity) ≡ true =
+      (native.Bool.leb-eq-true_iff _ _).1 (omega only small) in
+    rw (get_last statics (array_block capacity start contents), above, below) refl
+
+aligned_one : (n : ℕ) → eqb (n % 1) 0 ≡ true
+aligned_one n = (native.Bool.eqb-eq-true_iff (n % 1) 0).1 (omega)
+
+some_bytes : (n : ℕ) → 0 < n → eqb n 0 ≡ false
+some_bytes n some_ = (native.Bool.eqb-eq-false_iff n 0).1 (omega only some_)
+
+abbrev pub read_from : (start at n : ℕ) → Bytes → Bytes
+read_from start at n contents = overwrite (range 0 n) (from_offset (start + at) contents) λ _. uninit
+
+pub run_loads : (capacity start at n : ℕ) (contents : Bytes) (statics : List Block)
+    → 0 < n
+    → at + n ≤ 8 * capacity
+    → RattleMemory.Memory.load_bytes (statics ++ [ array_block capacity start contents ])
+        (pointer_into (length statics) (start + at)) n 1
+      ≡ done (read_from start at n contents)
+run_loads capacity start at n contents statics some_ small =
+    rw (aligned_one (start + at), some_bytes n some_, accesses_run capacity start at n contents statics small) refl
+
+pub run_stores : (capacity start at n : ℕ) (contents bytes : Bytes) (statics : List Block)
+    → 0 < n
+    → at + n ≤ 8 * capacity
+    → RattleMemory.Memory.store_bytes (statics ++ [ array_block capacity start contents ])
+        (pointer_into (length statics) (start + at)) n 1 bytes
+      ≡ done (statics ++ [ array_block capacity start (overwrite (range (start + at) n) bytes contents) ])
+run_stores capacity start at n contents bytes statics some_ small =
+    rw (aligned_one (start + at), some_bytes n some_, accesses_run capacity start at n contents statics small)
+      (ap done (set_last statics _ _))
+
+pub reads_run : (capacity start at n : ℕ) (contents : Bytes) (m : Memory) → Holds capacity start contents m
+    → at + n ≤ 8 * capacity
+    → (i : ℕ) → i < n → read_from start at n contents i ≡ byte (byte_of m (at + i)) no_provenance
+reads_run capacity start at n contents m holds small i less =
+    let same_ : start + at + (i - 0) ≡ start + (at + i) = omega in
+    rw (within 0 n i (omega) (omega only less))
+      (ap contents same_ ∙ holds_byte capacity start contents m holds (at + i) (omega only (less, small)))
+
+pub sends_run : (n at : ℕ) (loaded : Bytes) (m : Memory) (junk : ℕ → ℕ)
+    → ((i : ℕ) → i < n → loaded i ≡ byte (byte_of m (at + i)) no_provenance)
+    → sent_numbers n loaded junk ≡ bytes_from m at n
+sends_run zero at loaded m junk each = refl
+sends_run (suc n) at loaded m junk each =
+    let here : loaded 0 ≡ byte (byte_of m at) no_provenance =
+      each 0 (omega) ∙ (let is : at + 0 ≡ at = omega in ap (λ k. byte (byte_of m k) no_provenance) is) in
+    rw here (ap (λ l. byte_of m at ∷ l)
+      (sends_run n (suc at) (λ i. loaded (suc i)) m (λ i. junk (suc i)) λ i less.
+        each (suc i) (omega only less) ∙ (let is : at + suc i ≡ suc at + i = omega in ap (λ k. byte (byte_of m k) no_provenance) is)))
+
+-- ---- Filling
+
+abbrev is_in_run : (at n k : ℕ) → Bool
+is_in_run at n k = leb at k && ltb k (at + n)
+
+abbrev new_byte : Memory → (at : ℕ) → List ℕ → ℕ → ℕ
+new_byte m at bytes k = cond (is_in_run at (length bytes) k) (get_or bytes (k - at) 0) (byte_of m k)
+
+abbrev is_apart : (at n i : ℕ) → Bool
+is_apart at n i = leb (8 * i + 8) at || leb (at + n) (8 * i)
+
+-- The array after Linux put these bytes at `at`, in a room of `n` bytes.
+abbrev pub filled : Memory → (at n : ℕ) → List ℕ → Memory
+filled m at n bytes i = cond (is_apart at n i) (m i) (packed 8 λ j. new_byte m at bytes (8 * i + j))
+
+abbrev pub Few : List ℕ → Type 0
+Few bytes = (j : ℕ) → j < length bytes → get_or bytes j 0 < 256
+
+in_run : (at n k : ℕ) → (b : Bool) → is_in_run at n k ≡ b → cond b ((at ≤ k) × (k < at + n)) ((k < at) ⊎ (at + n ≤ k))
+in_run at n k true is =
+    let parts = BendMir.Calls.both (leb at k) (ltb k (at + n)) is in
+    ((native.Bool.leb-eq-true_iff at k).0 parts.0, (native.Bool.ltb-eq-true_iff k (at + n)).0 parts.1)
+in_run at n k false is = by (leb at k) (ltb k (at + n)) refl refl is
+  where
+    by : (a b : Bool) → leb at k ≡ a → ltb k (at + n) ≡ b → (a && b) ≡ false → (k < at) ⊎ (at + n ≤ k)
+    by false _ low _ _ = let it = (native.Bool.leb-eq-false_iff at k).0 low in inl (omega only it)
+    by true false _ high _ = let it = (native.Bool.ltb-eq-false_iff k (at + n)).0 high in inr (omega only it)
+    by true true _ _ never = absurd (false≢true (sym never))
+
+new_small : (m : Memory) (at : ℕ) (bytes : List ℕ) → Few bytes → (k : ℕ) → new_byte m at bytes k < 256
+new_small m at bytes few k = by (is_in_run at (length bytes) k) refl
+  where
+    by : (b : Bool) → is_in_run at (length bytes) k ≡ b → cond b (get_or bytes (k - at) 0) (byte_of m k) < 256
+    by true is = let it = in_run at (length bytes) k true is in few (k - at) (omega only it)
+    by false _ = omega
+
+apart_or : (at n i : ℕ) (b : Bool) → is_apart at n i ≡ b
+    → cond b ((8 * i + 8 ≤ at) ⊎ (at + n ≤ 8 * i)) ((at < 8 * i + 8) × (8 * i < at + n))
+apart_or at n i b is = by (leb (8 * i + 8) at) (leb (at + n) (8 * i)) b refl refl is
+  where
+    by : (p q b : Bool) → leb (8 * i + 8) at ≡ p → leb (at + n) (8 * i) ≡ q → (p || q) ≡ b
+        → cond b ((8 * i + 8 ≤ at) ⊎ (at + n ≤ 8 * i)) ((at < 8 * i + 8) × (8 * i < at + n))
+    by true _ true low _ _ = inl ((native.Bool.leb-eq-true_iff _ _).0 low)
+    by false true true _ high _ = inr ((native.Bool.leb-eq-true_iff _ _).0 high)
+    by false false false low high _ =
+        let one_ = (native.Bool.leb-eq-false_iff (8 * i + 8) at).0 low in
+        let two_ = (native.Bool.leb-eq-false_iff (at + n) (8 * i)).0 high in
+        (omega only one_, omega only two_)
+    by true _ false _ _ never = absurd (false≢true (sym never))
+    by false true false _ _ never = absurd (false≢true (sym never))
+    by false false true _ _ never = absurd (false≢true never)
+
+-- Each byte is Linux's or the old one.
+filled_byte : (m : Memory) (at n : ℕ) (bytes : List ℕ) → Few bytes → length bytes ≤ n
+    → (k : ℕ) → byte_of (filled m at n bytes) k ≡ new_byte m at bytes k
+filled_byte m at n bytes few fits_ k = by (is_apart at n (k / 8)) refl
+  where
+    old : (b : Bool) → is_in_run at (length bytes) k ≡ b → (k < at) ⊎ (at + n ≤ k) → byte_of m k ≡ cond b (get_or bytes (k - at) 0) (byte_of m k)
+    old false _ _ = refl
+    old true is (inl low) = let it = in_run at (length bytes) k true is in absurd (omega only (it, low))
+    old true is (inr high) = let it = in_run at (length bytes) k true is in absurd (omega only (it, high, fits_))
+    by : (b : Bool) → is_apart at n (k / 8) ≡ b
+        → cond b (m (k / 8)) (packed 8 λ j. new_byte m at bytes (8 * (k / 8) + j)) / 256 ^ (k % 8) % 256 ≡ new_byte m at bytes k
+    by true is = old (is_in_run at (length bytes) k) refl (elim (apart_or at n (k / 8) true is) [
+      | inl low ↦ inl (omega only low)
+      | inr high ↦ inr (omega only high)
+    ])
+    by false is =
+        packed_digit 8 (λ j. new_byte m at bytes (8 * (k / 8) + j)) (k % 8) (λ j _. new_small m at bytes few _) (omega)
+        ∙ (let same_ : 8 * (k / 8) + k % 8 ≡ k = omega in ap (new_byte m at bytes) same_)
+
+pub filled_well : (m : Memory) (at n : ℕ) (bytes : List ℕ) → 0 < n → Few bytes → length bytes ≤ n
+    → Filled m (filled m at n bytes) at n bytes
+filled_well m at n bytes some_ few fits_ = (kept, given)
+  where
+    by : (i : ℕ) (b : Bool) → is_apart at n i ≡ b → (n ≡ 0) ⊎ ((8 * i + 8 ≤ at) ⊎ (at + n ≤ 8 * i))
+        → (c : Bool) → is_apart at n i ≡ c
+        → cond c (m i) (packed 8 λ j. new_byte m at bytes (8 * i + j)) ≡ m i
+    by i _ _ _ true _ = refl
+    by i b _ (inr (inl low)) false is = let it = apart_or at n i false is in absurd (omega only (it, low))
+    by i b _ (inr (inr high)) false is = let it = apart_or at n i false is in absurd (omega only (it, high))
+    by i b _ (inl none_) false is = absurd (omega only (none_, some_))
+    kept : (i : ℕ) → (n ≡ 0) ⊎ ((8 * i + 8 ≤ at) ⊎ (at + n ≤ 8 * i)) → filled m at n bytes i ≡ m i
+    kept i off = by i (is_apart at n i) refl off (is_apart at n i) refl
+    given : (j : ℕ) → j < length bytes → byte_of (filled m at n bytes) (at + j) ≡ get_or bytes j 0
+    given j less =
+        filled_byte m at n bytes few fits_ (at + j)
+        ∙ (let in_ : is_in_run at (length bytes) (at + j) ≡ true =
+              rw ((native.Bool.leb-eq-true_iff at (at + j)).1 (omega), (native.Bool.ltb-eq-true_iff (at + j) (at + length bytes)).1 (omega only less)) refl in
+            let off_ : at + j - at ≡ j = omega in
+            rw (in_, off_) refl)
+
+pub filled_small : (m : Memory) (at n : ℕ) (bytes : List ℕ) → Few bytes → (i : ℕ)
+    → (filled m at n bytes i ≡ m i) ⊎ (filled m at n bytes i < size)
+filled_small m at n bytes few i = by (is_apart at n i)
+  where
+    by : (b : Bool) → (cond b (m i) (packed 8 λ j. new_byte m at bytes (8 * i + j)) ≡ m i)
+        ⊎ (cond b (m i) (packed 8 λ j. new_byte m at bytes (8 * i + j)) < size)
+    by true = inl refl
+    by false = inr (packed_low (λ j. new_byte m at bytes (8 * i + j)) λ j _. new_small m at bytes few _)
+
+-- ---- What Linux writes
+
+abbrev pub as_bytes : List ℕ → List RattleLanguage.Value.Byte
+as_bytes = map λ n. byte n no_provenance
+
+pub as_long : (bytes : List ℕ) → length (as_bytes bytes) ≡ length bytes
+as_long [] = refl
+as_long (_ ∷ rest) = ap suc (as_long rest)
+
+pub are_bytes : (bytes : List ℕ) → all is_byte (as_bytes bytes) ≡ are_octets bytes
+are_bytes [] = refl
+are_bytes (n ∷ rest) = ap (λ b. ltb n 256 && b) (are_bytes rest)
+
+pub few_bytes : (bytes : List ℕ) → are_octets bytes ≡ true → Few bytes
+few_bytes [] _ j less = absurd (omega only less)
+few_bytes (n ∷ rest) ok zero _ = (native.Bool.ltb-eq-true_iff n 256).0 (BendMir.Calls.both (ltb n 256) _ ok).0
+few_bytes (n ∷ rest) ok (suc j) less = few_bytes rest (BendMir.Calls.both (ltb n 256) _ ok).1 j (omega only less)
+
+byte_there : (bytes : List ℕ) (i : ℕ) → i < length bytes → from_list (as_bytes bytes) i ≡ byte (get_or bytes i 0) no_provenance
+byte_there [] i less = absurd (omega only less)
+byte_there (n ∷ rest) zero _ = refl
+byte_there (n ∷ rest) (suc i) less = byte_there rest i (omega only less)
+
+abbrev pub given_bytes : (start at n : ℕ) → List ℕ → Bytes → Bytes
+given_bytes start at n bytes contents =
+    overwrite (range 0 (length (as_bytes bytes))) (from_list (as_bytes bytes)) (read_from start at n contents)
+
+given_byte : (capacity start at n : ℕ) (contents : Bytes) (m : Memory) (bytes : List ℕ)
+    → Holds capacity start contents m
+    → at + n ≤ 8 * capacity
+    → length bytes ≤ n
+    → (i : ℕ) → i < n
+    → (b : Bool) → in_range (range 0 (length (as_bytes bytes))) i ≡ b
+    → (c : Bool) → is_in_run at (length bytes) (at + i) ≡ c
+    → given_bytes start at n bytes contents i ≡ byte (new_byte m at bytes (at + i)) no_provenance
+given_byte capacity start at n contents m bytes holds small fits_ i less true is true in_ =
+    let it = in_run at (length bytes) (at + i) true in_ in
+    let here : at + i - at ≡ i = omega in
+    let same_ : i - 0 ≡ i = omega in
+    rw (is, in_, here) (ap (from_list (as_bytes bytes)) same_ ∙ byte_there bytes i (omega only it))
+given_byte capacity start at n contents m bytes holds small fits_ i less false is false in_ =
+    rw (is, in_) (reads_run capacity start at n contents m holds small i less)
+given_byte capacity start at n contents m bytes holds small fits_ i less true is false in_ =
+    let it = (native.Bool.ltb-eq-true_iff i (0 + length (as_bytes bytes))).0 (BendMir.Calls.both (leb 0 i) (ltb i (0 + length (as_bytes bytes))) is).1 in
+    let long = as_long bytes in
+    absurd (beyond it long (in_run at (length bytes) (at + i) false in_))
+  where
+    beyond : i < 0 + length (as_bytes bytes) → length (as_bytes bytes) ≡ length bytes → (at + i < at) ⊎ (at + length bytes ≤ at + i) → ⊥
+    beyond a b (inl c) = omega only (a, b, c)
+    beyond a b (inr c) = omega only (a, b, c)
+given_byte capacity start at n contents m bytes holds small fits_ i less false is true in_ =
+    let it = in_run at (length bytes) (at + i) true in_ in
+    let long = as_long bytes in
+    absurd (false≢true (sym is ∙ within 0 (length (as_bytes bytes)) i (omega) (omega only (it, long))))
+
+pub holds_filled : (capacity start at n : ℕ) (contents : Bytes) (m : Memory) (bytes : List ℕ)
+    → Holds capacity start contents m
+    → at + n ≤ 8 * capacity
+    → Few bytes
+    → length bytes ≤ n
+    → Holds capacity start (overwrite (range (start + at) n) (given_bytes start at n bytes contents) contents)
+        (filled m at n bytes)
+holds_filled capacity start at n contents m bytes holds small few fits_ =
+    by_bytes capacity start (overwrite (range (start + at) n) (given_bytes start at n bytes contents) contents) (filled m at n bytes)
+      λ k less. each k less (in_range (range (start + at) n) (start + k)) refl ∙ sym (ap (λ n. byte n no_provenance) (filled_byte m at n bytes few fits_ k))
+  where
+    each : (k : ℕ) → k < 8 * capacity → (b : Bool) → in_range (range (start + at) n) (start + k) ≡ b
+        → overwrite (range (start + at) n) (given_bytes start at n bytes contents) contents (start + k)
+          ≡ byte (new_byte m at bytes k) no_provenance
+    each k less true is =
+        let parts = BendMir.Calls.both (leb (start + at) (start + k)) (ltb (start + k) (start + at + n)) is in
+        let low = (native.Bool.leb-eq-true_iff (start + at) (start + k)).0 parts.0 in
+        let high = (native.Bool.ltb-eq-true_iff (start + k) (start + at + n)).0 parts.1 in
+        let i : ℕ = k - at in
+        let moved_ : start + k - (start + at) ≡ i = omega in
+        let back : at + i ≡ k = omega only low in
+        rw is (ap (given_bytes start at n bytes contents) moved_
+          ∙ given_byte capacity start at n contents m bytes holds small fits_ i (omega only (low, high)) _ refl _ refl
+          ∙ ap (λ k. byte (new_byte m at bytes k) no_provenance) back)
+    each k less false is = rw is (holds_byte capacity start contents m holds k less ∙ old (is_in_run at (length bytes) k) refl)
+      where
+        old : (b : Bool) → is_in_run at (length bytes) k ≡ b → byte (byte_of m k) no_provenance ≡ byte (cond b (get_or bytes (k - at) 0) (byte_of m k)) no_provenance
+        old false _ = refl
+        old true in_ =
+            let it = in_run at (length bytes) k true in_ in
+            absurd (false≢true (sym is ∙ within (start + at) n (start + k) (omega only it) (omega only (it, fits_))))

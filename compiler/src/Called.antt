@@ -1,0 +1,218 @@
+-- What Linux's nine calls do to the machine's world, when their bytes are in the array.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.String use String
+from BendMir.Acts use Filled, Gives, Succeeds, Takes, asked, byte_of, bytes_from, first_of, room_for
+use BendMir.Calls
+from BendMir.Registers use Memory, Request, closes, gets_flags, gets_time, measures, opens, reads, reads_at, writes, writes_at
+from BendMir.Array use SeesAll, array_block, extended, recorded
+from BendMir.Behaves use are_octets
+from BendMir.Buffers use filled, holds_filled
+from RattleLanguage.Target use x86_64
+from RattleMachine.History use History
+use RattleMachine.World
+from RattleMachine.World use World, fill_buffers, send_buffers, start_call
+from RattleMemory.Memory use Block
+from RattleMemory.Result use Result, assume, done, impossible, require, required, ◌>>=◌, ◌>>◌
+from RattleLanguage.Value use uninit
+from RattleCallTable.Abi.Sysno use Sysno
+from RattleCallTable.Linux.External.Signature use Param, Result
+from RattleDenotation.Platform use Buffer, Event, Exchange, Footprint, OpenCall, SystemCall, SystemRequest, replied, requested
+from RattleIntegers.Integer use ℤ, negsuc, pos
+from RattleLanguage.Bytes use Bytes
+from RattleLanguage.Syntax use u32, u64
+from RattleLanguage.Value use Pointer, Value, int, ptr
+from RattleLinux.Proofs use call_table
+from RattleLinux.SystemCalls use by_row, linux_calls, may_open
+from RattleMemory.Memory use pointer_into
+use native.Bool
+use native.Nat
+from native.Bool use eqb, leb, ltb
+from native.List use get_or, length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub name_of : Request → String
+name_of writes = "write"
+name_of gets_time = "clock_gettime"
+name_of opens = "openat"
+name_of reads = "read"
+name_of reads_at = "pread64"
+name_of writes_at = "pwrite64"
+name_of measures = "fstat"
+name_of gets_flags = "fcntl_getfl"
+name_of closes = "close"
+
+abbrev pub row_at : Request → SystemCall
+row_at writes = by_row ("write", Sysno.write) Result.wide [ Param.int, Param.inCounted 2, Param.long ]
+row_at gets_time = by_row ("clock_gettime", Sysno.clock_gettime) Result.zero [ Param.flags 7, Param.outStruct 16 ]
+row_at opens = by_row ("openat", Sysno.openat) Result.small [ Param.int, Param.cString, Param.int, Param.int ]
+row_at reads = by_row ("read", Sysno.read) Result.wide [ Param.int, Param.outReceived 2, Param.long ]
+row_at reads_at = by_row ("pread64", Sysno.pread64) Result.wide [ Param.int, Param.outReceived 2, Param.long, Param.long ]
+row_at writes_at = by_row ("pwrite64", Sysno.pwrite64) Result.wide [ Param.int, Param.inCounted 2, Param.long, Param.long ]
+row_at measures = by_row ("fstat", Sysno.fstat) Result.zero [ Param.int, Param.outStruct 144 ]
+row_at gets_flags = by_row ("fcntl_getfl", Sysno.fcntl) Result.unsigned [ Param.int, Param.const 3 ]
+row_at closes = by_row ("close", Sysno.close) Result.zero [ Param.int ]
+
+pub found : (q : Request) → linux_calls (name_of q) ≡ some (row_at q)
+unfolding call_table
+found writes = refl
+found gets_time = refl
+found opens = refl
+found reads = refl
+found reads_at = refl
+found writes_at = refl
+found measures = refl
+found gets_flags = refl
+found closes = refl
+
+-- ---- What the calls take
+
+abbrev pub operands : Request → (a b c n : ℕ) → Pointer → List Value
+operands writes a b c n p = [ int u32 (pos a), ptr p, int u64 (pos n) ]
+operands gets_time a b c n p = [ int u32 (pos a), ptr p ]
+operands opens a b c n p = [ int u32 (pos 4294967196), ptr p, int u32 (pos a), int u32 (pos b), int u64 (pos n) ]
+operands reads a b c n p = [ int u32 (pos a), ptr p, int u64 (pos n) ]
+operands reads_at a b c n p = [ int u32 (pos a), ptr p, int u64 (pos n), int u64 (pos c) ]
+operands writes_at a b c n p = [ int u32 (pos a), ptr p, int u64 (pos n), int u64 (pos c) ]
+operands measures a b c n p = [ int u32 (pos a), ptr p ]
+operands gets_flags a b c n p = [ int u32 (pos a), int u32 (pos 3) ]
+operands closes a b c n p = [ int u32 (pos a) ]
+
+abbrev pub is_sent : Request → Bool
+is_sent writes = true
+is_sent opens = true
+is_sent writes_at = true
+is_sent _ = false
+
+abbrev pub is_given : Request → Bool
+is_given gets_time = true
+is_given reads = true
+is_given reads_at = true
+is_given measures = true
+is_given _ = false
+
+abbrev pub sends : Request → (n : ℕ) → Pointer → List Buffer
+sends q n p = cond (is_sent q) [ record { start = p; size = n } ] []
+
+abbrev pub fills : Request → (n : ℕ) → Pointer → List Buffer
+fills q n p = cond (is_given q) [ record { start = p; size = room_for q n } ] []
+
+one_each : (n : ℕ) → n * 1 ≡ n
+one_each n = omega
+
+some_ : (n : ℕ) → 0 < n → ltb 0 n ≡ true
+some_ n it = (native.Bool.ltb-eq-true_iff 0 n).1 it
+
+pub takes_it : (capacity : ℕ) (q : Request) (a b c at n : ℕ) (sent : List ℕ) (header list : Bytes) (p : Pointer)
+    → Takes capacity q a b at n sent
+    → (row_at q).footprint header list (operands q a b c n p)
+      ≡ some (record { arguments = (asked q a b c n sent).arguments; sent = sends q n p; filled = fills q n p })
+takes_it capacity writes a b c at n sent header list p it = rw (one_each n, some_ n it.0) refl
+takes_it capacity gets_time zero b c at n sent header list p it = refl
+takes_it capacity gets_time (suc zero) b c at n sent header list p it = refl
+takes_it capacity gets_time (suc (suc a)) b c at n sent header list p it = absurd (omega only (it.0))
+takes_it capacity opens a b c at n sent header list p it = rw (one_each n, some_ n it.0, it.2) refl
+takes_it capacity reads a b c at n sent header list p it = rw (one_each n, some_ n it.0) refl
+takes_it capacity reads_at a b c at n sent header list p it = rw (one_each n, some_ n it.0) refl
+takes_it capacity writes_at a b c at n sent header list p it = rw (one_each n, some_ n it.0) refl
+takes_it capacity measures a b c at n sent header list p it = refl
+takes_it capacity gets_flags a b c at n sent header list p it = refl
+takes_it capacity closes a b c at n sent header list p it = refl
+
+pub accepts_it : (capacity : ℕ) (q : Request) (a b c at n : ℕ) (sent : List ℕ)
+    → Takes capacity q a b at n sent
+    → (row_at q).accepts (asked q a b c n sent).sent ≡ true
+accepts_it capacity writes a b c at n sent it = refl
+accepts_it capacity gets_time a b c at n sent it = refl
+accepts_it capacity opens a b c at n sent it = rw it.3 refl
+accepts_it capacity reads a b c at n sent it = refl
+accepts_it capacity reads_at a b c at n sent it = refl
+accepts_it capacity writes_at a b c at n sent it = refl
+accepts_it capacity measures a b c at n sent it = refl
+accepts_it capacity gets_flags a b c at n sent it = refl
+accepts_it capacity closes a b c at n sent it = refl
+
+counted : (k l n : ℕ) (b : Bool) → (leb (k * 1) l && b) ≡ true → l ≤ n → k ≤ n
+counted k l n b it short =
+    let less = (native.Bool.leb-eq-true_iff (k * 1) l).0 (BendMir.Calls.both (leb (k * 1) l) b it).0 in
+    omega only (less, short)
+
+structured : (k room l : ℕ) → (ltb k 1 && (leb room l && true)) ≡ true → l ≤ room → (k ≡ 0) × (l ≡ room)
+structured k room l it short =
+    let parts = BendMir.Calls.both (ltb k 1) (leb room l && true) it in
+    let none_ = (native.Bool.ltb-eq-true_iff k 1).0 parts.0 in
+    let less = (native.Bool.leb-eq-true_iff room l).0 (BendMir.Calls.both (leb room l) true parts.1).0 in
+    (omega only none_, omega only (less, short))
+
+-- What Rattle's Linux may reply.
+pub allowed_it : (q : Request) (a b c n : ℕ) (sent : List ℕ) (trace : List Event) (received : List (List ℕ)) (result : ℤ)
+    → length sent ≡ n
+    → length (first_of received) ≤ room_for q n
+    → (row_at q).allows trace (record { request = asked q a b c n sent; received = received; result = result }) ≡ true
+    → Gives q n received result
+allowed_it writes a b c n sent trace received (pos k) long short it = counted k (length sent) n true it (omega only long)
+allowed_it gets_time a b c n sent trace received (pos k) long short it = structured k 16 (length (first_of received)) it short
+allowed_it opens a b c n sent trace received (pos k) long short it =
+    let less = (native.Bool.ltb-eq-true_iff k 2147483648).0 (BendMir.Calls.both (ltb k 2147483648) true it).0 in omega only less
+allowed_it reads a b c n sent trace received (pos k) long short it =
+    let less = counted k (length (first_of received)) n true it short in
+    (less, counted k (length (first_of received)) (length (first_of received)) true it (omega))
+allowed_it reads_at a b c n sent trace received (pos k) long short it =
+    let less = counted k (length (first_of received)) n true it short in
+    (less, counted k (length (first_of received)) (length (first_of received)) true it (omega))
+allowed_it writes_at a b c n sent trace received (pos k) long short it = counted k (length sent) n true it (omega only long)
+allowed_it measures a b c n sent trace received (pos k) long short it = structured k 144 (length (first_of received)) it short
+allowed_it gets_flags a b c n sent trace received (pos k) long short it =
+    let less = (native.Bool.ltb-eq-true_iff k 4294967296).0 (BendMir.Calls.both (ltb k 4294967296) true it).0 in omega only less
+allowed_it closes a b c n sent trace received (pos k) long short it =
+    let less = (native.Bool.ltb-eq-true_iff k 1).0 (BendMir.Calls.both (ltb k 1) true it).0 in omega only less
+allowed_it writes a b c n sent trace received (negsuc m) long short it = (native.Bool.ltb-eq-true_iff m 4095).0 it
+allowed_it gets_time a b c n sent trace received (negsuc m) long short it = (native.Bool.ltb-eq-true_iff m 4095).0 it
+allowed_it opens a b c n sent trace received (negsuc m) long short it = (native.Bool.ltb-eq-true_iff m 4095).0 it
+allowed_it reads a b c n sent trace received (negsuc m) long short it = (native.Bool.ltb-eq-true_iff m 4095).0 it
+allowed_it reads_at a b c n sent trace received (negsuc m) long short it = (native.Bool.ltb-eq-true_iff m 4095).0 it
+allowed_it writes_at a b c n sent trace received (negsuc m) long short it = (native.Bool.ltb-eq-true_iff m 4095).0 it
+allowed_it measures a b c n sent trace received (negsuc m) long short it = (native.Bool.ltb-eq-true_iff m 4095).0 it
+allowed_it gets_flags a b c n sent trace received (negsuc m) long short it = (native.Bool.ltb-eq-true_iff m 4095).0 it
+allowed_it closes a b c n sent trace received (negsuc m) long short it = (native.Bool.ltb-eq-true_iff m 4095).0 it
+
+-- ---- A call starts
+
+abbrev pub Sleepers : Type 0
+Sleepers = List RattleMachine.World.Sleeper
+
+abbrev pub the_world : (capacity start : ℕ) (statics : List Block) (contents : Bytes) → History → Sleepers → List Event → World
+the_world capacity start statics contents history sleepers trace = record {
+  memory = statics ++ [ array_block capacity start contents ];
+  history = history;
+  sleepers = sleepers;
+  trace = trace;
+}
+
+abbrev pub open_call : Request → (a b c n : ℕ) → List ℕ → Pointer → OpenCall
+open_call q a b c n sent p = record { row = row_at q; request = asked q a b c n sent; filled = fills q n p }
+
+abbrev with_footprint : (q : Request) (junk : ℕ → ℕ) (world : World) → Option Footprint → Result (OpenCall × World)
+with_footprint q junk world found = do
+  footprint ← required found
+  sent ← send_buffers x86_64 0 junk footprint.sent world
+  require ((row_at q).accepts sent.0)
+  let it : SystemRequest = record { name = name_of q; arguments = footprint.arguments; sent = sent.0 }
+  done (record { row = row_at q; request = it; filled = footprint.filled },
+      record sent.1 { trace = world.trace ++ [ requested 0 it ] })
+
+only_footprint : (q : Request) (a b c n : ℕ) (p : Pointer) (junk : ℕ → ℕ) (world : World)
+    → start_call x86_64 0 (some (row_at q)) (name_of q) (operands q a b c n p) junk world
+      ≡ with_footprint q junk world ((row_at q).footprint (λ _. uninit) (λ _. uninit) (operands q a b c n p))
+only_footprint writes a b c n p junk world = refl
+only_footprint gets_time a b c n p junk world = refl
+only_footprint opens a b c n p junk world = refl
+only_footprint reads a b c n p junk world = refl
+only_footprint reads_at a b c n p junk world = refl
+only_footprint writes_at a b c n p junk world = refl
+only_footprint measures a b c n p junk world = refl
+only_footprint gets_flags a b c n p junk world = refl
+only_footprint closes a b c n p junk world = refl
