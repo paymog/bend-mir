@@ -5,15 +5,17 @@ from Prim.Native.String use String
 from BendMir.Bend use same
 from BendMir.Code use
     Operator, add_nats, both_bits, compare, compare_nats, divide_nats, either_bits, from_nat, halve,
-    left_of_nats, look, meet, minus, multiply_nats, other_bits, plus, quotient, remainder, shift_down, shift_up,
-    subtract_nats, times, to_nat
+    left_of_nats, look, meet, minus, multiply_nats, operators, other_bits, plus, quotient, remainder, shift_down, shift_up,
+    subtract_nats, times, to_nat, unaries
 from BendMir.Registers use modulus
 from native-text.TextEquality use path_by_compare
+from native.Bits use bit_and-div-two-pow, bit_or-div-two-pow, bit_xor-div-two-pow
 from native.Bool use ltb, ltb-eq-true_iff
+from native.Nat use div-le_self, mod-le
 from std.Bool use Bool, cond, false, false≢true, true
 from std.List use List, [], ◌∷◌
 from std.Option use some, none, none-ne-some, some-injective
-from std.Path use refl, subst, sym, ◌≡◌
+from std.Path use ap, refl, ◌∙◌, subst, sym, ◌≡◌
 
 pub data Shape : Type 0 where
   a_u32 a_nat : Shape
@@ -69,6 +71,51 @@ result compare_nats a b = gives_order (comparison a b)
 result divide_nats a b = gives_nat (a / b)
 result left_of_nats a b = gives_nat (a % b)
 
+-- ---- Results
+
+abbrev pub is_answer : Answer → Type 0
+is_answer (gives_u32 n) = n < modulus
+is_answer (gives_nat _) = Unit
+is_answer (gives_order _) = Unit
+is_answer gives_nothing = ⊥
+
+bits_small : (n : ℕ) → n / 2 ^ 32 ≡ 0 → n < modulus
+bits_small n it = omega only it
+
+no_high : (a : ℕ) → a < modulus → a / 2 ^ 32 ≡ 0
+no_high a small = omega only small
+
+abbrev Small : Operator → Type 0
+Small o = (a b : ℕ) → in_range (left o) a → in_range (right o) b → is_answer (result o a b)
+
+small_bits : (f : ℕ → ℕ → ℕ)
+    → ((k a b : ℕ) → f a b / 2 ^ k ≡ f (a / 2 ^ k) (b / 2 ^ k))
+    → f 0 0 ≡ 0
+    → (a b : ℕ)
+    → a < modulus
+    → b < modulus
+    → f a b < modulus
+small_bits f splits none_ a b s t =
+    bits_small (f a b) (splits 32 a b ∙ ap (λ a. f a (b / 2 ^ 32)) (no_high a s) ∙ ap (f 0) (no_high b t) ∙ none_)
+
+small_and : Small both_bits
+small_and = small_bits bit_and bit_and-div-two-pow refl
+
+small_or : Small either_bits
+small_or = small_bits bit_or bit_or-div-two-pow refl
+
+small_xor : Small other_bits
+small_xor = small_bits bit_xor bit_xor-div-two-pow refl
+
+small_over : (a b : ℕ) → a < modulus → a / b < modulus
+small_over a b s = omega only (s, div-le_self a b)
+
+small_left : (a b : ℕ) → a < modulus → a % b < modulus
+small_left a b s = omega only (s, mod-le a b)
+
+small_wrapped : (a : ℕ) → a % modulus < modulus
+small_wrapped a = omega
+
 -- ---- Comparisons
 
 pub is_below : (a b : ℕ) → a < b → ltb a b ≡ true
@@ -113,3 +160,37 @@ looked P (one ∷ rest) k o all is = by (same one.0 k) refl is (looked P rest k 
     by true is_k made _ =
         subst (P k) (some-injective _ _ made) (subst (λ k. P k one.1) (same_is one.0 k is_k) all.0)
     by false _ made later = later made
+
+-- Each operator with a name gives a number in its range.
+pub real_two : (k : String) (o : Operator) → look operators k ≡ some o → Small o
+real_two k o = looked (λ _. Small) operators k o
+      ((λ a b _ _. small_wrapped (a + b)),
+      ((λ a b _ _. small_wrapped (a + (modulus - b))),
+      ((λ a b _ _. small_wrapped (a * b)),
+      ((λ _ _ _ _. tt),
+      (small_and,
+      (small_or,
+      (small_xor,
+      ((λ a b s _. small_over a b s),
+      ((λ a b s _. small_left a b s),
+      ((λ a b _ _. small_wrapped (a * 2 ^ b)),
+      ((λ a b s _. small_over a (2 ^ b) s),
+      ((λ _ _ _ _. tt),
+      ((λ _ _ _ _. tt),
+      ((λ _ _ _ _. tt),
+      ((λ _ _ _ _. tt),
+      ((λ _ _ _ _. tt),
+      ((λ _ _ _ _. tt),
+      tt)))))))))))))))))
+
+-- An operator on one number takes it as its second one too.
+pub real_one : (k : String) (o : Operator)
+    → look unaries k ≡ some o
+    → (right o ≡ left o) × ((a : ℕ) → in_range (left o) a → is_answer (result o a a))
+real_one k o = looked (λ _ o. (right o ≡ left o) × ((a : ℕ) → in_range (left o) a → is_answer (result o a a))) unaries k o
+      ((refl, λ a _. small_wrapped (a + a)),
+      ((refl, λ a s. small_over a 2 s),
+      ((refl, λ a _. small_wrapped a),
+      ((refl, λ _ _. tt),
+      ((refl, λ _ _. tt),
+      tt)))))

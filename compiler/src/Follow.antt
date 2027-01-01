@@ -1,33 +1,37 @@
 -- The compiler's block code gives what the environment semantics gives.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Prim.Native.String use String
 from BendMir.Bend use
     Book, Quantity, Term, all, ann, app, efq, enu, eql, erased, is_quantity, lab, lam, lett, live,
-    many, mat, meet as lower, min, once, prj, ref, rfl, rwt, same, sig, takes, tup, typ, var
+    get, many, mat, meet as lower, min, once, prj, ref, rfl, rwt, same, sig, takes, tup, typ, var
 from BendMir.Calls use both as split_and
 from BendMir.Code use
     Code, Head as Holder, Operator, Packed, Rest, Slot, Target, Word, apply_all, body_of, by_name,
-    calling, cell, closing, compare, constant, follow, function_code, held as in_a_slot, if_word,
+    Atom, add_nats, both_bits, calling, cell, closing, compare, compare_nats, constant, divide_nats, either_bits,
+    from_nat, halve, left_of_nats, meet, multiply_nats, nat_limit, other_bits, quotient, remainder, shift_down,
+    shift_up, subtract_nats, to_nat, unary_of, follow, function_code, held as in_a_slot, if_word,
     in_a_cell, in_slot, invoke, label, last as ends, leaf, minus, moved, named as by_its_name,
     named_constant, next, nothing, numbered, operate, operator_of, pack, pack_both, pair, pair_code,
     pair_with, parts, place, plus, put, result_in, slot_of, slots_of, times, too_large, u32,
     variables, with_slot, word, written as in_place
 from BendMir.Env use
     Calls, Enters, Env, Feeds, Gives, Head, Heads, Invokes, PartGives, Trees, Value, at, bare,
-    comparison, held, if_live, is_leaf, is_node, is_other, is_plain, is_type, junk, named, number,
-    operated, push, written
+    answered, held, if_live, is_leaf, is_node, is_other, is_plain, is_type, junk, named, number,
+    push, unit_value, valued, written
+from BendMir.Index use Index, near
 from BendMir.Machine use
-    Ends, Frame, Heap, Next, Slots, State, all_arguments, all_captures, argument, back, calculate,
+    Ends, Made, made, made_from, makes, taken, too_many, Frame, Heap, Next, Slots, State, all_arguments, all_captures, argument, back, calculate,
     captured, closed, enters, finishes, full, goes, grow, in_closure, in_order, into_word,
     is_the_label, item, one, pairs, puts, set, size, splits, state, step, two, wrong
-from BendMir.Natives use by_operator
+from BendMir.Operators use
+    Answer, Shape, a_nat, a_u32, gives_nat, gives_nothing, gives_order, gives_u32, in_range, is_answer, left, real_one,
+    real_two, result, right
 from BendMir.Packing use number_word, word_for
-from BendMir.Registers use modulus
 from BendMir.Represents use
     Later, Rep, RepAll, RepEnv, RepSlot, and_later, at_once, entering, grown, grown_size,
     grows_more, is_set, is_there, is_whole, keep_all, keep_env, label_word, lift, lift_env,
-    new_item, not_set, one_new, only_word, pair_fields, same_heap, ◌⊑◌
+    nat_rep, nat_word, new_item, rep_nat, not_set, one_new, only_word, pair_fields, same_heap, ◌⊑◌
 from native.Bool use eqb, eqb-eq-true_iff, ltb, ltb-eq-true_iff
 from native.List use length
 from std.Bool use Bool, cond, false, false≢true, true
@@ -35,14 +39,18 @@ from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, none-ne-some, some, some-injective
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
-mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
+mod _ (book : Book) (index : Index Term) (is_indexed : (k : String) → get (near index k) k ≡ get book k)
+    (exists : String → ℕ → Bool) (Good : Word → Heap → Type 0) where
+  pub own_body : (k : String) → body_of (near index k) k ≡ body_of book k
+  own_body k = rw (is_indexed k) refl
+
   -- ---- The shapes of the generators
 
   node_spine : (t : Term) (scope : List Slot) (d : ℕ) (more : Holder → List Slot → ℕ → Code)
       → is_node t ≡ true
-      → (parts book t).spine scope d more
-        ≡ more (in_place (slots_of scope (variables t)) ((parts book t).tree scope)
-            ((parts book t).tree (moved (slots_of scope (variables t)) scope))) [] d
+      → (parts index t).spine scope d more
+        ≡ more (in_place (slots_of scope (variables t)) ((parts index t).tree scope)
+            ((parts index t).tree (moved (slots_of scope (variables t)) scope))) [] d
   node_spine (var _) _ _ _ is = absurd (false≢true is)
   node_spine (ref _) _ _ _ is = absurd (false≢true is)
   node_spine (ann _ _) _ _ _ is = absurd (false≢true is)
@@ -65,8 +73,8 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
 
   node_expression : (t : Term) (scope : List Slot) (d : ℕ) (rest : Rest)
       → is_node t ≡ true
-      → (parts book t).expression scope d rest
-        ≡ closing book (variables t) (parts book t).enter scope d rest
+      → (parts index t).expression scope d rest
+        ≡ closing index (variables t) (parts index t).enter scope d rest
   node_expression (var _) _ _ _ is = absurd (false≢true is)
   node_expression (ref _) _ _ _ is = absurd (false≢true is)
   node_expression (ann _ _) _ _ _ is = absurd (false≢true is)
@@ -89,7 +97,7 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
 
   node_alone : (t : Term) (scope : List Slot) (d : ℕ)
       → is_node t ≡ true
-      → (parts book t).tree scope [] d ≡ closing book (variables t) (parts book t).enter scope d ends
+      → (parts index t).tree scope [] d ≡ closing index (variables t) (parts index t).enter scope d ends
   node_alone (var _) _ _ is = absurd (false≢true is)
   node_alone (ref _) _ _ is = absurd (false≢true is)
   node_alone (ann _ _) _ _ is = absurd (false≢true is)
@@ -112,7 +120,7 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
 
   node_enters : (t : Term) (scope : List Slot) (x : Slot) (pending : List Slot) (d : ℕ)
       → is_node t ≡ true
-      → (parts book t).tree scope (x ∷ pending) d ≡ (parts book t).enter scope x pending d
+      → (parts index t).tree scope (x ∷ pending) d ≡ (parts index t).enter scope x pending d
   node_enters (var _) _ _ _ _ is = absurd (false≢true is)
   node_enters (ref _) _ _ _ _ is = absurd (false≢true is)
   node_enters (ann _ _) _ _ _ _ is = absurd (false≢true is)
@@ -135,7 +143,7 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
 
   type_expression : (t : Term) (scope : List Slot) (d : ℕ) (rest : Rest)
       → is_type t ≡ true
-      → (parts book t).expression scope d rest ≡ put d nothing (result_in d rest)
+      → (parts index t).expression scope d rest ≡ put d nothing (result_in d rest)
   type_expression (var _) _ _ _ is = absurd (false≢true is)
   type_expression (ref _) _ _ _ is = absurd (false≢true is)
   type_expression (ann _ _) _ _ _ is = absurd (false≢true is)
@@ -158,8 +166,8 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
 
   other_spine : (t : Term) (scope : List Slot) (d : ℕ) (more : Holder → List Slot → ℕ → Code)
       → is_other t ≡ true
-      → (parts book t).spine scope d more
-        ≡ (parts book t).expression scope d (next λ s d'. more (in_a_slot s) [] d')
+      → (parts index t).spine scope d more
+        ≡ (parts index t).expression scope d (next λ s d'. more (in_a_slot s) [] d')
   other_spine (var _) _ _ _ _ = refl
   other_spine (ref _) _ _ _ is = absurd (false≢true is)
   other_spine (ann _ _) _ _ _ _ = refl
@@ -182,7 +190,7 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
 
   leaf_tree : (t : Term) (scope pending : List Slot) (d : ℕ)
       → is_leaf t ≡ true
-      → (parts book t).tree scope pending d ≡ leaf book (parts book t).spine scope pending d
+      → (parts index t).tree scope pending d ≡ leaf index (parts index t).spine scope pending d
   leaf_tree (var _) _ _ _ _ = refl
   leaf_tree (ref _) _ _ _ _ = refl
   leaf_tree (ann _ _) _ _ _ _ = refl
@@ -227,31 +235,31 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
 
   look_up : (t : Term) (q : Quantity) (i : ℕ) (scope pending : List Slot) (d : ℕ)
       → takes t ≡ true
-      → (parts book (app q t (var i))).tree scope pending d
-        ≡ cond (live q) (with_slot book (parts book t) (slot_of scope i) scope pending d)
-          ((parts book t).tree scope (none ∷ pending) d)
+      → (parts index (app q t (var i))).tree scope pending d
+        ≡ cond (live q) (with_slot index (parts index t) (slot_of scope i) scope pending d)
+          ((parts index t).tree scope (none ∷ pending) d)
   look_up t q i scope pending d is = rw is refl
 
   -- ---- Runs
 
   abbrev pub code_for : String → ℕ → Code
-  code_for k n = function_code book (body_of book k) n
+  code_for k n = function_code index (body_of (near index k) k) n
 
   abbrev pub End : Code → Slots → Heap → List Frame → Type 0
-  End c f h frames = Ends code_for last (state c f h frames)
+  End c f h frames = Ends code_for Good (state c f h frames)
 
   abbrev pub Goes : Next → Type 0
-  Goes (goes s) = Ends code_for last s
-  Goes (finishes w) = w ≡ last
+  Goes (goes s) = Ends code_for Good s
+  Goes (finishes w h) = Good w h
   Goes full = Unit
   Goes wrong = ⊥
 
-  from_step : (now : State) → Goes (step code_for now) → Ends code_for last now
+  from_step : (now : State) → Goes (step code_for now) → Ends code_for Good now
   from_step now = by (step code_for now) refl
     where
-      by : (n : Next) → step code_for now ≡ n → Goes n → Ends code_for last now
+      by : (n : Next) → step code_for now ≡ n → Goes n → Ends code_for Good now
       by (goes s) is it = Ends.moves now s is it
-      by (finishes w) is it = Ends.stops now (is ∙ ap finishes it)
+      by (finishes w h) is it = Ends.stops now w h is it
       by full is _ = Ends.fills now is
       by wrong _ never = absurd never
 
@@ -266,23 +274,23 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
 
   -- What the frames do with a word for this value.
   abbrev pub Back : Heap → List Frame → Value → Type 0
-  Back h frames V = (h' : Heap) (w : Word) → h ⊑ h' → Rep book exists h' w V → Goes (back w h' frames)
+  Back h frames V = (h' : Heap) (w : Word) → h ⊑ h' → Rep index exists h' w V → Goes (back w h' frames)
 
   abbrev RestOk : Rest → Heap → Slots → ℕ → List Frame → Value → Type 0
   RestOk ends h f d frames V = Back h frames V
   RestOk (next more) h f d frames V =
       (h' : Heap) (f' : Slots) (d' s : ℕ)
-      → Later book exists h f d h' f' d'
+      → Later index exists h f d h' f' d'
       → s < d'
-      → Rep book exists h' (f' s) V
+      → Rep index exists h' (f' s) V
       → Runs (more s d') f' h' frames
 
   follow_ok : (rest : Rest) {h : Heap} {f : Slots} {d : ℕ} {frames : List Frame} {V : Value}
       → RestOk rest h f d frames V
       → (h' : Heap) (f' : Slots) (d' s : ℕ)
-      → Later book exists h f d h' f' d'
+      → Later index exists h f d h' f' d'
       → s < d'
-      → Rep book exists h' (f' s) V
+      → Rep index exists h' (f' s) V
       → Runs (follow rest s d') f' h' frames
   follow_ok ends ok h' f' d' s later _ it _ = from_step _ (ok h' (f' s) later.heaps it)
   follow_ok (next more) ok h' f' d' s later small it whole = ok h' f' d' s later small it whole
@@ -291,18 +299,18 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
       → RestOk rest h f d frames V
       → (h' : Heap) (w : Word)
       → h ⊑ h'
-      → Rep book exists h' w V
+      → Rep index exists h' w V
       → Runs (result_in d rest) (set f d w) h' frames
   result_ok rest f d {V = V} ok h' w more it =
-      follow_ok rest ok h' (set f d w) (suc d) d (one_new book exists f d w more) omega
-        (subst (λ w. Rep book exists h' w V) (sym (is_set book exists f d w)) it)
+      follow_ok rest ok h' (set f d w) (suc d) d (one_new index exists f d w more) omega
+        (subst (λ w. Rep index exists h' w V) (sym (is_set index exists f d w)) it)
 
   later_next : (more : ℕ → ℕ → Code) {h h' : Heap} {f f' : Slots} {d d' : ℕ} {frames : List Frame}
       {V : Value}
-      → Later book exists h f d h' f' d'
+      → Later index exists h f d h' f' d'
       → RestOk (next more) h f d frames V
       → RestOk (next more) h' f' d' frames V
-  later_next more later ok h'' f'' d'' s after = ok h'' f'' d'' s (and_later book exists later after)
+  later_next more later ok h'' f'' d'' s after = ok h'' f'' d'' s (and_later index exists later after)
 
   later_back : {h h' : Heap} {frames : List Frame} {V : Value}
       → h ⊑ h'
@@ -311,7 +319,7 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
   later_back more ok h'' w after it = ok h'' w (grows_more more after) it
 
   later_rest : (rest : Rest) {h h' : Heap} {f f' : Slots} {d d' : ℕ} {frames : List Frame} {V : Value}
-      → Later book exists h f d h' f' d'
+      → Later index exists h f d h' f' d'
       → RestOk rest h f d frames V
       → RestOk rest h' f' d' frames V
   later_rest ends later ok = later_back later.heaps ok
@@ -320,15 +328,15 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
 
   put_ok : (rest : Rest) (w : Word) {h : Heap} (f : Slots) (d : ℕ) {frames : List Frame} {V : Value}
       → RestOk rest h f d frames V
-      → Rep book exists h w V
+      → Rep index exists h w V
       → Runs (put d w (result_in d rest)) f h frames
   put_ok rest w {h = h} f d ok it whole =
       from_step _ (result_ok rest f d ok h w (same_heap h) it whole)
 
   pair_ok : (rest : Rest) {h : Heap} (f : Slots) (d a b : ℕ) {frames : List Frame} {A B : Value}
       → RestOk rest h f d frames (Value.both A B)
-      → Rep book exists h (f a) A
-      → Rep book exists h (f b) B
+      → Rep index exists h (f a) A
+      → Rep index exists h (f b) B
       → Runs (pair d a b (result_in d rest)) f h frames
   pair_ok rest {h = h} f d a b {frames = frames} {A = A} {B = B} ok x y whole =
       from_step _ (by (pack (f a) (f b)) refl)
@@ -346,22 +354,22 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
           let long = grown_size h 2 (two (f a) (f b)) in
           result_ok rest f d ok h' (0, cell (size h)) more
             (Rep.r_cell (size h) (f a) (f b) A B is (omega only long)
-              (ap (item h') omega ∙ new 0) (ap (item h') omega ∙ new 1) (lift book exists more x)
-              (lift book exists more y)) whole
+              (ap (item h') omega ∙ new 0) (ap (item h') omega ∙ new 1) (lift index exists more x)
+              (lift index exists more y)) whole
 
   -- ---- Slots that move to another block
 
   argument_word : {h : Heap} {f : Slots} {d : ℕ} {x : Slot} {X : Value}
-      → RepSlot book exists h f d x X
-      → Rep book exists h (argument f x) X
+      → RepSlot index exists h f d x X
+      → Rep index exists h (argument f x) X
   argument_word (RepSlot.s_dead _ _) = Rep.r_junk nothing
   argument_word (RepSlot.s_live _ _ _ _ _ it) = it
 
   moved_env : {h : Heap} {f : Slots} {d : ℕ} {scope : List Slot} {E : Env}
       → (captures : List ℕ) (g : Slots) (bound : ℕ)
       → ((s j : ℕ) → place captures 0 s ≡ some j → (j < bound) × (g j ≡ f s))
-      → RepEnv book exists h f d scope E
-      → RepEnv book exists h g bound (moved captures scope) E
+      → RepEnv index exists h f d scope E
+      → RepEnv index exists h g bound (moved captures scope) E
   moved_env captures g bound where_ (RepEnv.e_bare _ _) = RepEnv.e_bare g bound
   moved_env captures g bound where_ (RepEnv.e_dead _ _ scope V E rest) =
       RepEnv.e_dead g bound _ V E (moved_env captures g bound where_ rest)
@@ -370,13 +378,13 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
     where
       by : (p : Slot)
           → place captures 0 s ≡ p
-          → RepEnv book exists h g bound (moved captures scope) E
-          → RepEnv book exists h g bound (p ∷ moved captures scope) (push V E)
+          → RepEnv index exists h g bound (moved captures scope) E
+          → RepEnv index exists h g bound (p ∷ moved captures scope) (push V E)
       by none _ others = RepEnv.e_dead g bound _ V E others
       by (some j) is others =
           let found = where_ s j is in
           RepEnv.e_live g bound j _ V E found.0
-            (subst (λ w. Rep book exists h w V) (sym found.1) it) others
+            (subst (λ w. Rep index exists h w V) (sym found.1) it) others
 
   placed : (f : Slots) (captures : List ℕ) (others : List Word) (first s j : ℕ)
       → place captures first s ≡ some j
@@ -409,27 +417,27 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
       → (g : Slots) (bound first : ℕ)
       → ((i : ℕ) → g (first + i) ≡ in_order (all_arguments f xs) i)
       → first + length xs ≤ bound
-      → RepAll book exists h f d xs Xs
-      → RepAll book exists h g bound (numbered first (length xs)) Xs
+      → RepAll index exists h f d xs Xs
+      → RepAll index exists h g bound (numbered first (length xs)) Xs
   numbered_ok g bound first same_ room (RepAll.a_none _ _) = RepAll.a_none g bound
   numbered_ok {h = h} g bound first same_ room (RepAll.a_some f _ x X xs Xs it rest) =
       RepAll.a_some g bound (some first) X _ Xs
         (RepSlot.s_live g bound first X (omega only room)
-          (subst (λ w. Rep book exists h w X) (sym (ap g omega ∙ same_ 0)) (argument_word it)))
+          (subst (λ w. Rep index exists h w X) (sym (ap g omega ∙ same_ 0)) (argument_word it)))
         (numbered_ok g bound (suc first) (λ i. ap g omega ∙ same_ (suc i)) (omega only room) rest)
 
   add_all : {h : Heap} {f : Slots} {d : ℕ} {xs ys : List Slot} {Xs Ys : List Value}
-      → RepAll book exists h f d xs Xs
-      → RepAll book exists h f d ys Ys
-      → RepAll book exists h f d (xs ++ ys) (Xs ++ Ys)
+      → RepAll index exists h f d xs Xs
+      → RepAll index exists h f d ys Ys
+      → RepAll index exists h f d (xs ++ ys) (Xs ++ Ys)
   add_all (RepAll.a_none _ _) more = more
   add_all (RepAll.a_some f d x X xs Xs it rest) more =
       RepAll.a_some f d x X _ _ it (add_all rest more)
 
   add_one : {h : Heap} {f : Slots} {d : ℕ} {xs : List Slot} {Xs : List Value} {x : Slot} {X : Value}
-      → RepAll book exists h f d xs Xs
-      → RepSlot book exists h f d x X
-      → RepAll book exists h f d (xs ++ [ x ]) (Xs ++ [ X ])
+      → RepAll index exists h f d xs Xs
+      → RepSlot index exists h f d x X
+      → RepAll index exists h f d (xs ++ [ x ]) (Xs ++ [ X ])
   add_one {f = f} {d = d} {x = x} {X = X} all_ it =
       add_all all_ (RepAll.a_some f d x X [] [] it (RepAll.a_none f d))
 
@@ -451,13 +459,13 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
   closing_ok : (t : Term) (E : Env) (scope : List Slot) (d : ℕ) (rest : Rest) (h : Heap) (f : Slots)
       (frames : List Frame)
       → is_node t ≡ true
-      → RepEnv book exists h f d scope E
+      → RepEnv index exists h f d scope E
       → RestOk rest h f d frames (Value.closure t E)
-      → Runs (closing book (variables t) (parts book t).enter scope d rest) f h frames
+      → Runs (closing index (variables t) (parts index t).enter scope d rest) f h frames
   closing_ok t E scope d rest h f frames node env ok whole =
       let captures = slots_of scope (variables t) in
       let k = length captures in
-      let c = entering book exists t (moved captures scope) k in
+      let c = entering index exists t (moved captures scope) k in
       let halves = split_and (is_whole exists c) _ whole in
       let items = closed f captures c in
       let h' = grow h (suc k) items in
@@ -473,7 +481,7 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
                 let it = placed f captures [] 0 s j is in
                 (omega only (it.1, it.2),
                   ap g (omega only it.1) ∙ sym (no_others f captures it.0) ∙ it.3))
-              (lift_env book exists more env)))
+              (lift_env index exists more env)))
           halves.1)
 
   -- ---- Calls
@@ -490,46 +498,46 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
   calling_ok target args (next more) {f = f} {d = d} {frames = frames} {V = V} ok entry whole =
       let halves = split_and (is_there exists target (length args)) _ whole in
       from_step _ (entry halves.0 _ λ h' w after it.
-        ok h' (set f d w) (suc d) d (one_new book exists f d w after) omega
-          (subst (λ w. Rep book exists h' w V) (sym (is_set book exists f d w)) it) halves.1)
+        ok h' (set f d w) (suc d) d (one_new index exists f d w after) omega
+          (subst (λ w. Rep index exists h' w V) (sym (is_set index exists f d w)) it) halves.1)
 
   -- ---- What each relation promises
 
   abbrev ExprOk : Term → Env → Value → Type 0
   ExprOk t E V = (scope : List Slot) (d : ℕ) (rest : Rest) (h : Heap) (f : Slots) (frames : List Frame)
-      → RepEnv book exists h f d scope E
+      → RepEnv index exists h f d scope E
       → RestOk rest h f d frames V
-      → Runs ((parts book t).expression scope d rest) f h frames
+      → Runs ((parts index t).expression scope d rest) f h frames
 
   abbrev TreeOk : Term → Env → List Value → Value → Type 0
   TreeOk t E Xs V = (scope pending : List Slot) (d : ℕ) (h : Heap) (f : Slots) (frames : List Frame)
-      → RepEnv book exists h f d scope E
-      → RepAll book exists h f d pending Xs
+      → RepEnv index exists h f d scope E
+      → RepAll index exists h f d pending Xs
       → Back h frames V
-      → Runs ((parts book t).tree scope pending d) f h frames
+      → Runs ((parts index t).tree scope pending d) f h frames
 
   abbrev EnterOk : Term → Env → Value → List Value → Value → Type 0
   EnterOk t E X Xs V =
       (scope : List Slot) (x : Slot) (pending : List Slot) (d : ℕ) (h : Heap) (f : Slots)
       (frames : List Frame)
-      → RepEnv book exists h f d scope E
-      → RepSlot book exists h f d x X
-      → RepAll book exists h f d pending Xs
+      → RepEnv index exists h f d scope E
+      → RepSlot index exists h f d x X
+      → RepAll index exists h f d pending Xs
       → Back h frames V
-      → Runs ((parts book t).enter scope x pending d) f h frames
+      → Runs ((parts index t).enter scope x pending d) f h frames
 
   abbrev CallOk : String → List Value → Value → Type 0
   CallOk k Xs V = (xs : List Slot) (d : ℕ) (rest : Rest) (h : Heap) (f : Slots) (frames : List Frame)
-      → RepAll book exists h f d xs Xs
+      → RepAll index exists h f d xs Xs
       → RestOk rest h f d frames V
-      → Runs (by_name book k xs d rest) f h frames
+      → Runs (by_name index k xs d rest) f h frames
 
   abbrev FeedOk : Value → List Value → Value → Type 0
   FeedOk F Xs V = (s : ℕ) (xs : List Slot) (d : ℕ) (rest : Rest) (h : Heap) (f : Slots)
       (frames : List Frame)
       → s < d
-      → Rep book exists h (f s) F
-      → RepAll book exists h f d xs Xs
+      → Rep index exists h (f s) F
+      → RepAll index exists h f d xs Xs
       → RestOk rest h f d frames V
       → Runs (apply_all s xs d rest) f h frames
 
@@ -537,45 +545,45 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
     hr_named : (k : String) → HeadRep h f d (by_its_name k) (named k)
     hr_held : (s : ℕ) (V : Value)
         → s < d
-        → Rep book exists h (f s) V
+        → Rep index exists h (f s) V
         → HeadRep h f d (in_a_slot s) (held V)
     hr_written : (t : Term) (E : Env) (scope : List Slot) (captures : List ℕ)
-        → RepEnv book exists h f d scope E
+        → RepEnv index exists h f d scope E
         → HeadRep h f d
-          (in_place captures ((parts book t).tree scope) ((parts book t).tree (moved captures scope)))
+          (in_place captures ((parts index t).tree scope) ((parts index t).tree (moved captures scope)))
           (written t E)
 
   abbrev InvokeOk : Head → List Value → Value → Type 0
   InvokeOk H Xs V = (head : Holder) (xs : List Slot) (d : ℕ) (rest : Rest) (h : Heap) (f : Slots)
       (frames : List Frame)
       → HeadRep h f d head H
-      → RepAll book exists h f d xs Xs
+      → RepAll index exists h f d xs Xs
       → RestOk rest h f d frames V
-      → Runs (invoke book head xs d rest) f h frames
+      → Runs (invoke index head xs d rest) f h frames
 
   abbrev HeadsOk : Term → Env → Head → List Value → Type 0
   HeadsOk t E H Xs =
       (scope : List Slot) (d : ℕ) (more : Holder → List Slot → ℕ → Code) (h : Heap) (f : Slots)
       (frames : List Frame)
-      → RepEnv book exists h f d scope E
+      → RepEnv index exists h f d scope E
       → ((h' : Heap) (f' : Slots) (d' : ℕ) (head : Holder) (xs : List Slot)
-        → Later book exists h f d h' f' d'
+        → Later index exists h f d h' f' d'
         → HeadRep h' f' d' head H
-        → RepAll book exists h' f' d' xs Xs
+        → RepAll index exists h' f' d' xs Xs
         → Runs (more head xs d') f' h' frames)
-      → Runs ((parts book t).spine scope d more) f h frames
+      → Runs ((parts index t).spine scope d more) f h frames
 
   keep_head : {h h' : Heap} {f f' : Slots} {d d' : ℕ} {head : Holder} {H : Head}
-      → Later book exists h f d h' f' d'
+      → Later index exists h f d h' f' d'
       → HeadRep h f d head H
       → HeadRep h' f' d' head H
   keep_head later (HeadRep.hr_named k) = HeadRep.hr_named k
   keep_head {h' = h'} {f' = f'} {d' = d'} later (HeadRep.hr_held s V small it) =
       HeadRep.hr_held s V (omega only (small, later.further_on))
-        (subst (λ w. Rep book exists h' w V) (sym (later.same_slots s small))
-          (lift book exists later.heaps it))
+        (subst (λ w. Rep index exists h' w V) (sym (later.same_slots s small))
+          (lift index exists later.heaps it))
   keep_head later (HeadRep.hr_written t E scope captures env) =
-      HeadRep.hr_written t E scope captures (keep_env book exists later env)
+      HeadRep.hr_written t E scope captures (keep_env index exists later env)
 
   data PartOk : Quantity → Term → Env → Value → Type 0 where
     po_live : (q : Quantity) (t : Term) (E : Env) (V : Value)
@@ -591,26 +599,26 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
   if_false x y is = rw is refl
 
   slot_env : {h : Heap} {f : Slots} {d : ℕ} {scope : List Slot} {E : Env}
-      → RepEnv book exists h f d scope E
+      → RepEnv index exists h f d scope E
       → (i s : ℕ)
       → slot_of scope i ≡ some s
-      → (s < d) × Rep book exists h (f s) (at E i)
+      → (s < d) × Rep index exists h (f s) (at E i)
   slot_env (RepEnv.e_bare _ _) i s is = absurd (none-ne-some _ is)
   slot_env (RepEnv.e_dead _ _ _ _ _ _) zero s is = absurd (none-ne-some _ is)
   slot_env (RepEnv.e_dead _ _ _ _ _ rest) (suc i) s is = slot_env rest i s is
   slot_env {h = h} {f = f} {d = d} (RepEnv.e_live _ _ m _ V _ small it _) zero s is =
       let same_ = some-injective _ _ is in
-      (subst (λ s. s < d) same_ small, subst (λ s. Rep book exists h (f s) V) same_ it)
+      (subst (λ s. s < d) same_ small, subst (λ s. Rep index exists h (f s) V) same_ it)
   slot_env (RepEnv.e_live _ _ _ _ _ _ _ _ rest) (suc i) s is = slot_env rest i s is
 
   var_ok : (i : ℕ) (E : Env) → ExprOk (var i) E (at E i)
   var_ok i E scope d rest h f frames env ok = by (slot_of scope i) refl
     where
-      by : (x : Slot) → slot_of scope i ≡ x → Runs (in_slot book x d rest) f h frames
+      by : (x : Slot) → slot_of scope i ≡ x → Runs (in_slot index x d rest) f h frames
       by none _ = λ never. absurd (false≢true never)
       by (some s) is =
           let it = slot_env env i s is in
-          follow_ok rest ok h f d s (at_once book exists h f d) it.0 it.1
+          follow_ok rest ok h f d s (at_once index exists h f d) it.0 it.1
 
   -- ---- Constants
 
@@ -622,7 +630,7 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
   pub constant_ok : (h : Heap) (t : Term) (E : Env) (V : Value) (w : Word)
       → constant t ≡ some w
       → Gives book t E V
-      → Rep book exists h w V
+      → Rep index exists h w V
   constant_ok h (var _) E V w is it = absurd (none-ne-some _ is)
   constant_ok h (ref _) E V w is it = absurd (none-ne-some _ is)
   constant_ok h (ann _ _) E V w is it = absurd (none-ne-some _ is)
@@ -641,8 +649,8 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
   constant_ok h rfl E V w is it = absurd (none-ne-some _ is)
   constant_ok h (rwt _ _ _) E V w is it = absurd (none-ne-some _ is)
   constant_ok h (lab k) E V w is it =
-      subst (λ V. Rep book exists h w V) (sym (given_label k E V it))
-        (subst (λ w. Rep book exists h w (Value.label k)) (some-injective _ _ is) (Rep.r_label k))
+      subst (λ V. Rep index exists h w V) (sym (given_label k E V it))
+        (subst (λ w. Rep index exists h w (Value.label k)) (some-injective _ _ is) (Rep.r_label k))
   constant_ok h (tup erased _ _) E V w is it = absurd (none-ne-some _ is)
   constant_ok h (tup many _ _) E V w is it = absurd (none-ne-some _ is)
   constant_ok h (tup once a b) E _ w is (Gives.g_node _ _ never) = absurd (false≢true never)
@@ -654,13 +662,13 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
       by (λ v is. constant_ok h a E A v is first) (λ v is. constant_ok h b E B v is second) (constant a)
         (constant b) refl refl is
     where
-      by : ((v : Word) → constant a ≡ some v → Rep book exists h v A)
-          → ((v : Word) → constant b ≡ some v → Rep book exists h v B)
+      by : ((v : Word) → constant a ≡ some v → Rep index exists h v A)
+          → ((v : Word) → constant b ≡ some v → Rep index exists h v B)
           → (x y : Option Word)
           → constant a ≡ x
           → constant b ≡ y
           → pack_both x y ≡ some w
-          → Rep book exists h w (Value.both A B)
+          → Rep index exists h w (Value.both A B)
       by rep_a rep_b (some x) (some y) is_a is_b found =
           Rep.r_packed x y w A B (packed (pack x y) found) (rep_a x is_a) (rep_b y is_b)
         where
@@ -691,7 +699,7 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
   constant_tree : (h : Heap) (t : Term) (E : Env) (V : Value) (w : Word)
       → constant t ≡ some w
       → Trees book t E [] V
-      → Rep book exists h w V
+      → Rep index exists h w V
   constant_tree h (var _) E V w is it = absurd (none-ne-some _ is)
   constant_tree h (ref _) E V w is it = absurd (none-ne-some _ is)
   constant_tree h (ann _ _) E V w is it = absurd (none-ne-some _ is)
@@ -719,23 +727,23 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
       → PartOk q a E A
       → ExprOk b E B
       → (scope : List Slot) (d : ℕ) (rest : Rest) (h : Heap) (f : Slots) (frames : List Frame)
-      → RepEnv book exists h f d scope E
+      → RepEnv index exists h f d scope E
       → RestOk rest h f d frames (Value.both A B)
-      → Runs (pair_with book q (parts book a) (parts book b) scope d rest) f h frames
+      → Runs (pair_with index q (parts index a) (parts index b) scope d rest) f h frames
   pair_with_ok (PartOk.po_live q a E A is first) second scope d rest h f frames env ok =
       same_code (if_true _ _ is)
         (first scope d _ h f frames env λ h1 f1 d1 s one_ small x.
-          second scope d1 _ h1 f1 frames (keep_env book exists one_ env) λ h2 f2 d2 s' two_ small' y.
-            pair_ok rest f2 d2 s s' (later_rest rest (and_later book exists one_ two_) ok)
-              (subst (λ w. Rep book exists h2 w A) (sym (two_.same_slots s small))
-                (lift book exists two_.heaps x)) y)
+          second scope d1 _ h1 f1 frames (keep_env index exists one_ env) λ h2 f2 d2 s' two_ small' y.
+            pair_ok rest f2 d2 s s' (later_rest rest (and_later index exists one_ two_) ok)
+              (subst (λ w. Rep index exists h2 w A) (sym (two_.same_slots s small))
+                (lift index exists two_.heaps x)) y)
   pair_with_ok (PartOk.po_dead q a E is) second scope d rest h f frames env ok =
       same_code (if_false _ _ is) λ whole.
-        let one_ = one_new book exists f d nothing (same_heap h) in
+        let one_ = one_new index exists f d nothing (same_heap h) in
         from_step _
-          (second scope (suc d) _ h (set f d nothing) frames (keep_env book exists one_ env)
+          (second scope (suc d) _ h (set f d nothing) frames (keep_env index exists one_ env)
             (λ h2 f2 d2 s two_ small y.
-              pair_ok rest f2 d2 d s (later_rest rest (and_later book exists one_ two_) ok)
+              pair_ok rest f2 d2 d s (later_rest rest (and_later index exists one_ two_) ok)
                 (Rep.r_junk (f2 d)) y) whole)
 
   tup_ok : {q : Quantity} {a b : Term} {E : Env} {A B : Value}
@@ -748,7 +756,7 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
     where
       by : (w : Option Word)
           → constant (tup q a b) ≡ w
-          → Runs (pair_code book w q (parts book a) (parts book b) scope d rest) f h frames
+          → Runs (pair_code index w q (parts index a) (parts index b) scope d rest) f h frames
       by (some w) is = put_ok rest w f d ok (constant_ok h _ E _ w is it)
       by none _ = pair_with_ok {b = b} first second scope d rest h f frames env ok
 
@@ -760,7 +768,7 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
       same_code (if_true _ _ is)
         (first scope d _ h f frames env λ h1 f1 d1 s one_ small it.
           second (some s ∷ scope) d1 rest h1 f1 frames
-            (RepEnv.e_live f1 d1 s scope A E small it (keep_env book exists one_ env))
+            (RepEnv.e_live f1 d1 s scope A E small it (keep_env index exists one_ env))
             (later_rest rest one_ ok))
   let_ok (PartOk.po_dead q x E is) second scope d rest h f frames env ok =
       same_code (if_false _ _ is)
@@ -769,15 +777,15 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
   lower_word : (i j : String)
       → is_quantity i ≡ true
       → is_quantity j ≡ true
-      → calculate Operator.meet (0, label i) (0, label j) ≡ some (0, label (lower i j))
+      → calculate Operator.meet (0, label i) (0, label j) ≡ makes (0, label (lower i j))
   lower_word i j is_i is_j = rw (is_i, is_j) refl
 
   -- An operation that gives this word.
   puts_ok : (rest : Rest) {h : Heap} (f : Slots) (d : ℕ) {frames : List Frame} {V : Value}
-      → (found : Option Word) (w : Word)
+      → (found : Made) (w : Word)
       → RestOk rest h f d frames V
-      → found ≡ some w
-      → Rep book exists h w V
+      → found ≡ makes w
+      → Rep index exists h w V
       → is_whole exists (result_in d rest) ≡ true
       → Goes (puts found d (result_in d rest) f h frames)
   puts_ok rest {h = h} f d {frames = frames} found w ok is it whole =
@@ -792,12 +800,12 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
       → ExprOk (min a b) E (Value.label (lower i j))
   min_ok {i = i} {j = j} first second is_i is_j scope d rest h f frames env ok =
       first scope d _ h f frames env λ h1 f1 d1 s one_ small x.
-        second scope d1 _ h1 f1 frames (keep_env book exists one_ env) λ h2 f2 d2 s' two_ small' y whole.
-          let word_x = two_.same_slots s small ∙ label_word book exists x in
-          let word_y = label_word book exists y in
+        second scope d1 _ h1 f1 frames (keep_env index exists one_ env) λ h2 f2 d2 s' two_ small' y whole.
+          let word_x = two_.same_slots s small ∙ label_word index exists x in
+          let word_y = label_word index exists y in
           from_step _
             (puts_ok rest f2 d2 _ (0, label (lower i j))
-              (later_rest rest (and_later book exists one_ two_) ok)
+              (later_rest rest (and_later index exists one_ two_) ok)
               (ap (λ w. calculate Operator.meet w (f2 s')) word_x
                 ∙ ap (λ w. calculate Operator.meet (0, label i) w) word_y ∙ lower_word i j is_i is_j)
               (Rep.r_label _) whole)
@@ -805,9 +813,9 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
   -- ---- Closures and operators
 
   closure_entry : {t : Term} {E : Env} {X V : Value} {h : Heap} (others : List Frame) (w x : Word)
-      → Rep book exists h w (Value.closure t E)
+      → Rep index exists h w (Value.closure t E)
       → EnterOk t E X [] V
-      → Rep book exists h x X
+      → Rep index exists h x X
       → Back h others V
       → Goes (into_word code_for w [ x ] h others)
   closure_entry {X = X} {h = h} others _ x (Rep.r_closure n k t E scope g node small at_n at_s whole env)
@@ -819,14 +827,14 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
         rw (past, here) refl in
       rw at_n
         (enter scope (some k) [] (suc k) h f others
-          (keep_env book exists (record {
+          (keep_env index exists (record {
             heaps = same_heap h;
             same_slots = λ s below.
               let inside : ltb s k ≡ true = (ltb-eq-true_iff s k).1 below in
               rw (inside, at_s s below) refl;
             further_on = omega;
           }) env)
-          (RepSlot.s_live f (suc k) k X omega (subst (λ w. Rep book exists h w X) (sym is_last) it))
+          (RepSlot.s_live f (suc k) k X omega (subst (λ w. Rep index exists h w X) (sym is_last) it))
           (RepAll.a_none f (suc k)) ok whole)
     where
       not_less : (k : ℕ) → ltb k k ≡ false
@@ -836,29 +844,22 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
           by true is = absurd (omega only ((ltb-eq-true_iff k k).0 is))
           by false _ = refl
 
-  abbrev is_meet : Operator → Bool
-  is_meet Operator.meet = true
-  is_meet _ = false
-
-  never_meet : (k : String) (o : Operator) → operator_of k ≡ some o → is_meet o ≡ false
-  never_meet = by_operator (λ _ o. is_meet o ≡ false) refl refl refl refl
-
   -- The word of a value without functions stands for it.
-  for_word : (h : Heap) (V : Value) (w : Word) → word_for V ≡ some w → Rep book exists h w V
+  for_word : (h : Heap) (V : Value) (w : Word) → word_for V ≡ some w → Rep index exists h w V
   for_word h (Value.label k) w is =
-      subst (λ w. Rep book exists h w (Value.label k)) (some-injective _ _ is) (Rep.r_label k)
+      subst (λ w. Rep index exists h w (Value.label k)) (some-injective _ _ is) (Rep.r_label k)
   for_word h (Value.closure _ _) w is = absurd (none-ne-some _ is)
   for_word h junk w is = absurd (none-ne-some _ is)
   for_word h (Value.both A B) w is =
       by (for_word h A) (for_word h B) (word_for A) (word_for B) refl refl is
     where
-      by : ((v : Word) → word_for A ≡ some v → Rep book exists h v A)
-          → ((v : Word) → word_for B ≡ some v → Rep book exists h v B)
+      by : ((v : Word) → word_for A ≡ some v → Rep index exists h v A)
+          → ((v : Word) → word_for B ≡ some v → Rep index exists h v B)
           → (x y : Option Word)
           → word_for A ≡ x
           → word_for B ≡ y
           → pack_both x y ≡ some w
-          → Rep book exists h w (Value.both A B)
+          → Rep index exists h w (Value.both A B)
       by rep_a rep_b (some x) (some y) is_a is_b found =
           Rep.r_packed x y w A B (packed (pack x y) found) (rep_a x is_a) (rep_b y is_b)
         where
@@ -869,70 +870,139 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
       by _ _ none _ _ _ never = absurd (none-ne-some _ never)
       by _ _ (some _) none _ _ never = absurd (none-ne-some _ never)
 
-  abbrev result_word : Operator → ℕ → ℕ → Word
-  result_word plus a b = (0, u32 ((a + b) % modulus))
-  result_word minus a b = (0, u32 ((a + (modulus - b)) % modulus))
-  result_word times a b = (0, u32 ((a * b) % modulus))
-  result_word compare a b = (1, label (comparison a b))
-  result_word Operator.meet a b = nothing
+  -- The word of an argument has its number.
+  number_taken : {h : Heap} {w : Word} (s : Shape) (n : ℕ)
+      → in_range s n
+      → Rep index exists h w (valued s n)
+      → taken s w ≡ some n
+  number_taken a_u32 n small it = ap (taken a_u32) (only_word index exists _ it (number_word n small))
+  number_taken a_nat n _ it = ap (taken a_nat) (nat_rep index exists n it).0 ∙ by n
+    where
+      by : (n : ℕ) → taken a_nat (nat_word index exists n) ≡ some n
+      by zero = refl
+      by (suc _) = refl
 
-  calculated : (o : Operator) (a b : ℕ)
-      → is_meet o ≡ false
-      → calculate o (0, u32 a) (0, u32 b) ≡ some (result_word o a b)
-  calculated plus _ _ _ = refl
-  calculated minus _ _ _ = refl
-  calculated times _ _ _ = refl
-  calculated compare _ _ _ = refl
-  calculated Operator.meet _ _ never = absurd (false≢true (sym never))
+  -- What an operator puts, or there is no word for a number so large.
+  made_ok : (rest : Rest) {h : Heap} (f : Slots) (d : ℕ) {frames : List Frame}
+      (r : Answer)
+      → is_answer r
+      → RestOk rest h f d frames (answered r)
+      → is_whole exists (result_in d rest) ≡ true
+      → Goes (puts (made r) d (result_in d rest) f h frames)
+  made_ok rest {h = h} f d (gives_u32 n) small ok whole =
+      puts_ok rest f d _ (0, u32 n) ok refl (for_word h (number n) _ (number_word n small)) whole
+  made_ok rest {h = h} f d (gives_order k) _ ok whole =
+      puts_ok rest f d _ (1, label k) ok refl (for_word h (Value.both (Value.label k) unit_value) _ refl) whole
+  made_ok rest f d gives_nothing never _ _ = absurd never
+  made_ok rest {h = h} f d (gives_nat zero) _ ok whole =
+      puts_ok rest f d _ (nat_word index exists 0) ok refl (rep_nat index exists h 0 omega) whole
+  made_ok rest {h = h} f d {frames = frames} (gives_nat (suc n)) _ ok whole = by (ltb n nat_limit) refl
+    where
+      by : (b : Bool)
+          → ltb n nat_limit ≡ b
+          → Goes (puts (cond b (makes (0, Atom.nat (suc n))) too_many) d (result_in d rest) f h frames)
+      by true is =
+          puts_ok rest f d _ (nat_word index exists (suc n)) ok refl
+            (rep_nat index exists h (suc n) (omega only ((ltb-eq-true_iff _ _).0 is))) whole
+      by false _ = tt
 
-  operated_word : (h : Heap) (o : Operator) (a b : ℕ)
-      → is_meet o ≡ false
-      → Rep book exists h (result_word o a b) (operated o a b)
-  operated_word h plus a b _ = for_word h _ _ (number_word ((a + b) % modulus) omega)
-  operated_word h minus a b _ = for_word h _ _ (number_word ((a + (modulus - b)) % modulus) omega)
-  operated_word h times a b _ = for_word h _ _ (number_word ((a * b) % modulus) omega)
-  operated_word h compare a b _ = for_word h _ _ refl
-  operated_word h Operator.meet a b never = absurd (false≢true (sym never))
+  calculated : (o : Operator) (x y : Word) (a b : ℕ)
+      → is_answer (result o a b)
+      → taken (left o) x ≡ some a
+      → taken (right o) y ≡ some b
+      → calculate o x y ≡ made (result o a b)
+  calculated o x y a b real is_x is_y = by o real ∙ rw (is_x, is_y) refl
+    where
+      by : (o : Operator) → is_answer (result o a b) → calculate o x y ≡ made_from o (taken (left o) x) (taken (right o) y)
+      by plus _ = refl
+      by minus _ = refl
+      by times _ = refl
+      by compare _ = refl
+      by both_bits _ = refl
+      by either_bits _ = refl
+      by other_bits _ = refl
+      by halve _ = refl
+      by quotient _ = refl
+      by remainder _ = refl
+      by shift_up _ = refl
+      by shift_down _ = refl
+      by from_nat _ = refl
+      by to_nat _ = refl
+      by add_nats _ = refl
+      by subtract_nats _ = refl
+      by multiply_nats _ = refl
+      by compare_nats _ = refl
+      by divide_nats _ = refl
+      by left_of_nats _ = refl
+      by meet never = absurd never
+
+  run_operator : (o : Operator) (a b s s' d : ℕ) (rest : Rest) (h : Heap) (f : Slots) (frames : List Frame)
+      → is_answer (result o a b)
+      → in_range (left o) a
+      → in_range (right o) b
+      → Rep index exists h (f s) (valued (left o) a)
+      → Rep index exists h (f s') (valued (right o) b)
+      → RestOk rest h f d frames (answered (result o a b))
+      → Runs (operate o d s s' (result_in d rest)) f h frames
+  run_operator o a b s s' d rest h f frames real small_a small_b x y ok whole =
+      from_step _
+        (subst (λ m. Goes (puts m d (result_in d rest) f h frames))
+          (sym (calculated o (f s) (f s') a b real (number_taken (left o) a small_a x) (number_taken (right o) b small_b y)))
+          (made_ok rest f d (result o a b) real ok whole))
+
+  found_is : {A : Type 0} (found : Option Operator) (o : Operator) (run : Operator → A) (other : A)
+      → found ≡ some o
+      → elim found [ some o ↦ run o | none ↦ other ] ≡ run o
+  found_is (some p) o run other is = ap run (some-injective _ _ is)
+  found_is none o run other never = absurd (none-ne-some _ never)
+
+  -- A number has a slot.
+  number_held : {h : Heap} {f : Slots} {d : ℕ} (P : Slot → Type 0) (s : Shape) (n : ℕ) {x : Slot}
+      → RepSlot index exists h f d x (valued s n)
+      → ((i : ℕ) → Rep index exists h (f i) (valued s n) → P (some i))
+      → P x
+  number_held P a_u32 n (RepSlot.s_live _ _ i _ _ it) run = run i it
+  number_held P a_nat zero (RepSlot.s_live _ _ i _ _ it) run = run i it
+  number_held P a_nat (suc _) (RepSlot.s_live _ _ i _ _ it) run = run i it
 
   operator_ok : (k : String) (o : Operator) (a b : ℕ)
       → operator_of k ≡ some o
-      → a < modulus
-      → b < modulus
-      → CallOk k (number a ∷ number b ∷ []) (operated o a b)
+      → in_range (left o) a
+      → in_range (right o) b
+      → CallOk k (valued (left o) a ∷ valued (right o) b ∷ []) (answered (result o a b))
   operator_ok k o a b is small_a small_b _ d rest h f frames
-      (RepAll.a_some _ _ _ _ _ _ (RepSlot.s_live _ _ s _ _ x)
-        (RepAll.a_some _ _ _ _ _ _ (RepSlot.s_live _ _ s' _ _ y) (RepAll.a_none _ _))) ok =
-      let plain = never_meet k o is in
-      let word_x = only_word book exists _ x (number_word a small_a) in
-      let word_y = only_word book exists _ y (number_word b small_b) in
-      same_code (known (operator_of k) is) λ whole.
-        from_step _
-          (puts_ok rest f d _ (result_word o a b) ok
-            (ap (λ w. calculate o w (f s')) word_x ∙ ap (λ w. calculate o (0, u32 a) w) word_y
-              ∙ calculated o a b plain) (operated_word h o a b plain) whole)
-    where
-      known : (found : Option Operator)
-          → found ≡ some o
-          → elim found [
-            | some o ↦ operate o d s s' (result_in d rest)
-            | none ↦ calling (Target.function k 2) (some s ∷ some s' ∷ []) d rest
-          ] ≡ operate o d s s' (result_in d rest)
-      known (some p) is = ap (λ o. operate o d s s' (result_in d rest)) (some-injective _ _ is)
-      known none never = absurd (none-ne-some _ never)
+      (RepAll.a_some _ _ x _ _ _ rep_x (RepAll.a_some _ _ y _ _ _ rep_y (RepAll.a_none _ _))) ok =
+      number_held (λ x. Runs (by_name index k (x ∷ y ∷ []) d rest) f h frames) (left o) a rep_x λ s w.
+        number_held (λ y. Runs (by_name index k (some s ∷ y ∷ []) d rest) f h frames) (right o) b rep_y λ s' w'.
+          same_code (found_is (operator_of k) o (λ o. operate o d s s' (result_in d rest)) _ is)
+            (run_operator o a b s s' d rest h f frames (real_two k o is a b small_a small_b) small_a small_b w w' ok)
+
+  unary_ok : (k : String) (o : Operator) (a : ℕ)
+      → unary_of k ≡ some o
+      → in_range (left o) a
+      → CallOk k [ valued (left o) a ] (answered (result o a a))
+  unary_ok k o a is small _ d rest h f frames (RepAll.a_some _ _ x _ _ _ rep (RepAll.a_none _ _)) ok =
+      let own = real_one k o is in
+      let same_shape = sym own.0 in
+      number_held (λ x. Runs (by_name index k [ x ] d rest) f h frames) (left o) a rep λ s w.
+        same_code (found_is (unary_of k) o (λ o. operate o d s s (result_in d rest)) _ is)
+          (run_operator o a a s s d rest h f frames (own.1 a small) small
+            (subst (λ shape. in_range shape a) same_shape small) w
+            (subst (λ shape. Rep index exists h (f s) (valued shape a)) same_shape w) ok)
 
   mod _ (sound : (k : String) (n : ℕ) → exists k n ≡ true → is_whole exists (code_for k n) ≡ true) where
     by_name_ok : (k : String) {Xs : List Value} (xs : List Slot) (d : ℕ) (rest : Rest) (h : Heap)
         (f : Slots) (frames : List Frame)
-        → RepAll book exists h f d xs Xs
-        → is_plain (operator_of k) Xs ≡ true
+        → RepAll index exists h f d xs Xs
+        → is_plain (operator_of k) (unary_of k) Xs ≡ true
         → ((w : Word)
-          → named_constant book (body_of book k) ≡ some w
+          → named_constant index (body_of (near index k) k) ≡ some w
           → Xs ≡ []
           → Runs (put d w (result_in d rest)) f h frames)
         → Runs (calling (Target.function k (length xs)) xs d rest) f h frames
-        → Runs (by_name book k xs d rest) f h frames
+        → Runs (by_name index k xs d rest) f h frames
     by_name_ok k [] d rest h f frames (RepAll.a_none _ _) plain alone run =
-        by (named_constant book (body_of book k)) (λ w is. alone w is refl)
+        by (named_constant index (body_of (near index k) k)) (λ w is. alone w is refl)
       where
         by : (found : Option Word)
             → ((w : Word) → found ≡ some w → Runs (put d w (result_in d rest)) f h frames)
@@ -942,27 +1012,37 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
               ]) f h frames
         by (some w) alone = alone w refl
         by none _ = run
-    by_name_ok k (some _ ∷ []) d rest h f frames _ _ _ run = run
+    by_name_ok k (some a ∷ []) d rest h f frames (RepAll.a_some _ _ _ X _ _ _ (RepAll.a_none _ _)) plain _ run =
+        by (unary_of k) plain
+      where
+        by : (found : Option Operator)
+            → is_plain (operator_of k) found [ X ] ≡ true
+            → Runs (elim found [
+                | some o ↦ operate o d a a (result_in d rest)
+                | none ↦ calling (Target.function k 1) [ some a ] d rest
+              ]) f h frames
+        by (some _) never = absurd (false≢true never)
+        by none _ = run
     by_name_ok k (none ∷ []) d rest h f frames _ _ _ run = run
     by_name_ok k (none ∷ _ ∷ _) d rest h f frames _ _ _ run = run
     by_name_ok k (some _ ∷ none ∷ _) d rest h f frames _ _ _ run = run
     by_name_ok k (some _ ∷ some _ ∷ _ ∷ _) d rest h f frames _ _ _ run = run
     by_name_ok k (some a ∷ some b ∷ []) d rest h f frames
         (RepAll.a_some _ _ _ X _ _ _ (RepAll.a_some _ _ _ Y _ _ _ (RepAll.a_none _ _))) plain _ run =
-        by (operator_of k) plain
+        by (operator_of k) (unary_of k) plain
       where
-        by : (found : Option Operator)
-            → is_plain found (X ∷ Y ∷ []) ≡ true
+        by : (found one : Option Operator)
+            → is_plain found one (X ∷ Y ∷ []) ≡ true
             → Runs (elim found [
                 | some o ↦ operate o d a b (result_in d rest)
                 | none ↦ calling (Target.function k 2) (some a ∷ some b ∷ []) d rest
               ]) f h frames
-        by (some _) never = absurd (false≢true never)
-        by none _ = run
+        by (some _) _ never = absurd (false≢true never)
+        by none _ _ = run
 
     body_ok : (k : String) (t : Term) (Xs : List Value) (V : Value)
-        → is_plain (operator_of k) Xs ≡ true
-        → body_of book k ≡ some t
+        → is_plain (operator_of k) (unary_of k) Xs ≡ true
+        → body_of (near index k) k ≡ some t
         → Trees book t bare Xs V
         → TreeOk t bare Xs V
         → CallOk k Xs V
@@ -970,13 +1050,13 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
         by_name_ok k xs d rest h f frames all_ plain
           (λ w is no_more.
             put_ok rest w f d ok
-              (constant_tree h t bare V w (sym (ap (named_constant book) in_book) ∙ is)
+              (constant_tree h t bare V w (sym (ap (named_constant index) in_book) ∙ is)
                 (subst (λ Xs. Trees book t bare Xs V) no_more it)))
           (calling_ok (Target.function k (length xs)) xs rest ok λ there others b.
             let n = length xs in
             let own = split_and (exists k n) _ there in
             let g = in_order (all_arguments f xs) in
-            same_code (ap (λ body. function_code book body n) in_book)
+            same_code (ap (λ body. function_code index body n) in_book)
               (tree [] (numbered 0 n) n h g others (RepEnv.e_bare g n)
                 (numbered_ok g n 0
                   (λ i. let is : 0 + i ≡ i = omega in ap (in_order (all_arguments f xs)) is) omega all_)
@@ -1000,7 +1080,7 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
         calling_ok (Target.closure s) [ y ] (next λ s' d'. apply_all s' (z ∷ zs) d' rest)
           (λ h' f' d' s' later small' w'.
             more s' (z ∷ zs) d' rest h' f' frames small' w'
-              (keep_all book exists later (RepAll.a_some _ _ z Z zs Zs r rs)) (later_rest rest later ok))
+              (keep_all index exists later (RepAll.a_some _ _ z Z zs Zs r rs)) (later_rest rest later ok))
           λ _ others b. closure_entry others (f s) (argument f y) w enter (argument_word it) b
 
     written_ok : (t : Term) (E : Env) (Xs : List Value) (V : Value)
@@ -1014,7 +1094,7 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
         let k = length captures in
         let n = length xs in
         let rest = more d (suc d) in
-        let code = (parts book t).tree (moved captures scope) (numbered k n) (k + n) in
+        let code = (parts index t).tree (moved captures scope) (numbered k n) (k + n) in
         let halves = split_and (is_whole exists code) (is_whole exists rest) whole in
         let g = in_order (all_captures f captures ++ all_arguments f xs) in
         from_step _
@@ -1026,8 +1106,8 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
                 (omega only (it.1, it.2), ap g same_ ∙ it.3)) env)
             (numbered_ok g (k + n) k (after_captures f captures (all_arguments f xs)) omega all_)
             (λ h' w after it.
-              ok h' (set f d w) (suc d) d (one_new book exists f d w after) omega
-                (subst (λ w. Rep book exists h' w V) (sym (is_set book exists f d w)) it) halves.1) halves.0)
+              ok h' (set f d w) (suc d) d (one_new index exists f d w after) omega
+                (subst (λ w. Rep index exists h' w V) (sym (is_set index exists f d w)) it) halves.1) halves.0)
 
     lam_ok : (q : Quantity) (t : Term) (E : Env) (X : Value) (Xs : List Value) (V : Value)
         → TreeOk t (push (if_live q X) E) Xs V
@@ -1036,8 +1116,8 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
         tree (cond (live q) x none ∷ scope) pending d h f frames (by (live q) x X it) all_ ok
       where
         by : (b : Bool) (x : Slot) (X : Value)
-            → RepSlot book exists h f d x X
-            → RepEnv book exists h f d (cond b x none ∷ scope) (push (cond b X junk) E)
+            → RepSlot index exists h f d x X
+            → RepEnv index exists h f d (cond b x none ∷ scope) (push (cond b X junk) E)
         by true _ _ (RepSlot.s_dead _ _) = RepEnv.e_dead f d scope junk E env
         by true _ _ (RepSlot.s_live _ _ s X small it) = RepEnv.e_live f d s scope X E small it env
         by false _ _ _ = RepEnv.e_dead f d scope junk E env
@@ -1047,35 +1127,35 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
         → EnterOk (prj t) E (Value.both A B) Xs V
     split_ok t E A B Xs V tree scope _ pending d h f frames env (RepSlot.s_live _ _ s _ small it) all_ ok
         whole =
-        let got = pair_fields book exists it in
+        let got = pair_fields index exists it in
         let a = got.0 in
         let b = got.1 in
         let f1 = set f d a in
         let f2 = set f1 (suc d) b in
-        let later = and_later book exists (one_new book exists f d a (same_heap h))
-          (one_new book exists f1 (suc d) b (same_heap h)) in
-        let rest = (parts book t).tree scope (some d ∷ some (suc d) ∷ pending) (suc (suc d)) in
+        let later = and_later index exists (one_new index exists f d a (same_heap h))
+          (one_new index exists f1 (suc d) b (same_heap h)) in
+        let rest = (parts index t).tree scope (some d ∷ some (suc d) ∷ pending) (suc (suc d)) in
         let at_d : f2 d ≡ a =
-          not_set book exists f1 (suc d) d b omega ∙ is_set book exists f d a in
+          not_set index exists f1 (suc d) d b omega ∙ is_set index exists f d a in
         from_step _
           (subst (λ found. Goes (splits found d rest f h frames)) (sym got.2)
             (tree scope (some d ∷ some (suc d) ∷ pending) (suc (suc d)) h f2 frames
-              (keep_env book exists later env)
+              (keep_env index exists later env)
               (RepAll.a_some f2 _ (some d) A _ _
-                (RepSlot.s_live f2 _ d A omega (subst (λ w. Rep book exists h w A) (sym at_d) got.3))
+                (RepSlot.s_live f2 _ d A omega (subst (λ w. Rep index exists h w A) (sym at_d) got.3))
                 (RepAll.a_some f2 _ (some (suc d)) B _ _
                   (RepSlot.s_live f2 _ (suc d) B omega
-                    (subst (λ w. Rep book exists h w B) (sym (is_set book exists f1 (suc d) b)) got.4))
-                  (keep_all book exists later all_))) ok whole))
+                    (subst (λ w. Rep index exists h w B) (sym (is_set index exists f1 (suc d) b)) got.4))
+                  (keep_all index exists later all_))) ok whole))
 
     choose_ok : (j k : String) (s : ℕ) (hit miss : Code) (h : Heap) (f : Slots) (frames : List Frame)
-        → Rep book exists h (f s) (Value.label j)
+        → Rep index exists h (f s) (Value.label j)
         → End (cond (same j k) hit miss) f h frames
         → End (Code.choose s k hit miss) f h frames
     choose_ok j k s hit miss h f frames it run =
         from_step _
           (subst (λ w. End (cond (is_the_label k w) hit miss) f h frames)
-            (sym (label_word book exists it)) run)
+            (sym (label_word index exists it)) run)
 
     look_ok : (q : Quantity) (t : Term) (i : ℕ) (E : Env) (Xs : List Value) (V : Value)
         → takes t ≡ true
@@ -1088,12 +1168,12 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
       where
         by : (b : Bool)
             → ((x : Slot)
-              → RepSlot book exists h f d x (cond b (at E i) junk)
-              → Runs ((parts book t).tree scope (x ∷ pending) d) f h frames)
+              → RepSlot index exists h f d x (cond b (at E i) junk)
+              → Runs ((parts index t).tree scope (x ∷ pending) d) f h frames)
             → (x : Slot)
             → slot_of scope i ≡ x
-            → Runs (cond b (with_slot book (parts book t) x scope pending d)
-              ((parts book t).tree scope (none ∷ pending) d)) f h frames
+            → Runs (cond b (with_slot index (parts index t) x scope pending d)
+              ((parts index t).tree scope (none ∷ pending) d)) f h frames
         by true _ none _ = λ never. absurd (false≢true never)
         by true run (some s) is =
             let it = slot_env env i s is in run (some s) (RepSlot.s_live f d s _ it.0 it.1)
@@ -1104,32 +1184,32 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
         → Xs ≡ Ys ++ [ V ]
         → (scope : List Slot) (d : ℕ) (more : Holder → List Slot → ℕ → Code) (h : Heap) (f : Slots)
           (frames : List Frame)
-        → RepEnv book exists h f d scope E
+        → RepEnv index exists h f d scope E
         → ((h' : Heap) (f' : Slots) (d' : ℕ) (head : Holder) (xs : List Slot)
-          → Later book exists h f d h' f' d'
+          → Later index exists h f d h' f' d'
           → HeadRep h' f' d' head H
-          → RepAll book exists h' f' d' xs Xs
+          → RepAll index exists h' f' d' xs Xs
           → Runs (more head xs d') f' h' frames)
         → (h' : Heap) (f' : Slots) (d' : ℕ) (head : Holder) (xs : List Slot)
-        → Later book exists h f d h' f' d'
+        → Later index exists h f d h' f' d'
         → HeadRep h' f' d' head H
-        → RepAll book exists h' f' d' xs Ys
+        → RepAll index exists h' f' d' xs Ys
         → Runs (cond (live q)
-            ((parts book x).expression scope d' (next λ s d''. more head (xs ++ [ some s ]) d''))
+            ((parts index x).expression scope d' (next λ s d''. more head (xs ++ [ some s ]) d''))
             (more head (xs ++ [ none ]) d')) f' h' frames
     app_part _ _ _ _ Ys Xs H (PartOk.po_live q x E V is first) same_ scope d more h f frames env good h' f'
         d' head xs later rep all_ =
         same_code (if_true _ _ is)
-          (first scope d' _ h' f' frames (keep_env book exists later env) λ h'' f'' d'' s later' small it.
-            good h'' f'' d'' head (xs ++ [ some s ]) (and_later book exists later later')
+          (first scope d' _ h' f' frames (keep_env index exists later env) λ h'' f'' d'' s later' small it.
+            good h'' f'' d'' head (xs ++ [ some s ]) (and_later index exists later later')
               (keep_head later' rep)
-              (subst (λ Xs. RepAll book exists h'' f'' d'' (xs ++ [ some s ]) Xs) (sym same_)
-                (add_one (keep_all book exists later' all_) (RepSlot.s_live f'' d'' s V small it))))
+              (subst (λ Xs. RepAll index exists h'' f'' d'' (xs ++ [ some s ]) Xs) (sym same_)
+                (add_one (keep_all index exists later' all_) (RepSlot.s_live f'' d'' s V small it))))
     app_part _ _ _ _ Ys Xs H (PartOk.po_dead q x E is) same_ scope d more h f frames env good h' f' d' head
         xs later rep all_ =
         same_code (if_false _ _ is)
           (good h' f' d' head (xs ++ [ none ]) later rep
-            (subst (λ Xs. RepAll book exists h' f' d' (xs ++ [ none ]) Xs) (sym same_)
+            (subst (λ Xs. RepAll index exists h' f' d' (xs ++ [ none ]) Xs) (sym same_)
               (add_one all_ (RepSlot.s_dead f' d'))))
 
     mutual
@@ -1165,11 +1245,11 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
           → Heads book t E H Xs
           → HeadsOk t E H Xs
       heads_ok (Heads.h_ref k E) scope d more h f frames env good =
-          good h f d (by_its_name k) [] (at_once book exists h f d) (HeadRep.hr_named k)
+          good h f d (by_its_name k) [] (at_once index exists h f d) (HeadRep.hr_named k)
             (RepAll.a_none f d)
       heads_ok (Heads.h_node t E node) scope d more h f frames env good =
           same_code (node_spine t scope d more node)
-            (good h f d _ [] (at_once book exists h f d)
+            (good h f d _ [] (at_once index exists h f d)
               (HeadRep.hr_written t E scope (slots_of scope (variables t)) env) (RepAll.a_none f d))
       heads_ok (Heads.h_other t E V other it) scope d more h f frames env good =
           same_code (other_spine t scope d more other)
@@ -1189,13 +1269,15 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
 
       feeds_ok : {F : Value} {Xs : List Value} {V : Value} → Feeds book F Xs V → FeedOk F Xs V
       feeds_ok (Feeds.f_none F) s _ d rest h f frames small w (RepAll.a_none _ _) ok =
-          follow_ok rest ok h f d s (at_once book exists h f d) small w
+          follow_ok rest ok h f d s (at_once index exists h f d) small w
       feeds_ok (Feeds.f_some t E X Xs V W enter more) s xs d rest h f frames small w all_ ok =
           feed_ok t E X Xs V W (enters_ok enter) more (feeds_ok more) s xs d rest h f frames small w all_ ok
 
       calls_ok : {k : String} {Xs : List Value} {V : Value} → Calls book k Xs V → CallOk k Xs V
       calls_ok (Calls.c_operator k o a b is small_a small_b) = operator_ok k o a b is small_a small_b
-      calls_ok (Calls.c_body k t Xs V plain in_book it) = body_ok k t Xs V plain in_book it (trees_ok it)
+      calls_ok (Calls.c_unary k o a is small) = unary_ok k o a is small
+      calls_ok (Calls.c_body k t Xs V plain in_book it) =
+          body_ok k t Xs V plain (own_body k ∙ in_book) it (trees_ok it)
 
       pub trees_ok : {t : Term} {E : Env} {Xs : List Value} {V : Value}
           → Trees book t E Xs V
@@ -1212,7 +1294,7 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
           same_code (leaf_tree t scope pending d leaf_)
             (heads_ok heads scope d _ h f frames env λ h' f' d' head xs later rep ys.
               invokes_ok it head (xs ++ pending) d' ends h' f' frames rep
-                (add_all ys (keep_all book exists later all_)) (later_rest ends later ok))
+                (add_all ys (keep_all index exists later all_)) (later_rest ends later ok))
 
       enters_ok : {t : Term} {E : Env} {X : Value} {Xs : List Value} {V : Value}
           → Enters book t E X Xs V
@@ -1223,13 +1305,13 @@ mod _ (book : Book) (exists : String → ℕ → Bool) (last : Word) where
           split_ok t E A B Xs V (trees_ok it) scope x pending d h f frames env rep all_ ok whole
       enters_ok (Enters.n_hit j k t m E Xs V is it) scope _ pending d h f frames env
           (RepSlot.s_live _ _ s _ small w) all_ ok whole =
-          let halves = split_and (is_whole exists ((parts book t).tree scope pending d)) _ whole in
+          let halves = split_and (is_whole exists ((parts index t).tree scope pending d)) _ whole in
           choose_ok j k s _ _ h f frames w
             (subst (λ c. End c f h frames) (sym (if_true _ _ is))
               (trees_ok it scope pending d h f frames env all_ ok halves.0))
       enters_ok (Enters.n_miss j k t m E Xs V is it) scope _ pending d h f frames env
           (RepSlot.s_live _ _ s _ small w) all_ ok whole =
-          let halves = split_and (is_whole exists ((parts book t).tree scope pending d)) _ whole in
+          let halves = split_and (is_whole exists ((parts index t).tree scope pending d)) _ whole in
           choose_ok j k s _ _ h f frames w
             (subst (λ c. End c f h frames) (sym (if_false _ _ is))
               (trees_ok it scope (some s ∷ pending) d h f frames env
