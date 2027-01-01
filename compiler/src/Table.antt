@@ -11,7 +11,7 @@ from BendMir.Code use
 from BendMir.Emit use
     Entries, Routine, all_blocks, all_valid, block_of_arguments, block_of_closure, block_of_return, blocks, entries_from, entry_of, inner,
     is_among, is_closed, known_labels, routines_valid
-from BendMir.Recognize use same_is
+from BendMir.Operators use same_is
 from BendMir.Registers use Cases, Leads, LeadsCase, Low, Memory, Post, Regs, kind, on, others
 use BendMir.Simulation
 use native.Bool

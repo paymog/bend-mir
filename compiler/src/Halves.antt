@@ -13,7 +13,7 @@ from BendMir.Machine use bit_word, unpack
 use BendMir.Machine
 from BendMir.Paired use atom_small, label_small, less_by, no_equal, no_less, yes_equal, yes_less
 from BendMir.Pieces use Kept, is_in, kept_put, made_in, slot_in, on_test, put_there, same_slot
-from BendMir.Recognize use same_is
+from BendMir.Operators use same_is
 from BendMir.Registers use
     Cases, Leads, LeadsCase, Low, Memory, Post, Reg, Regs, kind, modulus, on, others, put, size,
     slot, wrong, x, y, z

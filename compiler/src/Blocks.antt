@@ -20,7 +20,7 @@ from BendMir.Numbers use u32_term
 from BendMir.Packing use number_word, word_for
 from BendMir.Registers use modulus
 from BendMir.Represents use Rep, RepAll, RepEnv, RepSlot, is_whole, only_word, sound_whole
-from BendMir.Recognize use same_is
+from BendMir.Operators use same_is
 from BendMir.Simulate use operate_at
 from BendMir.Words use word_of
 from native-text.TextPositions use compare_refl

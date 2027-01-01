@@ -104,7 +104,7 @@ mod _ (book : Book)
       → Arguments book ((q, x) ∷ xs) ((q, bit a) ∷ ys)
   one_bit q a is_live it rest = another q _ (bit a) _ _ is_live refl it rest
 
-  not_gives : {x : Term} (a : Bool)
+  pub not_gives : {x : Term} (a : Bool)
       → Evaluates book x (bit a)
       → Evaluates book (app once (ref "Bool.not") x) (bit (not a))
   not_gives true x =
@@ -114,7 +114,7 @@ mod _ (book : Book)
       called book "Bool.not" _ (has "Bool.not" _ refl) (one_bit once false refl x no_more) refl refl
         (done _)
 
-  xor_gives : {x y : Term} (a b : Bool)
+  pub xor_gives : {x y : Term} (a b : Bool)
       → Evaluates book x (bit a)
       → Evaluates book y (bit b)
       → Evaluates book (app once (app once (ref "Bool.xor") x) y) (bit (xor a b))
@@ -125,7 +125,7 @@ mod _ (book : Book)
       called book "Bool.xor" _ (has "Bool.xor" _ refl)
         (one_bit once true refl x (one_bit once b refl y no_more)) refl refl (not_gives b (done _))
 
-  and_gives : {x y : Term} (a b : Bool)
+  pub and_gives : {x y : Term} (a b : Bool)
       → Evaluates book x (bit a)
       → Evaluates book y (bit b)
       → Evaluates book (app once (app once (ref "Bool.and") x) y) (bit (a && b))
@@ -136,7 +136,7 @@ mod _ (book : Book)
       called book "Bool.and" _ (has "Bool.and" _ refl)
         (one_bit once true refl x (one_bit once b refl y no_more)) refl refl (done _)
 
-  or_gives : {x y : Term} (a b : Bool)
+  pub or_gives : {x y : Term} (a b : Bool)
       → Evaluates book x (bit a)
       → Evaluates book y (bit b)
       → Evaluates book (app once (app once (ref "Bool.or") x) y) (bit (a || b))
@@ -147,11 +147,11 @@ mod _ (book : Book)
       called book "Bool.or" _ (has "Bool.or" _ refl)
         (one_bit once true refl x (one_bit once b refl y no_more)) refl refl (done _)
 
-  abbrev pair : Term → Term → Term
+  abbrev pub pair : Term → Term → Term
   pair a b = tup once (lab "Tuple") (tup once a (tup once b unit))
 
   -- A constructor's two fields, evaluated in order.
-  fields : (k : String) {x y : Term} (a b : Term)
+  pub fields : (k : String) {x y : Term} (a b : Term)
       → is_value book a ≡ true
       → Evaluates book x a
       → Evaluates book y b
@@ -267,14 +267,14 @@ mod _ (book : Book)
   three a b c k = spine (ref k) [ (once, a), (once, b), (once, c) ]
 
   -- A word argument, given by a term that evaluates to it.
-  abbrev word_argument : {x : Term} (q : _) (w : List Bool) {xs ys : List Argument}
+  abbrev pub word_argument : {x : Term} (q : _) (w : List Bool) {xs ys : List Argument}
       → BendMir.Bend.live q ≡ true
       → Evaluates book x (word_of w)
       → Arguments book xs ys
       → Arguments book ((q, x) ∷ xs) ((q, word_of w) ∷ ys)
   word_argument q w is_live it rest = another q _ (word_of w) _ _ is_live (value_word w) it rest
 
-  abbrev width_argument : (q : _) (n : ℕ) {xs ys : List Argument}
+  abbrev pub width_argument : (q : _) (n : ℕ) {xs ys : List Argument}
       → BendMir.Bend.live q ≡ true
       → Arguments book xs ys
       → Arguments book ((q, width n) ∷ xs) ((q, width n) ∷ ys)
@@ -322,7 +322,7 @@ mod _ (book : Book)
         refl refl
         (fields "WCon" (bit b) (word_of (put_bit x xs)) refl (done _) (put_gives x xs))
 
-  shift_gives : (xs : List Bool)
+  pub shift_gives : (xs : List Bool)
       → Evaluates book
           (app once (app once (ref "Word.shl") (width (length xs))) (word_of xs))
           (word_of (put_bit false xs))

@@ -8,9 +8,9 @@ from BendMir.Bend use
 from BendMir.Bits use bits, worth
 from BendMir.Calls use both
 from BendMir.Numbers use u32_term
+from BendMir.Operators use same_is
 from BendMir.Registers use modulus
 from BendMir.Words use bit, word_of
-from native-text.TextEquality use path_by_compare
 from std.Bool use Bool, false, false≢true, true, ◌&&◌
 from std.List use List, [], ◌∷◌
 from std.Path use ap, ◌∙◌, ◌≡◌
@@ -45,9 +45,6 @@ number_of _ = 0
 
 abbrev pub is_number : Term → Bool
 is_number t = is_u32 (number_of t % modulus) t
-
-pub same_is : (s t : String) → same s t ≡ true → s ≡ t
-same_is s t is = path_by_compare s t (grind only is)
 
 label_is : (k : String) (t : Term) → is_label k t ≡ true → t ≡ lab k
 label_is c (var i) is = absurd (false≢true is)

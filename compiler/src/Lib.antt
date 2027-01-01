@@ -11,8 +11,10 @@ pub mod Base
 pub mod Calls
 pub mod Words
 pub mod Bits
+pub mod Operators
 pub mod Numbers
 pub mod Naturals
+pub mod Operations
 pub mod Mir
 pub mod Big
 pub mod Env
@@ -21,6 +23,7 @@ pub mod Low
 pub mod Same
 pub mod Simulate
 pub mod Compared
+pub mod Division
 pub mod Natives
 pub mod Recognize
 pub mod Evaluation
