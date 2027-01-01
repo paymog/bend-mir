@@ -386,9 +386,21 @@ def flags(+mode: String) -> U32:
 def permissions(+flags: U32) -> U32:
   Bool.pick(U32, U32.is_eq(U32.and(flags, 64), 0), 0, 420)
 
+def is_longer(bytes: List<&2, U32>, most: Nat) -> Bool:
+  match bytes most:
+    case Nil{} _:
+      False{}
+    case Con{b, rest} 0n:
+      True{}
+    case Con{b, rest} 1n+m:
+      is_longer(rest, m)
+
+# Linux takes a path of at most 4095 bytes.
 def open_error(+path: List<&2, U32>, +flags: U32) -> U32:
   Bool.pick(U32, has(~is_wide, path), 22,
-    Bool.pick(U32, has(~is_zero, path), 84, Bool.pick(U32, U32.is_eq(flags, 0), 22, 0)))
+    Bool.pick(U32, has(~is_zero, path), 84,
+      Bool.pick(U32, U32.is_eq(flags, 0), 22,
+        Bool.pick(U32, is_longer(path, U32.to_nat(4095)), 36, 0))))
 
 def open_file(+path: List<&2, U32>, +flags: U32) -> IO(Result<&1, &1, U32 & String, U32>):
   do IO<Result<&1, &1, U32 & String, U32>>:
