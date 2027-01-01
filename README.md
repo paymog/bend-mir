@@ -6,14 +6,24 @@ This is a research project. Nobody has audited it.
 
 ## What is proved
 
-**The proof does not cover this version yet.** The compiler now has `IO`, a garbage collector and machine arithmetic for `Nat`, and the proof files are for the version before those. This version is only tested. [Commit `f3bcfbe`](https://github.com/paymog/bend-mir/tree/f3bcfbe) is the last one whose proof is complete. The rest of this section is about that commit.
+The theorem is `executable_is_right` in [`compiler/src/Executable.antt`](compiler/src/Executable.antt). It covers every program that the compiler accepts, with its `IO`, for all arguments, all environments and every reply from Linux.
 
-The theorem is `executable_is_right` in [`compiler/src/Executable.antt`](compiler/src/Executable.antt). It is about a Bend function and its `U32` arguments:
+**If** Bend's evaluation rules take the program from each reply to the next request, and in the end to an exit, **then** the executable:
 
-- **If** Bend's evaluation rules give the `U32` value `n`,
-- **then** the program exits with status `n % 256`, or it stops because it is out of memory or stack.
+- makes the same requests to Linux, with the same bytes, in the same order
+- ends with the same exit status
+- or stops early, because it is out of memory or stack
 
-The theorem has one more premise: `U32.add`, `U32.sub`, `U32.mul` and `U32.cmp` only get `U32` values. Bend's type checker should ensure this, but that is not proved here.
+The compiler, the garbage collector and the loop that talks to Linux are all part of the proof. So are interrupted calls, which the executable repeats, and writes that Linux only takes a part of.
+
+[`compiler/src/Example.antt`](compiler/src/Example.antt) proves the "if" for `IO.print("hi")`, whatever Linux replies. So for that program, the theorem has no premise left about what the program does.
+
+The theorem does not say these things:
+
+- **How much memory a program needs.** A program that always stopped for lack of memory would also satisfy it.
+- **Anything about a program that can run forever.** The program must end for every series of replies.
+- **That operators get values of their types.** This is part of the "if". Bend's type checker should ensure it, but that is not proved here.
+- **That Linux answers.** The program only has to end if each call returns and signals interrupt it finitely many times.
 
 The proof is in AnTT, the proof language of [Rattle](https://github.com/anthropics/rattle). This repo proves the step from BendTT, Bend's core language, to MIR, Rattle's intermediate language. Rattle proves the step from MIR to machine code.
 
@@ -22,8 +32,10 @@ The proof is in AnTT, the proof language of [Rattle](https://github.com/anthropi
 The theorem is only as good as these parts, which are not proved:
 
 - Bend's front end, which writes the BendTT.
-- `tools/book.py`, which reads the BendTT.
+- `tools/book.py` and `tools/compile_bend.py`, which read the BendTT and give it to the compiler.
 - `compiler/src/Bend.antt`, a copy by hand of Bend's evaluation rules.
+- `compiler/src/Behaves.antt`, which says what each request asks of Linux and what the program gets back.
+- `bend/effects.bend` and `tools/effects.py`. They write Bend's `IO` functions again, over one request to Linux. Nothing proves that they do the same as Bend's own functions.
 - AnTT, and Rattle's model of x86-64 and Linux.
 
 ## Limits
@@ -72,7 +84,7 @@ This prints `34`. AnTT computes the machine code and checks it. The first run ta
 
 ## Check the proof
 
-This checks everything again, without the cache. Run it on commit `f3bcfbe`:
+This checks everything again, without the cache. It takes less than a minute:
 
 ```bash
 docker exec -w /work/compiler bend-mir /work/.toolchain/rattle-x86_64-linux/antt check --no-cache src
@@ -94,7 +106,7 @@ These options trust more. The build does not check the proofs of that binary, an
 - `compiler/src/Code.antt`, `Emit.antt`: the compiler, from BendTT to block code and from block code to MIR.
 - `bend/effects.bend`, `tools/effects.py`: Bend's effects, over one request to Linux. They write `compiler/src/Effects.antt`.
 - `compiler/src/Bend.antt`: Bend's evaluation rules.
-- `compiler/src/Verified.antt`, `Executable.antt`: the final theorems. The other files are their proof.
+- `compiler/src/Verified.antt`, `Executable.antt`: the final theorems. `Example.antt` applies them to one program. The other files are their proof.
 - `tools/compile_bend.py`: the command.
 - `bend/`: samples.
 - `translate.py`, `check.py`, `lib/`: an earlier approach. It translates a smaller part of Bend to Rattle source, with a separate proof for each program.
