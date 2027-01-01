@@ -1091,7 +1091,7 @@ abbrev pub fits_machine : List String → List Routine → (capacity : ℕ) → 
 fits_machine labels routines capacity =
     let transfers = transfers_of routines in
     let slots = slots_of routines in
-    ((leb 16777216 capacity && leb capacity kind) && (all_small routines && ltb (after_blocks routines first_routine) two_to_32))
+    ((leb 16777216 capacity && (leb capacity kind && leb transfers least_growth)) && (all_small routines && ltb (after_blocks routines first_routine) two_to_32))
     && ((begins_with known_labels labels && (ltb (length labels) kind && routines_valid labels routines))
       && (is_low transfers slots (begin capacity)
         && are_low transfers slots (cases_of labels routines capacity)))
