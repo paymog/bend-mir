@@ -1,0 +1,95 @@
+-- Facts about traces and lists of bytes that the driver's proof needs.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from BendMir.Acts use byte_of, bytes_from, marks
+from BendMir.Behaves use
+    Replies, Reply, Request, are_octets, asks_again, at_once, call, exchange, fails, is_interrupted, octets, refused,
+    without_call
+from BendMir.Calls use both
+from BendMir.Registers use Memory
+from RattleDenotation.Platform use Event, map_refused, replied, requested, spawn_refused
+from RattleIntegers.Integer use ℤ, negsuc
+from RattleLanguage.Options use all
+from RattleLinuxInputs.Inputs use Inputs
+use native.Bool
+from native.Bool use ltb
+use native.List
+from native.List use drop, get_or, length, take
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub grouped : {A : Type 0} (a b c : List A) → (a ++ b) ++ c ≡ a ++ (b ++ c)
+grouped [] b c = refl
+grouped (x ∷ a) b c = ap (λ rest. x ∷ rest) (grouped a b c)
+
+pub nothing_more : {A : Type 0} (a : List A) → a ++ [] ≡ a
+nothing_more [] = refl
+nothing_more (x ∷ a) = ap (λ rest. x ∷ rest) (nothing_more a)
+
+-- One more call in the trace.
+pub marks_more : (h : List Event) (q : Request) (received : List (List ℕ)) (result : ℤ)
+    → marks (h ++ call q received result) ≡ marks h + cond (is_interrupted (exchange q received result)) 1 0
+marks_more [] q received result = omega
+marks_more (replied _ it ∷ rest) q received result =
+    let later = marks_more rest q received result in omega only later
+marks_more (requested _ _ ∷ rest) q received result = marks_more rest q received result
+marks_more (map_refused _ ∷ rest) q received result = marks_more rest q received result
+marks_more (spawn_refused _ ∷ rest) q received result = marks_more rest q received result
+
+-- Each request has a reply.
+pub some_reply : (input : Inputs) (q : Request) → (r : Reply) × (events : List Event) × Replies input q r events
+some_reply input q = by (without_call input q.job q) refl
+  where
+    by : (o : Option Reply) → without_call input q.job q ≡ o
+        → (r : Reply) × (events : List Event) × Replies input q r events
+    by (some r) is = (r, [], at_once q r is)
+    by none is = (refused 1, call q [] (negsuc 0), fails q 0 [] is refl (omega))
+
+-- ---- Bytes
+
+pub same_bytes : (m : Memory) (at_ : ℕ) (ns : List ℕ)
+    → ((j : ℕ) → j < length ns → byte_of m (at_ + j) ≡ get_or ns j 0 % 256)
+    → bytes_from m at_ (length ns) ≡ octets ns
+same_bytes m at_ [] there = refl
+same_bytes m at_ (n ∷ rest) there = λ i.
+    (ap (byte_of m) (let p : at_ ≡ at_ + 0 = omega in p) ∙ there 0 (omega)) i
+      ∷ same_bytes m (suc at_) rest
+        (λ j less. ap (byte_of m) (let p : suc at_ + j ≡ at_ + suc j = omega in p) ∙ there (suc j) (omega only less)) i
+
+pub octets_length : (ns : List ℕ) → length (octets ns) ≡ length ns
+octets_length [] = refl
+octets_length (_ ∷ rest) = ap suc (octets_length rest)
+
+pub taken_at : (n j : ℕ) (ns : List ℕ) → j < n → get_or (take n ns) j 0 ≡ get_or ns j 0
+taken_at zero j ns never = absurd (omega only never)
+taken_at (suc n) j [] less = refl
+taken_at (suc n) zero (_ ∷ _) less = refl
+taken_at (suc n) (suc j) (_ ∷ rest) less = taken_at n j rest (omega only less)
+
+pub dropped_at : (n j : ℕ) (ns : List ℕ) → get_or (drop n ns) j 0 ≡ get_or ns (n + j) 0
+dropped_at zero j ns = ap (λ i. get_or ns i 0) (let p : j ≡ 0 + j = omega in p)
+dropped_at (suc n) j [] = refl
+dropped_at (suc n) j (x ∷ rest) =
+    dropped_at n j rest ∙ ap (λ i. get_or (x ∷ rest) i 0) (let p : suc (n + j) ≡ suc n + j = omega in p)
+
+pub octet_at : (ns : List ℕ) → are_octets ns ≡ true → (j : ℕ) → j < length ns → get_or ns j 0 < 256
+octet_at [] _ j never = absurd (omega only never)
+octet_at (n ∷ rest) ok zero less = (native.Bool.ltb-eq-true_iff n 256).0 (both (ltb n 256) _ ok).0
+octet_at (n ∷ rest) ok (suc j) less = octet_at rest (both (ltb n 256) _ ok).1 j (omega only less)
+
+pub taken_octets : (n : ℕ) (ns : List ℕ) → are_octets ns ≡ true → are_octets (take n ns) ≡ true
+taken_octets zero ns ok = refl
+taken_octets (suc n) [] ok = refl
+taken_octets (suc n) (x ∷ rest) ok =
+    let halves = both (ltb x 256) _ ok in rw (halves.0, taken_octets n rest halves.1) refl
+
+pub empty : (ns : List ℕ) → length ns ≡ 0 → ns ≡ []
+empty [] _ = refl
+empty (_ ∷ _) never = absurd (omega only never)
+
+pub full_of : (k : ℕ) (ns : List ℕ) → k ≤ length ns → are_octets ns ≡ true
+    → (native.Bool.eqb (length (take k ns)) k && are_octets (take k ns)) ≡ true
+full_of k ns less ok =
+    rw ((native.Bool.eqb-eq-true_iff (length (take k ns)) k).1 (native.List.length-take_of_le k ns less), taken_octets k ns ok) refl

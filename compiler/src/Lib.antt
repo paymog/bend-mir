@@ -58,6 +58,7 @@ pub mod Simulation
 pub mod Collector
 pub mod Table
 pub mod Given
+pub mod Traces
 pub mod Driver
 pub mod Loop
 pub mod Start
