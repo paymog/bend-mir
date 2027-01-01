@@ -1,0 +1,177 @@
+-- A real program for which the premise of `verified` holds: the theorem is not about nothing.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from Prim.Native.String use String
+from BendMir.Behaves use does, Replies, Reply, Request, Runs, asks, asks_again, at_once, exit_term, exits, fails, gives,
+    nothing_done, refused, reply_term, request_term, takes, takes_nothing, writes, without_call, is_write, if_any
+from BendMir.Effects use with_base
+from BendMir.Words use bit, width, word_of, zeros
+from BendMir.Bits use bits, worth, worth_of_bits
+from BendMir.Numbers use u32_term
+from BendMir.Recognize use u32_has_shape
+from BendMir.Registers use modulus
+from BendMir.Simulate use word_is_value
+from RattleDenotation.Platform use Event
+from RattleLinuxInputs.Inputs use Inputs
+from native.List use length
+from BendMir.Bend use Argument, Book, Term, app, calls, erased, is_value, lab, lam, once, ref, rfl, same, spine, tup,
+    var
+from BendMir.Emit use crate_of, limits, main_from, routines_of
+from BendMir.Evaluator use Claimed, Goes, argument_goes, find, goes, settled, summary, then_
+from BendMir.Verified use verified
+from RattleGuarantees.Verified use IsVerified
+from RattleLanguage.Syntax use Function
+from RattleLanguage.Target use x86_64
+from RattleLinux.SystemCalls use linux_calls
+from RattleLinuxInputs.Inputs use linux_loader
+from std.Bool use Bool, cond, false, false≢true, true
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev no_claims : String → List Argument → Option Term
+no_claims _ _ = none
+
+abbrev pub user : Book
+user =
+    ("io.start", (app once (ref "io.finish") (app once (app erased (ref "main") (lab "()")) (ref "io.emit")))) ∷
+    ("main", (lam erased (lam once (app once (app erased (app once (ref "IO.print") (tup once (lab "SCon") (tup once (tup once (lab "Chr") (tup once (ref "U32.lit104") (lab "()"))) (tup once (tup once (lab "SCon") (tup once (tup once (lab "Chr") (tup once (ref "U32.lit105") (lab "()"))) (tup once (tup once (lab "SNil") (lab "()")) (lab "()")))) (lab "()"))))) (var 1)) (lam once (app once (var 1) (var 0))))))) ∷
+    []
+
+abbrev pub book : Book
+book = with_base user
+
+abbrev pub asked : Request
+asked = record { job = writes; a = 1; b = 0; c = 0; d = 0; bytes = [ 104, 105, 10 ] }
+
+-- The last field of a request.
+abbrev last_of : Term → Option Term
+last_of (tup _ _ (tup _ _ (tup _ _ (tup _ _ (tup _ _ (tup _ _ (tup _ _ (tup _ next _)))))))) = some next
+last_of _ = none
+
+abbrev first_of : Option (Term × List Claimed) → Option Term
+first_of none = none
+first_of (some it) = last_of it.0
+
+abbrev next_ : Term
+next_ = elim (first_of (summary book (find book no_claims 2000 (ref "io.start")))) [ some t ↦ t | none ↦ rfl ]
+
+begins : Goes book (ref "io.start") (request_term asked next_)
+begins = settled book (find book no_claims 2000 (ref "io.start")) _ [] refl tt
+
+good : Goes book (app once next_ (reply_term nothing_done)) (exit_term 0)
+good = settled book (find book no_claims 2000 (app once next_ (reply_term nothing_done))) _ [] refl tt
+
+abbrev differ : String → List Argument → Option Term
+differ k (_ ∷ _ ∷ _) = cond (same k "U32.is__eq") (some (bit false)) none
+differ _ _ = none
+
+bad : (m : ℕ) → Goes book (spine (ref "U32.is__eq") [ (once, u32_term (suc m)), (once, u32_term 0) ]) (bit false)
+    → Goes book (app once next_ (reply_term (refused (suc m)))) (exit_term 1)
+bad m it = settled book (find book differ 2000 (app once next_ (reply_term (refused (suc m))))) _
+    [ ("U32.is__eq", [ (once, u32_term (suc m)), (once, u32_term 0) ], bit false) ] refl (it, tt)
+
+-- ---- A number that is not zero, compared with zero
+
+abbrev answer : Bool → Term
+answer b = tup once (lab (cond b "GT" "EQ")) (lab "()")
+
+abbrev any : List Bool → Bool
+any [] = false
+any (x ∷ xs) = cond (any xs) true x
+
+value_width : (n : ℕ) → is_value book (width n) ≡ true
+value_width zero = refl
+value_width (suc n) = rw (value_width n) refl
+
+last : (x high : Bool)
+    → Goes book (spine (ref "Word.cmp.fin") [ (once, bit x), (once, bit false), (once, answer high) ]) (answer (cond high true x))
+last x true = settled book (find book no_claims 50 _) _ [] refl tt
+last true false = settled book (find book no_claims 50 _) _ [] refl tt
+last false false = settled book (find book no_claims 50 _) _ [] refl tt
+
+words : (xs : List Bool)
+    → Goes book
+        (spine (ref "Word.cmp") [ (once, width (length xs)), (once, word_of xs), (once, word_of (zeros (length xs))) ])
+        (answer (any xs))
+words [] = settled book (find book no_claims 50 _) _ [] refl tt
+words (x ∷ xs) =
+    goes book
+      (calls "Word.cmp"
+        [ (once, width (suc (length xs))), (once, word_of (x ∷ xs)), (once, word_of (zeros (suc (length xs)))) ]
+        _ _ refl
+        (rw (value_width (length xs), word_is_value book xs, word_is_value book (zeros (length xs))) refl) refl) refl
+      (then_ book
+        (argument_goes book once (app once (app once (ref "Word.cmp.fin") (bit x)) (bit false)) refl refl (words xs))
+        (last x (any xs)))
+
+none_is_zero : (xs : List Bool) → any xs ≡ false → worth xs ≡ 0
+none_is_zero [] _ = refl
+none_is_zero (x ∷ xs) it = by (none_is_zero xs) x (any xs) refl it
+  where
+    by : (any xs ≡ false → worth xs ≡ 0) → (x b : Bool) → any xs ≡ b → cond b true x ≡ false → worth (x ∷ xs) ≡ 0
+    by _ x true _ never = absurd (false≢true (sym never))
+    by _ true false _ never = absurd (false≢true (sym never))
+    by rest_ false false is _ = let rest = rest_ is in omega only rest
+
+some_bit : (m : ℕ) → suc m < modulus → any (bits (suc m)) ≡ true
+some_bit m small = by (any (bits (suc m))) refl
+  where
+    by : (b : Bool) → any (bits (suc m)) ≡ b → any (bits (suc m)) ≡ true
+    by true is = is
+    by false is =
+        let zero_ = none_is_zero (bits (suc m)) is in
+        let back = worth_of_bits 32 (suc m) small in
+        absurd (omega only (zero_, back))
+
+not_zero : (m : ℕ) → suc m < modulus
+    → Goes book (spine (ref "U32.is__eq") [ (once, u32_term (suc m)), (once, u32_term 0) ]) (bit false)
+not_zero m small =
+    let x = u32_term (suc m) in
+    let value : is_value book x ≡ true = rw (word_is_value book (bits (suc m))) refl in
+    goes book
+      (calls "U32.is__eq" [ (once, x), (once, u32_term 0) ] _
+        (app once (ref "Cmp.is__eq") (app once (app once (ref "U32.cmp") x) (u32_term 0))) refl (rw value refl) refl) refl
+      (then_ book
+        (argument_goes book once (ref "Cmp.is__eq") refl refl
+          (goes book
+            (calls "U32.cmp" [ (once, x), (once, u32_term 0) ] _
+              (spine (ref "Word.cmp") [ (once, width 32), (once, word_of (bits (suc m))), (once, word_of (zeros 32)) ])
+              refl (rw value refl) refl)
+            (rw (u32_has_shape (suc m) small) refl)
+            (subst (λ b. Goes book
+                (spine (ref "Word.cmp") [ (once, width 32), (once, word_of (bits (suc m))), (once, word_of (zeros 32)) ])
+                (answer b)) (some_bit m small) (words (bits (suc m))))))
+        (settled book (find book no_claims 50 (app once (ref "Cmp.is__eq") (answer true))) _ [] refl tt))
+
+-- ---- The program, for every reply
+
+-- A write ends well, or with an error that is not zero.
+mod _ (input : Inputs) (P : Reply → Type 0) (well : P nothing_done)
+    (badly : (m : ℕ) → m < 4095 → P (refused (suc m))) where
+  written : {q : Request} {r : Reply} {events : List Event} → q.job ≡ writes → Replies input q r events → P r
+  written is (at_once q r it) = by q.bytes (subst (λ job. without_call input job q ≡ some r) is it)
+    where
+      by : (bytes : List ℕ) → if_any bytes ≡ some r → P r
+      by [] it = subst P (some-injective _ _ it) well
+      by (_ ∷ _) never = absurd (none-ne-some _ never)
+  written is (asks_again q r received rest _ it) = written is it
+  written is (fails q m received _ _ small) = badly m small
+  written is (gives q n received _ never _) =
+      absurd (false≢true (sym never ∙ ap is_write is))
+  written is (takes_nothing q received _ _) = badly 4 omega
+  written is (takes q r n received rest _ _ _ it) = written is it
+
+-- `main = IO.print("hi")`, as Bend exports it, ends whatever Linux replies.
+pub hi_runs : (input : Inputs) → Runs input book (ref "io.start")
+hi_runs input =
+    asks (ref "io.start") asked next_ refl refl begins.0 begins.1 λ r events it.
+      written input (λ r. Runs input book (app once next_ (reply_term r)))
+        (exits _ 0 omega good.0 good.1)
+        (λ m small. let it = bad m (not_zero m (omega only small)) in exits _ 1 omega it.0 it.1) refl it
+
+-- So the theorem holds for it with no premise about the program.
+pub hi_is_verified : (capacity : ℕ) (f : Function)
+    → main_from book (routines_of book "io.start") capacity ≡ some f
+    → IsVerified x86_64 limits linux_calls linux_loader [ crate_of f ] 0 (does book (ref "io.start") (λ input _. hi_runs input))
+hi_is_verified capacity f is_compiled = verified user "io.start" capacity f is_compiled λ input _. hi_runs input
