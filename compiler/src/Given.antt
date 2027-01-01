@@ -1,10 +1,10 @@
 -- Values of Bend in the registers of the driver, and how it takes them apart.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use ◌*◌, ◌%◌, suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Prim.Native.String use String
 from BendMir.Bend use Term
 from BendMir.Code use Atom, deepest, Word, bits, cell, code, fields, in_a_cell, is_unit, label, nat, pack, u32, unit_word, word
-from BendMir.Emit use index_from, is_label, known, known_labels, label_number, number, one_deep, split_body, stack_floor
+from BendMir.Emit use first_space, new_cell, index_from, is_label, known, known_labels, label_number, number, one_deep, split_body, stack_floor
 from BendMir.Encoded use Valid, ValidAtom
 from BendMir.Env use Value, both, unit_value
 from BendMir.Index use Index
@@ -12,8 +12,8 @@ from BendMir.Machine use Frame, Heap, Item, body, both_items, fields_of, grow, i
 from BendMir.Moves use Live, Map, mv, mv_both, place
 from BendMir.Packing use number_word, word_for
 from BendMir.Paired use no_equal, yes_equal
-from BendMir.Pieces use Kept
-from BendMir.Registers use change, limit, Leads, Low, Memory, Post, Reg, Regs, kind, modulus, same_reg, slot, stack, top, x, y
+from BendMir.Pieces use Kept, kept_put
+from BendMir.Registers use put as assign, change, limit, size, Leads, Low, Memory, Post, Reg, Regs, kind, modulus, same_reg, slot, stack, top, x, y
 from BendMir.Represents use Rep, for_word, grown, grown_size, lift, new_item, only_word, pair_fields, ◌⊑◌
 from BendMir.Values use list_value
 use BendMir.Env
@@ -21,12 +21,13 @@ use BendMir.Halves
 use BendMir.Kinds
 use BendMir.Machine
 use BendMir.Moves
+use BendMir.Paired
 use BendMir.World
 use native.Bool
 from native.Bool use eqb
 from native.List use length
 from std.Bool use Bool, false, false≢true, true
-from std.List use List, [], ◌++◌
+from std.List use ◌∷◌, List, [], ◌++◌
 from std.Option use Option, none, none-ne-some, some, some-injective
 from std.Logic use ◌≢◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -162,6 +163,68 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) (fe
       in_ : r stack < capacity
       in_ = BendMir.World.stack_inside labels capacity transfers entries exists arms ψ frames (r stack) m world.frames_there
 
+  -- The code for a pair that needs a cell.
+  pub cell_leads : (d a b : Reg)
+      → same_reg top d ≡ false → same_reg a d ≡ false → same_reg b d ≡ false → same_reg b top ≡ false → same_reg d top ≡ false
+      → same_reg limit d ≡ false → same_reg stack d ≡ false → same_reg d d ≡ true
+      → (ψ : Map) (h : Heap) (frames : List Frame) (r : Regs) (m : Memory) → Fits ψ h frames r m
+      → (A B : Value) (ma : Means ψ h (r a) A) (mb : Means ψ h (r b) B)
+      → pack ma.0 mb.0 ≡ in_a_cell
+      → r top + 2 ≤ r limit
+      → (Q : Post)
+      → ((r' : Regs) (m' : Memory)
+        → Kept [ top, d ] r r' → r' top ≡ r top + 2
+        → Grown ψ h frames r' m' (r' d) (both A B)
+        → ((i : ℕ) → i < first_space capacity → m' i ≡ m i)
+        → Q r' m')
+      → Leads capacity (new_cell d a b) r m Q
+  cell_leads d a b td ad bd bt dt ld sd dd ψ h frames r m world A B ma mb in_cell room_ Q after =
+      (omega only (top1, room_, low_, high_, in_),
+        (omega only (top2, room_, low_, high_, in_),
+          after r3 m2 kept top3
+            (subst (λ v. Grown ψ h frames r3 m2 v (both A B)) (sym d3)
+              (new_pair ψ h frames r m world A B (r a) (r b) ma mb in_cell r3 m2 top3
+                (rw ld refl) (rw sd refl) room_
+                (rw (no_equal (r top) (r2 top) (omega only top2), yes_equal (r top) (r1 top) (sym top1), ad) refl)
+                (rw (yes_equal (suc (r top)) (r2 top) (sym top2), bt, bd) refl)
+                λ i one_ two_. rw (no_equal i (r2 top) (omega only (top2, two_)), no_equal i (r1 top) (omega only (top1, one_))) refl))
+            λ i less.
+              rw (no_equal i (r2 top) (omega only (top2, less, base_)), no_equal i (r1 top) (omega only (top1, less, base_))) refl))
+    where
+      low_ : r limit ≤ stack_floor capacity
+      low_ = BendMir.World.low_limit labels capacity transfers entries exists arms ψ h frames r m world
+      high_ : stack_floor capacity ≤ r stack
+      high_ = world.stack_over
+      in_ : r stack < capacity
+      in_ = BendMir.World.stack_inside labels capacity transfers entries exists arms ψ frames (r stack) m world.frames_there
+      base_ : first_space capacity ≤ r top
+      base_ = by world.half world.over_base
+        where
+          by : (half : Bool) → BendMir.World.base labels capacity transfers entries exists arms half ≤ r top → first_space capacity ≤ r top
+          by true less = omega only less
+          by false less = less
+      r1 : Regs
+      r1 = assign d (r top) r
+      m1 : Memory
+      m1 = change m (r1 top) (r1 a)
+      r2 : Regs
+      r2 = assign top ((r1 top + 1) % size) r1
+      m2 : Memory
+      m2 = change m1 (r2 top) (r2 b)
+      r3 : Regs
+      r3 = assign top ((r2 top + 1) % size) r2
+      top1 : r1 top ≡ r top
+      top1 = rw td refl
+      top2 : r2 top ≡ suc (r top)
+      top2 = omega only (top1, room_, low_, high_, in_, small)
+      top3 : r3 top ≡ r top + 2
+      top3 = omega only (top2, room_, low_, high_, in_, small)
+      d3 : r3 d ≡ r top
+      d3 = rw (dt, dd) refl
+      kept : Kept [ top, d ] r r3
+      kept = kept_put [ top, d ] r r2 top _ refl
+          (kept_put [ top, d ] r r1 top _ refl (kept_put [ top, d ] r r d _ (rw (dt, dd) refl) (λ _ _. refl)))
+
   -- ---- Lists of bytes
 
   short_valid : (k : String) → is_label k (known_labels ++ more) ≡ true → ValidAtom labels (label k)
@@ -169,7 +232,7 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) (fe
 
   -- The word of a list is small enough to go into a pair without a cell.
   abbrev pub Lists : Map → Heap → ℕ → List ℕ → Type 0
-  Lists ψ h v ns = (it : Means ψ h v (list_value ns)) × (it.0.0 ≤ 1)
+  Lists ψ h v ns = (it : Means ψ h v (list_value ns)) × (it.0.0 ≤ 1) × (is_unit it.0 ≡ false)
 
   pub lists_at : (ψ : Map) (h : Heap) (v v' : ℕ) (ns : List ℕ) → v' ≡ v → Lists ψ h v ns → Lists ψ h v' ns
   lists_at ψ h v v' ns is = subst (λ v. Lists ψ h v ns) (sym is)
@@ -179,33 +242,7 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) (fe
       (((1, label "Nil"),
         ((1, label "Nil"), (let i = BendMir.Halves.index_of labels more begins "Nil" 14 refl in omega only i),
           (omega, short_valid "Nil" refl), tt, refl),
-        Rep.r_packed (0, label "Nil") unit_word (1, label "Nil") _ _ refl (Rep.r_label "Nil") (Rep.r_label "()")), omega)
-
-  pub deeper : (ψ : Map) (h : Heap) (v : ℕ) (V : Value) (it : Means ψ h v V) → it.0.0 ≤ 1
-      → (new : Means ψ h (v + one_deep) (both V unit_value)) × (new.0 ≡ (suc it.0.0, it.0.1))
-  deeper ψ h v V ((depth, a), ((depth', a'), is_v, ok, live, is_w), rep) less =
-      let same_ : depth ≡ depth' = ap (λ (w : Word). w.0) is_w in
-      (((suc depth, a),
-        ((suc depth', a'), omega only is_v, (omega only (less, same_), ok.1), live, ap (λ (w : Word). (suc w.0, w.1)) is_w),
-        Rep.r_packed (depth, a) unit_word (suc depth, a) V unit_value
-          (rw ((native.Bool.ltb-eq-true_iff depth deepest).1 (omega only less)) refl) rep (Rep.r_label "()")), refl)
-
-  pub number_there : (ψ : Map) (h : Heap) (n : ℕ) → n < modulus
-      → (it : Means ψ h (kind + n) (BendMir.Env.number n)) × (it.0 ≡ (0, u32 n))
-  number_there ψ h n less =
-      (((0, u32 n), ((0, u32 n), omega, (omega, less), tt, refl),
-        for_word index exists h (BendMir.Env.number n) (0, u32 n) (number_word n less)), refl)
-
-  pub label_there : (ψ : Map) (h : Heap) (k : String) (i : ℕ) → index_from 0 (known_labels ++ more) k ≡ i
-      → is_label k (known_labels ++ more) ≡ true
-      → (it : Means ψ h (known i) (BendMir.Env.label k)) × (it.0 ≡ (0, label k))
-  label_there ψ h k i is there =
-      (((0, label k), ((0, label k), (let i_ = BendMir.Halves.index_of labels more begins k i is in omega only i_),
-        (omega, short_valid k there), tt, refl), Rep.r_label k), refl)
-
-  -- Pairs that need a cell.
-  pub number_cell : (n : ℕ) (w : Word) → is_unit w ≡ false → pack (0, u32 n) w ≡ in_a_cell
-  number_cell n w is = rw is refl
+        Rep.r_packed (0, label "Nil") unit_word (1, label "Nil") _ _ refl (Rep.r_label "Nil") (Rep.r_label "()")), omega, refl)
 
   pub deep_no_unit : (depth : ℕ) (a : Atom) → is_unit (suc depth, a) ≡ false
   deep_no_unit depth (cell _) = refl
@@ -215,6 +252,44 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) (fe
   deep_no_unit depth (label _) = refl
   deep_no_unit depth (bits _ _) = refl
   deep_no_unit depth (fields _ _) = refl
+
+  pub deeper : (ψ : Map) (h : Heap) (v v' : ℕ) (V : Value) → v' ≡ v + one_deep → (it : Means ψ h v V) → it.0.0 ≤ 1
+      → (new : Means ψ h v' (both V unit_value)) × (is_unit new.0 ≡ false)
+  deeper ψ h v v' V is ((depth, a), ((depth', a'), is_v, ok, live, is_w), rep) less =
+      let same_ : depth ≡ depth' = ap (λ (w : Word). w.0) is_w in
+      (((suc depth, a),
+        ((suc depth', a'), omega only (is, is_v), (omega only (less, same_), ok.1), live, ap (λ (w : Word). (suc w.0, w.1)) is_w),
+        Rep.r_packed (depth, a) unit_word (suc depth, a) V unit_value
+          (rw ((native.Bool.ltb-eq-true_iff depth deepest).1 (omega only less)) refl) rep (Rep.r_label "()")), deep_no_unit depth a)
+
+  -- Pairs that need a cell.
+  pub number_cell : (n : ℕ) (a b : Word) → a ≡ (0, u32 n) → is_unit b ≡ false → pack a b ≡ in_a_cell
+  number_cell n a b is_a is = subst (λ a. pack a b ≡ in_a_cell) (sym is_a) (rw is refl)
+
+  pub con_cell : (a b : Word) (n : ℕ) → a ≡ (0, label "Con") → b ≡ (0, cell n) → pack a b ≡ in_a_cell
+  con_cell a b n is_a is_b = subst (λ a. pack a b ≡ in_a_cell) (sym is_a) (subst (λ b. pack (0, label "Con") b ≡ in_a_cell) (sym is_b) refl)
+
+  pub cell_no_unit : (a : Word) (n : ℕ) → a ≡ (0, cell n) → is_unit a ≡ false
+  cell_no_unit a n is = ap is_unit is
+
+  pub means_small : (ψ : Map) (h : Heap) (v : ℕ) (V : Value) (it : Means ψ h v V) → it.0.0 ≤ 1 → v < 2 * one_deep
+  means_small ψ h v V ((depth, a), ((depth', a'), is_v, ok, _, is_w), _) less =
+      let same_ : depth ≡ depth' = ap (λ (w : Word). w.0) is_w in
+      let low = BendMir.Paired.atom_small labels more begins few_labels a' ok.1 in
+      omega only (is_v, less, same_, low)
+
+  pub number_there : (ψ : Map) (h : Heap) (v n : ℕ) → v ≡ kind + n → n < modulus
+      → (it : Means ψ h v (BendMir.Env.number n)) × (it.0 ≡ (0, u32 n))
+  number_there ψ h v n is less =
+      (((0, u32 n), ((0, u32 n), omega only is, (omega, less), tt, refl),
+        for_word index exists h (BendMir.Env.number n) (0, u32 n) (number_word n less)), refl)
+
+  pub label_there : (ψ : Map) (h : Heap) (k : String) (i : ℕ) → index_from 0 (known_labels ++ more) k ≡ i
+      → is_label k (known_labels ++ more) ≡ true
+      → (it : Means ψ h (known i) (BendMir.Env.label k)) × (it.0 ≡ (0, label k))
+  label_there ψ h k i is there =
+      (((0, label k), ((0, label k), (let i_ = BendMir.Halves.index_of labels more begins k i is in omega only i_),
+        (omega, short_valid k there), tt, refl), Rep.r_label k), refl)
 
   mod _ (ψ : Map) (h : Heap) (frames : List Frame) (r : Regs) (m : Memory) (world : Fits ψ h frames r m)
       (d e : ℕ) (apart_e : eqb d e ≡ false) (s : Reg) (rest : Low) (Q : Post)

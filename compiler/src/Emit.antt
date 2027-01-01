@@ -719,8 +719,8 @@ mod _ (labels : List String) (transfers capacity : ℕ) where
                           on 9 (ask_for closes (word 0)) (others wrong))))))))))) done)
 
   -- The list of an answer's bytes, from its last one.
-  abbrev pub list_bytes : Low
-  list_bytes = with_room 4 6 8 (
+  abbrev pub list_body : Low
+  list_body =
       when (equal (reg (transfer 3)) (word kind))
         (set continuation (value (reg (transfer 0))) (
           inside (new_cell spare (transfer 5) (transfer 1)) (
@@ -735,7 +735,10 @@ mod _ (labels : List String) (transfers capacity : ℕ) where
                       inside (new_cell spare y z) (
                         set its_label (value (word (known 15))) (
                           new_cell (transfer 1) its_label spare)))))))))
-        done)
+        done
+
+  abbrev pub list_bytes : Low
+  list_bytes = with_room 4 6 8 list_body
 
   -- ---- The collector
   --
