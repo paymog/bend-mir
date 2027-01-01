@@ -162,10 +162,10 @@ mod _ (book : Book) where
 
   -- ---- Numbers
 
-  same_unit : (V : Value) → Same book V unit → V ≡ unit_value
+  pub same_unit : (V : Value) → Same book V unit → V ≡ unit_value
   same_unit V it = same_label book V "()" it
 
-  boxed : (k : String) (V : Value) (a : Term) (A : Value)
+  pub boxed : (k : String) (V : Value) (a : Term) (A : Value)
       → ((X : Value) → Same book X a → X ≡ A)
       → Same book V (tup once (lab k) a)
       → V ≡ Value.both (label k) A
@@ -174,7 +174,7 @@ mod _ (book : Book) where
       own.2 ∙ ap (λ X. Value.both X own.1) (same_label book own.0 k (alive_of book once own.0 _ refl own.3).1)
         ∙ ap (Value.both (label k)) (each own.1 own.4)
 
-  beside : (V : Value) (a b : Term) (A B : Value)
+  pub beside : (V : Value) (a b : Term) (A B : Value)
       → ((X : Value) → Same book X a → X ≡ A)
       → ((X : Value) → Same book X b → X ≡ B)
       → Same book V (tup once a b)
@@ -199,14 +199,14 @@ mod _ (book : Book) where
   same_number n V it =
       boxed "U32" V _ _ (λ X it. beside X _ _ _ _ (same_word (bits n)) same_unit it) it
 
-  pair_same : (A B : Value) (a b : Term)
+  pub pair_same : (A B : Value) (a b : Term)
       → is_value book a ≡ true
       → Same book A a
       → Same book B b
       → Same book (Value.both A B) (tup once a b)
   pair_same A B a b value x y = Same.s_both once A B a b (if_alive once A a refl value x) y
 
-  unit_same : Same book unit_value unit
+  pub unit_same : Same book unit_value unit
   unit_same = Same.s_label "()"
 
   bit_same : (b : Bool) → Same book (bit_value b) (bit b)
@@ -231,7 +231,7 @@ mod _ (book : Book) where
   same_valued a_u32 n V it = same_number n V it
   same_valued a_nat n V it = same_nat n V it
 
-  number_same : (n : ℕ) → Same book (number n) (u32_term n)
+  pub number_same : (n : ℕ) → Same book (number n) (u32_term n)
   number_same n =
       pair_same _ _ _ _ refl (Same.s_label "U32")
         (pair_same _ _ _ _ (word_is_value (bits n)) (word_same (bits n)) unit_same)
@@ -1061,6 +1061,19 @@ mod _ (book : Book) where
         (λ t flags E e v env usable it. absurd (omega only (positive it)),
           λ q G Y g y v same given it. absurd (omega only (positive_meets it)))
     steps (suc n) = let before = steps n in (func_next n before.0 before.1, met_next n before.0 before.1)
+
+    -- One value applied to another.
+    pub simulates_one : (n : ℕ) (K X : Value) (k x v : Term)
+        → is_value book k ≡ true
+        → Same book K k
+        → is_value book x ≡ true
+        → Same book X x
+        → Low' n (app once k x) v
+        → (V : Value) × Gives book (app once (var 1) (var 0)) (push X (push K bare)) V × Same book V v
+    simulates_one n K X k x v is_k same_k is_x same_x it =
+        let before = steps n in
+        expr n before.0 before.1 (app once (var 1) (var 0)) (true ∷ true ∷ []) (push X (push K bare)) (x ∷ k ∷ []) v
+          (SameEnv.e_live _ X _ x _ is_x same_x (SameEnv.e_live _ K _ k _ is_k same_k SameEnv.e_none)) refl it
 
     pub simulates : (n : ℕ) (t v : Term)
         → is_usable [] t ≡ true

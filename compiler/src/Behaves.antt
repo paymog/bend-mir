@@ -1,0 +1,252 @@
+-- What it means that a process does what Bend's program does: the statement that `Verified` proves.
+--
+-- Bend's effects are requests, each with a function for the reply. A program `Runs` if it ends whatever
+-- Linux replies. Its evaluation then says which traces a process may have.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌<◌
+from Prim.Native.String use String
+from BendMir.Bend use Book, Evaluates, Term, app, is_value, lab, once, ref, tup
+from BendMir.Big use all_fit
+from BendMir.Numbers use u32_term
+from BendMir.Registers use modulus
+from RattleDenotation.Platform use Event, Exchange, SystemRequest, replied, requested
+from RattleGuarantees.Guarantee use Assumptions, Claim
+from RattleIntegers.Integer use ℤ, negsuc, pos
+from RattleLanguage.Options use all
+from RattleLinux.SystemCalls use may_open
+from RattleLinux.Translation use is_path
+from RattleLinuxInputs.Inputs use Inputs, are_possible, terminated
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_or, length, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- ---- Requests and replies, as `bend/effects.bend` makes and reads them
+
+pub data Job : Type 0 where
+  writes gets_time gives_input opens reads reads_at writes_at measures gets_flags closes : Job
+
+abbrev pub number_of : Job → ℕ
+number_of writes = 0
+number_of gets_time = 1
+number_of gives_input = 2
+number_of opens = 3
+number_of reads = 4
+number_of reads_at = 5
+number_of writes_at = 6
+number_of measures = 7
+number_of gets_flags = 8
+number_of closes = 9
+
+-- An offset is `c + d`. Of `bytes`, Linux gets the low eight bits.
+pub record Request : Type 0 where
+  pub job : Job
+  pub a : ℕ
+  pub b : ℕ
+  pub c : ℕ
+  pub d : ℕ
+  pub bytes : List ℕ
+
+-- The error is 0 if there is none.
+pub record Reply : Type 0 where
+  pub error : ℕ
+  pub value : ℕ
+  pub bytes : List ℕ
+
+abbrev pub unit : Term
+unit = lab "()"
+
+abbrev pub list_term : List ℕ → Term
+list_term [] = tup once (lab "Nil") unit
+list_term (n ∷ rest) = tup once (lab "Con") (tup once (u32_term n) (tup once (list_term rest) unit))
+
+abbrev pub request_term : Request → (next : Term) → Term
+request_term q next =
+    tup once (lab "io.linux") (tup once (u32_term (number_of q.job)) (tup once (u32_term q.a)
+      (tup once (u32_term q.b) (tup once (u32_term q.c) (tup once (u32_term q.d)
+        (tup once (list_term q.bytes) (tup once next unit)))))))
+
+abbrev pub exit_term : ℕ → Term
+exit_term n = tup once (lab "Exit") (tup once (u32_term n) unit)
+
+abbrev pub reply_term : Reply → Term
+reply_term r = tup once (u32_term r.error) (tup once (u32_term r.value) (list_term r.bytes))
+
+abbrev pub octets : List ℕ → List ℕ
+octets = map (λ n. n % 256)
+
+abbrev pub are_octets : List ℕ → Bool
+are_octets = all λ n. ltb n 256
+
+abbrev pub are_words : Request → Bool
+are_words q = all (λ n. ltb n modulus) (q.a ∷ q.b ∷ q.c ∷ q.d ∷ q.bytes)
+
+-- Rattle's Linux refuses to start any other call.
+abbrev pub is_supported : Job → Request → Bool
+is_supported gets_time q = ltb q.a 2
+is_supported gives_input q = ltb q.a 2
+is_supported opens q = may_open q.a q.b && is_path (octets q.bytes)
+is_supported reads q = leb q.b 65536
+is_supported reads_at q = leb q.b 65536
+is_supported _ _ = true
+
+-- ---- What Linux sees of a request
+
+abbrev pub system_request : Job → Request → SystemRequest
+system_request writes q =
+    record { name = "write"; arguments = [ q.a, length q.bytes ]; sent = [ octets q.bytes ] }
+system_request gets_time q = record { name = "clock_gettime"; arguments = [ q.a ]; sent = [] }
+system_request gives_input _ = record { name = ""; arguments = []; sent = [] }
+-- From the current folder.
+system_request opens q =
+    record { name = "openat"; arguments = [ 4294967196, q.a, q.b ]; sent = [ octets q.bytes ] }
+system_request reads q = record { name = "read"; arguments = [ q.a, q.b ]; sent = [] }
+system_request reads_at q = record { name = "pread64"; arguments = [ q.a, q.b, q.c + q.d ]; sent = [] }
+system_request writes_at q =
+    record { name = "pwrite64"; arguments = [ q.a, length q.bytes, q.c + q.d ]; sent = [ octets q.bytes ] }
+system_request measures q = record { name = "fstat"; arguments = [ q.a ]; sent = [] }
+system_request gets_flags q = record { name = "fcntl_getfl"; arguments = [ q.a, 3 ]; sent = [] }
+system_request closes q = record { name = "close"; arguments = [ q.a ]; sent = [] }
+
+abbrev pub nothing_done : Reply
+nothing_done = record { error = 0; value = 0; bytes = [] }
+
+abbrev pub if_any : {A : Type 0} → List A → Option Reply
+if_any [] = some nothing_done
+if_any (_ ∷ _) = none
+
+-- The reply to a request that needs no call.
+abbrev pub without_call : Inputs → Job → Request → Option Reply
+without_call _ writes q = if_any q.bytes
+without_call _ writes_at q = if_any q.bytes
+without_call _ reads q = cond (eqb q.b 0) (some nothing_done) none
+without_call _ reads_at q = cond (eqb q.b 0) (some nothing_done) none
+without_call input gives_input q =
+    some (record nothing_done {
+      bytes = cond (eqb q.a 0) (terminated input.arguments) (terminated input.environment);
+    })
+without_call _ _ _ = none
+
+-- How many of the bytes that a call received are for the program, if its result is `n`.
+abbrev pub received_by : Job → (n : ℕ) → ℕ
+received_by gets_time _ = 16
+received_by reads n = n
+received_by reads_at n = n
+received_by measures _ = 56
+received_by _ _ = 0
+
+abbrev pub given_by : Request → (n : ℕ) → (received : List (List ℕ)) → List ℕ
+given_by q n received = take (received_by q.job n) (get_or received 0 [])
+
+abbrev pub is_full : Job → Request → (n : ℕ) → List ℕ → Bool
+is_full reads q n bytes = (leb n q.b && eqb (length bytes) n) && are_octets bytes
+is_full reads_at q n bytes = (leb n q.b && eqb (length bytes) n) && are_octets bytes
+is_full job _ n bytes = eqb (length bytes) (received_by job n) && are_octets bytes
+
+abbrev pub is_write : Job → Bool
+is_write writes = true
+is_write writes_at = true
+is_write _ = false
+
+abbrev pub exchange : Request → (received : List (List ℕ)) → ℤ → Exchange
+exchange q received result =
+    record { request = system_request q.job q; received = received; result = result }
+
+abbrev pub call : Request → (received : List (List ℕ)) → ℤ → List Event
+call q received result =
+    [ requested 0 (system_request q.job q), replied 0 (exchange q received result) ]
+
+-- `EINTR`: a signal came first.
+abbrev pub interrupted : ℤ
+interrupted = negsuc 3
+
+abbrev pub refused : (error : ℕ) → Reply
+refused error = record { error = error; value = 0; bytes = [] }
+
+abbrev pub after_bytes : ℕ → Request → Request
+after_bytes n q = record q { c = q.c + n; bytes = drop n q.bytes }
+
+mod _ (input : Inputs) where
+  -- The reply to a request, and the calls that led to it.
+  pub data Replies : Request → Reply → List Event → Type 0 where
+    at_once : (q : Request) (r : Reply) → without_call input q.job q ≡ some r → Replies q r []
+    asks_again : (q : Request) (r : Reply) (received : List (List ℕ)) (rest : List Event)
+        → without_call input q.job q ≡ none
+        → Replies q r rest
+        → Replies q r (call q received interrupted ++ rest)
+    fails : (q : Request) (m : ℕ) (received : List (List ℕ))
+        → without_call input q.job q ≡ none
+        → eqb m 3 ≡ false
+        → m < 4095
+        → Replies q (refused (suc m)) (call q received (negsuc m))
+    gives : (q : Request) (n : ℕ) (received : List (List ℕ))
+        → without_call input q.job q ≡ none
+        → is_write q.job ≡ false
+        → is_full q.job q n (given_by q n received) ≡ true
+        → Replies q (record { error = 0; value = n % modulus; bytes = given_by q n received })
+          (call q received (pos n))
+    -- Linux may take only a part. If it takes nothing, that is the error `EIO`.
+    takes_nothing : (q : Request) (received : List (List ℕ))
+        → without_call input q.job q ≡ none
+        → is_write q.job ≡ true
+        → Replies q (refused 5) (call q received (pos 0))
+    takes : (q : Request) (r : Reply) (n : ℕ) (received : List (List ℕ)) (rest : List Event)
+        → without_call input q.job q ≡ none
+        → is_write q.job ≡ true
+        → (ltb 0 n && leb n (length q.bytes)) ≡ true
+        → Replies (after_bytes n q) r rest
+        → Replies q r (call q received (pos n) ++ rest)
+
+  mod _ (book : Book) where
+    -- A program that ends whatever Linux replies. `all_fit` is what Bend's type checker gives.
+    pub data Runs : Term → Type 0 where
+      exits : (t : Term) (n : ℕ)
+          → n < modulus
+          → (it : Evaluates book t (exit_term n))
+          → all_fit it ≡ true
+          → Runs t
+      asks : (t : Term) (q : Request) (next : Term)
+          → (are_words q && is_supported q.job q) ≡ true
+          → is_value book next ≡ true
+          → (it : Evaluates book t (request_term q next))
+          → all_fit it ≡ true
+          → ((r : Reply) (events : List Event) → Replies q r events → Runs (app once next (reply_term r)))
+          → Runs t
+
+    -- The whole trace of a process that did what the program does, and its status.
+    abbrev pub Did : {t : Term} → Runs t → (status : ℕ) → List Event → Type 0
+    Did (exits _ n _ _ _) status events = (status ≡ n % 256) × (events ≡ [])
+    Did (asks _ q _ _ _ _ _ each) status events =
+        (r : Reply) × (first : List Event) × (rest : List Event) × (it : Replies q r first)
+        × (events ≡ first ++ rest)
+        × Did (each r first it) status rest
+
+-- ---- The claim
+
+abbrev pub is_interrupted : Exchange → Bool
+is_interrupted it = elim it.result [ pos _ ↦ false | negsuc m ↦ eqb m 3 ]
+
+-- Each of these calls returns, and a run has finitely many signals.
+abbrev pub calls_return : Assumptions
+calls_return = record { returns = λ _ _. true; finitely_many = is_interrupted }
+
+-- At each moment the trace is the start of one that the program allows. A process that ends has a whole
+-- one, or it ran out of memory. And it does end.
+abbrev pub does : (book : Book) (start : Term)
+    → ((input : Inputs) → are_possible input ≡ true → Runs input book start)
+    → Inputs
+    → Claim {0, 0}
+does book start runs input = record {
+  always = λ events.
+      (possible : are_possible input ≡ true)
+      → (status : ℕ) × (later : List Event)
+        × Did input book (runs input possible) status (events ++ later);
+  ensures = λ status events.
+      (possible : are_possible input ≡ true) → Did input book (runs input possible) status events;
+  may_panic = false;
+  total = some calls_return;
+  detaches = true;
+  limit = none;
+}

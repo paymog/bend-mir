@@ -34,6 +34,8 @@ pub mod Packing
 pub mod Represents
 pub mod Follow
 pub mod Blocks
+pub mod Behaves
+pub mod Values
 pub mod Array
 pub mod Paths
 pub mod Wide
