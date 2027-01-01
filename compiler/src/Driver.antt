@@ -5,6 +5,7 @@ from Prim.Native.String use String
 from BendMir.Acts use
     Acts, Filled, Gives, Later, Open, Succeeds, Takes, acts, asked, byte_of, bytes_from, first_of, marks, part_of, room_for, word_of
 from BendMir.Bend use Term
+use BendMir.Calls
 from BendMir.Code use Code, Word, cell, in_a_cell, is_unit, label, pack, u32
 from BendMir.Emit use
     call_linux, collector, continue_with, dispatch, first_space, gather_bytes, known, known_labels, least_growth, list_bytes,
@@ -21,7 +22,7 @@ from BendMir.Halves use split_in
 from BendMir.Index use Index
 from BendMir.Machine use Frame, Heap
 from BendMir.Moves use Map
-from BendMir.Pieces use Kept, kept_put, on_test
+from BendMir.Pieces use Kept, kept_put, kept_through, on_test
 from BendMir.Registers use
     Leads, Low, Memory, Post, Reg, Regs, block, done, holds, inside, kind, limit, modulus, put as assign, reg, same_reg, size, slot,
     stack, top, transfer, when, x, y, z
@@ -32,16 +33,18 @@ from BendMir.Traces use
 from BendMir.Values use list_value, reply_value
 use BendMir.World
 use native.Bool
-from native.Bool use eqb, ltb
+from native.Bool use eqb, leb, ltb
 use native.List
 from native.List use drop, get_or, length, take
 from RattleDenotation.Platform use Event, SystemRequest, replied, requested
 from RattleIntegers.Integer use ℤ, negsuc, pos
+from RattleLinux.SystemCalls use may_open
+from RattleLinux.Translation use is_path
 from RattleLinuxInputs.Inputs use Inputs
-from std.Bool use Bool, cond, false, false≢true, true
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
-from std.Option use none, some
+from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 drop_next : (k : ℕ) (ns : List ℕ) → k < length ns → drop k ns ≡ get_or ns k 0 ∷ drop (suc k) ns
@@ -849,3 +852,326 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) (fe
                         supported = free q';
                         at_3_ = it.at_3_;
                       }))))
+
+    -- The registers at a call, after the code before it.
+    asks_simply : (R : BendMir.Registers.Request) (room : ℕ) (q : Request) (H : List Event) (K : Value) (ψ : Map) (h : Heap)
+        (r0 r : Regs) (m : Memory)
+        → Asking q K ψ h r0 m
+        → Kept [ x, z, slot 7, slot 8 ] r0 r
+        → without_call input q.job q ≡ none
+        → is_write q.job ≡ false
+        → (is_sender q.job ≡ true → Sent q r m × (room_for R (r (slot 7)) ≡ 0))
+        → asked R (r (slot 4) % modulus) (r (slot 11) % modulus) (r (slot 12)) (r (slot 7)) (bytes_from m (r (slot 8)) (r (slot 7)))
+          ≡ system_request q.job q
+        → Takes capacity R (r (slot 4) % modulus) (r (slot 11) % modulus) (r (slot 8)) (r (slot 7)) (bytes_from m (r (slot 8)) (r (slot 7)))
+        → ((n : ℕ) → received_by q.job n ≡ room)
+        → room ≤ 65536
+        → (room_for R (r (slot 7)) ≡ 0) ⊎ ((r (slot 8) ≡ 8) × (room_for R (r (slot 7)) ≤ 65536))
+        → ((n given : ℕ) → Succeeds R (r (slot 7)) n given → (n < modulus) × (room ≤ given))
+        → (0 < room → r (slot 8) ≡ 8)
+        → ((n : ℕ) (f : List ℕ) → room ≤ length f → are_octets f ≡ true → is_full q.job q n (take (received_by q.job n) f) ≡ true)
+        → most + length q.bytes ≤ marks H + g
+        → Awaits K q H
+        → Does (BendMir.Emit.ask_for labels transfers capacity R (BendMir.Registers.word room)) H r m
+    asks_simply R room q H K ψ h r0 r m it kept0 no_reply no_write sent is_ takes_ received_is short where_ succeeds_ at_8_ full_ close next =
+        asks R (BendMir.Emit.answer labels transfers capacity (BendMir.Registers.word 0) (reg x) (BendMir.Registers.word 2) (BendMir.Registers.word room))
+          q H K ψ h r m no_reply is_ takes_
+          (λ n given ok. let low = (succeeds_ n given ok).0 in omega only low)
+          outside next
+          (fits_same ψ h r0 r m m (kept0 (slot 9) refl) (kept0 limit refl) (kept0 stack refl) (λ _ _. refl) it.fits)
+          (BendMir.Given.means_at labels more begins few_labels capacity transfers small entries exists arms index ψ h (r0 (slot 3)) (r (slot 3)) K (kept0 (slot 3) refl) it.then_)
+          (λ received r' m' kept filled few.
+            retry q H K ψ h r0 r' m m' it no_reply close next
+              (kept_through [ x, z, slot 7, slot 8 ] r0 r r' kept0 (kept_more r r' kept))
+              (λ i more_. filled.0 i (outside i more_))
+              (λ sends. let it = sent sends in sent_still it.0 r' m' kept (λ i. filled.0 i (inl it.1))) received few)
+          (λ received n m' ok octets_ filled few.
+            let own = succeeds_ n _ ok in
+            let all_ = given_back q H K ψ h (assign x n r) m' received n no_reply no_write
+                (full_ n (first_of received) own.1 octets_)
+                (let is = received_is n in let less = own.1 in omega only (is, less))
+                (let is = received_is n in omega only (is, short)) octets_
+                (λ j less. there_ (first_of received) m' filled j (let is = received_is n in omega only (is, less)) (let is = received_is n in let less2 = own.1 in omega only (is, less, less2)))
+                next
+                (fits_same ψ h r0 (assign x n r) m m' (kept0 (slot 9) refl) (kept0 limit refl) (kept0 stack refl) (λ i more_. filled.0 i (outside i more_)) it.fits)
+                (BendMir.Given.means_at labels more begins few_labels capacity transfers small entries exists arms index ψ h (r0 (slot 3)) (r (slot 3)) K (kept0 (slot 3) refl) it.then_) in
+            (all_.0, subst (λ k. Running (H ++ call q received (pos n)) (after_answer 0 n 2 k (assign x n r)) m') (received_is n) all_.1))
+      where
+        outside : (i : ℕ) → first_space capacity ≤ i
+            → (room_for R (r (slot 7)) ≡ 0) ⊎ ((8 * i + 8 ≤ r (slot 8)) ⊎ (r (slot 8) + room_for R (r (slot 7)) ≤ 8 * i))
+        outside i more_ = by where_
+          where
+            by : (room_for R (r (slot 7)) ≡ 0) ⊎ ((r (slot 8) ≡ 8) × (room_for R (r (slot 7)) ≤ 65536))
+                → (room_for R (r (slot 7)) ≡ 0) ⊎ ((8 * i + 8 ≤ r (slot 8)) ⊎ (r (slot 8) + room_for R (r (slot 7)) ≤ 8 * i))
+            by (inl none_) = inl none_
+            by (inr (is, less)) = inr (inr (omega only (is, less, more_)))
+        there_ : (f : List ℕ) (m' : Memory) → Filled m m' (r (slot 8)) (room_for R (r (slot 7))) f
+            → (j : ℕ) → j < room → j < length f → byte_of m' (8 + j) ≡ get_or f j 0
+        there_ f m' filled j less in_ =
+            ap (λ v. byte_of m' (v + j)) (sym (at_8_ (omega only less))) ∙ filled.1 j in_
+        sent_still : Sent q r m → (r' : Regs) (m' : Memory) → Kept [ x, z ] r r' → ((i : ℕ) → m' i ≡ m i) → Sent q r' m'
+        sent_still s r' m' kept same_ = record {
+          count_is = kept (slot 7) refl ∙ s.count_is;
+          there = λ j less.
+              ap (byte_of m') (ap (λ v. v + j) (kept (slot 8) refl))
+                ∙ ap (λ v. v / 256 ^ ((r (slot 8) + j) % 8) % 256) (same_ ((r (slot 8) + j) / 8)) ∙ s.there j less;
+          inside_ = let in_ = s.inside_ in let is = kept (slot 8) refl in omega only (in_, is);
+          offset_low = s.offset_low;
+        }
+
+  abbrev Job_does : ℕ → Job → Type 0
+  Job_does g j =
+      (a b c d : ℕ) (bytes_ : List ℕ) (H : List Event) (K : Value) (ψ : Map) (h : Heap) (r : Regs) (m : Memory)
+      → most + length bytes_ ≤ marks H + g
+      → Awaits K (record { job = j; a = a; b = b; c = c; d = d; bytes = bytes_ }) H
+      → Asking (record { job = j; a = a; b = b; c = c; d = d; bytes = bytes_ }) K ψ h r m
+      → Does (BendMir.Emit.by_job labels transfers capacity) H (assign x (number_of j) r) m
+
+  low_word : (v n : ℕ) → v ≡ n → n < modulus → v % modulus ≡ n
+  low_word v n is low = omega only (is, low)
+
+  simple_kept : (r : Regs) (v : ℕ) → Kept [ x, z, slot 7, slot 8 ] r (assign (slot 8) 8 (assign x v r))
+  simple_kept r v =
+      kept_put [ x, z, slot 7, slot 8 ] r (assign x v r) (slot 8) 8 refl (kept_put [ x, z, slot 7, slot 8 ] r r x v refl (λ _ _. refl))
+
+  gets_time_ : (g : ℕ) → Earlier g → Job_does g Job.gets_time
+  gets_time_ g earlier a b c d bytes_ H K ψ h r m close next it =
+      asks_simply g earlier BendMir.Registers.gets_time 16 _ H K ψ h r (assign (slot 8) 8 (assign x 1 r)) m it (simple_kept r 1)
+        refl refl (λ never. absurd (false≢true never))
+        (λ i. record { name = "clock_gettime"; arguments = [ low_word (r (slot 4)) a it.a_is it.a_low i ]; sent = [] })
+        (let small_ = (native.Bool.ltb-eq-true_iff a 2).0 it.supported in let is = low_word (r (slot 4)) a it.a_is it.a_low in
+          (omega only (small_, is), omega only large))
+        (λ _. refl) (omega) (inr (refl, omega)) (λ n given ok. (let p = ok.0 in omega only p, let p = ok.1 in omega only p)) (λ _. refl)
+        (λ n f enough ok. full_of 16 f enough ok) close next
+
+  measures_ : (g : ℕ) → Earlier g → Job_does g Job.measures
+  measures_ g earlier a b c d bytes_ H K ψ h r m close next it =
+      asks_simply g earlier BendMir.Registers.measures 56 _ H K ψ h r (assign (slot 8) 8 (assign x 7 r)) m it (simple_kept r 7)
+        refl refl (λ never. absurd (false≢true never))
+        (λ i. record { name = "fstat"; arguments = [ low_word (r (slot 4)) a it.a_is it.a_low i ]; sent = [] })
+        (omega only large)
+        (λ _. refl) (omega) (inr (refl, omega)) (λ n given ok. (let p = ok.0 in omega only p, let p = ok.1 in omega only p)) (λ _. refl)
+        (λ n f enough ok. full_of 56 f enough ok) close next
+
+  gets_flags_ : (g : ℕ) → Earlier g → Job_does g Job.gets_flags
+  gets_flags_ g earlier a b c d bytes_ H K ψ h r m close next it =
+      asks_simply g earlier BendMir.Registers.gets_flags 0 _ H K ψ h r (assign x 8 r) m it
+        (kept_put [ x, z, slot 7, slot 8 ] r r x 8 refl (λ _ _. refl))
+        refl refl (λ never. absurd (false≢true never))
+        (λ i. record { name = "fcntl_getfl"; arguments = [ low_word (r (slot 4)) a it.a_is it.a_low i, 3 ]; sent = [] })
+        tt (λ _. refl) (omega) (inl refl) (λ n given ok. (ok, omega)) (λ never. absurd (omega only never))
+        (λ n f enough ok. full_of 0 f enough ok) close next
+
+  closes_ : (g : ℕ) → Earlier g → Job_does g Job.closes
+  closes_ g earlier a b c d bytes_ H K ψ h r m close next it =
+      asks_simply g earlier BendMir.Registers.closes 0 _ H K ψ h r (assign x 9 r) m it
+        (kept_put [ x, z, slot 7, slot 8 ] r r x 9 refl (λ _ _. refl))
+        refl refl (λ never. absurd (false≢true never))
+        (λ i. record { name = "close"; arguments = [ low_word (r (slot 4)) a it.a_is it.a_low i ]; sent = [] })
+        tt (λ _. refl) (omega) (inl refl) (λ n given ok. (omega only ok, omega)) (λ never. absurd (omega only never))
+        (λ n f enough ok. full_of 0 f enough ok) close next
+
+  has_path : (ns : List ℕ) → is_path (octets ns) ≡ true → 0 < length ns
+  has_path [] never = absurd (false≢true never)
+  has_path (_ ∷ _) _ = omega
+
+  opens_ : (g : ℕ) → Earlier g → Job_does g Job.opens
+  opens_ g earlier a b c d bytes_ H K ψ h r m close next it =
+      asks_simply g earlier BendMir.Registers.opens 0 _ H K ψ h r (assign x 3 r) m it
+        (kept_put [ x, z, slot 7, slot 8 ] r r x 3 refl (λ _ _. refl))
+        refl refl (λ _. (record { count_is = sent.count_is; there = sent.there; inside_ = sent.inside_; offset_low = sent.offset_low }, refl))
+        (λ i. record { name = "openat"; arguments = [ 4294967196, a_ i, b_ i ]; sent = [ bytes_is i ] })
+        (let some_ = has_path bytes_ ok.1 in let is = sent.count_is in let in_ = sent.inside_ in
+          (omega only (some_, is), omega only (is, in_),
+            (λ i. may_open (a_ i) (b_ i)) ∙ ok.0, ap is_path bytes_is ∙ ok.1))
+        (λ _. refl) (omega) (inl refl) (λ n given ok. (ok, omega)) (λ never. absurd (omega only never))
+        (λ n f enough ok. full_of 0 f enough ok) close next
+    where
+      sent : Sent (record { job = Job.opens; a = a; b = b; c = c; d = d; bytes = bytes_ }) r m
+      sent = it.sent refl
+      ok : (may_open a b ≡ true) × (is_path (octets bytes_) ≡ true)
+      ok = BendMir.Calls.both (may_open a b) (is_path (octets bytes_)) it.supported
+      a_ : r (slot 4) % modulus ≡ a
+      a_ = low_word (r (slot 4)) a it.a_is it.a_low
+      b_ : r (slot 11) % modulus ≡ b
+      b_ = low_word (r (slot 11)) b it.b_is it.b_low
+      bytes_is : bytes_from m (r (slot 8)) (r (slot 7)) ≡ octets bytes_
+      bytes_is = ap (bytes_from m (r (slot 8))) sent.count_is ∙ same_bytes m (r (slot 8)) bytes_ sent.there
+
+  input_served : (s : ℕ) (m : Memory) → s < 2 → Served s (part_of input s) m
+  input_served zero m less = ((parts_small 0 less).0, (parts_small 0 less).1, (omega, refl))
+  input_served (suc zero) m less = ((parts_small 1 less).0, (parts_small 1 less).1, (omega, refl))
+  input_served (suc (suc _)) m less = absurd (omega only less)
+
+  gives_input_ : (g : ℕ) → Earlier g → Job_does g Job.gives_input
+  gives_input_ g earlier a b c d bytes_ H K ψ h r m close next it =
+      on_test (ltb (r (slot 4)) 2)
+        (λ _. (a_small,
+          subst (λ H. Running H (after_answer 0 0 (r (slot 4)) n r1) m) (nothing_more H)
+            (answered (H ++ []) K 0 0 (r (slot 4)) n (part_of input (r (slot 4))) ψ h r1 m
+              (fits_same ψ h r r1 m m refl refl refl (λ _ _. refl) it.fits) it.then_ (omega) (omega only a_small) refl
+              (input_served (r (slot 4)) m a_small)
+              (subst (λ a. Goes_on (H ++ []) K (reply_value (record { error = 0; value = 0; bytes = part_of input a }))) (sym it.a_is) own.0))))
+        (λ no. let no_ = (native.Bool.ltb-eq-false_iff _ _).0 no in absurd (omega only (no_, a_small)))
+    where
+      a_small : r (slot 4) < 2
+      a_small = let low = (native.Bool.ltb-eq-true_iff a 2).0 it.supported in let is = it.a_is in omega only (low, is)
+      n : ℕ
+      n = length (part_of input (r (slot 4)))
+      r1 : Regs
+      r1 = assign (slot 7) n (assign x 2 r)
+      own : Goes_on (H ++ []) K (reply_value (record { error = 0; value = 0; bytes = part_of input a })) × Open_ (H ++ [])
+      own = next (record { error = 0; value = 0; bytes = part_of input a }) [] (at_once _ _ refl)
+
+  -- Both calls that read.
+  reads_some : (R : BendMir.Registers.Request) (g : ℕ) → Earlier g
+      → (q : Request) (H : List Event) (K : Value) (ψ : Map) (h : Heap) (r : Regs) (v : ℕ) (m : Memory)
+      → (without_call input q.job q ≡ cond (eqb q.b 0) (some nothing_done) none)
+      → is_write q.job ≡ false
+      → is_sender q.job ≡ false
+      → q.b ≤ 65536
+      → ((a b n c : ℕ) (sent : List ℕ) → a ≡ q.a → n ≡ q.b → c ≡ q.c + q.d → asked R a b c n sent ≡ system_request q.job q)
+      → ((a b at_ n : ℕ) (sent : List ℕ) → 0 < n → at_ + n ≤ 8 * capacity → Takes capacity R a b at_ n sent)
+      → ((n k given : ℕ) → Succeeds R n k given → (k ≤ n) × (k ≤ given))
+      → ((n : ℕ) → room_for R n ≡ n)
+      → ((n : ℕ) → received_by q.job n ≡ n)
+      → ((n : ℕ) (f : List ℕ) → n ≤ q.b → n ≤ length f → are_octets f ≡ true → is_full q.job q n (take (received_by q.job n) f) ≡ true)
+      → most + length q.bytes ≤ marks H + g
+      → Awaits K q H
+      → Asking q K ψ h r m
+      → Does (BendMir.Emit.read_some labels transfers capacity R) H (assign x v r) m
+  reads_some R g earlier q H K ψ h r v m is no_write no_send short asked_ takes_ succeeds_ room_ received_is full_ close next it =
+      on_test (ltb 65536 (r (slot 11)))
+        (λ yes. let yes_ = (native.Bool.ltb-eq-true_iff _ _).0 yes in let b_ = it.b_is in absurd (omega only (yes_, b_, short)))
+        (λ _. on_test (eqb (r (slot 11)) 0)
+          (λ yes. let yes_ = (native.Bool.eqb-eq-true_iff _ _).0 yes in
+            let b0 : eqb q.b 0 ≡ true = (native.Bool.eqb-eq-true_iff _ _).1 (let b_ = it.b_is in omega only (b_, yes_)) in
+            let own = next nothing_done [] (at_once q nothing_done (is ∙ ap (λ b. cond b (some nothing_done) none) b0)) in
+            subst (λ H. Running H (after_answer 0 0 2 0 (assign (slot 7) (r (slot 11)) (assign x v r))) m) (nothing_more H)
+              (answered_short (H ++ []) K 0 ψ h (assign (slot 7) (r (slot 11)) (assign x v r)) m
+                (fits_same ψ h r (assign (slot 7) (r (slot 11)) (assign x v r)) m m refl refl refl (λ _ _. refl) it.fits) it.then_ (omega) own.0))
+          (λ no. let no_ = (native.Bool.eqb-eq-false_iff _ _).0 no in
+            let b_ = it.b_is in
+            let b0 : eqb q.b 0 ≡ false = (native.Bool.eqb-eq-false_iff _ _).1 (omega only (b_, no_)) in
+            let no_reply = is ∙ ap (λ b. cond b (some nothing_done) none) b0 in
+            let same_room = room_ (r (slot 11)) in
+            asks R good q H K ψ h r1 m no_reply
+              (asked_ _ _ _ _ _ (low_word (r (slot 4)) q.a it.a_is it.a_low) b_ it.c_is)
+              (takes_ _ _ _ _ _ (omega only no_) (omega only (b_, short, large)))
+              (λ n given ok. let less = (succeeds_ (r (slot 11)) n given ok).0 in omega only (less, b_, short))
+              (λ i more_. inr (inr (omega only (same_room, b_, short, more_))))
+              next
+              (fits_same ψ h r r1 m m refl refl refl (λ _ _. refl) it.fits) it.then_
+              (λ received r' m' kept filled few.
+                retry g earlier q H K ψ h r r' m m' it no_reply close next
+                  (kept_through [ x, z, slot 7, slot 8 ] r r1 r' kept1 (kept_more r1 r' kept))
+                  (λ i more_. filled.0 i (inr (inr (omega only (same_room, b_, short, more_)))))
+                  (λ sends. absurd (false≢true (sym no_send ∙ sends))) received few)
+              (λ received n m' ok octets_ filled few.
+                let own = succeeds_ (r (slot 11)) n _ ok in
+                let less = own.0 in
+                let given = own.1 in
+                let got = received_is n in
+                let all_ = given_back g earlier q H K ψ h (assign x n r1) m' received n no_reply no_write
+                    (full_ n (first_of received) (omega only (less, b_)) given octets_)
+                    (omega only (got, given)) (omega only (got, less, b_, short)) octets_
+                    (λ j under. filled.1 j (omega only (under, got, given)))
+                    next
+                    (fits_same ψ h r (assign x n r1) m m' refl refl refl
+                      (λ i more_. filled.0 i (inr (inr (omega only (same_room, b_, short, more_))))) it.fits) it.then_ in
+                (all_.0,
+                  on_test (ltb (r (slot 11)) n)
+                    (λ yes. let yes_ = (native.Bool.ltb-eq-true_iff _ _).0 yes in absurd (omega only (yes_, less)))
+                    (λ _. subst (λ k. Running (H ++ call q received (pos n)) (after_answer 0 n 2 k (assign x n r1)) m') got all_.1)))))
+    where
+      r1 : Regs
+      r1 = assign (slot 8) 8 (assign (slot 7) (r (slot 11)) (assign x v r))
+      kept1 : Kept [ x, z, slot 7, slot 8 ] r r1
+      kept1 = kept_put [ x, z, slot 7, slot 8 ] r (assign (slot 7) (r (slot 11)) (assign x v r)) (slot 8) 8 refl
+          (kept_put [ x, z, slot 7, slot 8 ] r (assign x v r) (slot 7) (r (slot 11)) refl
+            (kept_put [ x, z, slot 7, slot 8 ] r r x v refl (λ _ _. refl)))
+      good : Low
+      good = when (BendMir.Registers.under (reg (slot 7)) (reg x)) (BendMir.Emit.fail labels transfers capacity)
+          (BendMir.Emit.answer labels transfers capacity (BendMir.Registers.word 0) (reg x) (BendMir.Registers.word 2) (reg x)) done
+
+  full_read : (b n : ℕ) (f : List ℕ) → n ≤ b → n ≤ length f → are_octets f ≡ true
+      → ((leb n b && eqb (length (take n f)) n) && are_octets (take n f)) ≡ true
+  full_read b n f less enough ok =
+      rw ((native.Bool.leb-eq-true_iff n b).1 less, (native.Bool.eqb-eq-true_iff (length (take n f)) n).1 (native.List.length-take_of_le n f enough),
+        taken_octets n f ok) refl
+
+  reads_ : (g : ℕ) → Earlier g → Job_does g Job.reads
+  reads_ g earlier a b c d bytes_ H K ψ h r m close next it =
+      reads_some BendMir.Registers.reads g earlier _ H K ψ h r 4 m refl refl refl
+        ((native.Bool.leb-eq-true_iff b 65536).0 it.supported)
+        (λ _ _ _ _ _ a_ n_ _. λ i. record { name = "read"; arguments = [ a_ i, n_ i ]; sent = [] })
+        (λ _ _ _ _ _ some_ in_. (some_, in_)) (λ _ _ _ ok. ok) (λ _. refl) (λ _. refl) (full_read b) close next it
+
+  reads_at_ : (g : ℕ) → Earlier g → Job_does g Job.reads_at
+  reads_at_ g earlier a b c d bytes_ H K ψ h r m close next it =
+      reads_some BendMir.Registers.reads_at g earlier _ H K ψ h r 5 m refl refl refl
+        ((native.Bool.leb-eq-true_iff b 65536).0 it.supported)
+        (λ _ _ _ _ _ a_ n_ c_. λ i. record { name = "pread64"; arguments = [ a_ i, n_ i, c_ i ]; sent = [] })
+        (λ _ _ _ _ _ some_ in_. (some_, in_)) (λ _ _ _ ok. ok) (λ _. refl) (λ _. refl) (full_read b) close next it
+
+  none_any : (ns : List ℕ) → 0 < length ns → BendMir.Behaves.if_any ns ≡ none
+  none_any [] never = absurd (omega only never)
+  none_any (_ ∷ _) _ = refl
+
+  asking_x : (q : Request) (K : Value) (ψ : Map) (h : Heap) (r : Regs) (v : ℕ) (m : Memory)
+      → Asking q K ψ h r m → Asking q K ψ h (assign x v r) m
+  asking_x q K ψ h r v m it =
+      asking_at q K ψ h r (assign x v r) m m it (kept_put [ x, z, slot 7, slot 8 ] r r x v refl (λ _ _. refl)) (λ _ _. refl)
+        (λ sends. let sent = it.sent sends in
+          record { count_is = sent.count_is; there = sent.there; inside_ = sent.inside_; offset_low = sent.offset_low })
+
+  writes_ : (g : ℕ) → Earlier g → Job_does g Job.writes
+  writes_ g earlier a b c d bytes_ H K ψ h r m close next it =
+      writes_out g earlier BendMir.Registers.writes _ H K ψ h (assign x 0 r) m refl refl (ap BendMir.Behaves.if_any) (none_any bytes_) (λ _. refl)
+        (λ _ _ _ _ _ a_ c_ n_ sent_. λ i. record { name = "write"; arguments = [ a_ i, n_ i ]; sent = [ sent_ i ] })
+        (λ _ _ _ _ _ some_ in_. (some_, in_)) (λ _ _ _ ok. ok) (λ _. refl) close next (asking_x _ K ψ h r 0 m it)
+
+  writes_at_ : (g : ℕ) → Earlier g → Job_does g Job.writes_at
+  writes_at_ g earlier a b c d bytes_ H K ψ h r m close next it =
+      writes_out g earlier BendMir.Registers.writes_at _ H K ψ h (assign x 6 r) m refl refl (ap BendMir.Behaves.if_any) (none_any bytes_) (λ _. refl)
+        (λ _ _ _ _ _ a_ c_ n_ sent_. λ i. record { name = "pwrite64"; arguments = [ a_ i, n_ i, c_ i ]; sent = [ sent_ i ] })
+        (λ _ _ _ _ _ some_ in_. (some_, in_)) (λ _ _ _ ok. ok) (λ _. refl) close next (asking_x _ K ψ h r 6 m it)
+
+  each_job : (g : ℕ) → Earlier g → (j : Job) → Job_does g j
+  each_job g earlier Job.writes = writes_ g earlier
+  each_job g earlier Job.gets_time = gets_time_ g earlier
+  each_job g earlier Job.gives_input = gives_input_ g earlier
+  each_job g earlier Job.opens = opens_ g earlier
+  each_job g earlier Job.reads = reads_ g earlier
+  each_job g earlier Job.reads_at = reads_at_ g earlier
+  each_job g earlier Job.writes_at = writes_at_ g earlier
+  each_job g earlier Job.measures = measures_ g earlier
+  each_job g earlier Job.gets_flags = gets_flags_ g earlier
+  each_job g earlier Job.closes = closes_ g earlier
+
+  number_low : (j : Job) (v : ℕ) → v ≡ kind + number_of j → v % 2 ^ 32 ≡ number_of j
+  number_low j v is = let less = few_jobs j in omega only (is, less)
+    where
+      few_jobs : (j : Job) → number_of j < 10
+      few_jobs Job.writes = omega
+      few_jobs Job.gets_time = omega
+      few_jobs Job.gives_input = omega
+      few_jobs Job.opens = omega
+      few_jobs Job.reads = omega
+      few_jobs Job.reads_at = omega
+      few_jobs Job.writes_at = omega
+      few_jobs Job.measures = omega
+      few_jobs Job.gets_flags = omega
+      few_jobs Job.closes = omega
+
+  requests : (g : ℕ) → Earlier g
+  requests zero q H K ψ h r m less few next it = absurd (omega only (less, few))
+  requests (suc g) q H K ψ h r m less few next it =
+      runs_block 3 (BendMir.Emit.call_linux labels transfers capacity) H r m it.at_3_ at_3
+        (subst (λ v. Does (BendMir.Emit.by_job labels transfers capacity) H (assign x v r) m) (sym (number_low q.job (r (slot 10)) it.job_is))
+          (each_job g (requests g) q.job q.a q.b q.c q.d q.bytes H K ψ h r m (omega only less) next it))
+
+  -- The machine carries out a request, whatever Linux does.
+  pub carries_out : (q : Request) (H : List Event) (K : Value) (ψ : Map) (h : Heap) (r : Regs) (m : Memory)
+      → marks H ≤ most → Awaits K q H → Asking q K ψ h r m → Running H r m
+  carries_out q H K ψ h r m few next it = requests (suc (most + length q.bytes)) q H K ψ h r m (omega) few next it

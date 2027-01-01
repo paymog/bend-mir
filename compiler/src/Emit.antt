@@ -704,9 +704,9 @@ mod _ (labels : List String) (transfers capacity : ℕ) where
         (input_size count descriptor (answer (word 0) (word 0) (reg descriptor) (reg count))) fail done
 
   -- The numbers of the requests in `bend/effects.bend`.
-  abbrev pub call_linux : Low
-  call_linux =
-      set x (low_bits 32 job) (select x (
+  abbrev pub by_job : Low
+  by_job =
+      select x (
         on 0 (write_all writes) (
           on 1 (from_buffer (ask_for gets_time (word 16))) (
             on 2 give_input (
@@ -716,7 +716,10 @@ mod _ (labels : List String) (transfers capacity : ℕ) where
                     on 6 (write_all writes_at) (
                       on 7 (from_buffer (ask_for measures (word 56))) (
                         on 8 (ask_for gets_flags (word 0)) (
-                          on 9 (ask_for closes (word 0)) (others wrong))))))))))) done)
+                          on 9 (ask_for closes (word 0)) (others wrong))))))))))) done
+
+  abbrev pub call_linux : Low
+  call_linux = set x (low_bits 32 job) by_job
 
   -- The list of an answer's bytes, from its last one.
   abbrev pub list_body : Low
