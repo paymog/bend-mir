@@ -770,6 +770,9 @@ mod _ (labels : List String) (transfers capacity : ℕ) where
   abbrev pub new : Reg
   new = slot 6
 
+  abbrev pub new_end : Reg
+  new_end = slot 7
+
   abbrev pub save_transfers : Low
   save_transfers =
       when (under (reg stack) (word (stack_floor capacity + suc transfers))) overflow done (
@@ -781,8 +784,9 @@ mod _ (labels : List String) (transfers capacity : ℕ) where
                   when (under (reg top) (word (second_space capacity)))
                     (set new_start (value (word (second_space capacity))) done)
                     (set new_start (value (word (first_space capacity))) done) (
-                      set top (value (reg new_start)) (
-                        set scan (value (reg stack)) (set block (value (word 5)) done)))))))))
+                      set new_end (sum (reg new_start) (word (space capacity))) (
+                        set top (value (reg new_start)) (
+                          set scan (value (reg stack)) (set block (value (word 5)) done))))))))))
 
   abbrev pub next_word : Low
   next_word = set scan (sum (reg scan) (word 1)) done
@@ -798,12 +802,14 @@ mod _ (labels : List String) (transfers capacity : ℕ) where
   abbrev pub copy_pair : Low
   copy_pair =
       set new (value (reg top)) (
-        write top (reg y) (
-          set x (sum (reg old) (word 1)) (
-            fetch y x (
-              set top (sum (reg top) (word 1)) (
-                write top (reg y) (
-                  set top (sum (reg top) (word 1)) (move_there new next_word)))))))
+        set x (sum (reg top) (word 2)) (
+          when (under (reg new_end) (reg x)) overflow done (
+            write top (reg y) (
+              set x (sum (reg old) (word 1)) (
+                fetch y x (
+                  set top (sum (reg top) (word 1)) (
+                    write top (reg y) (
+                      set top (sum (reg top) (word 1)) (move_there new next_word)))))))))
 
   -- The header is in `z`.
   abbrev pub copy_closure : Low
@@ -812,7 +818,8 @@ mod _ (labels : List String) (transfers capacity : ℕ) where
         set from_there (value (reg old)) (
           set left_over (high_bits 32 z) (
             set left_over (difference (reg left_over) (word 805306367)) (
-              set block (value (word 6)) done))))
+              set x (sum (reg top) (reg left_over)) (
+                when (under (reg new_end) (reg x)) overflow (set block (value (word 6)) done) done)))))
 
   abbrev pub follow_copied : Low
   follow_copied =
@@ -856,7 +863,7 @@ mod _ (labels : List String) (transfers capacity : ℕ) where
 
   abbrev pub finish : Low
   finish =
-      set y (sum (reg new_start) (word (space capacity))) (
+      set y (value (reg new_end)) (
         set x (difference (reg y) (reg top)) (
           when (under (reg x) (word least_growth)) overflow done (
             set z (difference (reg top) (reg new_start)) (
