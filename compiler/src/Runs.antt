@@ -1,9 +1,8 @@
--- The memory at the start holds statics only, and what it means that a program ends with a good status.
+-- The memory at the start holds statics only.
 
 from Prim.Native.Nat use ℕ, ◌%◌
 from RattleDenotation.Context use Context, type_layout
 from RattleDenotation.Program use Program
-from RattleGuarantees.Guarantee use Claim, NoIo, usual_assumptions
 from RattleLanguage.Bytes use Bytes, end_of, overwrite, range
 from RattleLanguage.Layout use Layout
 from RattleLanguage.Options use all, bind
@@ -20,7 +19,7 @@ from native.Bool use eqb, ltb
 from native.List use length
 from std.Bool use Bool, false, not, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Option use Option, none, some
+from std.Option use Option, some
 from std.Path use refl, ◌≡◌
 
 abbrev pub is_static : Block → Bool
@@ -131,14 +130,3 @@ starts_static program placement =
     any_done AreStatic (add_statics program placement (λ _ _ _. some λ _. uninit) program.statics [])
       (λ _. add_statics program placement contents program.statics [])
       λ _. adds_statics program placement contents program.statics [] refl
-
--- The program ends, with a status that is good, and it does no IO.
-abbrev pub ends_with : (ℕ → Type 0) → Claim {0, 0}
-ends_with Good = record {
-  always = NoIo;
-  ensures = λ status _. Good status;
-  may_panic = false;
-  total = some usual_assumptions;
-  detaches = true;
-  limit = none;
-}

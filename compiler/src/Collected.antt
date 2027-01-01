@@ -3,25 +3,22 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
 from Prim.Native.String use String
 from BendMir.Code use Word, bits, cell, code, fields, label, nat, u32
-from BendMir.Copied use
-    Mid, Old, Plain, Renamed, Spaces, Used, from_also, mark, marked, moved_to, of_cell, plain, same_, seen_as
-from BendMir.Emit use
-    atom_number, first_space, header, known_labels, least_growth, number, one_deep, second_space, space, stack_floor, two_to_32
+from BendMir.Copied use Mid, Old, Plain, Renamed, Spaces, Used, mark, moved_to, of_cell, plain, same_
+from BendMir.Emit use atom_number, header, known_labels, least_growth, number, one_deep, space, stack_floor, two_to_32
 from BendMir.Encoded use Valid
 from BendMir.Index use Index
 from BendMir.Machine use Frame, Heap, Item, Slots, body, frame, item, one
-use BendMir.Machine
-from BendMir.Moves use Live, Map, mv, place
+from BendMir.Moves use Map, mv, place
 from BendMir.Paired use atom_small, no_less, yes_less
 from BendMir.Registers use Low, Memory, Regs, kind, limit, stack, top
 use BendMir.World
 use native.Bool
 from native.Bool use eqb, ltb
 from native.List use length
-from std.Bool use Bool, cond, false, false≢true, true
+from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
-from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Option use Option, none, none-ne-some, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- The scan has passed the stack up to `s`, and the new space up to `q`.

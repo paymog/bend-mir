@@ -2,11 +2,11 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from BendMir.Behaves use is_interrupted, are_octets
-from BendMir.Registers use
-    Cases, Leads, LeadsCase, Low, Memory, Regs, Request, ask, byte, calculate, change, closes, computed, divide, done,
-    fetch, gets_flags, gets_time, holds, input_byte, input_size, inside, kind, leave, measures, modulus, on, opens,
-    others, overflow, put, reads, reads_at, result, select, set, size, when, worth, write, writes, writes_at, wrong
-from RattleDenotation.Platform use Event, Exchange, SystemRequest, replied, requested
+from BendMir.Registers use Cases, Leads, LeadsCase, Low, Memory, Regs, Request, ask, byte, calculate, change, closes,
+    computed, divide, done, fetch, gets_flags, gets_time, holds, input_byte, input_size, inside, kind, leave, measures,
+    modulus, on, opens, others, overflow, put, reads, reads_at, result, select, set, when, worth, write, writes,
+    writes_at, wrong
+from RattleDenotation.Platform use Event, SystemRequest, replied, requested
 from RattleGuarantees.Calls use calls_of, count
 from RattleIntegers.Integer use ℤ, negsuc, pos
 from RattleLinux.SystemCalls use may_open

@@ -3,8 +3,7 @@
 from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
 from Prim.Native.String use String
 from BendMir.Base use base
-from BendMir.Bend use
-    Argument, Book, Evaluates, Quantity, Term, app, done, get, lab, live, many, once, ref, tup
+from BendMir.Bend use Argument, Book, Evaluates, Quantity, Term, app, done, get, lab, live, once, ref, tup
 from BendMir.Bits use add_32, bits, is_bits, mul_32, one_if, small_32, sub_32, worth, worth_of_bits
 from BendMir.Calls use Arguments, another, called, first, no_more, second
 from BendMir.Naturals use nat_argument, same_width
@@ -17,9 +16,9 @@ from BendMir.Words use
 from native.List use length
 from native.Nat use div-div-eq-div-mul, div-le_self
 from std.Bool use Bool, false, true
-from std.List use List, [], ◌∷◌
+from std.List use List, ◌∷◌
 from std.Option use some
-from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, ◌∙◌, ◌≡◌
 
 abbrev pub u32_term : ℕ → Term
 u32_term n = tup once (lab "U32") (tup once (word_of (bits n)) unit)

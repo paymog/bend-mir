@@ -1,24 +1,22 @@
 -- Facts about traces and lists of bytes that the driver's proof needs.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌≤◌
 from BendMir.Acts use byte_of, bytes_from, marks
-from BendMir.Behaves use
-    Replies, Reply, Request, are_octets, asks_again, at_once, call, exchange, fails, is_interrupted, octets, refused,
-    without_call
+from BendMir.Behaves use Replies, Reply, Request, are_octets, at_once, call, exchange, fails, is_interrupted, octets,
+    refused, without_call
 from BendMir.Calls use both
 from BendMir.Registers use Memory
 from RattleDenotation.Platform use Event, map_refused, replied, requested, spawn_refused
 from RattleIntegers.Integer use ℤ, negsuc
-from RattleLanguage.Options use all
 from RattleLinuxInputs.Inputs use Inputs
 use native.Bool
 from native.Bool use ltb
 use native.List
 from native.List use drop, get_or, length, take
-from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
+from std.Bool use cond, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
-from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
 
 pub grouped : {A : Type 0} (a b c : List A) → (a ++ b) ++ c ≡ a ++ (b ++ c)
 grouped [] b c = refl

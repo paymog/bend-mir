@@ -5,8 +5,7 @@ from Prim.Native.String use String
 from BendMir.Code use Code, Word
 from BendMir.Collected use nowhere, passed
 from BendMir.Copied use Old, plain
-from BendMir.Emit use
-    collector, copy_word, finish, first_space, header, known_labels, least_growth, one_deep, restore_from, save_from,
+from BendMir.Emit use copy_word, finish, first_space, header, known_labels, least_growth, restore_from, save_from,
     save_transfers, scan_block, second_space, space, stack_floor, two_to_32, usual_growth
 from BendMir.Index use Index
 from BendMir.Machine use Frame, Heap
@@ -21,12 +20,11 @@ use BendMir.Scanned
 use BendMir.Simulation
 use BendMir.World
 use native.Bool
-from native.Bool use eqb, ltb
+from native.Bool use ltb
 from native.List use length
 from std.Bool use Bool, cond, false, false≢true, true
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
-from std.Option use some
+from std.Logic use inl
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ---- Loops over the transfers

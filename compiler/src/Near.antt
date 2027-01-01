@@ -2,7 +2,7 @@
 
 from Prim.Native.Nat use suc, zero, ℕ
 from Prim.Native.String use String
-from BendMir.Bend use Book, Term, get, same
+from BendMir.Bend use Book, get, same
 from BendMir.Index use Index, bucket, fork, index_of, insert, is_before, near, split_up, those_after, those_before
 from BendMir.Operators use same_is
 from native.Bool use leb

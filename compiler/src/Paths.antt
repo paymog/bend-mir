@@ -1,20 +1,19 @@
 -- A program whose `main` works on one array and asks Linux keeps its claim, whatever address the array gets.
 
-from Prim.Native.Nat use max, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from BendMir.Acts use Filled, Gives, Takes, asked, byte_of, bytes_from, first_of, marks, room_for
-from BendMir.Array use
-    Holds, Placed, SeesAll, array_block, array_loads, array_stores, bytes_of, extended, get_last, limit,
+from BendMir.Array use Holds, Placed, SeesAll, array_block, array_loads, array_stores, bytes_of, extended, limit,
     recorded, stored
 from BendMir.Behaves use are_octets, calls_return, is_interrupted
 from BendMir.Buffers use holds_byte, run_loads
-from BendMir.Called use answers, begins, found, name_of, open_call, operands, place, row_at, the_world
+from BendMir.Called use answers, begins, found, name_of, open_call, operands, row_at, the_world
 from BendMir.Calls use both as split_and
 from BendMir.Registers use Request, change, size
 from BendMir.Runs use AreStatic, IfDone, is_static, starts_static
 from RattleContracts.Link use Loads, may_start
 from RattleDenotation.Operations use
     Request as Asked, RequestAnswer, abort, await_reply, for_frame, on_memory, on_world, plain, reserve, system_call
-from RattleDenotation.Platform use Event, Exchange, OpenCall, calls_in, map_refused, replied, requested
+from RattleDenotation.Platform use Event, OpenCall, calls_in, map_refused, replied, requested
 from RattleDenotation.Program use Program, enter
 from RattleGuarantees.Calls use calls_of, count
 from RattleGuarantees.Guarantee use Assumptions, Claim, IsCorrect, MayEndAs, calls_at, main_call, may_block
@@ -23,7 +22,7 @@ from RattleLanguage.Bytes use Bytes, digits, in_range, overwrite, range
 from RattleLanguage.MemoryOp use find_static, load, map_pages, store
 from RattleLanguage.Options use all, any, bind
 from RattleLanguage.Syntax use StaticId, heap_overflow, i64, u8
-from RattleLanguage.Target use Target, x86_64
+from RattleLanguage.Target use x86_64
 from RattleLanguage.Value use Byte, Pointer, Value, byte, no_provenance, fits, uninit
 from RattleLinux.SystemCalls use linux_calls
 from RattleMachine.Fairness use HasTurn, IsFair, NeverHalts, Run, is_runnable, mover

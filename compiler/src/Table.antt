@@ -1,6 +1,6 @@
 -- Every block is where the emitter says it is.
 
-from Prim.Native.Nat use max, suc, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Prim.Native.String use String
 from BendMir.Bend use Book, same
 from BendMir.Blocks use AllRight, code_of, exists_in, exists_is
@@ -16,17 +16,16 @@ from BendMir.Index use Index, index_of, near
 from BendMir.Near use Thinned, dropped, kept, near_kept, nothing_left
 from BendMir.Operators use same_is
 from BendMir.Acts use Acts, ActsCase, Later
-from BendMir.Registers use Cases, Leads, Low, Memory, Post, Regs, kind, on, others
+from BendMir.Registers use Cases, Low, Memory, Regs, on, others
 from RattleDenotation.Platform use Event
 from RattleLinuxInputs.Inputs use Inputs
-use BendMir.Simulation
 use BendMir.World
 use native.Bool
 use native.Nat
 from native.Bool use eqb, leb
 from native.List use length
 from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
-from std.List use List, [], ◌++◌, ◌∷◌
+from std.List use List, [], ◌∷◌
 from std.Logic use ◌≢◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 

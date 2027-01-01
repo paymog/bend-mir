@@ -2,7 +2,7 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from BendMir.Acts use Filled, byte_of, bytes_from
-from BendMir.Array use Holds, Placed, array_block, get_last, outside, set_last, within
+from BendMir.Array use Holds, array_block, get_last, set_last, within
 use BendMir.Calls
 from BendMir.Behaves use are_octets
 from BendMir.Registers use Memory, size
@@ -15,14 +15,13 @@ from RattleMemory.Memory use Block, pointer_into
 from RattleMemory.Result use done
 from RattleMachine.World use sent_numbers
 use native.Bool
-use native.Nat
 from native.Nat use div-div-eq-div-mul, pow-succ'
 from native.Bool use eqb, leb, ltb
 from native.List use get_or, length
 from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌, ◌||◌
 from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
-from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 -- ---- Digits
 

@@ -3,7 +3,7 @@
 from Prim.Native.Nat use bit_and, bit_or, bit_xor, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from BendMir.Array use bytes_of, limit
 from BendMir.Registers use Arithmetic, adds, ands, computed, modulus, multiplies, ors, subtracts, xors
-from RattleIntegers.Integer use eqb_ℤ, ltb_ℤ, negsuc, pos, ℤ, ◌%ℤ◌, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌, ◌/ℤ◌
+from RattleIntegers.Integer use eqb_ℤ, ltb_ℤ, negsuc, pos, ℤ, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌, ◌/ℤ◌
 from RattleLanguage.Bytes use digits, read_digits
 from RattleLanguage.Operators use bitwise, wrap
 from RattleLanguage.Syntax use i64, u32, u64, u8

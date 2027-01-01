@@ -1,13 +1,11 @@
 -- The values that a whole program goes through, from one request to the next.
 
-from Prim.Native.Nat use ℕ, ◌%◌
+from Prim.Native.Nat use ℕ
 from Prim.Native.String use String
-from BendMir.Behaves use
-    Reply, Replies, Request, Runs, asks, exit_term, exits, is_supported, are_words, list_term, number_of,
-    reply_term, request_term, unit
-from BendMir.Bend use Book, Evaluates, Term, app, is_value, lab, once, ref, tup
+from BendMir.Behaves use Reply, Replies, Request, Runs, asks, exit_term, exits, list_term, number_of, reply_term,
+    request_term, unit
+from BendMir.Bend use Book, Evaluates, Term, is_value, once, ref, tup
 from BendMir.Big use all_fit
-from BendMir.Calls use both as split_and
 from BendMir.Code use all_usable
 from BendMir.Effects use with_base
 from BendMir.Env use Gives, One, Value, bare, both, label, number, unit_value
@@ -17,9 +15,9 @@ from BendMir.Same use Same, alive_of, same_label, same_pair
 from BendMir.Simulate use beside, boxed, number_same, pair_same, same_number, same_unit, unit_same, word_is_value
 from RattleDenotation.Platform use Event
 from RattleLinuxInputs.Inputs use Inputs
-from std.Bool use cond, true
+from std.Bool use true
 from std.List use List, [], ◌∷◌
-from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
 
 abbrev pub list_value : List ℕ → Value
 list_value [] = both (label "Nil") unit_value

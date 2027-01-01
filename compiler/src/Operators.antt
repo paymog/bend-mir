@@ -1,6 +1,6 @@
 -- What each operator takes and gives. Terms, values and machine words share this.
 
-from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
 from Prim.Native.String use String
 from BendMir.Bend use same
 from BendMir.Code use
@@ -12,10 +12,10 @@ from native-text.TextEquality use path_by_compare
 from native.Bits use bit_and-div-two-pow, bit_or-div-two-pow, bit_xor-div-two-pow
 from native.Bool use ltb, ltb-eq-true_iff
 from native.Nat use div-le_self, mod-le
-from std.Bool use Bool, cond, false, false≢true, true
+from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌∷◌
-from std.Option use some, none, none-ne-some, some-injective
-from std.Path use ap, refl, ◌∙◌, subst, sym, ◌≡◌
+from std.Option use some, none-ne-some, some-injective
+from std.Path use ap, refl, ◌∙◌, subst, ◌≡◌
 
 pub data Shape : Type 0 where
   a_u32 a_nat : Shape

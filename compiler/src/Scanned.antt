@@ -10,8 +10,8 @@ use BendMir.Emit
 from BendMir.Moves use Map
 from BendMir.Paired use no_equal, no_less, yes_equal, yes_less
 from BendMir.Pieces use on_test
-from BendMir.Registers use
-    Leads, Low, Memory, Post, Reg, Regs, block, change, kind, put as assign, reg, size, slot, stack, sum, top, word, x, y, z
+from BendMir.Registers use Leads, Low, Memory, Post, Regs, block, change, kind, put as assign, reg, size, slot, stack,
+    sum, top, word, x, y, z
 use native.Bool
 from native.Bool use eqb, ltb
 from std.Bool use Bool, cond, false, false≢true, true

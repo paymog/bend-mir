@@ -1,9 +1,8 @@
 -- What the register code for an operator does, on words.
 
-from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Prim.Native.String use String
 from BendMir.Bend use is_quantity, same
-from BendMir.Calls use both
 from BendMir.Code use
     Operator, Word, add_nats, bits, both_bits, cell, code, compare, compare_nats, divide_nats, either_bits, fields, from_nat,
     halve, label, left_of_nats, meet, minus, multiply_nats, nat, nat_limit, other_bits, plus, quotient, remainder,
@@ -16,7 +15,7 @@ from BendMir.Machine use Made, calculate, made, made_from, makes, met, nat_made,
 from BendMir.Operators use Answer, Shape, a_nat, a_u32, comparison, gives_nat, gives_nothing, gives_order, gives_u32, in_range, left, result,
     right, same_is, small_left, small_over, small_wrapped
 from BendMir.Paired use less_by, no_less, yes_less
-from BendMir.Pieces use Kept, is_in, kept_put, made_in, on_test, put_there, slot_in
+from BendMir.Pieces use Kept, kept_put, made_in, on_test, put_there, slot_in
 from BendMir.Registers use
     Leads, Low, Memory, Post, Reg, Regs, difference, divide, done, equal, kind, low_bits, modulus, overflow, power, product,
     put, reg, same_reg, set, size, slot, sum, under, value, when, word, x, y, z

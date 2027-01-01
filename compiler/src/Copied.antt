@@ -8,9 +8,9 @@ from BendMir.Paired use no_equal, yes_equal
 from BendMir.Registers use Memory, change, kind
 use native.Bool
 from native.Bool use eqb
-from std.Bool use Bool, cond, false, false≢true, true
+from std.Bool use Bool, cond, false, true
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
-from std.Option use none, some, some-injective
+from std.Option use some, some-injective
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 abbrev pub Plain : ℕ → Type 0

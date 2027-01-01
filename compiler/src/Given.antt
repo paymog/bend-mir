@@ -3,7 +3,8 @@
 from Prim.Native.Nat use ◌*◌, ◌%◌, suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Prim.Native.String use String
 from BendMir.Bend use Term
-from BendMir.Code use Atom, deepest, Word, bits, cell, code, fields, in_a_cell, is_unit, label, nat, pack, u32, unit_word, word
+from BendMir.Code use Atom, deepest, Word, bits, cell, code, fields, in_a_cell, is_unit, label, nat, pack, u32,
+    unit_word
 from BendMir.Emit use first_space, new_cell, index_from, is_label, known, known_labels, label_number, number, one_deep, split_body, stack_floor
 from BendMir.Encoded use Valid, ValidAtom
 from BendMir.Env use Value, both, unit_value
@@ -28,7 +29,7 @@ from native.Bool use eqb
 from native.List use length
 from std.Bool use Bool, false, false≢true, true
 from std.List use ◌∷◌, List, [], ◌++◌
-from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Option use Option, none, none-ne-some, some
 from std.Logic use ◌≢◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 

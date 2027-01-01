@@ -27,7 +27,7 @@ from BendMir.Machine use
 from BendMir.Operators use
     Answer, Shape, a_nat, a_u32, gives_nat, gives_nothing, gives_order, gives_u32, in_range, is_answer, left, real_one,
     real_two, result, right
-from BendMir.Packing use number_word, word_for
+from BendMir.Packing use number_word
 from BendMir.Represents use
     for_word, Later, Rep, RepAll, RepEnv, RepSlot, and_later, at_once, entering, grown, grown_size,
     grows_more, is_set, is_there, is_whole, keep_all, keep_env, label_word, lift, lift_env,

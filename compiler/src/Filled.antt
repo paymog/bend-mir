@@ -7,7 +7,7 @@ use native.Bool
 from native.Bool use eqb, leb, ltb
 from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
 from std.List use List, [], ◌∷◌
-from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Path use refl, subst, sym, ◌≡◌
 
 -- No range ends before it begins.
 abbrev pub Tidy : Ranges → Type 0

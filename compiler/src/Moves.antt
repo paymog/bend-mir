@@ -1,7 +1,7 @@
 -- A collection gives objects new addresses. A word with an address in the machine's memory stands for a
 -- word of the block machine, whose heap has no collector.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌%◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌/◌, ◌%◌
 from Prim.Native.String use String
 from BendMir.Arithmetic use each
 from BendMir.Bend use same
@@ -17,8 +17,8 @@ from BendMir.Operators use Answer, Shape, a_nat, a_u32, gives_nat, gives_nothing
 from BendMir.Pieces use Right
 use native.Bool
 from native.Bool use eqb, ltb
-from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
-from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- The object that is at an address.

@@ -1,6 +1,6 @@
 -- The main loop runs the block of its number, again and again, until the program leaves.
 
-from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌≤◌
 from BendMir.Acts use Acts, Later, marks
 from BendMir.Array use Placed
 from BendMir.Inputs use HasInputs
@@ -10,8 +10,8 @@ from BendMir.Paths use Fine, silent
 from BendMir.Registers use Cases, Memory, Regs, are_low, block, lower_cases
 from BendMir.Table use acts_arm, arm_of
 from BendMir.Wide use byte_fits
-from RattleDenotation.Denotation use
-    Flow, after_iteration, and_then, normally, or_fault, returned_value, returning, run_arms, run_body
+from RattleDenotation.Denotation use Flow, after_iteration, and_then, normally, or_fault, returned_value, returning,
+    run_body
 from RattleDenotation.Expressions use Locals
 from RattleDenotation.Operations use Call, Op
 from RattleDenotation.Platform use Event

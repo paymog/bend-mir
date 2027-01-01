@@ -3,9 +3,8 @@
 -- Bend's effects are requests, each with a function for the reply. A program `Runs` if it ends whatever
 -- Linux replies. Its evaluation then says which traces a process may have.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌<◌
-from Prim.Native.String use String
-from BendMir.Bend use Book, Evaluates, Term, app, is_value, lab, once, ref, tup
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌+◌, ◌<◌
+from BendMir.Bend use Book, Evaluates, Term, app, is_value, lab, once, tup
 from BendMir.Big use all_fit
 from BendMir.Numbers use u32_term
 from BendMir.Registers use modulus

@@ -1,27 +1,25 @@
 -- What Bend's definitions of the operators give, as one theorem for all of them.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌
+from Prim.Native.Nat use suc, zero, ℕ
 use Prim.Native.Nat.compare
 from Prim.Native.String use String
 from BendMir.Base use base
-from BendMir.Bend use Book, Evaluates, Quantity, Term, app, done, efq, erased, get, is_value, lab, live, once, ref, tup
+from BendMir.Bend use Book, Evaluates, Quantity, Term, app, done, efq, erased, get, is_value, live, ref, tup
 from BendMir.Code use Operator, operator_of, operators, unaries, unary_of
 from BendMir.Compared use cmp_u32
 from BendMir.Division use div_u32, mod_u32
-from BendMir.Naturals use
-    add_gives, cmp_gives, couple, div_gives, divmod_gives, double_gives, mod_gives, mul_gives, order, order_term, sub_gives
+from BendMir.Naturals use add_gives, cmp_gives, div_gives, double_gives, mod_gives, mul_gives, order, order_term,
+    sub_gives
 from BendMir.Numbers use
     add_u32, and_u32, down_u32, from_nat_u32, mul_u32, or_u32, shift_down_u32, shift_up_u32, sub_u32, to_nat_u32,
     u32_term, up_u32, xor_u32
 from BendMir.Operators use
     Answer, Shape, a_nat, a_u32, above_named, below_named, comparison, gives_nat, gives_nothing, gives_order, gives_u32, in_range, left, looked,
     result, right
-from BendMir.Words use unit, value_width, value_word, width, word_of
-from native.Bool use ltb
-from std.Bool use cond, true
-from std.List use List, [], ◌∷◌
+from BendMir.Words use unit, value_width, value_word, width
+from std.Bool use true
 from std.Option use some
-from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Path use refl, subst, ◌∙◌, ◌≡◌
 
 abbrev pub term_of : Shape → ℕ → Term
 term_of a_u32 n = u32_term n

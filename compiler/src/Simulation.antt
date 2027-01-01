@@ -7,20 +7,18 @@ from BendMir.Code use
     Code, Packed, Ranges, Slot, Target, Word, add, all_in, apart, bits, broken, call, cell, choose, close, closure, code,
     count_up, fields, function, give, has, in_a_cell, is_new, is_reachable, is_set, is_sound, jump, label, nat, operate,
     pack, pair, put, ranges, split, stuck, too_large, u32, used, word
-from BendMir.Emit use
-    Fact, Facts, all_valid, block_of_arguments, block_of_closure, block_of_return, collector, emit, entry_of, fact, first_space, go,
-    header, inner, is_fixed, is_label, is_pair, is_valid, known_labels, label_number, least_growth, load_all, most_needs,
-    most_transfers, needs, number, pass, push, receive, somes, stack_floor, store_all, two_to_32, with_room
+from BendMir.Emit use Fact, Facts, all_valid, collector, emit, entry_of, fact, first_space, go, header, inner, is_fixed,
+    is_label, is_pair, is_valid, known_labels, label_number, least_growth, load_all, most_needs, most_transfers, needs,
+    number, push, receive, somes, stack_floor, two_to_32, with_room
 from BendMir.Encoded use Valid, valid
-from BendMir.Filled use Tidy, add_new, add_old, all_has, new_differs, ranges_has, tidy_add, tidy_ranges, up_to
+from BendMir.Filled use all_has, new_differs, ranges_has, tidy_add, tidy_ranges, up_to
 from BendMir.Index use Index, near
-from BendMir.Machine use
-    splits, pairs, both_items, unpack, Ends, Frame, Heap, Item, Made, Next, Slots, State, all_arguments,
-    all_captures, argument, body, captured, closed, fields_of, finishes, first_of, frame, full,
-    goes, grow, heap, in_closure, in_order, is_the_label, item, makes, one, set, state, step, too_many, two, untyped, wrong
+from BendMir.Machine use splits, pairs, both_items, unpack, Ends, Frame, Heap, Item, Made, Next, Slots, State,
+    all_arguments, all_captures, body, captured, closed, fields_of, finishes, first_of, frame, full, goes, grow,
+    in_closure, in_order, is_the_label, item, makes, one, set, state, step, too_many, two, untyped, wrong
 from BendMir.Moves use FixedFact, Live, Map, mv, mv_both, mv_packed, place
 from BendMir.Paired use less_by, no_equal, no_less, yes_equal, yes_less
-from BendMir.Pieces use Kept, Right, is_in, kept_put, made_in, on_test, put_there, same_slot
+from BendMir.Pieces use Kept, Right, is_in, kept_put, made_in, on_test, put_there
 from BendMir.Registers use
     Leads, Low, Memory, Post, Reg, Regs, block, change, kind, limit, put as assign, same_reg, size, slot, stack, top,
     transfer, x, y, z
@@ -39,7 +37,7 @@ from native.List use length
 from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌≢◌
-from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Option use Option, none, none-ne-some, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 first_bound : (a b c : ℕ) → max a b ≤ c → a ≤ c

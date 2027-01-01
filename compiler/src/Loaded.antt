@@ -1,6 +1,6 @@
 -- Linux's loader puts the arguments and the environment where the program looks for them.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from BendMir.Acts use part_of
 from BendMir.Inputs use HasInputs
 from BendMir.Emit use crate_of, limits
@@ -16,15 +16,15 @@ from RattleTriples.Locations use offset_by
 from RattleLinuxInputs.Inputs use Inputs, input_bytes, terminated
 from RattleDenotation.Context use Context, type_layout
 from RattleDenotation.Program use Program
-from RattleLanguage.Bytes use Bytes, digits, from_offset, in_range, number_bytes, overwrite, range
+from RattleLanguage.Bytes use Bytes, digits, from_offset, number_bytes, overwrite, range
 from RattleLanguage.Layout use Layout
 from RattleLanguage.Layout.Shapes use aggregate_layout, array_shape, elements, encode_fields
 from RattleLanguage.Options use all, bind, only_if
 from RattleLanguage.Proofs.Bytes use
     overwrite_inside, overwrite_outside, read_written_number, read_written_provenance, same_type_iff
 from RattleLanguage.Syntax use Constant, Function, Static, StaticId, Ty, u8
-from RattleLanguage.Target use Target, address_space, little_endian, max_type_size, x86_64
-from RattleLanguage.Types use Concrete, Declarations, array_of
+from RattleLanguage.Target use address_space, little_endian, max_type_size, x86_64
+from RattleLanguage.Types use Concrete, Declarations
 from RattleLanguage.Value use
     Pointer, Value, Values, aggregate, fits, no_provenance, ptr, to_bits, to_block, to_values, uninit
 from RattleMachine.Statics use Placement, add_static, add_statics, initial_memory, value_of_constant

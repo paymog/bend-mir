@@ -7,7 +7,7 @@ from BendMir.Acts use
 from BendMir.Bend use Book, Term
 use BendMir.Calls
 use BendMir.Code
-from BendMir.Code use Code, Word, cell, closure, in_a_cell, is_unit, jump, label, pack, u32
+from BendMir.Code use Code, Word, closure, in_a_cell, jump, pack, u32
 from BendMir.Emit use
     call_linux, collector, continue_with, dispatch, first_space, gather_bytes, known, known_labels, least_growth, list_bytes,
     new_cell, one_deep, pad_word, split_body, two_to_32, with_room
@@ -24,14 +24,13 @@ from BendMir.Index use Index
 from BendMir.Machine use Ends, Frame, Heap, Slots, state
 from BendMir.Moves use Map
 from BendMir.Pieces use Kept, is_in, kept_put, kept_through, on_test, same_register
-from BendMir.Registers use
-    Leads, Low, Memory, Post, Reg, Regs, block, done, holds, inside, kind, limit, modulus, put as assign, reg, same_reg, size, slot,
-    stack, top, transfer, when, x, y, z
+from BendMir.Registers use Leads, Low, Memory, Reg, Regs, block, done, inside, kind, limit, modulus, put as assign, reg,
+    same_reg, size, slot, stack, top, transfer, when, x, y, z
 use BendMir.Registers
 from BendMir.Represents use Rep
 use BendMir.Simulation
-from BendMir.Traces use
-    dropped_at, empty, full_of, grouped, marks_more, nothing_more, octet_at, octets_length, same_bytes, some_reply, taken_at, taken_octets
+from BendMir.Traces use dropped_at, empty, full_of, grouped, marks_more, nothing_more, octet_at, same_bytes, some_reply,
+    taken_at, taken_octets
 use BendMir.Values
 from BendMir.Values use list_value, reply_value
 use BendMir.World
@@ -48,7 +47,7 @@ from RattleLinuxInputs.Inputs use Inputs
 from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
-from std.Option use Option, none, none-ne-some, some
+from std.Option use none, none-ne-some, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 drop_next : (k : ℕ) (ns : List ℕ) → k < length ns → drop k ns ≡ get_or ns k 0 ∷ drop (suc k) ns

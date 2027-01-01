@@ -1,18 +1,18 @@
 -- From the first instruction to the last: the program's body runs well.
 
-from Prim.Native.Nat use max, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Prim.Native.String use String
-from BendMir.Acts use Acts, Later, acts, marks, part_of
+from BendMir.Acts use Acts, Later, acts, part_of
 from BendMir.Array use Placed
 from BendMir.Behaves use Did, Runs
 from BendMir.Bend use Book, Term
 from BendMir.Blocks use AllRight, code_of, exists_in, exists_is
 from BendMir.Calls use both
 from BendMir.Code use Word, closure, jump, nothing
-from BendMir.Emit use
-    Entries, Routine, after_blocks, all_blocks, all_small, begin, begins_with, cases_of, entries_from, entry_of, first_routine,
-    first_space, fits_machine, header, is_among, is_closed, known_labels, least_growth, most as most_of, most_transfers, program_body,
-    routines_valid, slots_of, stack_floor, transfers_of, two_to_32, usual_growth
+from BendMir.Emit use Routine, after_blocks, all_blocks, all_small, begin, begins_with, cases_of, entries_from,
+    entry_of, first_routine, first_space, fits_machine, header, is_among, is_closed, known_labels, least_growth,
+    most as most_of, most_transfers, program_body, routines_valid, slots_of, stack_floor, transfers_of, two_to_32,
+    usual_growth
 from BendMir.Encoded use same_itself, starts
 from BendMir.Env use One, Value
 from BendMir.Index use Index, index_of, near
@@ -21,7 +21,6 @@ from BendMir.Lowered use Does
 from BendMir.Loop use Running, allowed, enters, leaving
 from BendMir.Machine use Ends, Heap, Slots, empty, item, state
 from BendMir.Moves use Map
-from BendMir.Operators use same_is
 from BendMir.Registers use
     Cases, Leads, Low, Memory, Regs, are_low, block, change, is_low, kind, limit, modulus, stack, top, transfer
 from BendMir.Represents use Rep
@@ -46,7 +45,7 @@ from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌≢◌
 from std.Option use none, none-ne-some, some
-from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 abbrev zeros : Regs
 zeros _ = 0

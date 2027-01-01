@@ -3,9 +3,8 @@
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌
 from Prim.Native.String use String
 from BendMir.Base use base
-from BendMir.Bend use
-    Argument, Book, Evaluates, Quantity, Term, app, done, erased, get, is_value, lab, live, many, once,
-    ref, spine, tup
+from BendMir.Bend use Argument, Book, Evaluates, Quantity, Term, app, done, get, is_value, lab, live, once, ref, spine,
+    tup
 from BendMir.Bits use bits, one_if, worth, worth_of_bits
 from BendMir.Calls use Arguments, another, called, no_more
 from BendMir.Numbers use u32_argument, u32_term

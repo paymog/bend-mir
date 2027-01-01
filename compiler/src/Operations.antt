@@ -1,21 +1,20 @@
 -- Bend's other operations on words: bit by bit, shifts, one more, and the number that a word holds.
 
-from Prim.Native.Nat use bit_and, bit_or, bit_xor, max, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, max, min, suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌
 from Prim.Native.String use String
 from BendMir.Base use base
-from BendMir.Bend use Book, Evaluates, Term, app, done, erased, get, is_value, lab, many, once, ref, tup
-from BendMir.Bits use one_if, power, worth, worth_small
-from BendMir.Calls use another, called, no_more, second, first, unused
-from BendMir.Naturals use couple, coupled, double_gives, nat_argument, same_width, succ
-from BendMir.Words use
-    and_gives, bit, data_width, data_word, fields, one_bit, or_gives, put_bit, unit, value_width, value_word,
-    width, width_argument, word_argument, word_of, xor, xor_gives
+from BendMir.Bend use Book, Evaluates, Term, app, done, get, once, ref
+from BendMir.Bits use one_if, power, worth
+from BendMir.Calls use another, called, no_more, unused
+from BendMir.Naturals use couple, double_gives, same_width, succ
+from BendMir.Words use and_gives, bit, data_width, fields, one_bit, or_gives, put_bit, value_word, width,
+    width_argument, word_argument, word_of, xor, xor_gives
 from native.Bits use bit_and_step, bit_or_step, bit_xor_step
 from native.List use length
 from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Option use some
-from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 abbrev pub both : Bool → Bool → Bool
 both x y = x && y

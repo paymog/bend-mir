@@ -1,6 +1,6 @@
 -- What block code does, on a heap of words and a stack of frames.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌
 from Prim.Native.String use String
 from BendMir.Bend use is_quantity, meet as lower, same
 from BendMir.Code use

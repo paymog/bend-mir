@@ -1,25 +1,24 @@
 -- What the machine's memory holds while it runs a state of the block machine.
 
-from Prim.Native.Nat use max, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Prim.Native.String use String
 from BendMir.Code use
     Code, Ranges, Word, apart, broken, call, choose, close, give, is_sound, jump, operate, pair, put, split, stuck
-from BendMir.Emit use
-    all_valid, block_of_arguments, block_of_closure, block_of_return, first_space, header, inner, known_labels, least_growth,
-    most_needs, most_transfers, needs, number, second_space, space, stack_floor, two_to_32
+from BendMir.Emit use all_valid, block_of_arguments, block_of_closure, block_of_return, first_space, header, inner,
+    least_growth, most_needs, most_transfers, needs, number, second_space, space, stack_floor, two_to_32
 from BendMir.Encoded use Valid
 from BendMir.Filled use Tidy
 from BendMir.Index use Index
 from BendMir.Machine use Frame, Heap, Item, Slots, body, frame, grow, heap, item, one
 use BendMir.Machine
-from BendMir.Moves use Live, LiveAtom, Map, mv, mv_atom, place
+from BendMir.Moves use Live, Map, mv, place
 from BendMir.Paired use no_less, yes_less
 from BendMir.Registers use Low, Memory, Regs, kind, limit, stack, top
 use native.Bool
-from native.Bool use eqb, ltb
+from native.Bool use eqb
 from native.List use length
-from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
-from std.List use List, [], ◌++◌, ◌∷◌
+from std.Bool use Bool, cond, false, false≢true, true
+from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, none-ne-some, some, some-injective
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌

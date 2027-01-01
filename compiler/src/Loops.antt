@@ -3,14 +3,12 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌≤◌
 from Prim.Native.String use String
 from BendMir.Calls use both
-from BendMir.Code use Code, Ranges, Slot, Word, add, all_in, cell, has, is_new, is_set, nothing, used
-from BendMir.Emit use
-    Fact, Facts, fact, is_fixed, known_labels, load_all, number, pass, receive, store_all
-from BendMir.Encoded use Valid, valid
+from BendMir.Code use Ranges, Slot, Word, add, all_in, cell, has, is_new, is_set, nothing, used
+from BendMir.Emit use Fact, Facts, fact, load_all, pass, receive, store_all
 from BendMir.Filled use Tidy, add_new, add_old, add_one
 from BendMir.Index use Index
 from BendMir.Machine use Slots, all_arguments, argument, in_order, set
-from BendMir.Moves use FixedFact, Live, Map, fixed_word, mv
+from BendMir.Moves use FixedFact, Map
 from BendMir.Paired use no_equal, yes_equal, yes_less
 from BendMir.Pieces use Kept, Right, kept_put, same_slot
 from BendMir.Registers use
@@ -21,10 +19,10 @@ use BendMir.World
 use native.Bool
 from native.Bool use eqb, ltb
 from native.List use length
-from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
-from std.List use List, [], ◌++◌, ◌∷◌
+from std.Bool use Bool, cond, false, false≢true, true
+from std.List use List, [], ◌∷◌
 from std.Logic use ◌≢◌
-from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Option use none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 mod _ (labels : List String) (capacity transfers : ℕ) (small : capacity ≤ kind) (entries : Index (ℕ × ℕ))

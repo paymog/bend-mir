@@ -3,8 +3,8 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌
 from Prim.Native.String use String
 from BendMir.Base use base
-from BendMir.Bend use
-    Book, Evaluates, Quantity, Term, app, done, erased, get, is_value, lab, lett, lets, live, bound, is_data, step, substitute, under, var, many, once, ref, tup, ann, unannotate, in_let
+from BendMir.Bend use Book, Evaluates, Quantity, Term, app, done, erased, get, is_value, lab, lett, lets, live, bound,
+    is_data, step, substitute, under, var, many, once, ref, tup, unannotate, in_let
 from BendMir.Bits use bits, is_bits, one_if, small_32, worth, worth_of_bits
 from BendMir.Calls use Arguments, and_then, another, argument, by_step, called, first, no_more, second, unused
 from BendMir.Compared use cmp_u32

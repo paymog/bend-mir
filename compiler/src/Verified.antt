@@ -1,6 +1,6 @@
 -- Every program that the compiler accepts is verified, in the one statement that Rattle's backends need.
 
-from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌
+from Prim.Native.Nat use ℕ, ◌*◌
 from Prim.Native.String use String
 from BendMir.Accepted use program_typed
 from BendMir.Array use limit

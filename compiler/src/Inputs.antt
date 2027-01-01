@@ -1,6 +1,6 @@
 -- The three statics that hold a program's arguments and environment, as the program reads them.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌
 from BendMir.Acts use part_of
 from BendMir.Registers use size
 from RattleLanguage.Bytes use Bytes, read_digits, read_provenance

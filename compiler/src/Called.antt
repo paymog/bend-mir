@@ -1,8 +1,8 @@
 -- What Linux's nine calls do to the machine's world, when their bytes are in the array.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
 from Prim.Native.String use String
-from BendMir.Acts use Filled, Gives, Succeeds, Takes, asked, byte_of, bytes_from, first_of, room_for
+from BendMir.Acts use Filled, Gives, Takes, asked, bytes_from, first_of, room_for
 use BendMir.Calls
 from BendMir.Registers use Memory, Request, closes, gets_flags, gets_time, measures, opens, reads, reads_at, writes, writes_at
 from BendMir.Array use SeesAll, array_block, extended, recorded
@@ -13,7 +13,7 @@ from RattleMachine.History use History
 use RattleMachine.World
 from RattleMachine.World use World, fill_buffers, send_buffers, start_call
 from RattleMemory.Memory use Block
-from RattleMemory.Result use Result as Outcome, assume, done, impossible, require, required, ◌>>=◌, ◌>>◌
+from RattleMemory.Result use Result as Outcome, done, impossible, require, required, ◌>>=◌, ◌>>◌
 from RattleLanguage.Value use uninit
 from RattleCallTable.Abi.Sysno use Sysno
 from RattleCallTable.Linux.External.Signature use Param, Result
@@ -39,16 +39,15 @@ from native.List use drop
 from RattleLanguage.Syntax use u32, u64
 from RattleLanguage.Value use Pointer, Value, int, ptr
 from RattleLinux.Proofs use call_table
-from RattleLinux.SystemCalls use by_row, linux_calls, may_open
+from RattleLinux.SystemCalls use by_row, linux_calls
 from RattleMemory.Memory use pointer_into
 use native.Bool
-use native.Nat
 from native.Bool use eqb, leb, ltb
-from native.List use get_or, length
-from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
+from native.List use length
+from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Option use Option, none, some
-from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Option use Option, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 abbrev pub name_of : Request → String
 name_of writes = "write"
