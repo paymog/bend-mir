@@ -1753,7 +1753,7 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) (fe
         good (suc (suc (suc (suc s)))) never = absurd (false≢true (sym (beyond (suc (suc (suc (suc s)))) (omega)) ∙ never))
 
     -- Every program can end.
-    can_end : {t : Term} (runs : Runs input book t) → (status : ℕ) × (events : List Event) × Did input book runs status events
+    pub can_end : {t : Term} (runs : Runs input book t) → (status : ℕ) × (events : List Event) × Did input book runs status events
     can_end (Runs.exits _ n _ _ _) = (n % 256, [], (refl, refl))
     can_end (Runs.asks _ q _ _ _ _ _ each) =
         let it = some_reply input q in

@@ -83,7 +83,7 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
     abbrev LeavesHere : (Flow → Computation) → Type 0
     LeavesHere = Leaves declarations transfers slots capacity input Whole most statics address known
 
-    main_leaves : LeavesHere leaving
+    pub main_leaves : LeavesHere leaving
     main_leaves status less = rw (byte_fits status less) refl
 
     turned_leaves : LeavesHere turned
