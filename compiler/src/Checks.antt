@@ -5,7 +5,7 @@ from BendMir.Array use limit
 from BendMir.Calls use both
 from BendMir.Registers use
     ands, ask, bound, byte, byte_at, call_of, closes, divide, gets_flags, gets_time, input_byte, input_size, leave, measures, opens, ors,
-    power, product, reads, reads_at, shifted, writes, writes_at, xors, Request,
+    power, product, reads, reads_at, entropy, sleeps, shifted, writes, writes_at, xors, Request,
     Arithmetic, Cases, Expr, adds, multiplies, subtracts, Low, Reg, Source, Test, are_low,
     calculate, difference, done, equal, fetch, from, high_bits, inside, is_expr, is_low, is_reg,
     is_source, is_test, local, low_bits, lower, lower_cases, on, others, overflow, reg, rvalue,
@@ -80,6 +80,8 @@ mod _ (site : Site) (result : Open) (locals : List Open) (found : Local → Opti
   call_typed gets_time = rw (halves.0, pointer_, is_x86) refl
   call_typed opens = rw (halves.0, halves.1, pointer_, longs.0, is_x86) refl
   call_typed reads = rw (halves.0, pointer_, longs.0, is_x86) refl
+  call_typed entropy = rw (pointer_, longs.0, is_x86) refl
+  call_typed sleeps = rw (pointer_, is_x86) refl
   call_typed reads_at = rw (halves.0, pointer_, longs.0, longs.2, is_x86) refl
   call_typed writes_at = rw (halves.0, pointer_, longs.0, longs.2, is_x86) refl
   call_typed measures = rw (halves.0, pointer_, is_x86) refl
@@ -244,6 +246,8 @@ call_reports t writes tail ok = ok
 call_reports t gets_time tail ok = ok
 call_reports t opens tail ok = ok
 call_reports t reads tail ok = ok
+call_reports t entropy tail ok = ok
+call_reports t sleeps tail ok = ok
 call_reports t reads_at tail ok = ok
 call_reports t writes_at tail ok = ok
 call_reports t measures tail ok = ok

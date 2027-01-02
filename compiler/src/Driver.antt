@@ -514,6 +514,7 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) (fe
   is_sender Job.writes = true
   is_sender Job.writes_at = true
   is_sender Job.opens = true
+  is_sender Job.sleeps = true
   is_sender _ = false
 
   pub record Sent (q : Request) (r : Regs) (m : Memory) : Type 0 where
@@ -1021,6 +1022,22 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) (fe
       bytes_is : bytes_from m (r (slot 8)) (r (slot 7)) ≡ octets bytes_
       bytes_is = ap (bytes_from m (r (slot 8))) sent.count_is ∙ same_bytes m (r (slot 8)) bytes_ sent.there
 
+  sleeps_ : (g : ℕ) → Earlier g → Job_does g Job.sleeps
+  sleeps_ g earlier a b c d bytes_ H K ψ h r m close next it =
+      asks_simply g earlier BendMir.Registers.sleeps 0 _ H K ψ h r (assign x 11 r) m it
+        (kept_put [ x, z, slot 7, slot 8 ] r r x 11 refl (λ _ _. refl))
+        refl refl (λ _. (record { count_is = sent.count_is; there = sent.there; inside_ = sent.inside_; offset_low = sent.offset_low }, refl))
+        (λ i. record { name = "clock_nanosleep"; arguments = [ 1, 1, 1, 0 ]; sent = [ bytes_is i ] })
+        (sent.count_is ∙ (native.Bool.eqb-eq-true_iff (length bytes_) 16).0 it.supported,
+          let is = sent.count_is in let in_ = sent.inside_ in omega only (is, in_))
+        (λ _. refl) (omega) (inl refl) (λ n given ok. (omega only ok, omega)) (λ never. absurd (omega only never))
+        (λ n f enough ok. full_of 0 f enough ok) close next
+    where
+      sent : Sent (record { job = Job.sleeps; a = a; b = b; c = c; d = d; bytes = bytes_ }) r m
+      sent = it.sent refl
+      bytes_is : bytes_from m (r (slot 8)) (r (slot 7)) ≡ octets bytes_
+      bytes_is = ap (bytes_from m (r (slot 8))) sent.count_is ∙ same_bytes m (r (slot 8)) bytes_ sent.there
+
   input_served : (s : ℕ) (m : Memory) → s < 2 → Served s (part_of input s) m
   input_served zero m less = ((parts_small 0 less).0, (parts_small 0 less).1, (omega, refl))
   input_served (suc zero) m less = ((parts_small 1 less).0, (parts_small 1 less).1, (omega, refl))
@@ -1046,7 +1063,7 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) (fe
       own : Goes_on (H ++ []) K (reply_value (record { error = 0; value = 0; bytes = part_of input a })) × Open_ (H ++ [])
       own = next (record { error = 0; value = 0; bytes = part_of input a }) [] (at_once _ _ refl)
 
-  -- Both calls that read.
+  -- Calls that return a byte count.
   reads_some : (R : BendMir.Registers.Request) (g : ℕ) → Earlier g
       → (q : Request) (H : List Event) (K : Value) (ψ : Map) (h : Heap) (r : Regs) (v : ℕ) (m : Memory)
       → (without_call input q.job q ≡ cond (eqb q.b 0) (some nothing_done) none)
@@ -1130,6 +1147,13 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) (fe
         (λ _ _ _ _ _ a_ n_ _. λ i. record { name = "read"; arguments = [ a_ i, n_ i ]; sent = [] })
         (λ _ _ _ _ _ some_ in_. (some_, in_)) (λ _ _ _ ok. ok) (λ _. refl) (λ _. refl) (full_read b) close next it
 
+  entropy_ : (g : ℕ) → Earlier g → Job_does g Job.entropy
+  entropy_ g earlier a b c d bytes_ H K ψ h r m close next it =
+      reads_some BendMir.Registers.entropy g earlier _ H K ψ h r 10 m refl refl refl
+        ((native.Bool.leb-eq-true_iff b 65536).0 it.supported)
+        (λ _ _ _ _ _ _ n_ _. λ i. record { name = "getrandom"; arguments = [ n_ i, 0 ]; sent = [] })
+        (λ _ _ _ _ _ some_ in_. (some_, in_)) (λ _ _ _ ok. ok) (λ _. refl) (λ _. refl) (full_read b) close next it
+
   reads_at_ : (g : ℕ) → Earlier g → Job_does g Job.reads_at
   reads_at_ g earlier a b c d bytes_ H K ψ h r m close next it =
       reads_some BendMir.Registers.reads_at g earlier _ H K ψ h r 5 m refl refl refl
@@ -1171,11 +1195,13 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) (fe
   each_job g earlier Job.measures = measures_ g earlier
   each_job g earlier Job.gets_flags = gets_flags_ g earlier
   each_job g earlier Job.closes = closes_ g earlier
+  each_job g earlier Job.entropy = entropy_ g earlier
+  each_job g earlier Job.sleeps = sleeps_ g earlier
 
   number_low : (j : Job) (v : ℕ) → v ≡ kind + number_of j → v % 2 ^ 32 ≡ number_of j
   number_low j v is = let less = few_jobs j in omega only (is, less)
     where
-      few_jobs : (j : Job) → number_of j < 10
+      few_jobs : (j : Job) → number_of j < 12
       few_jobs Job.writes = omega
       few_jobs Job.gets_time = omega
       few_jobs Job.gives_input = omega
@@ -1186,6 +1212,8 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) (fe
       few_jobs Job.measures = omega
       few_jobs Job.gets_flags = omega
       few_jobs Job.closes = omega
+      few_jobs Job.entropy = omega
+      few_jobs Job.sleeps = omega
 
   requests : (g : ℕ) → Earlier g
   requests zero q H K ψ h r m less few next it = absurd (omega only (less, few))
@@ -1695,6 +1723,8 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) (fe
           job_low Job.measures = omega
           job_low Job.gets_flags = omega
           job_low Job.closes = omega
+          job_low Job.entropy = omega
+          job_low Job.sleeps = omega
           r8 : Regs → Regs
           r8 r7 = assign block 1 (assign (slot 8) (r7 top) (assign (slot 7) 0 (assign (slot 6) 0
               (assign (slot 12) ((r7 (slot 12) % 2 ^ 32 + r7 (slot 13) % 2 ^ 32) % size) (assign (slot 13) (r7 (slot 13) % 2 ^ 32)

@@ -561,6 +561,8 @@ no_exit Request.writes = refl
 no_exit Request.gets_time = refl
 no_exit Request.opens = refl
 no_exit Request.reads = refl
+no_exit Request.entropy = refl
+no_exit Request.sleeps = refl
 no_exit Request.reads_at = refl
 no_exit Request.writes_at = refl
 no_exit Request.measures = refl
@@ -952,7 +954,7 @@ mod _ (Possible : Type 0) (Each : Possible → ℕ → List Event → Type 0) (p
             ≡ done (call, the_world capacity address statics contents new world.sleepers (world.trace ++ [ requested 0 (asked q a b c n sent) ])))
       begun : (junk : ℕ → ℕ) → Begun junk
       begun junk =
-          let it = begins capacity address statics world.sleepers q a b c at n contents m world.history junk world.trace takes holds has.sees in
+          let it = begins capacity address statics world.sleepers q a b c at n contents m world.history junk world.trace has.memory.2.0 takes holds has.sees in
           (it.0, it.1,
             subst⁻¹ (λ t. start_call t 0 (program.system_calls (name_of q)) (name_of q) (operands q a b c n (pointer_into id (address + at))) junk world ≡ _) is_x86
               (subst⁻¹ (λ (calls : Prim.Native.String.String → Option RattleDenotation.Platform.SystemCall).

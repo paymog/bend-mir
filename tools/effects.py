@@ -23,6 +23,7 @@ WRAPPERS = {
 # Bend's names for the effects in `bend/effects.bend`, as the export writes them.
 EFFECTS = {
     "IO.print": "print", "IO.write": "write", "IO.print__err": "print__err", "IO.now": "now",
+    "IO.random__u32": "random__u32", "IO.sleep": "sleep",
     "IO.args": "args", "IO.args__bytes": "args__bytes", "IO.get__env": "get__env",
     "File.open": "open", "File.open__bytes": "open__bytes", "File.read": "read",
     "File.read__line": "read__line", "File.read__bytes": "read__bytes", "File.read__at": "read__at",

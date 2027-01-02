@@ -25,7 +25,7 @@ from std.Path use ◌≡◌
 -- ---- Requests and replies, as `bend/effects.bend` makes and reads them
 
 pub data Job : Type 0 where
-  writes gets_time gives_input opens reads reads_at writes_at measures gets_flags closes : Job
+  writes gets_time gives_input opens reads reads_at writes_at measures gets_flags closes entropy sleeps : Job
 
 abbrev pub number_of : Job → ℕ
 number_of writes = 0
@@ -38,6 +38,8 @@ number_of writes_at = 6
 number_of measures = 7
 number_of gets_flags = 8
 number_of closes = 9
+number_of entropy = 10
+number_of sleeps = 11
 
 -- An offset is `c + d`. Of `bytes`, Linux gets the low eight bits.
 pub record Request : Type 0 where
@@ -88,6 +90,8 @@ is_supported gets_time q = ltb q.a 2
 is_supported gives_input q = ltb q.a 2
 is_supported opens q = may_open q.a q.b && is_path (octets q.bytes)
 is_supported reads q = leb q.b 65536
+is_supported entropy q = leb q.b 65536
+is_supported sleeps q = eqb (length q.bytes) 16
 is_supported reads_at q = leb q.b 65536
 is_supported _ _ = true
 
@@ -102,6 +106,8 @@ system_request gives_input _ = record { name = ""; arguments = []; sent = [] }
 system_request opens q =
     record { name = "openat"; arguments = [ 4294967196, q.a, q.b ]; sent = [ octets q.bytes ] }
 system_request reads q = record { name = "read"; arguments = [ q.a, q.b ]; sent = [] }
+system_request entropy q = record { name = "getrandom"; arguments = [ q.b, 0 ]; sent = [] }
+system_request sleeps q = record { name = "clock_nanosleep"; arguments = [ 1, 1, 1, 0 ]; sent = [ octets q.bytes ] }
 system_request reads_at q = record { name = "pread64"; arguments = [ q.a, q.b, q.c + q.d ]; sent = [] }
 system_request writes_at q =
     record { name = "pwrite64"; arguments = [ q.a, length q.bytes, q.c + q.d ]; sent = [ octets q.bytes ] }
@@ -121,6 +127,7 @@ abbrev pub without_call : Inputs → Job → Request → Option Reply
 without_call _ writes q = if_any q.bytes
 without_call _ writes_at q = if_any q.bytes
 without_call _ reads q = cond (eqb q.b 0) (some nothing_done) none
+without_call _ entropy q = cond (eqb q.b 0) (some nothing_done) none
 without_call _ reads_at q = cond (eqb q.b 0) (some nothing_done) none
 without_call input gives_input q =
     some (record nothing_done {
@@ -132,6 +139,7 @@ without_call _ _ _ = none
 abbrev pub received_by : Job → (n : ℕ) → ℕ
 received_by gets_time _ = 16
 received_by reads n = n
+received_by entropy n = n
 received_by reads_at n = n
 received_by measures _ = 56
 received_by _ _ = 0
@@ -141,6 +149,7 @@ given_by q n received = take (received_by q.job n) (get_or received 0 [])
 
 abbrev pub is_full : Job → Request → (n : ℕ) → List ℕ → Bool
 is_full reads q n bytes = (leb n q.b && eqb (length bytes) n) && are_octets bytes
+is_full entropy q n bytes = (leb n q.b && eqb (length bytes) n) && are_octets bytes
 is_full reads_at q n bytes = (leb n q.b && eqb (length bytes) n) && are_octets bytes
 is_full job _ n bytes = eqb (length bytes) (received_by job n) && are_octets bytes
 

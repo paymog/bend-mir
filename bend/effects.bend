@@ -250,6 +250,21 @@ def clock(which: U32) -> IO(List<&2, U32>):
 def times(+bytes: List<&2, U32>) -> U32 & U32 & U32:
   (word_at(bytes, 4n), word_at(bytes, 0n), word_at(bytes, 8n))
 
+def little(+n: U32, rest: List<&2, U32>) -> List<&2, U32>:
+  U32.and(n, 255) <> U32.and(U32.shrn(n, 8n), 255) <> U32.and(U32.shrn(n, 16n), 255) <> U32.shrn(n, 24n) <> rest
+
+def deadline(+ms: U32, +bytes: List<&2, U32>) -> List<&2, U32>:
+  +ns = (word_at(bytes, 8n) + (U32.mod(ms, 1000) * 1000000 : U32) : U32)
+  +low = word_at(bytes, 0n)
+  +sec = (low + U32.div(ms, 1000) + U32.div(ns, 1000000000) : U32)
+  high = (word_at(bytes, 4n) + Bool.pick(U32, U32.is_lt(sec, low), 1, 0) : U32)
+  little(sec, little(high, little(U32.mod(ns, 1000000000), [0, 0, 0, 0])))
+
+def sleep(ms: U32) -> IO(Unit):
+  do IO<Unit>:
+    bytes : List<&2, U32> <- clock(1)
+    reply : Reply <- linux(11, 0, 0, 0, 0, deadline(ms, bytes))
+    return Unit{}
 def monotonic() -> IO(U32 & U32 & U32):
   do IO<U32 & U32 & U32>:
     bytes : List<&2, U32> <- clock(1)
@@ -330,6 +345,23 @@ def outcome(-A: Type, is_good: Bool, error: U32, value: A) -> Result<&1, &1, U32
 
 def result(-A: Type, +error: U32, value: A) -> Result<&1, &1, U32 & String, A>:
   outcome(A, U32.is_eq(error, 0), error, value)
+
+def random_word(full: Bool, +error: U32, bytes: List<&2, U32>) -> Result<&1, &1, U32 & String, U32>:
+  match full:
+    case True{}:
+      result(U32, error, take_word(bytes, 4n))
+    case False{}:
+      failure(U32, Bool.pick(U32, U32.is_eq(error, 0), 5, error))
+
+def random_result(reply: Reply) -> Result<&1, &1, U32 & String, U32>:
+  match reply:
+    case Reply{error, count, bytes}:
+      random_word(U32.is_eq(count, 4), error, bytes)
+
+def random_u32() -> IO(Result<&1, &1, U32 & String, U32>):
+  do IO<Result<&1, &1, U32 & String, U32>>:
+    reply : Reply <- linux(10, 0, 4, 0, 0, [])
+    return random_result(reply)
 
 def error_of(reply: Reply) -> U32:
   match reply:

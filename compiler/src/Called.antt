@@ -1,14 +1,15 @@
--- What Linux's nine calls do to the machine's world, when their bytes are in the array.
+-- What Linux calls do to the machine's world, when their bytes are in the array.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
 from Prim.Native.String use String
 from BendMir.Acts use Filled, Gives, Takes, asked, bytes_from, first_of, room_for
 use BendMir.Calls
-from BendMir.Registers use Memory, Request, closes, gets_flags, gets_time, measures, opens, reads, reads_at, writes, writes_at
+from BendMir.Registers use Memory, Request, closes, entropy, sleeps, gets_flags, gets_time, measures, opens, reads, reads_at, writes, writes_at
 from BendMir.Array use SeesAll, array_block, extended, recorded
 from BendMir.Behaves use are_octets
 from BendMir.Buffers use filled, holds_filled
 from RattleLanguage.Target use x86_64
+from RattleDenotation.Intrinsics use null
 from RattleMachine.History use History
 use RattleMachine.World
 from RattleMachine.World use World, fill_buffers, send_buffers, start_call
@@ -54,6 +55,8 @@ name_of writes = "write"
 name_of gets_time = "clock_gettime"
 name_of opens = "openat"
 name_of reads = "read"
+name_of entropy = "getrandom"
+name_of sleeps = "clock_nanosleep"
 name_of reads_at = "pread64"
 name_of writes_at = "pwrite64"
 name_of measures = "fstat"
@@ -65,6 +68,8 @@ row_at writes = by_row ("write", Sysno.write) Result.wide [ Param.int, Param.inC
 row_at gets_time = by_row ("clock_gettime", Sysno.clock_gettime) Result.zero [ Param.flags 7, Param.outStruct 16 ]
 row_at opens = by_row ("openat", Sysno.openat) Result.small [ Param.int, Param.cString, Param.int, Param.int ]
 row_at reads = by_row ("read", Sysno.read) Result.wide [ Param.int, Param.outReceived 2, Param.long ]
+row_at entropy = by_row ("getrandom", Sysno.getrandom) Result.wide [ Param.outCounted 1 1, Param.long, Param.int ]
+row_at sleeps = by_row ("clock_nanosleep", Sysno.clock_nanosleep) Result.zero [ Param.int, Param.int, Param.inStruct 16, Param.outPartial 16 ]
 row_at reads_at = by_row ("pread64", Sysno.pread64) Result.wide [ Param.int, Param.outReceived 2, Param.long, Param.long ]
 row_at writes_at = by_row ("pwrite64", Sysno.pwrite64) Result.wide [ Param.int, Param.inCounted 2, Param.long, Param.long ]
 row_at measures = by_row ("fstat", Sysno.fstat) Result.zero [ Param.int, Param.outStruct 144 ]
@@ -77,6 +82,8 @@ found writes = refl
 found gets_time = refl
 found opens = refl
 found reads = refl
+found entropy = refl
+found sleeps = refl
 found reads_at = refl
 found writes_at = refl
 found measures = refl
@@ -90,6 +97,8 @@ operands writes a b c n p = [ int u32 (pos a), ptr p, int u64 (pos n) ]
 operands gets_time a b c n p = [ int u32 (pos a), ptr p ]
 operands opens a b c n p = [ int u32 (pos 4294967196), ptr p, int u32 (pos a), int u32 (pos b), int u64 (pos n) ]
 operands reads a b c n p = [ int u32 (pos a), ptr p, int u64 (pos n) ]
+operands entropy a b c n p = [ ptr p, int u64 (pos n), int u32 (pos 0) ]
+operands sleeps a b c n p = [ int u32 (pos 1), int u32 (pos 1), ptr p, ptr null ]
 operands reads_at a b c n p = [ int u32 (pos a), ptr p, int u64 (pos n), int u64 (pos c) ]
 operands writes_at a b c n p = [ int u32 (pos a), ptr p, int u64 (pos n), int u64 (pos c) ]
 operands measures a b c n p = [ int u32 (pos a), ptr p ]
@@ -99,12 +108,14 @@ operands closes a b c n p = [ int u32 (pos a) ]
 abbrev pub is_sent : Request → Bool
 is_sent writes = true
 is_sent opens = true
+is_sent sleeps = true
 is_sent writes_at = true
 is_sent _ = false
 
 abbrev pub is_given : Request → Bool
 is_given gets_time = true
 is_given reads = true
+is_given entropy = true
 is_given reads_at = true
 is_given measures = true
 is_given _ = false
@@ -122,20 +133,25 @@ some_ : (n : ℕ) → 0 < n → ltb 0 n ≡ true
 some_ n it = (native.Bool.ltb-eq-true_iff 0 n).1 it
 
 pub takes_it : (capacity : ℕ) (q : Request) (a b c at n : ℕ) (sent : List ℕ) (header list : Bytes) (p : Pointer)
+    → 0 < p.address
     → Takes capacity q a b at n sent
     → (row_at q).footprint header list (operands q a b c n p)
       ≡ some (record { arguments = (asked q a b c n sent).arguments; sent = sends q n p; filled = fills q n p })
-takes_it capacity writes a b c at n sent header list p it = rw (one_each n, some_ n it.0) refl
-takes_it capacity gets_time zero b c at n sent header list p it = refl
-takes_it capacity gets_time (suc zero) b c at n sent header list p it = refl
-takes_it capacity gets_time (suc (suc a)) b c at n sent header list p it = absurd (omega only (it.0))
-takes_it capacity opens a b c at n sent header list p it = rw (one_each n, some_ n it.0, it.2) refl
-takes_it capacity reads a b c at n sent header list p it = rw (one_each n, some_ n it.0) refl
-takes_it capacity reads_at a b c at n sent header list p it = rw (one_each n, some_ n it.0) refl
-takes_it capacity writes_at a b c at n sent header list p it = rw (one_each n, some_ n it.0) refl
-takes_it capacity measures a b c at n sent header list p it = refl
-takes_it capacity gets_flags a b c at n sent header list p it = refl
-takes_it capacity closes a b c at n sent header list p it = refl
+takes_it capacity writes a b c at n sent header list p _ it = rw (one_each n, some_ n it.0) refl
+takes_it capacity gets_time zero b c at n sent header list p _ it = refl
+takes_it capacity gets_time (suc zero) b c at n sent header list p _ it = refl
+takes_it capacity gets_time (suc (suc a)) b c at n sent header list p _ it = absurd (omega only (it.0))
+takes_it capacity opens a b c at n sent header list p _ it = rw (one_each n, some_ n it.0, it.2) refl
+takes_it capacity reads a b c at n sent header list p _ it = rw (one_each n, some_ n it.0) refl
+takes_it capacity entropy a b c at n sent header list p _ it = rw (one_each n, some_ n it.0) refl
+takes_it capacity reads_at a b c at n sent header list p _ it = rw (one_each n, some_ n it.0) refl
+takes_it capacity writes_at a b c at n sent header list p _ it = rw (one_each n, some_ n it.0) refl
+takes_it capacity measures a b c at n sent header list p _ it = refl
+takes_it capacity gets_flags a b c at n sent header list p _ it = refl
+takes_it capacity closes a b c at n sent header list p _ it = refl
+
+takes_it capacity sleeps a b c at n sent header list p positive it =
+    rw ((native.Bool.eqb-eq-false_iff p.address 0).1 (omega only positive), it.0) refl
 
 pub accepts_it : (capacity : ℕ) (q : Request) (a b c at n : ℕ) (sent : List ℕ)
     → Takes capacity q a b at n sent
@@ -144,6 +160,8 @@ accepts_it capacity writes a b c at n sent it = refl
 accepts_it capacity gets_time a b c at n sent it = refl
 accepts_it capacity opens a b c at n sent it = rw it.3 refl
 accepts_it capacity reads a b c at n sent it = refl
+accepts_it capacity entropy a b c at n sent it = refl
+accepts_it capacity sleeps a b c at n sent it = refl
 accepts_it capacity reads_at a b c at n sent it = refl
 accepts_it capacity writes_at a b c at n sent it = refl
 accepts_it capacity measures a b c at n sent it = refl
@@ -175,6 +193,9 @@ allowed_it opens a b c n sent trace received (pos k) long short it =
 allowed_it reads a b c n sent trace received (pos k) long short it =
     let less = counted k (length (first_of received)) n true it short in
     (less, counted k (length (first_of received)) (length (first_of received)) true it (omega))
+allowed_it entropy a b c n sent trace received (pos k) long short it =
+    let less = counted k (length (first_of received)) n true it short in
+    (less, counted k (length (first_of received)) (length (first_of received)) true it (omega))
 allowed_it reads_at a b c n sent trace received (pos k) long short it =
     let less = counted k (length (first_of received)) n true it short in
     (less, counted k (length (first_of received)) (length (first_of received)) true it (omega))
@@ -184,15 +205,19 @@ allowed_it gets_flags a b c n sent trace received (pos k) long short it =
     let less = (native.Bool.ltb-eq-true_iff k 4294967296).0 (BendMir.Calls.both (ltb k 4294967296) true it).0 in omega only less
 allowed_it closes a b c n sent trace received (pos k) long short it =
     let less = (native.Bool.ltb-eq-true_iff k 1).0 (BendMir.Calls.both (ltb k 1) true it).0 in omega only less
+allowed_it sleeps a b c n sent trace received (pos k) long short it =
+    let less = (native.Bool.ltb-eq-true_iff k 1).0 (BendMir.Calls.both (ltb k 1) true it).0 in omega only less
 allowed_it writes a b c n sent trace received (negsuc m) long short it = (native.Bool.ltb-eq-true_iff m 4095).0 it
 allowed_it gets_time a b c n sent trace received (negsuc m) long short it = (native.Bool.ltb-eq-true_iff m 4095).0 it
 allowed_it opens a b c n sent trace received (negsuc m) long short it = (native.Bool.ltb-eq-true_iff m 4095).0 it
 allowed_it reads a b c n sent trace received (negsuc m) long short it = (native.Bool.ltb-eq-true_iff m 4095).0 it
+allowed_it entropy a b c n sent trace received (negsuc m) long short it = (native.Bool.ltb-eq-true_iff m 4095).0 it
 allowed_it reads_at a b c n sent trace received (negsuc m) long short it = (native.Bool.ltb-eq-true_iff m 4095).0 it
 allowed_it writes_at a b c n sent trace received (negsuc m) long short it = (native.Bool.ltb-eq-true_iff m 4095).0 it
 allowed_it measures a b c n sent trace received (negsuc m) long short it = (native.Bool.ltb-eq-true_iff m 4095).0 it
 allowed_it gets_flags a b c n sent trace received (negsuc m) long short it = (native.Bool.ltb-eq-true_iff m 4095).0 it
 allowed_it closes a b c n sent trace received (negsuc m) long short it = (native.Bool.ltb-eq-true_iff m 4095).0 it
+allowed_it sleeps a b c n sent trace received (negsuc m) long short it = (native.Bool.ltb-eq-true_iff m 4095).0 it
 
 -- ---- A call starts
 
@@ -226,6 +251,8 @@ only_footprint writes a b c n p junk world = refl
 only_footprint gets_time a b c n p junk world = refl
 only_footprint opens a b c n p junk world = refl
 only_footprint reads a b c n p junk world = refl
+only_footprint entropy a b c n p junk world = refl
+only_footprint sleeps a b c n p junk world = refl
 only_footprint reads_at a b c n p junk world = refl
 only_footprint writes_at a b c n p junk world = refl
 only_footprint measures a b c n p junk world = refl
@@ -259,6 +286,7 @@ mod _ (capacity start : ℕ) (statics : List Block) (sleepers : Sleepers) where
           refl)
 
   pub begins : (q : Request) (a b c at n : ℕ) (contents : Bytes) (m : Memory) (history : History) (junk : ℕ → ℕ) (trace : List Event)
+      → 0 < start
       → Takes capacity q a b at n (bytes_from m at n)
       → Holds capacity start contents m
       → SeesAll history
@@ -266,7 +294,7 @@ mod _ (capacity start : ℕ) (statics : List Block) (sleepers : Sleepers) where
         × (start_call x86_64 0 (some (row_at q)) (name_of q) (operands q a b c n (place at)) junk (the_world capacity start statics contents history sleepers trace)
           ≡ done (open_call q a b c n (bytes_from m at n) (place at),
             the_world capacity start statics contents h sleepers (trace ++ [ requested 0 (asked q a b c n (bytes_from m at n)) ])))
-  begins q a b c at n contents m history junk trace takes holds sees = by q takes
+  begins q a b c at n contents m history junk trace positive takes holds sees = by q takes
     where
       w : World
       w = the_world capacity start statics contents history sleepers trace
@@ -275,7 +303,7 @@ mod _ (capacity start : ℕ) (statics : List Block) (sleepers : Sleepers) where
       first : (q : Request) → Takes capacity q a b at n sent
           → start_call x86_64 0 (some (row_at q)) (name_of q) (operands q a b c n (place at)) junk w
             ≡ with_footprint q junk w (some (record { arguments = (asked q a b c n sent).arguments; sent = sends q n (place at); filled = fills q n (place at) }))
-      first q takes = only_footprint q a b c n (place at) junk w ∙ ap (with_footprint q junk w) (takes_it capacity q a b c at n sent _ _ (place at) takes)
+      first q takes = only_footprint q a b c n (place at) junk w ∙ ap (with_footprint q junk w) (takes_it capacity q a b c at n sent _ _ (place at) (omega only positive) takes)
       Goal : Request → Type 0
       Goal q = (h : History) × SeesAll h
         × (start_call x86_64 0 (some (row_at q)) (name_of q) (operands q a b c n (place at)) junk w
@@ -292,6 +320,10 @@ mod _ (capacity start : ℕ) (statics : List Block) (sleepers : Sleepers) where
           (it.0, it.1, first writes_at takes ∙ rw it.2 refl)
       by gets_time takes = (history, sees, first gets_time takes)
       by reads takes = (history, sees, first reads takes)
+      by entropy takes = (history, sees, first entropy takes)
+      by sleeps takes =
+          let it = sent_run at n contents m history junk trace (omega only (takes.0)) takes.1 holds sees in
+          (it.0, it.1, first sleeps takes ∙ rw it.2 refl)
       by reads_at takes = (history, sees, first reads_at takes)
       by measures takes = (history, sees, first measures takes)
       by gets_flags takes = (history, sees, first gets_flags takes)
@@ -378,11 +410,13 @@ mod _ (capacity start : ℕ) (statics : List Block) (sleepers : Sleepers) where
   fills_it gets_time a b at n sent contents m history received trace takes = fills_run at 16 contents m history received trace (omega) takes.1
   fills_it opens a b at n sent contents m history received trace takes = fills_none at contents m history received trace
   fills_it reads a b at n sent contents m history received trace takes = fills_run at n contents m history received trace takes.0 takes.1
+  fills_it entropy a b at n sent contents m history received trace takes = fills_run at n contents m history received trace takes.0 takes.1
   fills_it reads_at a b at n sent contents m history received trace takes = fills_run at n contents m history received trace takes.0 takes.1
   fills_it writes_at a b at n sent contents m history received trace takes = fills_none at contents m history received trace
   fills_it measures a b at n sent contents m history received trace takes = fills_run at 144 contents m history received trace (omega) takes
   fills_it gets_flags a b at n sent contents m history received trace takes = fills_none at contents m history received trace
   fills_it closes a b at n sent contents m history received trace takes = fills_none at contents m history received trace
+  fills_it sleeps a b at n sent contents m history received trace takes = fills_none at contents m history received trace
 
   abbrev pub Answered : (q : Request) (a b c at n : ℕ) (sent : List ℕ) (m : Memory) (received : List (List ℕ)) (result : ℤ) (trace : List Event)
       → Outcome (ℤ × World) → Type 0

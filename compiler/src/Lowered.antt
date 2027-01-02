@@ -11,7 +11,7 @@ from BendMir.Paths use Fine, Open as Paths_Open, Stage, Words, after_call, asks,
 from BendMir.Inputs use HasInputs
 from BendMir.Registers use
     bound, byte_at, call_of,
-    writes, gets_time, opens, reads, reads_at, writes_at, measures, gets_flags, closes,
+    writes, gets_time, opens, reads, reads_at, writes_at, measures, gets_flags, closes, entropy, sleeps,
     Arithmetic, Cases, Expr, Low, Reg, Regs, Request, Source, Test, adds, ands, are_low, ask, byte, divide, input_byte, input_size,
     leave, limit, ors, power, product, shifted, xors,
     at, block, calculate, change, computed, difference, done, equal, fetch, from, high_bits, holds,
@@ -1117,6 +1117,8 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
         by gets_time it = ap (operands gets_time a b c n) (moved_to (omega only (it.1)))
         by opens it = ap (operands opens a b c n) (moved_to (omega only (it.1)))
         by reads it = ap (operands reads a b c n) (moved_to (omega only (it.1)))
+        by entropy it = ap (operands entropy a b c n) (moved_to (omega only (it.1)))
+        by sleeps it = ap (operands sleeps a b c n) (moved_to (omega only (it.1)))
         by reads_at it = ap (operands reads_at a b c n) (moved_to (omega only (it.1)))
         by writes_at it = ap (operands writes_at a b c n) (moved_to (omega only (it.1)))
         by measures it = ap (operands measures a b c n) (moved_to (omega only it))
@@ -1145,6 +1147,8 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
     call_is opens a b c n p rest l k is_a is_b is_p is_n is_c =
         rw (is_a, is_b, is_p, is_n, node-bind, node-bind, node-bind) refl
     call_is reads a b c n p rest l k is_a is_b is_p is_n is_c = rw (is_a, is_p, is_n, node-bind, node-bind, node-bind) refl
+    call_is entropy a b c n p rest l k is_a is_b is_p is_n is_c = rw (is_p, is_n, node-bind, node-bind, node-bind) refl
+    call_is sleeps a b c n p rest l k is_a is_b is_p is_n is_c = rw (is_p, node-bind, node-bind, node-bind) refl
     call_is reads_at a b c n p rest l k is_a is_b is_p is_n is_c =
         rw (is_a, is_p, is_n, is_c, node-bind, node-bind, node-bind) refl
     call_is writes_at a b c n p rest l k is_a is_b is_p is_n is_c =
@@ -1158,6 +1162,8 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
     plain_call gets_time = refl
     plain_call opens = refl
     plain_call reads = refl
+    plain_call entropy = refl
+    plain_call sleeps = refl
     plain_call reads_at = refl
     plain_call writes_at = refl
     plain_call measures = refl

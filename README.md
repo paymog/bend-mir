@@ -44,7 +44,7 @@ The theorem is only as good as these parts, which are not proved:
 
 ## Limits
 
-- `IO` has printing, `die` and `exit`, the clocks, arguments, the environment and files. Sockets, `IO.sleep`, `IO.spawn` and `IO.random_u32` are not supported.
+- `IO` has printing, `die` and `exit`, clocks, arguments, the environment, files, `IO.sleep` and `IO.random_u32`. Sleep uses an absolute monotonic deadline, so a signal does not restart the delay. Random words come from Linux `getrandom`. A short read fails with `EIO`. Sockets and `IO.spawn` are not supported.
 - C effects, parallelism and GPU code are not supported.
 - `F32` is not supported.
 - The heap and the stack together have 4 GiB. A `Nat` stops at 2^59 - 1.

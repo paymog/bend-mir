@@ -37,7 +37,7 @@ pub data Arithmetic : Type 0 where
 
 -- Linux's calls. `a`, `b` and `c` are numbers, and `at` is the address of the bytes.
 pub data Request : Type 0 where
-  writes gets_time opens reads reads_at writes_at measures gets_flags closes : Request
+  writes gets_time opens reads reads_at writes_at measures gets_flags closes entropy sleeps : Request
 
 mutual
   pub data Low : Type 0 where
@@ -209,6 +209,8 @@ mod _ (transfers : ℕ) where
   call_of opens =
       intrinsic (system_call "openat") [ constant (int u32) 4294967196, copy 12, copy 8, copy 9, copy 13 ]
   call_of reads = intrinsic (system_call "read") [ copy 8, copy 12, copy 13 ]
+  call_of entropy = intrinsic (system_call "getrandom") [ copy 12, copy 13, constant (int u32) 0 ]
+  call_of sleeps = intrinsic (system_call "clock_nanosleep") [ constant (int u32) 1, constant (int u32) 1, copy 12, constant raw_pointer 0 ]
   call_of reads_at = intrinsic (system_call "pread64") [ copy 8, copy 12, copy 13, copy 16 ]
   call_of writes_at = intrinsic (system_call "pwrite64") [ copy 8, copy 12, copy 13, copy 16 ]
   call_of measures = intrinsic (system_call "fstat") [ copy 8, copy 12 ]

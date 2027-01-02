@@ -4,7 +4,7 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌
 from BendMir.Behaves use is_interrupted, are_octets
 from BendMir.Registers use Cases, Leads, LeadsCase, Low, Memory, Regs, Request, ask, byte, calculate, change, closes,
     computed, divide, done, fetch, gets_flags, gets_time, holds, input_byte, input_size, inside, kind, leave, measures,
-    modulus, on, opens, others, overflow, put, reads, reads_at, result, select, set, when, worth, write, writes,
+    modulus, on, opens, others, overflow, put, reads, reads_at, entropy, sleeps, result, select, set, when, worth, write, writes,
     writes_at, wrong
 from RattleDenotation.Platform use Event, SystemRequest, replied, requested
 from RattleGuarantees.Calls use calls_of, count
@@ -36,6 +36,8 @@ asked writes a b c n sent = record { name = "write"; arguments = [ a, n ]; sent 
 asked gets_time a b c n sent = record { name = "clock_gettime"; arguments = [ a ]; sent = [] }
 asked opens a b c n sent = record { name = "openat"; arguments = [ 4294967196, a, b ]; sent = [ sent ] }
 asked reads a b c n sent = record { name = "read"; arguments = [ a, n ]; sent = [] }
+asked entropy a b c n sent = record { name = "getrandom"; arguments = [ n, 0 ]; sent = [] }
+asked sleeps a b c n sent = record { name = "clock_nanosleep"; arguments = [ 1, 1, 1, 0 ]; sent = [ sent ] }
 asked reads_at a b c n sent = record { name = "pread64"; arguments = [ a, n, c ]; sent = [] }
 asked writes_at a b c n sent = record { name = "pwrite64"; arguments = [ a, n, c ]; sent = [ sent ] }
 asked measures a b c n sent = record { name = "fstat"; arguments = [ a ]; sent = [] }
@@ -46,6 +48,7 @@ asked closes a b c n sent = record { name = "close"; arguments = [ a ]; sent = [
 abbrev pub room_for : Request → (count : ℕ) → ℕ
 room_for gets_time _ = 16
 room_for reads n = n
+room_for entropy n = n
 room_for reads_at n = n
 room_for measures _ = 144
 room_for _ _ = 0
@@ -59,6 +62,7 @@ mod _ (capacity : ℕ) where
   Takes measures a b at n sent = at + 144 ≤ 8 * capacity
   Takes gets_flags a b at n sent = Unit
   Takes closes a b at n sent = Unit
+  Takes sleeps a b at n sent = (n ≡ 16) × (at + n ≤ 8 * capacity)
   Takes _ a b at n sent = (0 < n) × (at + n ≤ 8 * capacity)
 
 -- The results of a call that succeeds, and how many bytes it then gives.
@@ -66,10 +70,12 @@ abbrev pub Succeeds : Request → (count n given : ℕ) → Type 0
 Succeeds writes count n given = n ≤ count
 Succeeds writes_at count n given = n ≤ count
 Succeeds reads count n given = (n ≤ count) × (n ≤ given)
+Succeeds entropy count n given = (n ≤ count) × (n ≤ given)
 Succeeds reads_at count n given = (n ≤ count) × (n ≤ given)
 Succeeds gets_time count n given = (n ≡ 0) × (given ≡ 16)
 Succeeds measures count n given = (n ≡ 0) × (given ≡ 144)
 Succeeds closes count n given = n ≡ 0
+Succeeds sleeps count n given = n ≡ 0
 Succeeds opens count n given = n < modulus
 Succeeds gets_flags count n given = n < modulus
 
