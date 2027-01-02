@@ -195,3 +195,4 @@ pub mod PollTurn
 pub mod Reachable
 pub mod Prefix
 pub mod Deadlock
+pub mod StopTurn

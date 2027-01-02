@@ -234,13 +234,20 @@ def printed (bk : Book) : Option String := do
 inductive Jobs where
   | done
   | fork (child parent : Jobs)
+  | exit (code : Nat)
+  | die (code : Nat) (xs : List Nat)
 
 def Jobs.evidence : Jobs → String × String
-  | .done => ("BendMir.Spawn.leaf", "(refl,refl)")
+  | .done => ("BendMir.Drain.leaf", "(refl,refl)")
+  | .exit n => (s!"(BendMir.Drain.exits {n})", "(refl,omega,refl)")
+  | .die n xs =>
+    let ns := xs.foldr (fun x rest => s!"{x} ∷ {rest}") "[]"
+    let words := xs.foldr (fun _ rest => s!"(omega,{rest})") "tt"
+    (s!"(BendMir.Drain.fails {n} ({ns}))", s!"(refl,omega,{words},refl)")
   | .fork child parent =>
     let (c,h) := child.evidence
     let (p,g) := parent.evidence
-    (s!"(BendMir.Spawn.branch {c} {p})", s!"(refl,refl,refl,refl,{h},{g})")
+    (s!"(BendMir.Drain.branch {c} {p})", s!"(refl,refl,refl,refl,{h},{g})")
 
 def jobs (bk : Book) : Nat → Term → Jobs → Option (Jobs × Nat)
   | 0, _, _ => none
@@ -251,6 +258,9 @@ def jobs (bk : Book) : Nat → Term → Jobs → Option (Jobs × Nat)
       guard (!d.o)
       jobs bk n d.v rest
     | App Q1 (App Q0 (Ref "IO.pure") (Ref "Unit")) (Tup Q1 (Lab "Unit") (Lab "()")) => return (rest,n)
+    | App Q1 (Ref "IO.exit") (Ref key) => return (.exit (← word bk key),n)
+    | App Q1 (App Q1 (App Q0 (Ref "IO.die") (Ref "Unit")) (Ref key)) xs =>
+      return (.die (← word bk key) ((← letters bk xs).map Prod.snd),n)
     | App Q1 (App Q0 (Ref "IO.spawn") (Ref "Unit")) child =>
       let (c,left) ← jobs bk n child .done
       return (.fork c rest,left)
@@ -282,7 +292,7 @@ def scheduled (bk : Book) : Option String := do
   if let some proof := blockedReceive bk d.v then return proof
   let (tree,_) ← jobs bk 2000 d.v .done
   let (shape,h) := tree.evidence
-  return establish "BendMir.Semantics.finish 0" s!"BendMir.Spawn.certify user 2000 {shape} input {h} refl"
+  return establish s!"BendMir.Drain.model input {shape}" s!"BendMir.Spawn.certify user 2000 {shape} input {h} refl"
 
 def compile (bk : Book) : String := (proof bk <|> computedExit bk).getD "
 abbrev pub compiled_user : Book

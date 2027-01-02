@@ -1,0 +1,68 @@
+from Prim.Native.Nat use ℕ, ◌<◌
+from BendMir.Behaves use exit_term
+from BendMir.Bend use Book, Term, Evaluates, app, done, erased, is_value, lam, once, ref, var
+from BendMir.Calls use and_then, argument, another, called, no_more, unused
+from BendMir.Diagnostic use complete, die, halt, validate, result, report
+from BendMir.DriverTurn use active, drive, callback, stop
+from BendMir.ExpireRow use box, unbox
+from BendMir.Expiry use one
+from BendMir.Numbers use u32_argument, u32_term
+from BendMir.Parking use raise
+from BendMir.Print use eta, execute
+from BendMir.Registers use modulus
+from BendMir.Semantics use Implements, prepend
+from BendMir.Timed use then_do
+from BendMir.TimerScan use two
+from BendMir.Utf8 use book, core
+from BendMir.Utf8Text use Words, text, value
+from BendMir.Words use width, value_width
+from BendMir.WriteReply use finish
+from RattleLinuxInputs.Inputs use Inputs
+from std.Bool use true
+from std.List use List
+from std.Path use refl, ◌≡◌
+
+abbrev later : Term → Term → Term
+later q rows = lam once (lam erased (lam once (app once (app erased (app once (app erased (ref "IO.pure") (ref "DriverSlice"))
+    (app once (app once (ref "io.prepared") (two "Tuple" (width 63) (raise 3 q))) (raise 3 rows))) (var 1))
+    (lam once (app once (var 1) (var 0))))))
+
+mod _ (user : Book) (input : Inputs) (n : ℕ) (w q rows k : Term) (v : is_value (book user) w ≡ true)
+    (vq : is_value (book user) q ≡ true) (vr : is_value (book user) rows ≡ true) (vk : is_value (book user) k ≡ true) where
+  abbrev start : Term
+  start = execute (app once (ref "io.drive") (active n (one "RunTask" w) q rows)) k
+
+  observe : (x y : Term) → is_value (book user) x ≡ true → Evaluates (book user) (execute w (eta stop)) x →
+      Evaluates (book user) (app once (ref "io.action") x) y → Evaluates (book user) (app once (ref "io.observe") (one "RunTask" w)) y
+  observe x y h e p = let bk = book user in called bk "io.observe" _ refl (another once _ (one "RunTask" w) _ _ refl (rw (v) refl) (done _) no_more) refl refl
+    (called bk "io.view" _ refl (another once _ (box w) _ _ refl refl (done _) no_more) refl refl
+      (and_then bk (argument bk once (ref "io.action") refl refl (and_then bk (unbox user w stop refl) e)) p))
+
+  pub exit : (code : ℕ) → code < modulus → Evaluates (book user) (execute w (eta stop)) (exit_term code)
+      → Implements input (book user) (finish start) (result input code)
+  exit code small p = let bk = book user in let x = exit_term code in let y = one "Exiting" (u32_term code) in
+    let act = app once (ref "IO.exit") (u32_term code) in let c = later q rows in
+    let g = observe x y refl p (called bk "io.action" _ refl (another once _ x _ _ refl refl (done _) no_more) refl refl (done _)) in
+    prepend input bk (called bk "io.finish" _ refl (another once _ x _ _ refl refl
+      (and_then bk (drive user n (one "RunTask" w) q rows k (rw (v) refl) vq vr vk)
+        (called bk "io.one__task" _ refl (another once _ y _ _ refl refl g
+          (another once _ (width n) _ _ refl (value_width bk (core user) n) (done _) (another once _ q _ _ refl vq (done _)
+            (another once _ rows _ _ refl vr (done _) (unused (ref "Unit") _ _ (another once _ (eta (callback k)) _ _ refl refl (done _) no_more)))))) refl refl
+          (called bk "IO.bind" _ refl (unused (ref "Unit") _ _ (unused (ref "DriverSlice") _ _
+            (another once _ (box act) _ _ refl refl (done _) (another once _ c _ _ refl refl (done _)
+              (unused (ref "Unit") _ _ (another once _ (eta (eta (callback k))) _ _ refl refl (done _) no_more)))))) refl refl
+            (and_then bk (unbox user act (then_do c (eta (callback k))) refl)
+              (called bk "IO.exit" _ refl (u32_argument bk (core user) once code refl (done _)
+                (unused (ref "Unit") _ _ (another once _ _ _ _ refl refl (done _) no_more))) refl refl (done _)))))) no_more) refl refl (done _))
+      (validate user input code small)
+
+  pub fail : (code : ℕ) (xs : List ℕ) → code < modulus → Words xs → Evaluates (book user) (execute w (eta stop)) (halt code xs)
+      → Implements input (book user) (finish start) (report input code xs)
+  fail code xs small words p = let bk = book user in let x = halt code xs in let y = two "Failed" (u32_term code) (text xs) in
+    let h : is_value bk x ≡ true = rw (value user xs) refl in
+    let g = observe x y h p (called bk "io.action" _ refl (another once _ x _ _ refl h (done _) no_more) refl refl (done _)) in
+    complete user input code xs small words (and_then bk (drive user n (one "RunTask" w) q rows k (rw (v) refl) vq vr vk)
+      (called bk "io.one__task" _ refl (another once _ y _ _ refl (rw (value user xs) refl) g
+        (another once _ (width n) _ _ refl (value_width bk (core user) n) (done _) (another once _ q _ _ refl vq (done _)
+          (another once _ rows _ _ refl vr (done _) (unused (ref "Unit") _ _ (another once _ (eta (callback k)) _ _ refl refl (done _) no_more)))))) refl refl
+        (die user (ref "DriverSlice") (ref "Unit") code xs (done _) (done _) refl)))
