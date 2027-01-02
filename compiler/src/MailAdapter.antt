@@ -1,3 +1,4 @@
+from BendMir.Allocation use answer, open_answer
 from Prim.Native.String use String
 from BendMir.Bend use applies, step, in_function, Book, Term, Evaluates, app, done, erased, is_value, lam, once, prj, ref, var
 from BendMir.Calls use and_then, another, called, no_more, unused
@@ -27,9 +28,6 @@ reply = result false (ref "DriverPayload")
 
 abbrev pub unpack : String → Term → Term → Term
 unpack send a arms = lam once (lam erased (lam once (app once (app erased (app once (app once (app erased (ref send) (raise 3 a)) (var 2)) (decoder (prj (raise 3 arms)))) (var 1)) (lam once (app once (var 1) (var 0))))))
-
-abbrev pub answer : Term → Term
-answer k = lam once (lam erased (lam once (app once (raise 3 k) (var 2))))
 
 abbrev pub resumed : String → Term → Term → Term → Term
 resumed send a arms k = answer (eta (then_do (unpack send a arms) k))
@@ -62,17 +60,10 @@ mod _ (user : Book) where
         (and_then bk (unbox user t (then_do f k) refl) (called bk "io.mail__get" _ refl (another once _ id _ _ refl vi (done _)
           (unused (ref "Unit") _ _ (another once _ (eta (then_do f k)) _ _ refl refl (done _) no_more))) refl refl (done _))))
 
-  open_answer : (k t u : Term) → is_value (book user) t ≡ true → is_value (book user) u ≡ true
-      → Evaluates (book user) (execute (app once (answer k) t) u) (app once k t)
-  open_answer k t u v h = step _ _ _ (in_function once _ _ _ (in_function erased _ _ _ (applies once once _ _ v refl)))
-    (rw (drop user 2 t k) (step _ _ _ (in_function once _ _ _ (applies erased erased _ _ refl refl))
-      (rw (drop user 1 (ref "Unit") k,drop user 1 (ref "Unit") t) (step _ _ _ (applies once once _ _ h refl)
-        (rw (drop user 0 u k,drop user 0 u t) (done _))))))
-
   pub resume : (side : String) (a arms k t u : Term) → is_value (book user) t ≡ true → is_value (book user) u ≡ true
       → Evaluates (book user) (execute (app once (resumed side a arms k) t) u) (execute (call side a t (prj arms)) (eta (eta (eta k))))
   resume side a arms k t u v h = let bk = book user in let f = unpack side a arms in
-    and_then bk (open_answer (eta (then_do f k)) t u v h) (and_then bk (continue user f k t v)
+    and_then bk (open_answer user (eta (then_do f k)) t u v h) (and_then bk (continue user f k t v)
       (step _ _ _ (in_function once _ _ _ (in_function erased _ _ _ (applies once once _ _ v refl)))
         (rw (drop user 2 t a,drop user 5 t arms) (step _ _ _ (in_function once _ _ _ (applies erased erased _ _ refl refl))
           (rw (drop user 1 (ref "Unit") a,drop user 1 (ref "Unit") t,drop user 4 (ref "Unit") arms)

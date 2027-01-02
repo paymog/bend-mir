@@ -1,0 +1,175 @@
+from Prim.Native.Nat use ℕ, zero, suc
+from Prim.Native.String use String
+from BendMir.Bend use Book, Term, Evaluates, Quantity, Step, app, applies, bound, done, in_let, is_value, lam, lett, lets, live, many, once, erased, ref, step, substitute, prj, var
+from BendMir.Calls use and_then, argument, function, called, unused, another, no_more
+from BendMir.ClockWord use closed
+from BendMir.Origins use Kind, lookup, channel, allocations, stable, layout, Refers
+from BendMir.Parallel use ren_closed
+from BendMir.Parking use env, raise
+from BendMir.Utf8 use book, core
+from BendMir.Words use width, value_width, data_width
+from std.Bool use true, false
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use some
+from std.Path use refl, ap, ◌≡◌, sym, ◌∙◌
+from BendMir.Mailboxes use Cell, rows, Preserved
+from BendMir.Reachable use Reach
+from BendMir.TimerScan use Task
+from BendMir.RequestTurn use Selected, selected, active_task, action, observed
+from BendMir.Tags use pack, accepts
+from BendMir.MailAdapter use send, resumed
+from BendMir.Print use execute
+from native.List use length
+from BendMir.Expiry use one, nothing
+from BendMir.Numbers use u32_term
+from BendMir.TimedAdapter use Checked, name
+from BendMir.WriteTrace use token
+from BendMir.QueueOrder use All, head, tail
+
+later : (xs ys : List Kind) (id : ℕ) (kind : Kind) → lookup xs id ≡ some kind → lookup (xs ++ ys) id ≡ some kind
+later [] ys id kind h = absurd (std.Option.none-ne-some _ h)
+later (_ ∷ _) ys zero kind h = h
+later (_ ∷ xs) ys (suc id) kind h = later xs ys id kind h
+
+abbrev lambdas : ℕ → Term → Term
+lambdas zero t = t
+lambdas (suc n) t = lam once (lambdas n t)
+
+abbrev pub invoke : List Term → Term → Term
+invoke [] f = f
+invoke (x ∷ xs) f = invoke xs (app once f x)
+
+abbrev beneath : ℕ → (ℕ → Term) → ℕ → Term
+beneath zero s = s
+beneath (suc n) s = beneath n (BendMir.Bend.under s)
+
+mod _ (user : Book) where
+  pub extend : (xs ys : List Kind) (cap : ℕ) (tag : String) (t : Term) → Refers user xs cap tag t → Refers user (xs ++ ys) cap tag t
+  extend xs ys cap tag t p = (p.0,later xs ys p.0 (channel cap tag) p.1,p.2)
+
+  pub capture : (depth id : ℕ) → env depth (width id) depth ≡ width id
+  capture zero id = refl
+  capture (suc n) id = rw (capture n id) (ren_closed suc (width id) (closed id))
+
+  pub copy : (id : ℕ) (q : Quantity) (f : Term) → live q ≡ true →
+      Step (book user) (app q (lam many f) (width id)) (substitute (bound [ width id ]) f)
+  copy id q f h = applies many q f (width id) (rw (h) (value_width (book user) (core user) id)) (rw (h,data_width id) refl)
+
+  local_step : (body : Term) {t x : Term} → Evaluates (book user) t x → Evaluates (book user) (lett many t body) (lett many x body)
+  local_step body (done _) = done _
+  local_step body (step _ _ _ s p) = step _ _ _ (in_let many _ _ body refl s) (local_step body p)
+
+  mod _ (xs : List Kind) (cap : ℕ) (tag : String) where
+    pub alias : (t : Term) → Refers user xs cap tag t → Refers user xs cap tag (lett many t (var 0))
+    alias t p = (p.0,p.1,and_then (book user) (local_step (var 0) p.2)
+      (step _ _ _ (lets many (width p.0) (var 0) (value_width (book user) (core user) p.0) (data_width p.0)) (done _)))
+
+    pub apply : (q : Quantity) (body t : Term) → live q ≡ true → (p : Refers user xs cap tag t) →
+        Evaluates (book user) (app q (lam many body) t) (substitute (bound [ width p.0 ]) body)
+    apply q body t h p = and_then (book user) (argument (book user) q (lam many body) refl h p.2)
+      (step _ _ _ (copy p.0 q body h) (done _))
+
+    pub captured : (depth : ℕ) (t : Term) (s : ℕ → Term) → Refers user xs cap tag t →
+        (id : ℕ) × (lookup xs id ≡ some (channel cap tag)) ×
+          (substitute s (substitute (env depth (width id)) (var depth)) ≡ width id) × Evaluates (book user) t (width id)
+    captured depth t s p = (p.0,p.1,rw (capture depth p.0) (closed p.0 s),p.2)
+
+  locked : (n id : ℕ) (s : ℕ → Term) → substitute s (lambdas n (width id)) ≡ lambdas n (width id)
+  locked zero id s = closed id s
+  locked (suc n) id s = rw (locked n id (BendMir.Bend.under s)) refl
+
+  captured_body : (n : ℕ) (t : Term) (s : ℕ → Term) →
+      substitute s (lambdas n t) ≡ lambdas n (substitute (beneath n s) t)
+  captured_body zero t s = refl
+  captured_body (suc n) t s = ap (lam once) (captured_body n t (BendMir.Bend.under s))
+
+  commute : (n : ℕ) (s : ℕ → Term) → beneath n (BendMir.Bend.under s) ≡ BendMir.Bend.under (beneath n s)
+  commute zero s = refl
+  commute (suc n) s = commute n (BendMir.Bend.under s)
+
+  depth_env : (n : ℕ) (v : Term) → beneath n (bound [ v ]) ≡ env n v
+  depth_env zero v = refl
+  depth_env (suc n) v = commute n (bound [ v ]) ∙ ap BendMir.Bend.under (depth_env n v)
+
+  capture_at : (n id : ℕ) → substitute (bound [ width id ]) (lambdas n (var n)) ≡ lambdas n (width id)
+  capture_at n id = captured_body n (var n) (bound [ width id ]) ∙ ap (lambdas n) (ap (λ s. s n) (depth_env n (width id)) ∙ capture n id)
+
+  spine : (args : List Term) {f g : Term} → Evaluates (book user) f g → Evaluates (book user) (invoke args f) (invoke args g)
+  spine [] e = e
+  spine (x ∷ xs) e = spine xs (function (book user) once x e)
+
+  return_id : (args : List Term) (id : ℕ) → All user args → Evaluates (book user) (invoke args (lambdas (length args) (width id))) (width id)
+  return_id [] id _ = done _
+  return_id (x ∷ xs) id h = and_then (book user) (spine xs (step _ _ _ (applies once once (lambdas (length xs) (width id)) x (head user x xs h) refl) (done _)))
+    (rw (locked (length xs) id (bound [ x ])) (return_id xs id (tail user x xs h)))
+
+  pub closure : (xs : List Kind) (cap : ℕ) (tag : String) (t : Term) (args : List Term) → All user args → Refers user xs cap tag t
+      → Refers user xs cap tag (invoke args (app once (lam many (lambdas (length args) (var (length args)))) t))
+  closure xs cap tag t args h p = let n = length args in
+    (p.0,p.1,and_then (book user) (spine args (apply xs cap tag once (lambdas n (var n)) t refl p))
+      (rw (capture_at n p.0) (return_id args p.0 h)))
+
+  locate : (cells : List (Cell user)) (id : ℕ) (kind : Kind) → lookup (layout user cells) id ≡ some kind
+      → (xs ys : List (Cell user)) × (x : Cell user) × (cells ≡ xs ++ (x ∷ ys)) × (id ≡ length (rows user xs)) ×
+        (x.capacity ≡ kind.capacity) × (x.accept ≡ kind.accepts_item)
+  locate [] id kind h = absurd (std.Option.none-ne-some _ h)
+  locate (x ∷ ys) zero kind h = let e = std.Option.some-injective _ _ h in
+    ([],ys,x,refl,refl,ap (λ k. k.capacity) e,ap (λ k. k.accepts_item) e)
+  locate (x ∷ ys) (suc id) kind h = let p = locate ys id kind h in
+    (x ∷ p.0,p.1,p.2,ap (λ zs. x ∷ zs) p.3,ap suc p.4,p.5,p.6)
+
+  pub resolve : (cells : List (Cell user)) {f b : List (Task user)} (r : Reach user cells f b) (cap : ℕ) (tag : String) (t : Term)
+      → Refers user (allocations user r) cap tag t
+      → (xs ys : List (Cell user)) × (x : Cell user) × (cells ≡ xs ++ (x ∷ ys)) × (x.capacity ≡ cap) × (x.accept ≡ accepts tag) ×
+        Evaluates (book user) t (width (length (rows user xs)))
+  resolve cells r cap tag t p = let g = locate cells p.0 (channel cap tag) (ap (λ l. lookup l p.0) (sym (stable user r)) ∙ p.1) in
+    (g.0,g.1,g.2,g.3,g.5,g.6,rw (← g.4) p.2)
+
+  mod _ (cells : List (Cell user)) (f b : List (Task user)) (w : Selected user) (r : Reach user cells (selected user w ∷ f) b)
+      (cap : ℕ) (tag : String) (t : Term) (p : Refers user (allocations user r) cap tag t) where
+    abbrev pub Located : (List (Cell user) → List (Cell user) → Cell user → Type 0) → Type 0
+    Located P = (xs ys : List (Cell user)) × (x : Cell user) × (cells ≡ xs ++ (x ∷ ys)) × (x.capacity ≡ cap) × (x.accept ≡ accepts tag) × P xs ys x
+
+    abbrev pub Changed : ℕ → (loop : Term) → is_value (book user) loop ≡ true → Type 0
+    Changed n loop vl = Located (λ xs ys x. Preserved user xs ys x f b n (active_task user w) loop (BendMir.RequestTurn.live user w) vl)
+
+    pub sending : (n : ℕ) (loop : Term) (vl : is_value (book user) loop ≡ true) (a arms k item : Term)
+        → is_value (book user) item ≡ true → is_value (book user) k ≡ true
+        → Evaluates (book user) (action user w) (execute (send a tag arms t item) k) → Changed n loop vl
+    sending n loop vl a arms k item v vk e = let bk = book user in let g = resolve cells r cap tag t p in
+      let prefix = app once (app once (app erased (ref "io.mail__send") a) (pack tag)) (prj arms) in
+      (g.0,g.1,g.2,g.3,g.4,g.5,BendMir.MailAdapter.sending user g.0 g.1 g.2 f b n w loop vl tag a arms k item g.5 v vk
+        (and_then bk e (function bk once k (function bk erased (ref "Unit") (function bk once item (argument bk once prefix refl refl g.6))))))
+
+    pub receiving : (n : ℕ) (loop : Term) (vl : is_value (book user) loop ≡ true) (a arms k : Term) → is_value (book user) k ≡ true
+        → Evaluates (book user) (action user w) (execute (app once (app once (app erased (ref "io.mail__recv") a) (prj arms)) t) k) → Changed n loop vl
+    receiving n loop vl a arms k vk e = let bk = book user in let g = resolve cells r cap tag t p in
+      let prefix = app once (app erased (ref "io.mail__recv") a) (prj arms) in
+      (g.0,g.1,g.2,g.3,g.4,g.5,BendMir.MailAdapter.receiving user g.0 g.1 g.2 f b n w loop vl a arms k vk
+        (and_then bk e (function bk once k (function bk erased (ref "Unit") (argument bk once prefix refl refl g.6)))))
+
+    pub close : (n : ℕ) (loop : Term) (vl : is_value (book user) loop ≡ true) (a k : Term) → is_value (book user) k ≡ true
+        → Evaluates (book user) (action user w) (execute (app once (app erased (ref "io.shut") a) t) k) → Changed n loop vl
+    close n loop vl a k vk e = let bk = book user in let g = resolve cells r cap tag t p in let id = length (rows user g.0) in
+      let cb = lam erased (lam once (app once (raise 2 k) token)) in
+      (g.0,g.1,g.2,g.3,g.4,g.5,BendMir.Mailboxes.shut user g.0 g.1 g.2 f b n (active_task user w) loop (BendMir.RequestTurn.live user w) vl cb refl
+        (observed user w (and_then bk e (called bk "io.shut" _ refl (unused a _ _ (another once _ (width id) _ _ refl (value_width bk (core user) id) g.6
+          (unused (ref "Unit") _ _ (another once _ k _ _ refl vk (done _) no_more)))) refl refl (done _)))))
+
+    pub try_send : (a arms k item : Term) (ms : ℕ) → is_value (book user) item ≡ true → is_value (book user) k ≡ true
+        → let prefix = app once (app once (app erased (ref "io.mail__try__send") a) (pack tag)) (prj arms) in
+          Evaluates (book user) (action user w) (execute (app once (app once (app once prefix t) item) (u32_term ms)) k)
+        → Located (λ xs _ x. Checked user xs x w true (one tag item) (resumed (name true) a arms k) ms)
+    try_send a arms k item ms v vk e = let bk = book user in let g = resolve cells r cap tag t p in
+      let prefix = app once (app once (app erased (ref "io.mail__try__send") a) (pack tag)) (prj arms) in
+      (g.0,g.1,g.2,g.3,g.4,g.5,BendMir.TimedAdapter.sending user g.0 g.2 w tag a arms k item ms g.5 v vk
+        (and_then bk e (function bk once k (function bk erased (ref "Unit") (function bk once (u32_term ms) (function bk once item (argument bk once prefix refl refl g.6)))))))
+
+    pub try_recv : (a arms k : Term) (ms : ℕ) → is_value (book user) k ≡ true
+        → let prefix = app once (app erased (ref "io.mail__try__recv") a) (prj arms) in
+          Evaluates (book user) (action user w) (execute (app once (app once prefix t) (u32_term ms)) k)
+        → Located (λ xs _ x. Checked user xs x w false nothing (resumed (name false) a arms k) ms)
+    try_recv a arms k ms vk e = let bk = book user in let g = resolve cells r cap tag t p in
+      let prefix = app once (app erased (ref "io.mail__try__recv") a) (prj arms) in
+      (g.0,g.1,g.2,g.3,g.4,g.5,BendMir.TimedAdapter.receiving user g.0 g.2 w a arms k ms vk
+        (and_then bk e (function bk once k (function bk erased (ref "Unit") (function bk once (u32_term ms) (argument bk once prefix refl refl g.6))))))
