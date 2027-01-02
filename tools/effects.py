@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """effects.py EXPORT: writes `Effects.antt` from the output of `bend bend/effects.bend -o EXPORT`."""
-import re, sys
-
-import book
-from compile_bend import ROOT, base_terms
+import re, subprocess, sys, tempfile
+from pathlib import Path
+from compile_bend import ROOT, base_terms, checked_book
 
 # The requests to the driver. `io.finish` turns the value of a whole program into one.
 WRAPPERS = {
@@ -36,21 +35,53 @@ EFFECTS = {
 }
 
 
+FLOATS = {
+    "bits": "raw", "abs": "absolute", "neg": "neg",
+    "to__u32": "integer", "from__nat": "from__nat",
+    **{op: op for op in ("add", "sub", "mul", "div", "mod", "floor", "ceil", "trunc", "sqrt")},
+    **{f"is__{op}": op for op in ("eq", "ne", "lt", "le", "gt", "ge")},
+}
+
+
+def library(checked, source, prefix):
+    ours = {name.replace("_", "__") for name in re.findall(r"(?m)^def (\w+)\(", source.read_text(encoding="utf8"))}
+
+    def prefixed(name):
+        return prefix + name if re.split(r"\.|_7e_", name)[0] in ours else name
+
+    def rename(ref):
+        return f'(ref "{prefixed(ref[1])}")'
+
+    return {prefixed(name): re.sub(r'\(ref "([^"]+)"\)', rename, body)
+            for name, (opaque, _, body) in checked.items() if not opaque}
+
+
 def main():
-    text = open(sys.argv[1], encoding="utf8").read()
-    found, base = book.bodies(text), base_terms()
-    source = (ROOT / "bend/effects.bend").read_text(encoding="utf8")
-    ours = {name.replace("_", "__") for name in re.findall(r"(?m)^def (\w+)\(", source)}
-    is_ours = lambda name: re.split(r"\.|_7e_", name)[0] in ours
-    prefixed = lambda word: f"io.{word[0]}" if is_ours(word[0]) else word[0]
-    found = {re.sub(r"^.*$", prefixed, name): re.sub(r"(?<![.\w])[A-Za-z_][\w.]*", prefixed, body)
-             for name, body in found.items()}
-    found |= WRAPPERS | {name: f"io.{ours}" for name, ours in EFFECTS.items()}
-    terms, waiting = {}, [*WRAPPERS, *EFFECTS, "io.monotonic", "io.wall"]
+    with tempfile.TemporaryDirectory() as tmp:
+        adapters = Path(tmp) / "adapters"
+        adapters.write_text("\n".join(f"{k}\t{v}" for k, v in WRAPPERS.items()), encoding="utf8")
+        checked = checked_book(sys.argv[1], adapters)
+        wrappers = dict(line.split("\t") for line in adapters.with_suffix(".terms").read_text(encoding="utf8").splitlines())
+        floats = ROOT / "bend/f32.bend"
+        export = Path(tmp) / "floats.bendtt"
+        subprocess.run(["bend", floats, "-o", export], check=True)
+        fp = library(checked_book(export), floats, "fp.")
+    base = base_terms()
+    found = library(checked, ROOT / "bend/effects.bend", "io.")
+    for name, body in fp.items():
+        if found.setdefault(name, body) != body:
+            raise SystemExit(f"inconsistent shared definition: {name}")
+    aliases = {name: f'(ref "io.{target}")' for name, target in EFFECTS.items()}
+    aliases.update({f"F32.{name}": f'(ref "fp.{target}")' for name, target in FLOATS.items()})
+    aliases["U32.to__f32"] = '(ref "fp.from__word")'
+    found |= wrappers | aliases
+    terms, waiting = {}, [*WRAPPERS, *aliases, "io.monotonic", "io.wall"]
     while waiting:
         name = waiting.pop(0)
         if name not in terms and name not in base:
-            terms[name] = book.body(found, name)
+            if name not in found:
+                raise SystemExit(f"no checked effect body or adapter for {name}")
+            terms[name] = found[name]
             waiting += re.findall(r'\(ref "([^"]+)"\)', terms[name])
     lines = " ∷\n".join(f'    ("{name}", {term})' for name, term in terms.items())
     used = sorted({word for term in terms.values() for word in re.findall(r"[a-z]+", re.sub(r'"[^"]*"', "", term))})

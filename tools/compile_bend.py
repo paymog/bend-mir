@@ -25,8 +25,11 @@ def base_terms():
     return terms_in("Base.antt")
 
 
-def checked_book(export):
+def checked_book(export, adapters=None):
     env = dict(os.environ, LEAN_PATH=str(ROOT / "build/kernel"), BENDTT_EXPORT=str(export))
+    env.pop("BENDTT_ADAPTERS", None)
+    if adapters is not None:
+        env["BENDTT_ADAPTERS"] = str(adapters)
     subprocess.run(["lean", str(ROOT / "kernel/Export.lean")], env=env, check=True)
     with open(str(export) + ".checked", encoding="utf8") as rows:
         return {k: (opaque == "true", kind, body) for k, opaque, kind, body in

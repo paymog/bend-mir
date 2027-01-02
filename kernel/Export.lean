@@ -38,6 +38,14 @@ def exportBook (path : String) : IO Unit := do
     for d in bk.defs do
       unless signature (operands d.k) d.T do throw (IO.userError s!"unexpected operator type: {d.k}")
       out.putStrLn s!"{d.k}\t{d.o}\t{emit d.T}\t{emit d.v}"
+  if let some path ← IO.getEnv "BENDTT_ADAPTERS" then
+    let adapters ← IO.FS.readFile path
+    IO.FS.withFile (path ++ ".terms") .write fun out => do
+      for line in adapters.splitOn "\n" do
+        let [name, body] := line.splitOn "\t" | throw (IO.userError "invalid adapter")
+        let (t, stop) ← IO.ofExcept (((Term.parse []).run body.toUTF8).run 0)
+        unless stop == body.utf8ByteSize do throw (IO.userError s!"trailing input in {name}")
+        out.putStrLn s!"{name}\t{emit t}"
 
 #eval show IO Unit from do
   let some path ← IO.getEnv "BENDTT_EXPORT" | throw (IO.userError "missing BENDTT_EXPORT")

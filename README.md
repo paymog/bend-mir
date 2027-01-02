@@ -39,7 +39,7 @@ The proof is in AnTT, the proof language of [Rattle](https://github.com/anthropi
 The theorem is only as good as these parts, which are not proved:
 
 - Bend's front end, which writes the BendTT.
-- Lean, the serialization in `kernel/Export.lean`, and the choice of definitions and entry point in `tools/compile_bend.py`. The handwritten parser in `tools/book.py` is still used to generate the effect library.
+- Lean, the serialization in `kernel/Export.lean`, and the choice of definitions and entry point in `tools/compile_bend.py`. The same kernel checks the effect library. It parses the request adapters but does not type-check them.
 - The file read by `tools/image.py` must be the file you run. Each checked build proves that the backend computes every piece and that those pieces reconstruct the literal bytes read from disk. Both claims in `tools/Certificate.antt` still require the source execution premise.
 - `compiler/src/Bend.antt`, a copy by hand of Bend's evaluation rules.
 - `compiler/src/Behaves.antt`, which says what each request asks of Linux and what the program gets back.
@@ -51,7 +51,7 @@ The theorem is only as good as these parts, which are not proved:
 - `IO` has printing, `die` and `exit`, clocks, arguments, the environment, files, `IO.sleep` and `IO.random_u32`. Sleep uses an absolute monotonic deadline, so a signal does not restart the delay. Random words come from Linux `getrandom`. A short read fails with `EIO`. `IO.spawn` is not supported.
 - Blocking IPv4 TCP supports `listen`, `accept`, `connect`, text and byte `send` and `recv`, and closing handles. Each receive reads at most 64 KiB. The driver uses blocking sockets rather than Bend's event loop. UDP supports `bind` and close only. Timed socket operations are not supported.
 - C effects, parallelism and GPU code are not supported.
-- `F32` is not supported.
+- `F32` supports `add`, `sub`, `mul`, `div`, `mod`, `sqrt`, `neg`, `abs`, `floor`, `ceil`, `trunc`, comparisons, raw bits and conversions to and from `U32` and `Nat`. The compiler uses integer operations in [`bend/f32.bend`](bend/f32.bend). The proof covers their compilation, not their equivalence to IEEE 754. Decimal text, powers and transcendental functions are not supported.
 - The heap and the stack together have 4 GiB. A `Nat` stops at 2^59 - 1.
 - Most programs are slower than with Bend's own compiler, and some are much slower.
 - A large program can need more than 14 GB of memory to compile.
