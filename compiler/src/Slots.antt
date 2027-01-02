@@ -1,5 +1,5 @@
 from Prim.Native.Nat use ℕ, zero, suc
-from BendMir.Bend use Book, Term
+from BendMir.Bend use Book, Term, is_value
 from BendMir.Capacity use Shift, stayed, handed, released
 from BendMir.Close use Blocked, release, returned
 from BendMir.ExpireRow use box
@@ -10,7 +10,9 @@ from BendMir.Ledger use add
 from BendMir.Mailboxes use Cell
 from BendMir.Ownership use front, back
 from BendMir.Prefix use At
-from BendMir.Reachable use Reach, entry, pop, push, run, flip_back, defer, scan, scan_front, create, update, block, expire
+from BendMir.Reachable use Queued, work, clock, sleeper, Reach, entry, pop, push, run, flip_back, defer, scan, scan_front, create, update, block, expire
+from BendMir.RequestTurn use Selected, fresh
+from BendMir.Utf8 use book
 from BendMir.TimerQueue use reverse
 from BendMir.TimerScan use Task, Alarm, insert, hit, scan as cut
 from BendMir.Wake use ready, remove, deliver
@@ -20,22 +22,18 @@ from std.Path use refl, ◌≡◌
 
 mod _ (user : Book) where
   abbrev Fits : Task user → Type 0
-  Fits t = (s : Slot user) × (t ≡ slot user s)
+  Fits t = (s : Queued user) × (t ≡ slot user (BendMir.Reachable.decode user s))
 
   abbrev Shape : List (Task user) → Type 0
   Shape [] = Unit
   Shape (t ∷ ts) = Fits t × Shape ts
 
-  plain : (xs : List (Slot user)) → Shape (queue_of user xs)
-  plain [] = tt
-  plain (x ∷ xs) = ((x,refl),plain xs)
-
-  restored : (xs : List (Slot user)) → Shape (scanned user xs)
-  restored [] = tt
-  restored (running k _ ∷ xs) = ((running (box k) refl,refl),plain xs)
-  restored (alarm a ∷ xs) = ((alarm a,refl),restored xs)
-  restored (BendMir.IdleScan.park a k v ∷ xs) = ((BendMir.IdleScan.park a k v,refl),restored xs)
-  restored (BendMir.IdleScan.poll a r k h v ∷ xs) = ((BendMir.IdleScan.poll a r k h v,refl),restored xs)
+  restored : (xs : List (Slot user)) → Shape (queue_of user xs) → Shape (scanned user xs)
+  restored [] _ = tt
+  restored (running k _ ∷ xs) h = ((work (fresh (box k) refl),refl),h.1)
+  restored (alarm a ∷ xs) h = (h.0,restored xs h.1)
+  restored (BendMir.IdleScan.park a k v ∷ xs) h = (h.0,restored xs h.1)
+  restored (BendMir.IdleScan.poll a r k h v ∷ xs) p = (p.0,restored xs p.1)
 
   append : (xs ys : List (Task user)) → Shape xs → Shape ys → Shape (xs ++ ys)
   append [] _ _ h = h
@@ -69,7 +67,7 @@ mod _ (user : Book) where
 
   handed_off : (w : Blocked user) (item : Term) (f b : List (Task user)) → Both f b → let p = remove user w.id w.end f b in
       Both p.0 (ready user w.k item ∷ p.1)
-  handed_off w item f b h = let p = removed w.id w.end f b h in (p.0,((running (box (box (deliver w.k item))) refl,refl),p.1))
+  handed_off w item f b h = let p = removed w.id w.end f b h in (p.0,((work (fresh (box (box (deliver w.k item))) refl),refl),p.1))
 
   closed : (send : Bool) (ws : List (Blocked user)) (f b : List (Task user)) → Both f b → Both (release user send ws f b).0 (release user send ws f b).1
   closed _ [] _ _ h = h
@@ -82,22 +80,22 @@ mod _ (user : Book) where
   shifted {f} {b} (released send ws) h = closed send ws f b h
 
   scheduled : (n : ℕ) (t : Term) (f b : List (Task user)) → Both f b → Both (front user n f t) (back user n b t)
-  scheduled zero t _ _ h = (h.0,((running (box t) refl,refl),h.1))
-  scheduled (suc _) t _ _ h = (((running (box t) refl,refl),h.0),h.1)
+  scheduled zero t _ _ h = (h.0,((work (fresh (box t) refl),refl),h.1))
+  scheduled (suc _) t _ _ h = (((work (fresh (box t) refl),refl),h.0),h.1)
 
   added : (id : ℕ) (e : End) (b : List (Task user)) → Shape b → Shape (add user id e b)
   added _ forever _ h = h
-  added id (until t) _ h = ((alarm (record t { id = id; }),refl),h)
+  added id (until t) _ h = ((clock (record t { id = id; }),refl),h)
 
   shapes : {xs : List (Cell user)} {f b : List (Task user)} → Reach user xs f b → Both f b
-  shapes entry = (((running (box BendMir.Drain.main) refl,refl),tt),tt)
+  shapes entry = (((work (fresh (box BendMir.Drain.main) refl),refl),tt),tt)
   shapes (pop _ _ _ _ _ r) = let h = shapes r in (h.0.1,h.1)
   shapes (push _ _ _ s _ r) = let h = shapes r in (h.0,((s,refl),h.1))
   shapes (run _ f b n t r) = scheduled n t f b (shapes r)
   shapes (flip_back _ b r) = (reversed b (shapes r).1,tt)
-  shapes (defer _ _ _ a r) = let h = shapes r in (h.0.1,((alarm a,refl),h.1))
-  shapes (scan _ f b _) = (restored f,restored b)
-  shapes (scan_front _ f _ r) = (restored f,(shapes r).1)
+  shapes (defer _ _ _ a r) = let h = shapes r in (h.0.1,((clock a,refl),h.1))
+  shapes (scan _ f b r) = let h = shapes r in (restored f h.0,restored b h.1)
+  shapes (scan_front _ f _ r) = let h = shapes r in (restored f h.0,h.1)
   shapes (create _ _ _ _ _ r) = shapes r
   shapes (update _ _ _ _ _ _ u z n t step r) = scheduled n t u z (shifted step (shapes r))
   shapes (block _ _ _ _ _ b w _ _ r) = let h = shapes r in (h.0,added w.id w.end b h.1)
@@ -105,14 +103,43 @@ mod _ (user : Book) where
 
   decode : (xs : List (Task user)) → Shape xs → (ss : List (Slot user)) × (xs ≡ queue_of user ss)
   decode [] _ = ([],refl)
-  decode (x ∷ xs) h = let g = decode xs h.1 in (h.0.0 ∷ g.0,rw (h.0.1,g.1) refl)
+  decode (x ∷ xs) h = let g = decode xs h.1 in (BendMir.Reachable.decode user h.0.0 ∷ g.0,rw (h.0.1,g.1) refl)
 
   pub queues : {xs : List (Cell user)} {f b : List (Task user)} → Reach user xs f b →
       (front0 back0 : List (Slot user)) × (f ≡ queue_of user front0) × (b ≡ queue_of user back0)
   queues {xs} {f} {b} r = let h = shapes r in let u = decode f h.0 in let z = decode b h.1 in (u.0,z.0,u.1,z.1)
 
   pub selected : {source : Term} {xs : List (Cell user)} {t : Task user} {f b : List (Task user)} {n : ℕ} {k : Term}
-      → At user source xs (t ∷ f) b n k → (s : Slot user) × (u z : List (Slot user)) × (t ≡ slot user s) × (f ≡ queue_of user u) × (b ≡ queue_of user z) ×
-        At user source xs (slot user s ∷ queue_of user u) (queue_of user z) n k
+      → At user source xs (t ∷ f) b n k → (s : Queued user) × (u z : List (Slot user)) × (t ≡ slot user (BendMir.Reachable.decode user s)) × (f ≡ queue_of user u) × (b ≡ queue_of user z) ×
+        At user source xs (slot user (BendMir.Reachable.decode user s) ∷ queue_of user u) (queue_of user z) n k
   selected {source} {xs} {t} {f} {b} h = let p = shapes h.0 in let g = decode f p.0.1 in let r = decode b p.1 in
     (p.0.0.0,g.0,r.0,p.0.0.1,g.1,r.1,rw (← p.0.0.1,← g.1,← r.1) h)
+
+  mod _ (source : Term) (xs : List (Cell user)) (n : ℕ) (k : Term) (Goal : Type 1) where
+    abbrev Head : Task user → List (Slot user) → List (Slot user) → Type 0
+    Head t f b = At user source xs (t ∷ queue_of user f) (queue_of user b) n k
+
+    cases : {t : Task user} {f b : List (Task user)} → At user source xs (t ∷ f) b n k
+        → ((s : Selected user) (u z : List (Slot user)) → Head (BendMir.RequestTurn.selected user s) u z → Goal)
+        → ((a : Alarm) (u z : List (Slot user)) → Head (BendMir.TimerScan.timer a) u z → Goal)
+        → ((a : Alarm) (cb : Term) (v : is_value (book user) cb ≡ true) (u z : List (Slot user)) → Head (slot user (BendMir.IdleScan.park a (BendMir.RequestTurn.saved cb) (rw (v) refl))) u z → Goal)
+        → Goal
+    cases h worker timer0 rest = let p = selected h in dispatch p.0 p.1 p.2 p.6
+      where
+        dispatch : (s : Queued user) (u z : List (Slot user)) → Head (slot user (BendMir.Reachable.decode user s)) u z → Goal
+        dispatch (work w) u z g = worker w u z g
+        dispatch (clock a) u z g = timer0 a u z g
+        dispatch (sleeper a cb v) u z g = rest a cb v u z g
+
+    pub dispatch : (f b : List (Task user)) → At user source xs f b n k
+        → (At user source xs [] [] n k → Goal)
+        → ((s : Selected user) (u z : List (Slot user)) → Head (BendMir.RequestTurn.selected user s) u z → Goal)
+        → ((a : Alarm) (u z : List (Slot user)) → Head (BendMir.TimerScan.timer a) u z → Goal)
+        → ((a : Alarm) (cb : Term) (v : is_value (book user) cb ≡ true) (u z : List (Slot user)) → Head (slot user (BendMir.IdleScan.park a (BendMir.RequestTurn.saved cb) (rw (v) refl))) u z → Goal)
+        → Goal
+    dispatch (_ ∷ _) b h _ worker timer0 rest = cases h worker timer0 rest
+    dispatch [] b h empty worker timer0 rest = rotated (reverse user b) (BendMir.Prefix.reverse user source xs b n k h)
+      where
+        rotated : (f : List (Task user)) → At user source xs f [] n k → Goal
+        rotated [] g = empty g
+        rotated (_ ∷ _) g = cases g worker timer0 rest

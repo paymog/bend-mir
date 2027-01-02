@@ -33,10 +33,20 @@ mod _ (user : Book) where
   ordinary (BendMir.RequestTurn.fresh _ _) = tt
   ordinary (BendMir.RequestTurn.deferred _ _ _ _) = tt
 
+  pub data Queued : Type 0 where
+    work : Selected user → Queued
+    clock : Alarm → Queued
+    sleeper : Alarm → (cb : Term) → is_value (book user) cb ≡ true → Queued
+
+  abbrev pub decode : Queued → Slot user
+  decode (work w) = BendMir.RequestTurn.slot_of user w
+  decode (clock a) = BendMir.IdleScan.timer a
+  decode (sleeper a cb v) = BendMir.IdleScan.park a (BendMir.RequestTurn.saved cb) (rw (v) refl)
+
   pub data Reach : List (Cell user) → List (Task user) → List (Task user) → Type 0 where
     entry : Reach [] [ runnable user main ] []
     pop : (xs : List (Cell user)) (f b : List (Task user)) (t : Task user) → NonTimer t → Reach xs (t ∷ f) b → Reach xs f b
-    push : (xs : List (Cell user)) (f b : List (Task user)) (s : Slot user) → NonTimer (slot user s) → Reach xs f b → Reach xs f (slot user s ∷ b)
+    push : (xs : List (Cell user)) (f b : List (Task user)) (s : Queued) → NonTimer (slot user (decode s)) → Reach xs f b → Reach xs f (slot user (decode s) ∷ b)
     run : (xs : List (Cell user)) (f b : List (Task user)) (n : ℕ) (w : Term) → Reach xs f b → Reach xs (front user n f w) (back user n b w)
     flip_back : (xs : List (Cell user)) (b : List (Task user)) → Reach xs [] b → Reach xs (order user [] b) []
     defer : (xs : List (Cell user)) (f b : List (Task user)) (a : Alarm) → Reach xs (timer a ∷ f) b → Reach xs f (timer a ∷ b)
@@ -57,7 +67,7 @@ mod _ (user : Book) where
   invariant entry = initial user
   invariant (pop _ _ _ (timer _) h _) = absurd h
   invariant (pop _ _ _ (other _ _ _ _) _ r) = let g = invariant r in (g.0,λ a. omega only (g.1 a))
-  invariant (push xs f b s p r) = add_one (slot user s) p (invariant r)
+  invariant (push xs f b s p r) = add_one (slot user (decode s)) p (invariant r)
     where
       add_one : (t : Task user) → NonTimer t → Valid user xs f b → Valid user xs f (t ∷ b)
       add_one (timer _) h _ = absurd h

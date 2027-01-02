@@ -21,7 +21,7 @@ from std.Path use refl
 mod _ (user : Book) where
   release : (xs : List (Cell user)) (f b : List (Task user)) {z : List (Task user)} → Released user b z → Reach user xs f b → Reach user xs f z
   release xs f b unchanged h = h
-  release xs f b (resumed t) h = push xs f b (BendMir.IdleScan.run (BendMir.ExpireRow.box t) refl) tt h
+  release xs f b (resumed t) h = push xs f b (BendMir.Reachable.work (BendMir.RequestTurn.fresh (BendMir.ExpireRow.box t) refl)) tt h
 
   fired : (xs ys : List (Cell user)) (f b z : List (Task user)) (a : Alarm) → Change user a xs b ys z → Reach user xs (timer a ∷ f) b → Reach user ys f z
   fired xs ys f b z a g h = release ys f b g.8 (rw (g.5) (expire g.0 g.1 g.2 g.3 f b a g.6 g.7 (rw (← g.4) h)))

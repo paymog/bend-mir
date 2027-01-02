@@ -20,7 +20,7 @@ from BendMir.RunCall use task, reply, state
 from BendMir.Semantics use Implements, Trace, invoke, prepend, perform
 from BendMir.Timed use unwrap
 from BendMir.TimerScan use Task, Alarm, time
-from BendMir.IdleScan use run, poll
+from BendMir.IdleScan use Slot, run, poll
 from BendMir.IdleTurn use slot
 from BendMir.UpdateRow use three
 from BendMir.UpdateRow use running
@@ -78,9 +78,12 @@ mod _ (user : Book) where
     fresh : (w : Term) → is_value (book user) w ≡ true → Selected
     deferred : (a : Alarm) (r : Reply) (cb : Term) → is_value (book user) cb ≡ true → Selected
 
+  abbrev pub slot_of : Selected → Slot user
+  slot_of (fresh w v) = run w v
+  slot_of (deferred a r cb v) = poll a (boxed r) (saved cb) (rw (list_value user r.bytes) refl) (rw (v) refl)
+
   abbrev pub selected : Selected → Task user
-  selected (fresh w v) = slot user (run w v)
-  selected (deferred a r cb v) = slot user (poll a (boxed r) (saved cb) (rw (list_value user r.bytes) refl) (rw (v) refl))
+  selected w = slot user (slot_of w)
 
   abbrev pub action : Selected → Term
   action (fresh w _) = execute w (eta stop)

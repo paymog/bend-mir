@@ -6,7 +6,7 @@ from BendMir.Bend use Book, Term, Evaluates, done, is_value
 from BendMir.Close use list
 from BendMir.Dispatch use shared_queue
 from BendMir.Drain use Emit, extend
-from BendMir.IdleScan use Slot, first, park, poll as polling
+from BendMir.IdleScan use Slot, first
 from BendMir.IdleTurn use back, choose, delay, queue_of, scanned, slot, wait_for
 from BendMir.Mailboxes use Cell
 from BendMir.Monotonic use read
@@ -20,7 +20,7 @@ from BendMir.RunCall use task
 from BendMir.Semantics use Trace, Implements, perform, prepend
 from BendMir.SharedPoll use poll, waiting
 from BendMir.TimerScan use Alarm, Task
-from BendMir.Utf8 use book, list_value
+from BendMir.Utf8 use book
 from BendMir.WriteReply use boxed
 from RattleDenotation.Platform use Event
 from RattleLinuxInputs.Inputs use Inputs
@@ -31,7 +31,7 @@ from std.Path use refl, ◌≡◌
 
 mod _ (user : Book) (input : Inputs) (xs : List (Cell user)) (k : Term) (cb : Term) (v : is_value (book user) cb ≡ true) where
   abbrev pause : Alarm → Task user
-  pause a = slot user (park a (saved cb) (rw (v) refl))
+  pause a = slot user (BendMir.Reachable.decode user (BendMir.Reachable.sleeper a cb v))
 
   abbrev Continue : ℕ → List (Task user) → List (Task user) → Trace → Type 1
   Continue n f b s = let t = next user xs n f b k in At user t xs f b n (resume k) → Implements input (book user) t s
@@ -81,7 +81,7 @@ mod _ (user : Book) (input : Inputs) (xs : List (Cell user)) (k : Term) (cb : Te
 
       defer : Reach user xs u z → Emit user k → Early → Implements input (book user) (next user xs 63 (scanned user f) (pause a ∷ pending a) k) early
       defer g e rest = proceed 63 (scanned user f) (pause a ∷ pending a) early
-        (push xs (scanned user f) (pending a) (park a (saved cb) (rw (v) refl)) tt (scanned_queue (first user f a) g)) e rest
+        (push xs (scanned user f) (pending a) (BendMir.Reachable.sleeper a cb v) tt (scanned_queue (first user f a) g)) e rest
 
       pub start : (source : Term) (n : ℕ) (w : Selected user) → At user source xs (selected user w ∷ u) z n k
           → Evaluates (book user) (action user w) (request_term (sleep a) cb) → busy → Late → Early → Implements input (book user) source sleeping
@@ -95,7 +95,7 @@ mod _ (user : Book) (input : Inputs) (xs : List (Cell user)) (k : Term) (cb : Te
           (λ r events ok _. wake g h.2 l r events ok) (λ _. defer g h.2 p))
 
     abbrev held : Alarm → Reply → Task user
-    held a r = slot user (polling a (boxed r) (saved cb) (rw (list_value user r.bytes) refl) (rw (v) refl))
+    held a r = selected user (BendMir.RequestTurn.deferred a r cb v)
 
     pub check : (source : Term) (n : ℕ) (w : Selected user) (q : Request) (success : Reply → Trace) (retrying : Reply → Reply → Trace)
         (h : At user source xs (selected user w ∷ u) z n k) → Evaluates (book user) (action user w) (request_term q cb)
@@ -111,4 +111,4 @@ mod _ (user : Book) (input : Inputs) (xs : List (Cell user)) (k : Term) (cb : Te
           (run xs u z n t g) h.2 (yes0 r events p ready))
         (λ r events p wait now ev ok _. let a = BendMir.Timed.due 0 1 now.bytes in
           proceed 63 (scanned user f) (held a r ∷ pending a) (retrying r now)
-            (push xs (scanned user f) (pending a) (polling a (boxed r) (saved cb) (rw (list_value user r.bytes) refl) (rw (v) refl)) tt (scanned_queue (first user f a) g)) h.2 (no0 r events p wait now ev ok)))
+            (push xs (scanned user f) (pending a) (BendMir.Reachable.work (BendMir.RequestTurn.deferred a r cb v)) tt (scanned_queue (first user f a) g)) h.2 (no0 r events p wait now ev ok)))
