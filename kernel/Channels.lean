@@ -299,6 +299,217 @@ def reductions (bk : Book) : Nat → (x y : Term) → Evidence bk x y
     | _, _ => none
     structural <|> exposed bk x y go
 
+section
+variable {bk : Book} {a b : Term}
+
+def stableTree (s : Subst) : Term → Bool
+  | Efq => true
+  | Lam _ a => stableTree (Subst.up s) a
+  | Prj a => stableTree s a
+  | Mat _ a b => stableTree s a && stableTree s b
+  | App p a x =>
+    if (App p a x).node then x == sub s x && (sub s (App p a x)).node && stableTree s a
+    else !(sub s (App p a x)).node
+  | a => !(sub s a).node
+
+private theorem stableLeaf {s : Subst} (tree : stableTree s a = true) (leaf : a.node = false) :
+    (sub s a).node = false := by
+  cases a <;> first | rfl | contradiction | simpa [stableTree,leaf] using tree
+theorem treeWalk {source : Book} {e f : Env} {xs : List Arg} {o : Option Term} {s : Subst}
+    (w : Walk source a e xs o) (tree : stableTree s a = true)
+    (env : ∀ i, sub (Env.sub f) (s i) = Env.sub e i) : Walk source (sub s a) f xs o := by
+  induction w generalizing f s with
+  | lam live copy _ ih =>
+    simp [stableTree] at tree
+    refine .lam live copy (ih tree ?_)
+    intro i
+    cases i with
+    | zero => rfl
+    | succ i => simpa [Subst.up,sub_ren,Env.sub,Function.comp_def] using env i
+  | prj live _ ih => exact .prj live (ih (by simpa [stableTree] using tree) env)
+  | hit live _ ih => exact .hit live (ih (by simp [stableTree] at tree; exact tree.1) env)
+  | miss live ne _ ih => exact .miss live ne (ih (by simp [stableTree] at tree; exact tree.2) env)
+  | @app q a i e xs o node _ ih =>
+    simp only [stableTree,node,ite_true,Bool.and_eq_true,beq_iff_eq] at tree
+    obtain ⟨⟨eq,nd⟩,st⟩ := tree
+    simp only [sub] at eq nd ⊢
+    rw [← eq] at nd ⊢
+    have val := env i
+    rw [← eq] at val
+    change Env.sub f i = Env.sub e i at val
+    apply Walk.app nd
+    rw [val]
+    exact ih st env
+  | @need t e takes =>
+    apply Walk.need
+    cases t <;> first | rfl | contradiction
+  | @done t e xs node =>
+    have eq : sub (Env.sub f) (sub s t) = sub (Env.sub e) t := by rw [sub_sub]; congr 1; exact funext env
+    rw [← eq]
+    exact .done (stableLeaf tree node)
+
+def stableArgs : List Arg → Term → Bool
+  | [], _ => true
+  | (Q0,x) :: xs, Lam Q0 f => stableTree (Subst.one x) f && stableArgs xs (inst f x)
+  | _, _ => false
+
+theorem peeled {args xs : List Arg} {o : Option Term} {body : Term}
+    (ok : stableArgs args body = true) (w : Walk bk body [] (args ++ xs) o) :
+    ∃ t, Walk bk t [] xs o ∧ ∀ ty v r, specializeArgs args body ty = some (v,r) → v = t := by
+  induction args generalizing body with
+  | nil => exact ⟨body,w,fun ty v r eq => (by simp [specializeArgs] at eq; exact eq.1.symm)⟩
+  | cons arg args ih =>
+    obtain ⟨q,x⟩ := arg
+    cases q <;> try contradiction
+    cases body <;> try contradiction
+    case Lam p f =>
+      cases p <;> try contradiction
+      simp only [stableArgs,Bool.and_eq_true] at ok
+      cases w with
+      | done => contradiction
+      | lam _ _ walk =>
+        have step : Walk bk (inst f x) [] (args ++ xs) _ := treeWalk walk ok.1 (f := []) (by
+          intro i
+          rw [env_nil,sub_var]
+          cases i <;> rfl)
+        obtain ⟨t,h,u⟩ := ih ok.2 step
+        refine ⟨t,h,?_⟩
+        intro ty v r eq
+        cases ty <;> try contradiction
+        case All q a k =>
+          cases q <;> try contradiction
+          simp only [specializeArgs] at eq
+          split at eq <;> try contradiction
+          exact u _ _ _ eq
+
+inductive Branches (bk : Book) : Term → Term → Prop where
+  | efq : Branches bk Efq Efq
+  | lam {a b : Term} : Branches bk a b → Branches bk (Lam q a) (Lam q b)
+  | prj {a b : Term} : Branches bk a b → Branches bk (Prj a) (Prj b)
+  | mat {a b x y : Term} : Branches bk a b → Branches bk x y → Branches bk (Mat k a x) (Mat k b y)
+  | app {a b : Term} : (App q a (Var i)).node = true → (App q b (Var i)).node = true →
+      Branches bk a b → Branches bk (App q a (Var i)) (App q b (Var i))
+  | leaf {a b : Term} : a.node = false → Pars (visible bk) a b → Branches bk a b
+
+
+def After (bk : Book) : Option Term → Option Term → Prop
+  | none, none => True
+  | some a, some b => Pars (visible bk) a b
+  | some a, none => ∃ b, Pars (visible bk) a b ∧ b.takes = true
+  | none, some _ => False
+
+theorem Branches.walk {source : Book} {e : Env} {xs : List Arg} {o r : Option Term}
+    (tree : Branches bk a b) (w : Walk source a e xs o) (target : Walk (visible bk) b e xs r) : After bk o r := by
+  induction w generalizing b with
+  | need take =>
+    have need : b.takes = true := by
+      cases tree <;> try rfl
+      case app => cases take
+      case leaf nd _ => exact False.elim (Bool.noConfusion (nd.symm.trans (node_takes take)))
+    rw [walk_sn target (.need need)]
+    trivial
+  | @done t e xs leaf =>
+    cases tree <;> try contradiction
+    case app nd _ _ => exact False.elim (Bool.noConfusion (nd.symm.trans leaf))
+    case leaf p =>
+      have start := pars_map (fun t => spine (sub (Env.sub e) t) xs) (fun z => par_spine (par_sub z (fun _ => par_refl))) p
+      obtain ⟨v,path,h | ⟨h,take⟩⟩ := walk_pars' target
+      · subst r; exact pars_trans start path
+      · subst r; exact ⟨v,pars_trans start path,take⟩
+  | lam live copy _ ih =>
+    cases tree <;> try contradiction
+    cases target <;> try contradiction
+    exact ih (by assumption) (by assumption)
+  | prj live _ ih =>
+    cases tree <;> try contradiction
+    cases target <;> try contradiction
+    exact ih (by assumption) (by assumption)
+  | hit live _ ih =>
+    cases tree <;> try contradiction
+    cases target <;> try contradiction
+    case hit => exact ih (by assumption) (by assumption)
+  | miss live ne _ ih =>
+    cases tree <;> try contradiction
+    cases target <;> try contradiction
+    case miss => exact ih (by assumption) (by assumption)
+  | app node _ ih =>
+    cases tree with
+    | leaf nd _ => exact False.elim (Bool.noConfusion (nd.symm.trans node))
+    | app _ nd h =>
+      cases target with
+      | app _ t => exact ih h t
+      | done no => exact False.elim (Bool.noConfusion (no.symm.trans nd))
+      | need => contradiction
+
+def branches (bk : Book) : Nat → (a b : Term) → Option (PLift (bk.WellTyped → Branches bk a b))
+  | 0, _, _ => none
+  | n+1, a, b =>
+    if l : a.node = false then do
+      let ⟨p⟩ ← reductions bk FUEL a b
+      return ⟨fun wt => .leaf l (p wt)⟩
+    else match a,b with
+      | Efq, Efq => some ⟨fun _ => .efq⟩
+      | Lam p f, Lam q g => do
+        if eq : p = q then
+          let ⟨h⟩ ← branches bk n f g
+          return ⟨fun wt => eq ▸ Branches.lam (h wt)⟩
+        else none
+      | Prj f, Prj g => do
+        let ⟨h⟩ ← branches bk n f g
+        return ⟨fun wt => .prj (h wt)⟩
+      | Mat i f x, Mat j g y => do
+        if eq : i = j then
+          let ⟨h⟩ ← branches bk n f g
+          let ⟨v⟩ ← branches bk n x y
+          return ⟨fun wt => eq ▸ Branches.mat (h wt) (v wt)⟩
+        else none
+      | App p f (Var i), App q g (Var j) => do
+        if eq : p = q then
+          if ij : i = j then
+            if u : (App p f (Var i)).node = true then
+              if v : (App p g (Var i)).node = true then
+                let ⟨h⟩ ← branches bk n f g
+                return ⟨fun wt => eq ▸ ij ▸ Branches.app u v (h wt)⟩
+              else none
+            else none
+          else none
+        else none
+      | _,_ => none
+
+theorem Branches.reduces (h : Branches bk a b) : Pars (visible bk) a b := by
+  induction h with
+  | efq => exact .refl
+  | lam h ih => exact pars_map (Lam _) (fun z => .lam z (.inl rfl)) ih
+  | prj h ih => exact pars_map Prj Par.prj ih
+  | mat h g ih ig => exact pars2 (Mat _) Par.mat ih ig
+  | app _ _ h ih => exact pars_map (fun f => App _ f (Var _)) (fun z => .app z par_refl) ih
+  | leaf _ p => exact p
+
+def Prepared (bk : Book) (orig body : Term) :=
+  ∃ k args d v ty, orig.unspine [] = (Ref k,args) ∧ bk.get k = some d ∧ d.o = false ∧
+    specializeArgs args d.v d.T = some (v,ty) ∧ stableArgs args d.v = true ∧ Branches bk v body
+
+def prepare (bk : Book) (orig body : Term) : Option (PLift (bk.WellTyped → Prepared bk orig body)) :=
+  match h : orig.unspine [] with
+  | (Ref k,(Q0,x) :: xs) => match g : bk.get k with
+    | some d => match p : specializeArgs ((Q0,x) :: xs) d.v d.T with
+      | some (v,_ty) => do
+        if clear : d.o = false then
+          if stable : stableArgs ((Q0,x) :: xs) d.v = true then
+            let ⟨w⟩ ← branches bk FUEL v body
+            return ⟨fun wt => ⟨_,_,_,_,_,h,g,clear,p,stable,w wt⟩⟩
+          else none
+        else none
+      | none => none
+    | none => none
+  | _ => none
+
+theorem Prepared.reduces (h : Prepared bk a b) (wt : bk.WellTyped) : Pars (visible bk) a b := by
+  obtain ⟨k,args,d,v,ty,p,g,clear,s,_,tree⟩ := h
+  exact pars_trans (wrapper bk a k d args v ty p g wt clear s) tree.reduces
+
+end
+
 def restored (bk out : Book) (ts : Types) (ns : Names) : Bool :=
   (bk.defs.all fun d => d.k == "DriverPayload" || d.k == "DriverPayload.arms" ||
     match out.get d.k with
@@ -306,7 +517,7 @@ def restored (bk out : Book) (ts : Types) (ns : Names) : Bool :=
     | some e => d.T == e.T && d.o == e.o && d.v == undo bk ts ns e.v) &&
   ns.all fun (orig,name) => match out.get name with
     | none => false
-    | some e => ren Nat.succ orig == orig && !e.o && (exposed bk orig (undo bk ts ns e.v) (reductions bk FUEL)).isSome
+    | some e => ren Nat.succ orig == orig && !e.o && (prepare bk orig (undo bk ts ns e.v)).isSome
 
 theorem recovered (bk out : Book) (ts : Types) (ns : Names) (ok : restored bk out ts ns = true)
     (d : Def) (mem : d ∈ bk.defs)
@@ -320,9 +531,9 @@ theorem recovered (bk out : Book) (ts : Types) (ns : Names) (ok : restored bk ou
     obtain ⟨⟨t,o⟩,p⟩ := h
     exact ⟨e,rfl,t,o,p⟩
 
-theorem specializedCall (bk out : Book) (ts : Types) (ns : Names) (ok : restored bk out ts ns = true)
+theorem preparedCall (bk out : Book) (ts : Types) (ns : Names) (ok : restored bk out ts ns = true)
     (typed : bk.WellTyped) (orig : Term) (name : String) (mem : (orig,name) ∈ ns) :
-    ∃ e, out.get name = some e ∧ e.o = false ∧ Pars (visible bk) orig (undo bk ts ns e.v) := by
+    ∃ e, out.get name = some e ∧ e.o = false ∧ Prepared bk orig (undo bk ts ns e.v) := by
   have h := List.all_eq_true.mp (Bool.and_eq_true_iff.mp ok).2 (orig,name) mem
   cases g : out.get name with
   | none => simp [g] at h
@@ -613,9 +824,9 @@ theorem Paired.beta (h : Paired bk ts ns a b) (p : Paired bk ts ns x y) :
   · exact p
   · exact .var
 
-private theorem exposedNamed {y : Term} {next : (a b : Term) → Evidence bk a b}
-    (ok : (exposed bk a y next).isSome = true) : Named a := by
-  unfold exposed at ok
+private theorem preparedNamed {y : Term}
+    (ok : (prepare bk a y).isSome = true) : Named a := by
+  unfold prepare at ok
   split at ok <;> try contradiction
   rename_i k x args e
   exact ⟨k,by rw [e]⟩
@@ -655,7 +866,7 @@ theorem pairedUndo {out : Book} (ok : restored bk out ts ns = true) (t : Term) :
       | none => simp [g] at h
       | some e =>
         simp [g] at h
-        exact .atom (ren_closed h.1.1) (fun _ => rfl) (exposedNamed h.2) ⟨k,rfl⟩ (.inr ⟨k,rfl,by rw [← eq]; exact mem⟩)
+        exact .atom (ren_closed h.1.1) (fun _ => rfl) (preparedNamed h.2) ⟨k,rfl⟩ (.inr ⟨k,rfl,by rw [← eq]; exact mem⟩)
   case App q f x ih jh =>
     split
     next h => exact .atom (undoClosed h).1 (undoClosed h).2 (adapterNamed h).1 (adapterNamed h).2 (.inl h)
@@ -696,8 +907,8 @@ theorem ordinaryBody (ok : restored bk out ts ns = true)
 
 theorem wrapperCall (ok : restored bk out ts ns = true) (typed : bk.WellTyped) (cl : out.Closed)
     (orig : Term) (name : String) (mem : (orig,name) ∈ ns) : Together bk out ts ns orig (Ref name) := by
-  obtain ⟨e,lookup,clear,p⟩ := specializedCall bk out ts ns ok typed orig name mem
-  exact ⟨_,_,p,.step (.delta (transparent lookup clear) (cl _ _ lookup)) .refl,pairedUndo ok e.v⟩
+  obtain ⟨e,lookup,clear,p⟩ := preparedCall bk out ts ns ok typed orig name mem
+  exact ⟨_,_,p.reduces typed,.step (.delta (transparent lookup clear) (cl _ _ lookup)) .refl,pairedUndo ok e.v⟩
 
 theorem Together.instantiated (h : Together bk out ts ns a b) (p : Together bk out ts ns x y) :
     Together bk out ts ns (inst a x) (inst b y) := by
@@ -913,8 +1124,8 @@ theorem checkedCalls (user : Book) (input : bk.check = .ok ()) (ok : specialize 
     have paired : Paired bk ts ns d.v e.v := p.symm ▸ pairedUndo restore e.v
     exact ⟨e,g,o.symm.trans clear,paired,dispatch g paired⟩
   · intro orig name mem
-    obtain ⟨e,g,o,p⟩ := specializedCall bk out ts ns restore typed orig name mem
-    exact ⟨_,p,dispatch g (pairedUndo restore e.v)⟩
+    obtain ⟨e,g,o,p⟩ := preparedCall bk out ts ns restore typed orig name mem
+    exact ⟨_,p.reduces typed,dispatch g (pairedUndo restore e.v)⟩
 
 def Replaced (bk : Book) (ts : Types) (ns : Names) (a b : Term) :=
   undoAdapter bk ts b = some a ∨ ∃ k, b = Ref k ∧ (a,k) ∈ ns
@@ -1250,6 +1461,133 @@ theorem checkedTrace (user : Book) (ok : specialize bk user = .ok out) :
   intro t es v run fields lit
   obtain ⟨y,e,p⟩ := localDriver restore run (.same t) fields
   exact p.literal lit ▸ e
+
+
+
+theorem Paired.dataBack (h : Paired bk ts ns a b) (d : Data b) : Data a := by
+  induction h <;> cases d <;> try constructor
+  all_goals first | solve_by_elim | simp_all [Named,unspine]
+
+theorem backWalk {source : Book} {e f : Env} {xs ys : List Arg} {o : Option Term} (w : Walk source a e xs o)
+    (h : Paired bk ts ns b a) (env : EnvPair bk ts ns f e) (args : Spines bk ts ns ys xs) (target : Book) :
+    ∃ r, Walk target b f ys r ∧ Outcome bk ts ns r o := by
+  induction w generalizing b f ys with
+  | done leaf => exact ⟨_,.done (h.nodeEq.trans leaf), (h.subst env).spines args⟩
+  | need take =>
+    cases args
+    refine ⟨none,.need ?_,trivial⟩
+    have no (t : Term) (named : Named t) : t.takes = false := by
+      cases t <;> first | rfl | simp [Named,unspine] at named
+    cases h <;> first | rfl | assumption | simp [Term.takes] at take
+    case atom =>
+      rename_i _ _ _ named _
+      have eq := no _ named
+      simp_all [Term.takes]
+  | lam live copy _ ih =>
+    cases args with
+    | cons p args =>
+      cases h with
+      | lam body =>
+        obtain ⟨r,t,z⟩ := ih body (env.push p) args
+        exact ⟨r,.lam live (fun eq => p.dataBack (copy eq)) t,z⟩
+      | atom => simp_all [Named,unspine]
+  | prj live _ ih =>
+    cases args with
+    | cons p args =>
+      cases h with
+      | atom => simp_all [Named,unspine]
+      | prj body =>
+        cases p with
+        | atom => simp_all [Named,unspine]
+        | tup l r =>
+          obtain ⟨_,t,z⟩ := ih body env (.cons l (.cons r args))
+          exact ⟨_,.prj live t,z⟩
+  | hit live _ ih =>
+    cases args with
+    | cons p args =>
+      cases h <;> try simp_all [Named,unspine]
+      cases p <;> try simp_all [Named,unspine]
+      rename_i body _
+      obtain ⟨_,t,z⟩ := ih body env args
+      exact ⟨_,.hit live t,z⟩
+  | miss live ne _ ih =>
+    cases args with
+    | cons p args =>
+      cases h <;> try simp_all [Named,unspine]
+      cases p <;> try simp_all [Named,unspine]
+      rename_i body
+      obtain ⟨_,t,z⟩ := ih body env (.cons .lab args)
+      exact ⟨_,.miss live ne t,z⟩
+  | app node _ ih =>
+    have node' := h.nodeEq.trans node
+    cases h with
+    | app body v =>
+      cases v <;> try simp_all [Named,unspine]
+      obtain ⟨_,t,z⟩ := ih body env (.cons (env _) args)
+      exact ⟨_,.app node' t,z⟩
+    | atom => have eq := Named.notNode (a := App ..) (by assumption); simp_all
+
+
+theorem moveWalk {source : Book} {t : Term} {e : Env} {xs : List Arg} {o : Option Term}
+    (w : Walk source t e xs o) (target : Book) : Walk target t e xs o := by
+  induction w with
+  | lam l c _ ih => exact .lam l c ih
+  | prj l _ ih => exact .prj l ih
+  | hit l _ ih => exact .hit l ih
+  | miss l ne _ ih => exact .miss l ne ih
+  | app n _ ih => exact .app n ih
+  | need t => exact .need t
+  | done n => exact .done n
+
+theorem liftArgs {xs : List Arg} (vs : Values (visible out) xs) : Values out xs := by
+  induction vs using Values.rec (motive_1 := fun a _ => Value out a)
+  case call found _ walk ih =>
+    rw [visibleGet] at found
+    have g := Option.filter_eq_some_iff.mp found
+    exact .call g.1 ih (moveWalk walk out)
+  all_goals constructor <;> solve_by_elim
+
+theorem wrapperWalk {out : Book} {k : String} {d : Def} {xs : List Arg} {T : Term}
+    (check : out.check = .ok ()) (g : out.get k = some d) (values : Values out xs)
+    (typed : Typed out [] (spine (Ref k) xs) T) : ∃ o, Walk out d.v [] xs o := by
+  obtain ⟨wt,lv⟩ := book_check out check
+  obtain ⟨i,hi⟩ := index_of_get g
+  exact walk_go wt _ _ _ (lv.2 k i d hi g) (fun j => .inr (.inr ⟨j,rfl⟩)) values
+    (by rw [env_nil,sub_var]; exact sr _ _ _ _ _ wt typed (par_spine (.delta g (wt _ _ g).2.2)))
+
+def RelatedReturn (bk : Book) (ts : Types) (ns : Names) : Option Term → Option Term → Prop
+  | none, none => True
+  | some a, some b => ∃ t, Pars (visible bk) a t ∧ Paired bk ts ns t b
+  | some a, none => ∃ t, Pars (visible bk) a t ∧ t.takes = true
+  | none, some _ => False
+
+theorem checkedWrappers (user : Book) (input : bk.check = .ok ()) (ok : specialize bk user = .ok out) :
+    out = bk ∨ ∃ ts ns, agrees bk out ts = true ∧ ∀ orig name, (orig,name) ∈ ns →
+      ∃ k args d, orig.unspine [] = (Ref k,args) ∧ (visible bk).get k = some d ∧
+        ∀ xs ys o T, Spines bk ts ns xs ys → Values (localBook bk ns) xs →
+          Typed out [] (spine (Ref name) ys) T →
+          Walk (visible bk) d.v [] (args ++ xs) o →
+          ∃ r, Executes (visible out) (spine (Ref name) ys) r ∧ RelatedReturn bk ts ns o r := by
+  obtain unchanged | ⟨ts,ns,_,agree,restore,checked⟩ := specializationChecked bk user out ok
+  · exact .inl unchanged
+  refine .inr ⟨ts,ns,agree,?_⟩
+  intro orig name mem
+  obtain ⟨e,g,clear,prepared⟩ := preparedCall bk out ts ns restore (book_check bk input).1 orig name mem
+  obtain ⟨k,args,d,v,ty,eq,found,live,instantiated,stable,tree⟩ := prepared
+  refine ⟨k,args,d,eq,transparent found live,?_⟩
+  intro xs ys o T paired vals typed walk
+  obtain ⟨t,path,eqv⟩ := peeled stable walk
+  cases eqv _ _ _ instantiated
+  have values := localValues restore vals paired
+  obtain ⟨r,foundWalk⟩ := wrapperWalk checked g (liftArgs values) typed
+  have step := moveWalk foundWalk (visible out)
+  obtain ⟨z,w,h⟩ := backWalk step (pairedUndo restore e.v) (f := []) (fun _ => .var) paired (visible bk)
+  have p := tree.walk path w
+  refine ⟨r,?_,?_⟩
+  · cases r with
+    | none => exact Value.call (transparent g clear) values step
+    | some => exact Eval.call (transparent g clear) values step
+  · cases o <;> cases z <;> cases r <;> first | contradiction | trivial | exact p | exact ⟨_,p,h⟩
 
 end
 
