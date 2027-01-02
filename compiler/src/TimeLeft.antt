@@ -1,0 +1,143 @@
+from Prim.Native.Nat use ℕ, min, suc, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌
+from BendMir.Behaves use list_term
+from BendMir.Bend use Book, Evaluates, Term, app, done, many, once, erased, ref, bound, lett, lets, step, substitute, under
+from BendMir.Calls use another, and_then, called, unused, no_more
+from BendMir.Carry use binding
+from BendMir.ClockTests use ge, gt, greater, minimum, or_bit, and_bit
+from BendMir.ClockWord use binding as bind_once, stamp, valid, inside, closed, timestamp
+from BendMir.DecodeWord use word, decode
+from BendMir.Deadline use instant
+from BendMir.Division use mod_u32
+from BendMir.Extension use extended
+from BendMir.Naturals use add_gives, sub_gives
+from BendMir.Numbers use u32_term, to_nat_u32, from_nat_u32, same_number
+from BendMir.Parallel use ren_closed
+from BendMir.Registers use modulus
+from BendMir.Utf8 use book, core, list_value, literal
+from BendMir.WordTests use eq_u32
+from BendMir.Words use width, bit, value_width, data_width
+from std.List use [], ◌∷◌
+from native.Bool use ltb, ltb-eq-true_iff, ltb-eq-false_iff, eqb, eqb-eq-true_iff, eqb-eq-false_iff
+from std.Bool use Bool, true, false, not, cond, ◌&&◌, ◌||◌
+from std.Path use refl, ap, ◌∙◌, ◌≡◌
+
+abbrev pub extra : ℕ → ℕ → ℕ → ℕ → Bool
+extra a b x y = (not (ltb a b) && ltb y x) || (ltb b a && eqb x y)
+
+abbrev pub delay : ℕ → ℕ → ℕ → ℕ → ℕ
+delay a b x y = min (a - b + cond (extra a b x y) 1 0) 2147483647
+
+abbrev pub wait : ℕ → ℕ → ℕ
+wait a b = cond (ltb b a) (min ((a - b) / 1000000 + 1) 2147483647) 0
+
+pub exact : (a b x y : ℕ) → x < 1000000 → y < 1000000 → delay a b x y ≡ wait (a * 1000000 + x) (b * 1000000 + y)
+exact a b x y hx hy = split (ltb a b) (ltb b a) (ltb y x) (eqb x y) (ltb (b * 1000000 + y) (a * 1000000 + x)) refl refl refl refl refl
+  where
+    split : (l g f e p : Bool) → ltb a b ≡ l → ltb b a ≡ g → ltb y x ≡ f → eqb x y ≡ e → ltb (b * 1000000 + y) (a * 1000000 + x) ≡ p
+        → min (a - b + cond ((not l && f) || (g && e)) 1 0) 2147483647 ≡ cond p (min (((a * 1000000 + x) - (b * 1000000 + y)) / 1000000 + 1) 2147483647) 0
+    split true _ _ _ true l g f e p = omega only (hx,hy,(ltb-eq-true_iff a b).0 l, (ltb-eq-true_iff (b * 1000000 + y) (a * 1000000 + x)).0 p)
+    split true true _ _ false l g f e p = absurd (omega only ((ltb-eq-true_iff a b).0 l, (ltb-eq-true_iff b a).0 g))
+    split true false _ _ false l g f e p = omega only (hx,hy,(ltb-eq-true_iff a b).0 l, (ltb-eq-false_iff (b * 1000000 + y) (a * 1000000 + x)).0 p)
+    split false true _ _ false l g f e p = omega only (hx,hy,(ltb-eq-false_iff a b).0 l, (ltb-eq-true_iff b a).0 g, (ltb-eq-false_iff (b * 1000000 + y) (a * 1000000 + x)).0 p)
+    split false false true _ false l g f e p = omega only (hx,hy,(ltb-eq-false_iff a b).0 l, (ltb-eq-false_iff b a).0 g, (ltb-eq-true_iff y x).0 f, (ltb-eq-false_iff (b * 1000000 + y) (a * 1000000 + x)).0 p)
+    split false false false _ false l g f e p = omega only (hx,hy,(ltb-eq-false_iff a b).0 l, (ltb-eq-false_iff b a).0 g, (ltb-eq-false_iff y x).0 f, (ltb-eq-false_iff (b * 1000000 + y) (a * 1000000 + x)).0 p)
+    split false _ true _ true l g f e p = omega only (hx,hy,(ltb-eq-false_iff a b).0 l, (ltb-eq-true_iff y x).0 f, (ltb-eq-true_iff (b * 1000000 + y) (a * 1000000 + x)).0 p)
+    split false false false _ true l g f e p = omega only (hx,hy,(ltb-eq-false_iff a b).0 l, (ltb-eq-false_iff b a).0 g, (ltb-eq-false_iff y x).0 f, (ltb-eq-true_iff (b * 1000000 + y) (a * 1000000 + x)).0 p)
+    split false true false true true l g f e p = omega only (hx,hy,(ltb-eq-false_iff a b).0 l, (ltb-eq-true_iff b a).0 g, (ltb-eq-false_iff y x).0 f, (eqb-eq-true_iff x y).0 e, (ltb-eq-true_iff (b * 1000000 + y) (a * 1000000 + x)).0 p)
+    split false true false false true l g f e p = omega only (hx,hy,(ltb-eq-false_iff a b).0 l, (ltb-eq-true_iff b a).0 g, (ltb-eq-false_iff y x).0 f, (eqb-eq-false_iff x y).0 e, (ltb-eq-true_iff (b * 1000000 + y) (a * 1000000 + x)).0 p)
+
+mod _ (user : Book) where
+  let_nat : (body : Term) (n : ℕ) {x y : Term} → Evaluates (book user) x (width n)
+      → Evaluates (book user) (substitute (bound [ width n ]) body) y → Evaluates (book user) (lett many x body) y
+  let_nat body n h next = and_then (book user) (inside user many body h refl)
+      (step _ _ _ (lets many (width n) body (value_width (book user) (core user) n) (data_width n)) next)
+
+  let_bit : (body : Term) (b : Bool) {x y : Term} → Evaluates (book user) x (bit b)
+      → Evaluates (book user) (substitute (bound [ bit b ]) body) y → Evaluates (book user) (lett once x body) y
+  let_bit body b h next = and_then (book user) (inside user once body h refl) (step _ _ _ (lets once (bit b) body refl refl) next)
+
+  pick : (b : Bool) {t : Term} → Evaluates (book user) t (bit b)
+      → Evaluates (book user) (app once (app once (app once (app erased (ref "Bool.pick") (ref "Nat")) t) (width 1)) (width 0)) (width (cond b 1 0))
+  pick true p = called (book user) "Bool.pick" _ refl (unused (ref "Nat") _ _ (another once _ (bit true) _ _ refl refl p
+      (another once _ (width 1) _ _ refl refl (done _) (another once _ (width 0) _ _ refl refl (done _) no_more)))) refl refl (done _)
+  pick false p = called (book user) "Bool.pick" _ refl (unused (ref "Nat") _ _ (another once _ (bit false) _ _ refl refl p
+      (another once _ (width 1) _ _ refl refl (done _) (another once _ (width 0) _ _ refl refl (done _) no_more)))) refl refl (done _)
+
+  finish : (a b c : ℕ) {x : Term} → Evaluates (book user) x (width c) → Evaluates (book user)
+      (app once (ref "U32.from__nat") (app many (app many (ref "Nat.min") (app once (app once (ref "Nat.add")
+        (app once (app once (ref "Nat.sub") (width a)) (width b))) x)) (app once (ref "U32.to__nat") (ref "U32.lit2147483647"))))
+      (u32_term (min (a - b + c) 2147483647))
+  finish a b c x = let bk = book user in let base = core user in
+      same_number bk base {m = min (a - b + c) 2147483647 % modulus} omega
+        (from_nat_u32 bk base once (min (a - b + c) 2147483647) refl
+          (minimum user (a - b + c) 2147483647 (add_gives bk base once once (a - b) c refl refl
+            (sub_gives bk base once once a b refl refl (done _) (done _)) x)
+            (to_nat_u32 bk base once 2147483647 refl omega (literal user "U32.lit2147483647" 2147483647 refl))))
+
+  pub compute : (hi lo ns i j k : ℕ) → hi < modulus → lo < modulus → ns < 1000000000 → i < modulus → j < modulus → k < 1000000000
+      → Evaluates (book user) (app many (app many (ref "io.time__left") (list_term (stamp hi lo ns))) (list_term (stamp i j k)))
+        (u32_term (delay ((hi * modulus + lo) * 1000 + ns / 1000000) ((i * modulus + j) * 1000 + k / 1000000) (ns % 1000000) (k % 1000000)))
+  compute hi lo ns i j k h l n u v w =
+    let bk = book user in let c = core user in
+    let end = stamp hi lo ns in let now = stamp i j k in
+    let a = (hi * modulus + lo) * 1000 + ns / 1000000 in let b = (i * modulus + j) * 1000 + k / 1000000 in
+    let x = ns % 1000000 in let y = k % 1000000 in
+    let later = not (ltb a b) && ltb y x in let whole = ltb b a && eqb x y in
+    let delta = cond (later || whole) 1 0 in
+    let million = literal user "U32.lit1000000" 1000000 refl in
+    called bk "io.time__left" _ refl (another many _ (list_term end) _ _ refl (list_value user end) (done _)
+      (another many _ (list_term now) _ _ refl (list_value user now) (done _) no_more)) refl refl
+      (let_nat _ a (timestamp user hi lo ns h l omega)
+        (rw (ren_closed suc (width a) (closed a),
+                  ren_closed suc (width a) (closed a),
+                  ren_closed suc (width a) (closed a),
+                  ren_closed suc (width a) (closed a),
+                  ren_closed suc (width a) (closed a),
+                  ren_closed suc (width a) (closed a))
+                (let_nat _ b (timestamp user i j k u v omega)
+          (rw (ren_closed suc (width b) (closed b),
+                  ren_closed suc (width b) (closed b),
+                  ren_closed suc (width b) (closed b),
+                  ren_closed suc (width b) (closed b),
+                  ren_closed suc (width b) (closed b),
+                  closed a (under (under (bound [ width b ]))),
+                  closed a (under (under (under (bound [ width b ])))),
+                  closed a (under (under (under (under (under (bound [ width b ])))))))
+                (binding bk _ x (mod_u32 bk c once once ns 1000000 refl refl omega omega
+            (same_number bk c (decode ns [ 0, 0, 0, 0 ] omega) (word user end 8 (valid hi lo ns))) million)
+            (rw (closed a (under (bound [ u32_term x ])),
+                  closed a (under (under (bound [ u32_term x ]))),
+                  closed a (under (under (under (under (bound [ u32_term x ]))))),
+                  closed b (under (bound [ u32_term x ])),
+                  closed b (under (under (bound [ u32_term x ]))),
+                  closed b (under (under (under (under (bound [ u32_term x ]))))))
+                (binding bk _ y (mod_u32 bk c once once k 1000000 refl refl omega omega
+              (same_number bk c (decode k [ 0, 0, 0, 0 ] omega) (word user now 8 (valid i j k))) million)
+              (rw (closed a (bound [ u32_term y ]),
+                  closed a (under (bound [ u32_term y ])),
+                  closed a (under (under (under (bound [ u32_term y ])))),
+                  closed b (bound [ u32_term y ]),
+                  closed b (under (bound [ u32_term y ])),
+                  closed b (under (under (under (bound [ u32_term y ])))))
+                (let_bit _ later (and_bit user (not (ltb a b)) (ltb y x) (ge user a b) (greater user x y omega omega))
+                (rw (closed a (bound [ bit later ]),
+                  closed a (under (under (bound [ bit later ]))),
+                  closed b (bound [ bit later ]),
+                  closed b (under (under (bound [ bit later ]))))
+                (let_bit _ whole (and_bit user (ltb b a) (eqb x y) (gt user a b) (eq_u32 bk (extended [] user) x y omega omega (done _) (done _)))
+                  (rw (closed a (under (bound [ bit whole ])),
+                  closed b (under (bound [ bit whole ])))
+                (bind_once user _ delta (pick (later || whole) (or_bit user later whole (done _) (done _)))
+                    (rw (closed a (bound [ width delta ]),
+                  closed b (bound [ width delta ]))
+                (finish a b delta (done _))))))))))))))))
+
+  pub remaining : (hi lo ns i j k : ℕ) → hi < modulus → lo < modulus → ns < 1000000000 → i < modulus → j < modulus → k < 1000000000
+      → Evaluates (book user) (app many (app many (ref "io.time__left") (list_term (stamp hi lo ns))) (list_term (stamp i j k)))
+        (u32_term (wait (instant hi lo ns) (instant i j k)))
+  remaining hi lo ns i j k h l n u v w =
+    let first : ((hi * modulus + lo) * 1000 + ns / 1000000) * 1000000 + ns % 1000000 ≡ instant hi lo ns = omega in
+    same_number (book user) (core user)
+      (exact ((hi * modulus + lo) * 1000 + ns / 1000000) ((i * modulus + j) * 1000 + k / 1000000)
+        (ns % 1000000) (k % 1000000) omega omega ∙
+        ap (λ x. wait x (((i * modulus + j) * 1000 + k / 1000000) * 1000000 + k % 1000000)) first ∙ ap (wait (instant hi lo ns)) omega) (compute hi lo ns i j k h l n u v w)

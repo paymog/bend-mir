@@ -136,3 +136,8 @@ pub mod Semantics
 pub mod DecodeWord
 pub mod ClockWord
 pub mod Deadline
+pub mod ClockTests
+pub mod TimeLeft
+pub mod AlarmMatch
+pub mod TimerScan
+pub mod TimerQueue

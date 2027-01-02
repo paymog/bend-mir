@@ -27,7 +27,7 @@ milliseconds xs = (high xs + at_word xs 0) * 1000 + at_word xs 8 / 1000000
 abbrev pub pair : Term → Term → Term
 pair x y = tup once (lab "Tuple") (tup once x (tup once y unit))
 
-closed : (n : ℕ) → Closed (width n)
+pub closed : (n : ℕ) → Closed (width n)
 closed zero _ = refl
 closed (suc n) s = rw (closed n s) refl
 
@@ -58,13 +58,13 @@ mod _ (user : Book) where
   times xs h = called (book user) "io.times" _ refl (another many _ (list_term xs) _ _ refl (list_value user xs) (done _) no_more) refl (rw (copyable xs) refl)
       (rw (copyable xs) (tuple (u32_term (at_word xs 4)) _ refl (word user xs 4 h) (tuple (u32_term (at_word xs 0)) _ refl (word user xs 0 h) (word user xs 8 h))))
 
-  pub inside : (body : Term) {x y : Term} → Evaluates (book user) x y → Evaluates (book user) (lett once x body) (lett once y body)
-  inside body (done _) = done _
-  inside body (step x z _ h rest) = step _ _ _ (in_let once x z body refl h) (inside body rest)
+  pub inside : (q : BendMir.Bend.Quantity) (body : Term) {x y : Term} → Evaluates (book user) x y → BendMir.Bend.live q ≡ std.Bool.true → Evaluates (book user) (lett q x body) (lett q y body)
+  inside q body (done _) _ = done _
+  inside q body (step x z _ h rest) l = step _ _ _ (in_let q x z body l h) (inside q body rest l)
 
-  binding : (body : Term) (a : ℕ) {x y : Term} → Evaluates (book user) x (width a)
+  pub binding : (body : Term) (a : ℕ) {x y : Term} → Evaluates (book user) x (width a)
       → Evaluates (book user) (substitute (bound [ width a ]) body) y → Evaluates (book user) (lett once x body) y
-  binding body a h next = and_then (book user) (inside body h)
+  binding body a h next = and_then (book user) (inside once body h refl)
       (step _ _ _ (lets once (width a) body (value_width (book user) (core user) a) refl) next)
 
   scale : (a b : ℕ) {x y : Term} → b < modulus → Evaluates (book user) x (width a) → Evaluates (book user) y (u32_term b)

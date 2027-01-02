@@ -46,7 +46,7 @@ exact ms hi lo ns m h l n = split (ltb (seconds ms lo ns) lo) refl
 mod _ (user : Book) where
   let_word : (body : Term) (a : ℕ) {x y : Term} → Evaluates (book user) x (u32_term a)
       → Evaluates (book user) (substitute (bound [ u32_term a ]) body) y → Evaluates (book user) (lett once x body) y
-  let_word body a h next = and_then (book user) (inside user body h) (step _ _ _ (lets once (u32_term a) body refl refl) next)
+  let_word body a h next = and_then (book user) (inside user once body h refl) (step _ _ _ (lets once (u32_term a) body refl refl) next)
 
   pick : (b : Bool) {t : Term} → Evaluates (book user) t (bit b)
       → Evaluates (book user) (app once (app once (app once (app erased (ref "Bool.pick") (ref "U32")) t) (ref "U32.lit1")) (ref "U32.lit0")) (u32_term (cond b 1 0))

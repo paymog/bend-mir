@@ -1,0 +1,153 @@
+from Prim.Native.Nat use ℕ, suc, ◌<◌
+from Prim.Native.String use String
+from BendMir.AlarmMatch use same as same_alarm
+from BendMir.Behaves use list_term
+from BendMir.Bend use Book, Evaluates, Term, app, bound, done, is_value, lab, lets, many, once, ref, same, rename, lett, step, substitute, tup
+from BendMir.Calls use another, called, no_more, and_then
+from BendMir.ClockTests use and_bit
+from BendMir.ClockWord use inside, stamp
+from BendMir.Deadline use instant
+from BendMir.Registers use modulus
+from BendMir.Utf8 use book, core, push
+from BendMir.Words use width, bit, value_width, data_width, unit
+from native.Bool use eqb
+from std.Bool use Bool, true, false, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌, ◌∙◌
+from BendMir.Substitution use substitute_renamed, substitute_var
+
+pub record Alarm : Type 0 where
+  pub id : ℕ
+  pub hi : ℕ
+  pub lo : ℕ
+  pub ns : ℕ
+  pub high : hi < modulus
+  pub low : lo < modulus
+  pub normalized : ns < 1000000000
+
+abbrev pub time : Alarm → Term
+time a = list_term (stamp a.hi a.lo a.ns)
+
+abbrev pub matches : Alarm → Alarm → Bool
+matches a b = eqb a.id b.id && eqb (instant a.hi a.lo a.ns) (instant b.hi b.lo b.ns)
+
+abbrev pub two : String → Term → Term → Term
+two k x y = tup once (lab k) (tup once x (tup once y unit))
+
+mod _ (user : Book) where
+  pub data Task : Type 0 where
+    timer : Alarm → Task
+    other : (k : String) (fields : Term) → same k "Timer" ≡ false → is_value (book user) fields ≡ true → Task
+
+  abbrev pub task : Task → Term
+  task (timer a) = two "Timer" (width a.id) (time a)
+  task (other k fields _ _) = tup once (lab k) fields
+
+  abbrev pub tasks : List Task → Term
+  tasks [] = tup once (lab "Nil") unit
+  tasks (x ∷ xs) = push (task x) (tasks xs)
+
+  value : (x : Task) → is_value (book user) (task x) ≡ true
+  value (timer a) = rw (value_width (book user) (core user) a.id) refl
+  value (other _ _ _ v) = v
+
+  pub values : (xs : List Task) → is_value (book user) (tasks xs) ≡ true
+  values [] = refl
+  values (x ∷ xs) = rw (value x, values xs) refl
+
+  abbrev pub hit : Alarm → Task → Bool
+  hit a (timer b) = matches a b
+  hit _ (other _ _ _ _) = false
+
+  abbrev pub cut : Bool × List Task → Term
+  cut r = two "Cut" (bit r.0) (tasks r.1)
+
+  abbrev pub insert : Task → Bool → Bool × List Task → Bool × List Task
+  insert t true (false, xs) = (true, xs)
+  insert t true (true, xs) = (true, t ∷ xs)
+  insert t false (b, xs) = (b, t ∷ xs)
+
+  abbrev pub scan : Alarm → Bool → List Task → Bool → Bool × List Task
+  scan _ _ [] _ = (false, [])
+  scan _ _ (x ∷ xs) true = (false, x ∷ xs)
+  scan a front (x ∷ xs) false = insert x (hit a x) (scan a front xs (front && hit a x))
+
+  abbrev pub call : Alarm → Bool → List Task → Term → Term
+  call a front xs stop = app many (app many (app many (app once (app once (ref "io.cancel__timer") (tasks xs)) stop) (bit front)) (width a.id)) (time a)
+
+  keep : (x : Task) (r : Bool × List Task) {y : Term} → Evaluates (book user) y (cut r)
+      → Evaluates (book user) (app once (app once (ref "io.retain") (task x)) y) (cut (insert x false r))
+  keep x (b,xs) p = called (book user) "io.retain" _ refl (another once _ (task x) _ _ refl (value x) (done _)
+      (another once _ (cut (b,xs)) _ _ refl (rw (values xs) refl) p no_more)) refl refl (done _)
+
+  remove : (x : Task) (h : Bool) (r : Bool × List Task) {y : Term} → Evaluates (book user) y (cut r)
+      → Evaluates (book user) (app once (app once (app once (ref "io.cut__timer") (bit h)) (task x)) y) (cut (insert x h r))
+  remove x false (b,xs) p = called (book user) "io.cut__timer" _ refl (another once _ (bit false) _ _ refl refl (done _)
+      (another once _ (task x) _ _ refl (value x) (done _)
+        (another once _ (cut (b,xs)) _ _ refl (rw (values xs) refl) p no_more))) refl refl (done _)
+  remove x true (true,xs) p = called (book user) "io.cut__timer" _ refl (another once _ (bit true) _ _ refl refl (done _)
+      (another once _ (task x) _ _ refl (value x) (done _)
+        (another once _ (cut (true,xs)) _ _ refl (rw (values xs) refl) p no_more))) refl refl (done _)
+  remove x true (false,xs) p = called (book user) "io.cut__timer" _ refl (another once _ (bit true) _ _ refl refl (done _)
+      (another once _ (task x) _ _ refl (value x) (done _)
+        (another once _ (cut (false,xs)) _ _ refl (rw (values xs) refl) p no_more))) refl refl (done _)
+
+  cancel : (v k : Term) → substitute (bound [ v ]) (rename suc k) ≡ k
+  cancel v k = substitute_renamed (bound [ v ]) suc k ∙ substitute_var k
+
+  bind : (body : Term) (b : Bool) {x y : Term} → Evaluates (book user) x (bit b)
+      → Evaluates (book user) (substitute (bound [ bit b ]) body) y → Evaluates (book user) (lett many x body) y
+  bind body b h next = and_then (book user) (inside user many body h refl) (step _ _ _ (lets many (bit b) body refl refl) next)
+
+  off : (b : Bool) → (b && false) ≡ false
+  off true = refl
+  off false = refl
+
+  pub run : (a : Alarm) (front : Bool) (xs : List Task) (stop : Bool) {x : Term} → Evaluates (book user) x (bit stop)
+      → Evaluates (book user) (call a front xs x) (cut (scan a front xs stop))
+  run a front [] true p = called (book user) "io.cancel__timer" _ refl
+      (another once _ (tasks []) _ _ refl (values []) (done _)
+        (another once _ (bit true) _ _ refl refl p (another many _ (bit front) _ _ refl refl (done _)
+          (another many _ (width a.id) _ _ refl (value_width (book user) (core user) a.id) (done _)
+            (another many _ (time a) _ _ refl refl (done _) no_more)))))
+      (rw (data_width a.id) refl) (rw (data_width a.id) refl)
+      (rw (data_width a.id) (done _))
+  run a front [] false p = called (book user) "io.cancel__timer" _ refl
+      (another once _ (tasks []) _ _ refl (values []) (done _)
+        (another once _ (bit false) _ _ refl refl p (another many _ (bit front) _ _ refl refl (done _)
+          (another many _ (width a.id) _ _ refl (value_width (book user) (core user) a.id) (done _)
+            (another many _ (time a) _ _ refl refl (done _) no_more)))))
+      (rw (data_width a.id) refl) (rw (data_width a.id) refl)
+      (rw (data_width a.id) (done _))
+  run a front ((other k fields ne v) ∷ xs) true p = called (book user) "io.cancel__timer" _ refl
+      (another once _ (tasks ((other k fields ne v) ∷ xs)) _ _ refl (values ((other k fields ne v) ∷ xs)) (done _)
+        (another once _ (bit true) _ _ refl refl p (another many _ (bit front) _ _ refl refl (done _)
+          (another many _ (width a.id) _ _ refl (value_width (book user) (core user) a.id) (done _)
+            (another many _ (time a) _ _ refl refl (done _) no_more)))))
+      (rw (ne, data_width a.id) refl) (rw (ne, data_width a.id) refl)
+      (rw (ne, data_width a.id) (done _))
+  run a front ((other k fields ne v) ∷ xs) false p = called (book user) "io.cancel__timer" _ refl
+      (another once _ (tasks ((other k fields ne v) ∷ xs)) _ _ refl (values ((other k fields ne v) ∷ xs)) (done _)
+        (another once _ (bit false) _ _ refl refl p (another many _ (bit front) _ _ refl refl (done _)
+          (another many _ (width a.id) _ _ refl (value_width (book user) (core user) a.id) (done _)
+            (another many _ (time a) _ _ refl refl (done _) no_more)))))
+      (rw (ne, data_width a.id) refl) (rw (ne, data_width a.id) refl)
+      (rw (ne, data_width a.id) (rw (off front) (keep (other k fields ne v) (scan a front xs false) (run a front xs false (done _)))))
+  run a front ((timer b) ∷ xs) true p = called (book user) "io.cancel__timer" _ refl
+      (another once _ (tasks ((timer b) ∷ xs)) _ _ refl (values ((timer b) ∷ xs)) (done _)
+        (another once _ (bit true) _ _ refl refl p (another many _ (bit front) _ _ refl refl (done _)
+          (another many _ (width a.id) _ _ refl (value_width (book user) (core user) a.id) (done _)
+            (another many _ (time a) _ _ refl refl (done _) no_more)))))
+      (rw (data_width b.id, data_width a.id) refl) (rw (data_width b.id, data_width a.id) refl)
+      (rw (data_width b.id, data_width a.id) (done _))
+  run a front ((timer b) ∷ xs) false p = called (book user) "io.cancel__timer" _ refl
+      (another once _ (tasks ((timer b) ∷ xs)) _ _ refl (values ((timer b) ∷ xs)) (done _)
+        (another once _ (bit false) _ _ refl refl p (another many _ (bit front) _ _ refl refl (done _)
+          (another many _ (width a.id) _ _ refl (value_width (book user) (core user) a.id) (done _)
+            (another many _ (time a) _ _ refl refl (done _) no_more)))))
+      (rw (data_width b.id, data_width a.id) refl) (rw (data_width b.id, data_width a.id) refl)
+      (rw (data_width b.id, data_width a.id) (bind _ (matches a b)
+        (same_alarm user a.id b.id a.hi a.lo a.ns b.hi b.lo b.ns a.high a.low a.normalized b.high b.low b.normalized)
+        (rw (cancel (bit (matches a b)) (width b.id), cancel (bit (matches a b)) (tasks xs), cancel (bit (matches a b)) (width a.id))
+          (remove (timer b) (matches a b) (scan a front xs (front && matches a b))
+            (run a front xs (front && matches a b) (and_bit user front (matches a b) (done _) (done _)))))))
