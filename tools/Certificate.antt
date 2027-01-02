@@ -1,8 +1,11 @@
 from Build.CheckedLayout use value as hints
 from Build.Image use computed, image, pieces, reconstructed
-from Build.Whole use book, capacity, is_compiled, main, user
+from Build.Whole use book, capacity, extra, is_compiled, main, types, user
 from Prim.Native.Nat use ℕ
-from BendMir.Behaves use Runs, RunsFor, does
+from BendMir.Behaves use does
+from BendMir.Declarations use evidence, extract
+from BendMir.Effects use with_base
+from BendMir.Source use Runtime, Source, executions, runtime
 from BendMir.Observations use observable
 from BendMir.Bend use Evaluates, Term, ref
 from BendMir.Canonical use Plain, unique
@@ -21,8 +24,8 @@ from RattleLinux.SystemCalls use linux_calls
 from RattleLinuxInputs.Inputs use Inputs, are_possible
 from RattleMini.Program use usual_config
 from std.Bool use true
-from std.List use [], ◌∷◌
-from std.Option use some
+from std.List use [], ◌∷◌, ◌++◌
+from std.Option use none, some
 from std.Path use refl, subst, ◌≡◌
 
 pub source_closed : ClosedBook book
@@ -31,23 +34,29 @@ source_closed = closed book refl
 pub source_unique : {t u v : Term} → Plain u → Plain v → Evaluates book t u → Evaluates book t v → u ≡ v
 source_unique = unique book source_closed
 
-pub correct : (runs : (input : Inputs) → are_possible input ≡ true → Runs input book (ref "io.start"))
+pub typed : Runtime book
+typed =
+    let c = closed (with_base (user ++ extra)) refl in
+    let rows = extract (evidence (with_base (user ++ extra)) types c 400000000) refl in
+    runtime user extra types c refl rows.0 rows.1
+
+pub correct : (runs : (input : Inputs) → are_possible input ≡ true → Source input book none (ref "io.start"))
     → MeetsClaim usual_config (link x86_64 limits linux_calls [ crate_of main ]) 0
-        (does book (ref "io.start") runs) (file_of image)
+        (does book (ref "io.start") (λ input p. executions input book typed (runs input p))) (file_of image)
 correct runs = subst
     (λ bytes. MeetsClaim usual_config (link x86_64 limits linux_calls [ crate_of main ]) 0
-      (does book (ref "io.start") runs) (file_of bytes)) reconstructed
-    (executable_is_right user "io.start" capacity main is_compiled runs hints pieces computed)
+      (does book (ref "io.start") (λ input p. executions input book typed (runs input p))) (file_of bytes)) reconstructed
+    (executable_is_right user "io.start" capacity main is_compiled (λ input p. executions input book typed (runs input p)) hints pieces computed)
 
-pub observes : ((d : ℕ) (input : Inputs) → are_possible input ≡ true → RunsFor input book (some d) (ref "io.start"))
+pub observes : ((d : ℕ) (input : Inputs) → are_possible input ≡ true → Source input book (some d) (ref "io.start"))
     → MeetsClaim usual_config (link x86_64 limits linux_calls [ crate_of main ]) 0
         (observable book (ref "io.start")) (file_of image)
 observes runs = subst
     (λ bytes. MeetsClaim usual_config (link x86_64 limits linux_calls [ crate_of main ]) 0
       (observable book (ref "io.start")) (file_of bytes)) reconstructed
-    (executable_observes user "io.start" capacity main is_compiled runs hints pieces computed)
+    (executable_observes user "io.start" capacity main is_compiled (λ d input p. executions input book typed (runs d input p)) hints pieces computed)
 
-pub budgeted : (runs : (input : Inputs) → are_possible input ≡ true → Runs input book (ref "io.start"))
+pub budgeted : (runs : (input : Inputs) → are_possible input ≡ true → Source input book none (ref "io.start"))
     → (launch : Launch) → Paid book "io.start" capacity (inputs_of launch)
     → BeforeIO book "io.start" capacity main is_compiled (correct runs) launch
 budgeted runs = paid_image book "io.start" capacity main is_compiled (correct runs)

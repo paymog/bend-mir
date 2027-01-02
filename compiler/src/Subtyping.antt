@@ -1,0 +1,77 @@
+from Prim.Native.Nat use suc, ℕ
+from Prim.Native.String use String
+from BendMir.Bend use Book, Quantity, Term, all, enu, eql, sig
+from BendMir.Formers use conv_all, conv_former, enu_inj, former
+from BendMir.Parallel use Conv, convert, stay
+from BendMir.Typing use Fits, Member, arrows, by_conv, kinds, labels, through
+from std.List use List
+from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
+
+positive : {n : ℕ} → ¬ (suc n ≡ 0)
+positive h = omega only h
+
+mod _ (book : Book) where
+  same : {x : Term} → Conv book x x
+  same = (_, stay _, stay _)
+
+  flip : {x y : Term} → Conv book x y → Conv book y x
+  flip (_, a, b) = (_, b, a)
+
+  former_at : {s t x : Term} → Fits book s t → Conv book t x → ¬ (former x ≡ 0)
+      → (y : Term) × Conv book s y × (former y ≡ former x)
+  former_at (by_conv f) h _ = (_, convert book f h, refl)
+  former_at (kinds _ _) h n = (_, same, conv_former book h positive n)
+  former_at (labels _ _ _) h n = (_, same, conv_former book h positive n)
+  former_at (arrows _ _ _) h n = (_, same, conv_former book h positive n)
+  former_at (through f g) h n =
+      let r = former_at g h n in
+      let l = former_at f r.1 (λ e. n (sym r.2 ∙ e)) in
+      (l.0, l.1, l.2 ∙ r.2)
+
+  pub fits_former : {s t : Term} → Fits book s t → ¬ (former s ≡ 0) → ¬ (former t ≡ 0) → former s ≡ former t
+  fits_former f m n = let r = former_at f same n in
+      conv_former book r.1 m (λ e. n (sym r.2 ∙ e)) ∙ r.2
+
+  pub fits_conv : {s t x : Term} → Fits book s t → Conv book t x → ¬ (former x ≡ 0)
+      → ¬ (former x ≡ 1) → ¬ (former x ≡ 2) → ¬ (former x ≡ 4) → Conv book s x
+  fits_conv (by_conv f) h _ _ _ _ = convert book f h
+  fits_conv (kinds _ _) h n k _ _ = absurd (k (sym (conv_former book h positive n)))
+  fits_conv (arrows _ _ _) h n _ a _ = absurd (a (sym (conv_former book h positive n)))
+  fits_conv (labels _ _ _) h n _ _ e = absurd (e (sym (conv_former book h positive n)))
+  fits_conv (through f g) h n k a e = fits_conv f (fits_conv g h n k a e) n k a e
+
+  pub fits_sig : {p : Quantity} {a b t : Term} → Fits book t (sig p a b) → Conv book t (sig p a b)
+  fits_sig f = fits_conv f same positive (λ h. omega only h) (λ h. omega only h) (λ h. omega only h)
+
+  pub fits_eql : {a b u t : Term} → Fits book t (eql a b u) → Conv book t (eql a b u)
+  fits_eql f = fits_conv f same positive (λ h. omega only h) (λ h. omega only h) (λ h. omega only h)
+
+  pub all_at : {s t : Term} {q : Quantity} {c d : Term} → Fits book s t → Conv book t (all q c d)
+      → (a : Term) × (b : Term) × Conv book s (all q a b) × Fits book c a × Fits book b d
+  all_at (by_conv f) h = (_, _, convert book f h, by_conv same, by_conv same)
+  all_at (kinds _ _) h = let e = conv_former book h positive positive in absurd (omega only e)
+  all_at (labels _ _ _) h = let e = conv_former book h positive positive in absurd (omega only e)
+  all_at {q = q} (arrows p {a = a} {b = b} f g) h = let r = conv_all book h in
+      (a, b, subst (λ k. Conv book (all p a b) (all k a b)) r.0 same,
+          through (by_conv (flip r.1)) f, through g (by_conv r.2))
+  all_at (through f g) h =
+      let r = all_at g h in
+      let l = all_at f r.2 in
+      (l.0, l.1, l.2, through r.3 l.3, through l.4 r.4)
+
+  pub fits_all : {p q : Quantity} {a b c d : Term} → Fits book (all p a b) (all q c d)
+      → (p ≡ q) × Fits book c a × Fits book b d
+  fits_all f = let r = all_at f same in let l = conv_all book r.2 in
+      (l.0, through r.3 (by_conv (flip l.1)), through (by_conv l.2) r.4)
+
+  pub enu_at : {s t : Term} {js : List String} → Fits book s t → Conv book t (enu js)
+      → (ks : List String) × Conv book s (enu ks) × ((k : String) → Member k ks → Member k js)
+  enu_at (by_conv f) h = (_, convert book f h, λ _ m. m)
+  enu_at (kinds _ _) h = let e = conv_former book h positive positive in absurd (omega only e)
+  enu_at (arrows _ _ _) h = let e = conv_former book h positive positive in absurd (omega only e)
+  enu_at (labels ks _ f) h = (ks, same, λ k m. subst (Member k) (enu_inj book h) (f k m))
+  enu_at (through f g) h = let r = enu_at g h in let l = enu_at f r.1 in
+      (l.0, l.1, λ k m. r.2 k (l.2 k m))
+
+  pub fits_enu : {ks js : List String} → Fits book (enu ks) (enu js) → (k : String) → Member k ks → Member k js
+  fits_enu f k m = let r = enu_at f same in r.2 k (subst (Member k) (enu_inj book r.1) m)

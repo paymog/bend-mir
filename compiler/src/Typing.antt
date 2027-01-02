@@ -1,0 +1,166 @@
+-- Runtime typing retains dependent domains and motives, not proof-use counts.
+from Prim.Native.Nat use suc, zero, ℕ
+from Prim.Native.String use String
+from BendMir.Bend use
+    Book, Term, Quantity, all, ann, app, bound, efq, enu, eql, field, get, lab, lam, lett, mat, min,
+    prj, ref, rename, rfl, rwt, sig, substitute, tup, typ, under, var
+from BendMir.Parallel use Conv, inst, sub_inst, substitute_conv
+from BendMir.Substitution use rename_substituted, substitute_renamed, substitute_twice, substitute_var
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ap, fun_ext, refl, sym, subst, ◌∙◌, ◌≡◌
+
+pub data Member : String → List String → Type 0 where
+  here : (k : String) (ks : List String) → Member k (k ∷ ks)
+  there : (j : String) {k : String} {ks : List String} → Member k ks → Member k (j ∷ ks)
+
+pub data Local : List Term → ℕ → Term → Type 0 where
+  top : (a : Term) (ctx : List Term) → Local (a ∷ ctx) 0 (rename suc a)
+  pop : (a : Term) {ctx : List Term} {i : ℕ} {b : Term} → Local ctx i b → Local (a ∷ ctx) (suc i) (rename suc b)
+
+abbrev pub pack : Quantity → ℕ → Term
+pack q zero = tup q (var 1) (var 0)
+pack q (suc i) = var (suc (suc i))
+
+abbrev pub motive : Term → Term → Term → Term
+motive p x e = inst (inst p (rename suc e)) x
+
+abbrev pub universe : Term
+universe = typ (lab "Q1")
+
+abbrev pub qs : Term
+qs = enu [ "Q0", "Q1", "Q2" ]
+
+pub shift : (s : ℕ → Term) (x : Term) → substitute (under s) (rename suc x) ≡ rename suc (substitute s x)
+shift s x = substitute_renamed (under s) suc x ∙ sym (rename_substituted suc s x)
+
+pub pack_sub : (q : Quantity) (s : ℕ → Term) (x : Term) →
+    substitute (under (under s)) (substitute (pack q) x) ≡ substitute (pack q) (substitute (under s) x)
+pack_sub q s x = substitute_twice (under (under s)) (pack q) x
+    ∙ ap (λ p. substitute p x) (fun_ext by) ∙ sym (substitute_twice (pack q) (under s) x)
+  where
+    by : (i : ℕ) → substitute (under (under s)) (pack q i) ≡ substitute (pack q) (under s i)
+    by zero = refl
+    by (suc i) = sym (ap (rename suc) (substitute_var (rename suc (s i))))
+        ∙ rename_substituted suc var (rename suc (s i))
+        ∙ substitute_renamed (λ j. var (suc j)) suc (s i)
+        ∙ sym (substitute_renamed (pack q) suc (s i))
+
+pub motive_sub : (s : ℕ → Term) (p a e : Term) →
+    substitute s (motive p a e) ≡ motive (substitute (under (under s)) p) (substitute s a) (substitute s e)
+motive_sub s p a e = sub_inst s (inst p (rename suc e)) a
+    ∙ ap (λ f. inst f (substitute s a)) (sub_inst (under s) p (rename suc e)
+        ∙ ap (inst (substitute (under (under s)) p)) (shift s e))
+
+mod _ (book : Book) where
+  pub data Fits : Term → Term → Type 0 where
+    by_conv : {a b : Term} → Conv book a b → Fits a b
+    kinds : (g h : Term) → Fits (typ g) (typ h)
+    labels : (ks js : List String) → ((k : String) → Member k ks → Member k js) → Fits (enu ks) (enu js)
+    arrows : (q : Quantity) {a b c d : Term} → Fits c a → Fits b d → Fits (all q a b) (all q c d)
+    through : {a b c : Term} → Fits a b → Fits b c → Fits a c
+
+  pub map_fit : {a b : Term} (s : ℕ → Term) → Fits a b → Fits (substitute s a) (substitute s b)
+  map_fit s (by_conv h) = by_conv (substitute_conv book s h)
+  map_fit s (kinds g h) = kinds _ _
+  map_fit s (labels ks js f) = labels ks js f
+  map_fit s (arrows q a b) = arrows q (map_fit s a) (map_fit (under s) b)
+  map_fit s (through a b) = through (map_fit s a) (map_fit s b)
+
+  mod _ (types : Book) where
+    pub data Typed : List Term → Term → Term → Type 0 where
+      variable : {ctx : List Term} {i : ℕ} {a : Term} → Local ctx i a → Typed ctx (var i) a
+      reference : {ctx : List Term} (k : String) (a : Term) (s : ℕ → Term) → get types k ≡ some a → Typed ctx (ref k) (substitute s a)
+      annotation : {ctx : List Term} {x a : Term} → Typed ctx x a → Typed ctx (ann x a) a
+      bind : {ctx : List Term} (q : Quantity) {x a : Term} (f : Term) {b : Term} → Typed ctx x a → Typed ctx (inst f x) b → Typed ctx (lett q x f) b
+      level : {ctx : List Term} (g : Term) → Typed ctx (typ g) universe
+      minimum : {ctx : List Term} {a b : Term} → Typed ctx a qs → Typed ctx b qs → Typed ctx (min a b) qs
+      pi_type : {ctx : List Term} (q : Quantity) (a b : Term) → Typed ctx (all q a b) universe
+      function : {ctx : List Term} (p q : Quantity) {a b f : Term} → Typed (a ∷ ctx) f b → Typed ctx (lam p f) (all q a b)
+      apply : {ctx : List Term} (q : Quantity) {a b f x : Term} → Typed ctx f (all q a b) → Typed ctx x a → Typed ctx (app q f x) (inst b x)
+      pair_type : {ctx : List Term} (q : Quantity) (a b g : Term) → Typed ctx (sig q a b) (typ g)
+      pair : {ctx : List Term} (q : Quantity) {a b x y : Term} → Typed ctx x a → Typed ctx y (inst b x) → Typed ctx (tup q x y) (sig q a b)
+      project : {ctx : List Term} (q r : Quantity) {a b h : Term} (p : Term) →
+          Typed ctx h (all (field r q) a (all q b (substitute (pack r) p))) → Typed ctx (prj h) (all q (sig r a b) p)
+      enumeration : {ctx : List Term} (ks : List String) → Typed ctx (enu ks) (typ (lab "Q2"))
+      label : {ctx : List Term} (k : String) (ks : List String) → Member k ks → Typed ctx (lab k) (enu ks)
+      branch : {ctx : List Term} (q : Quantity) (k : String) (ks js : List String) (p : Term) {h m : Term} →
+          ((j : String) → ¬ (j ≡ k) → Member j ks → Member j js) →
+          Typed ctx h (inst p (lab k)) → Typed ctx m (all q (enu js) p) → Typed ctx (mat k h m) (all q (enu ks) p)
+      empty : {ctx : List Term} (q : Quantity) (p : Term) → Typed ctx efq (all q (enu []) p)
+      equality : {ctx : List Term} (a b t : Term) → Typed ctx (eql a b t) (typ (lab "Q2"))
+      reflexive : {ctx : List Term} {a b : Term} (t : Term) → Conv book a b → Typed ctx rfl (eql a b t)
+      rewrite : {ctx : List Term} {e a b t f u : Term} (p : Term) → Typed ctx e (eql a b t) →
+          Fits (motive p b e) u → Typed ctx f (motive p a rfl) → Typed ctx (rwt e p f) u
+      widen : {ctx : List Term} {x a b : Term} → Typed ctx x a → Fits a b → Typed ctx x b
+
+    abbrev pub Valid : List Term → (ℕ → Term) → List Term → Type 0
+    Valid d s c = (i : ℕ) (a : Term) → Local c i a → Typed d (s i) (substitute s a)
+
+    mod _ (K : List Term → (ℕ → Term) → List Term → Type 0)
+        (use_var : (d : List Term) (s : ℕ → Term) (c : List Term) → K d s c → Valid d s c)
+        (lift : (d : List Term) (s : ℕ → Term) (c : List Term) (a : Term) → K d s c → K (substitute s a ∷ d) (under s) (a ∷ c)) where
+      general : {c : List Term} {x a : Term} → Typed c x a → (d : List Term) (s : ℕ → Term) →
+          K d s c → Typed d (substitute s x) (substitute s a)
+      general (variable l) d s k = use_var d s _ k _ _ l
+      general (reference j a t g) d s k = rw (substitute_twice s t a) (reference j a _ g)
+      general (annotation h) d s k = annotation (general h d s k)
+      general (bind q {x = x} f {b = ty} h b) d s k = bind q (substitute (under s) f) (general h d s k)
+          (subst (λ u. Typed d u (substitute s ty)) (sub_inst s f x) (general b d s k))
+      general (level g) d s k = level _
+      general (minimum a b) d s k = minimum (general a d s k) (general b d s k)
+      general (pi_type q a b) d s k = pi_type q _ _
+      general (function p q {a = a} h) d s k = function p q (general h _ (under s) (lift d s _ a k))
+      general (apply q {b = b} {x = x} f v) d s k = rw (sub_inst s b x) (apply q (general f d s k) (general v d s k))
+      general (pair_type q a b g) d s k = pair_type q _ _ _
+      general (pair q {b = b} {x = x} h g) d s k = pair q (general h d s k)
+          (subst (Typed d _) (sub_inst s b x) (general g d s k))
+      general (project q r {a = a} {b = b} {h = body} p h) d s k = project q r (substitute (under s) p)
+          (subst (λ u. Typed d (substitute s body) (all (field r q) (substitute s a) (all q (substitute (under s) b) u))) (pack_sub r s p) (general h d s k))
+      general (enumeration ks) d s k = enumeration ks
+      general (label j ks member) d s k = label j ks member
+      general (branch q j ks js p keep h m) d s k = branch q j ks js (substitute (under s) p) keep
+          (subst (Typed d _) (sub_inst s p (lab j)) (general h d s k)) (general m d s k)
+      general (empty q p) d s k = empty q _
+      general (equality a b t) d s k = equality _ _ _
+      general (reflexive t h) d s k = reflexive _ (substitute_conv book s h)
+      general (rewrite {e = e} {a = a} {b = b} {u = ty} p h j g) d s k = rewrite (substitute (under (under s)) p) (general h d s k)
+          (subst (λ t. Fits t (substitute s ty)) (motive_sub s p b e) (map_fit s j))
+          (subst (Typed d _) (motive_sub s p a rfl) (general g d s k))
+      general (widen h w) d s k = widen (general h d s k) (map_fit s w)
+
+    abbrev Fresh : List Term → (ℕ → Term) → List Term → Type 0
+    Fresh d s c = (i : ℕ) (a : Term) → Local c i a → (j : ℕ) × (s i ≡ var j) × Local d j (substitute s a)
+
+    fresh_var : (d : List Term) (s : ℕ → Term) (c : List Term) → Fresh d s c → Valid d s c
+    fresh_var d s c k i a l =
+        let v = k i a l in subst (λ x. Typed d x (substitute s a)) (sym v.1) (variable v.2)
+
+    fresh_up : (d : List Term) (s : ℕ → Term) (c : List Term) (a : Term) → Fresh d s c → Fresh (substitute s a ∷ d) (under s) (a ∷ c)
+    fresh_up d s c a k _ _ (top _ _) = (0, refl, rw (shift s a) (top _ _))
+    fresh_up d s c a k _ _ (pop _ {i = i} {b = b} l) =
+        let v = k i b l in (suc v.0, ap (rename suc) v.1, rw (shift s b) (pop _ v.2))
+
+    pub weaken : {c : List Term} {x a : Term} (b : Term) → Typed c x a → Typed (b ∷ c) (rename suc x) (rename suc a)
+    weaken {c = c} {x = x} {a = a} b h =
+        subst (λ u. Typed (b ∷ c) u (rename suc a)) (ren x)
+          (subst (Typed (b ∷ c) _) (ren a) (general Fresh fresh_var fresh_up h (b ∷ c) (λ i. var (suc i))
+            (λ i t l. (suc i, refl, subst (Local (b ∷ c) (suc i)) (sym (ren t)) (pop b l)))))
+      where
+        ren : (t : Term) → substitute (λ i. var (suc i)) t ≡ rename suc t
+        ren t = sym (substitute_renamed var suc t) ∙ substitute_var (rename suc t)
+
+    valid_up : (d : List Term) (s : ℕ → Term) (c : List Term) (a : Term) → Valid d s c → Valid (substitute s a ∷ d) (under s) (a ∷ c)
+    valid_up d s c a k _ _ (top _ _) = rw (shift s a) (variable (top _ _))
+    valid_up d s c a k _ _ (pop _ {i = i} {b = b} l) = rw (shift s b) (weaken _ (k i b l))
+
+    pub typed_sub : {c : List Term} {x a : Term} → Typed c x a → (d : List Term) (s : ℕ → Term) →
+        Valid d s c → Typed d (substitute s x) (substitute s a)
+    typed_sub = general Valid (λ _ _ _ h. h) valid_up
+
+    single : {c : List Term} {x a : Term} → Typed c x a → Valid c (bound [ x ]) (a ∷ c)
+    single {x = x} {a = a} h _ _ (top _ _) = rw (substitute_renamed (bound [ x ]) suc a, substitute_var a) h
+    single {x = x} h _ _ (pop _ {b = b} l) = rw (substitute_renamed (bound [ x ]) suc b, substitute_var b) (variable l)
+
+    pub typed_inst : {c : List Term} {x a f b : Term} → Typed (a ∷ c) f b → Typed c x a → Typed c (inst f x) (inst b x)
+    typed_inst {c = c} {x = x} h v = typed_sub h c (bound [ x ]) (single v)

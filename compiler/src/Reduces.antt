@@ -1,10 +1,12 @@
--- Every evaluation step reduces in the parallel theory, including complete case-tree walks.
+-- Both complete and partial case-tree walks reduce in the parallel theory.
 from Prim.Native.String use String
 from BendMir.Bend use
-    Argument, Book, Evaluates, Outcome, Step, Term, accepts, all, ann, app, applies, bound, calls, casts,
+    Argument, Book, Evaluates, Outcome, Quantity, Step, Term, accepts, all, ann, app, applies, bound, calls, casts,
     done, efq, enu, eql, field, get, hits, in_argument, in_first, in_function, in_left, in_let, in_proof,
-    in_right, in_second, lab, lam, lett, lets, live, mat, meets, min, misses, needs_more, prj, reaches,
-    ref, rfl, rwt, same, sig, spine, splits, step, stuck, substitute, takes, tup, typ, unannotate, var, walk
+    in_right, in_second, is_partial, is_partial_call, lab, lam, lett, lets, live, mat, meets, min, misses,
+    needs_more, prj, reaches, ref, rfl, rwt, same, sig, spine, splits, step, stuck, substitute, takes,
+    tup, typ, unannotate, var, waits, walk
+from BendMir.Calls use both
 from BendMir.Operators use same_is
 from BendMir.Parallel use
     Closed, Par, Pars, across, advance, beta, cast, delta, erase_ann, hit, inline, least, miss,
@@ -13,7 +15,7 @@ from BendMir.Substitution use one_after, substitute_var
 from native-text.TextPositions use compare_refl
 from std.Bool use Bool, cond, false, false≢true, true
 from std.List use List, [], ◌∷◌
-from std.Option use some
+from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 different : (j k : String) → same j k ≡ false → ¬ (j ≡ k)
@@ -22,14 +24,27 @@ different j k ne eq = false≢true (sym ne ∙ ap (same j) (sym eq) ∙ rw (comp
 abbrev pub ClosedBook : Book → Type 0
 ClosedBook book = (k : String) (v : Term) → get book k ≡ some v → Closed v
 
+pub data Direct : Term → Type 0 where
+  direct_lam : (p : Quantity) (f : Term) → Direct (lam p f)
+  direct_prj : (h : Term) → Direct (prj h)
+  direct_mat : (k : String) (h m : Term) → Direct (mat k h m)
+  direct_efq : Direct efq
+
+pub direct_takes : {v : Term} → Direct v → takes v ≡ true
+direct_takes (direct_lam _ _) = refl
+direct_takes (direct_prj _) = refl
+direct_takes (direct_mat _ _ _) = refl
+direct_takes direct_efq = refl
+
 mod _ (book : Book) where
-  apply_all : (xs : List Argument) {a b : Term} → Par book a b → Par book (spine a xs) (spine b xs)
+  pub apply_all : (xs : List Argument) {a b : Term} → Par book a b → Par book (spine a xs) (spine b xs)
   apply_all [] p = p
   apply_all (x ∷ xs) p = apply_all xs (p_app x.0 p (parallel book x.1))
 
   abbrev To : Term → Outcome → Type 0
   To a (reaches b) = Pars book a b
-  To _ _ = Unit
+  To a needs_more = (v : Term) × Pars book a v × Direct v
+  To _ stuck = Unit
 
   guard : (c : Bool) (a : Term) (o : Outcome) → To a o → To a (cond c o stuck)
   guard false _ _ _ = tt
@@ -37,22 +52,22 @@ mod _ (book : Book) where
 
   before : {a b : Term} (o : Outcome) → Par book a b → To b o → To a o
   before (reaches _) p ps = advance p ps
-  before needs_more _ _ = tt
+  before needs_more p (v, ps, head) = (v, advance p ps, head)
   before stuck _ _ = tt
 
   pub walked : (t : Term) (e : List Term) (xs : List Argument) → To (spine (substitute (bound e) t) xs) (walk t e xs)
-  walked (lam p f) e [] = tt
+  walked (lam p f) e [] = (_, stay _, direct_lam p _)
   walked (lam p f) e ((q, x) ∷ xs) =
       guard (accepts p q x) _ (walk f (x ∷ e) xs)
         (before (walk f (x ∷ e) xs) (apply_all xs
           (subst (Par book (app q (lam p (substitute (BendMir.Bend.under (bound e)) f)) x)) (one_after x e f)
             (beta p q (parallel book _) (parallel book x)))) (walked f (x ∷ e) xs))
-  walked (prj h) e [] = tt
+  walked (prj h) e [] = (_, stay _, direct_prj _)
   walked (prj h) e ((q, tup r a b) ∷ xs) =
       guard (live q) _ (walk h e ((field r q, a) ∷ (q, b) ∷ xs))
         (before (walk h e ((field r q, a) ∷ (q, b) ∷ xs)) (apply_all xs (split q r (parallel book (substitute (bound e) h)) (parallel book a) (parallel book b)))
           (walked h e ((field r q, a) ∷ (q, b) ∷ xs)))
-  walked (mat k h m) e [] = tt
+  walked (mat k h m) e [] = (_, stay _, direct_mat k _ _)
   walked (mat k h m) e ((q, lab j) ∷ xs) = guard (live q) _ (cond (same j k) (walk h e xs) (walk m e ((q, lab j) ∷ xs))) (choose (same j k) refl (walked h e xs) (walked m e ((q, lab j) ∷ xs)))
     where
       choose : (b : Bool) → same j k ≡ b
@@ -64,7 +79,7 @@ mod _ (book : Book) where
           (parallel book (substitute (bound e) h)))) yes_
       choose false ne _ other = before (walk m e ((q, lab j) ∷ xs)) (apply_all xs (miss q j k (substitute (bound e) h) (different j k ne)
           (parallel book (substitute (bound e) m)))) other
-  walked efq e [] = tt
+  walked efq e [] = (efq, stay efq, direct_efq)
   walked efq e (_ ∷ _) = tt
   walked (app q f (var i)) e xs = by (takes f) (walked f e ((q, bound e i) ∷ xs))
     where
@@ -150,6 +165,45 @@ mod _ (book : Book) where
   one p = advance p (stay _)
 
   mod _ (closed : ClosedBook book) where
+    pub partial_head : (f : Term) (xs : List Argument) → is_partial_call book f xs ≡ true
+        → (v : Term) × Pars book (spine f xs) v × Direct v
+    partial_head (app q f x) xs it = partial_head f ((q, x) ∷ xs) (both _ _ it).1
+    partial_head (ref k) xs it = lookup (get book k) refl it
+      where
+        more : (o : Outcome) → is_partial o ≡ true → o ≡ needs_more
+        more needs_more _ = refl
+        more stuck bad = absurd (false≢true bad)
+        more (reaches _) bad = absurd (false≢true bad)
+
+        lookup : (entry : Option Term) → get book k ≡ entry → waits book entry xs ≡ true
+            → To (spine (ref k) xs) needs_more
+        lookup none _ bad = absurd (false≢true bad)
+        lookup (some body) found wait =
+            before needs_more (apply_all xs (delta k body found (closed k body found)))
+              (subst (λ t. To (spine t xs) needs_more) (substitute_var body)
+                (subst (To (spine (substitute var body) xs)) (more (walk body [] xs) wait) (walked body [] xs)))
+    partial_head (var _) _ it = absurd (false≢true it)
+    partial_head (ann _ _) _ it = absurd (false≢true it)
+    partial_head (lam _ _) _ it = absurd (false≢true it)
+    partial_head (tup _ _ _) _ it = absurd (false≢true it)
+    partial_head (prj _) _ it = absurd (false≢true it)
+    partial_head (lab _) _ it = absurd (false≢true it)
+    partial_head (mat _ _ _) _ it = absurd (false≢true it)
+    partial_head efq _ it = absurd (false≢true it)
+    partial_head (lett _ _ _) _ it = absurd (false≢true it)
+    partial_head (typ _) _ it = absurd (false≢true it)
+    partial_head (min _ _) _ it = absurd (false≢true it)
+    partial_head (all _ _ _) _ it = absurd (false≢true it)
+    partial_head (sig _ _ _) _ it = absurd (false≢true it)
+    partial_head (enu _) _ it = absurd (false≢true it)
+    partial_head (eql _ _ _) _ it = absurd (false≢true it)
+    partial_head rfl _ it = absurd (false≢true it)
+    partial_head (rwt _ _ _) _ it = absurd (false≢true it)
+
+    pub partial : (f : Term) (xs : List Argument) → is_partial_call book f xs ≡ true
+        → (v : Term) × Pars book (spine f xs) v × (takes v ≡ true)
+    partial f xs it = let r = partial_head f xs it in (r.0, r.1, direct_takes r.2)
+
     pub reduces : {a b : Term} → Step book a b → Pars book a b
     reduces (unannotate x t) = one (erase_ann t (parallel book x))
     reduces (in_function q f g x p) = across book (λ a. app q a x) (λ _ _ e. p_app q e (parallel book x)) (reduces p)

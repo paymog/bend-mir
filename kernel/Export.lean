@@ -18,6 +18,22 @@ def linkEffects (bk : Book) (adapters : Book) : Except String Book := do
   linked.check
   return linked
 
+def typeDependencies (bk selected : Book) : Except String (List Def) := do
+  let mut seen := Std.HashSet.ofList (selected.defs.map Def.k)
+  let mut todo := selected.defs.flatMap (Projection.refs ·.T)
+  let mut extra := []
+  for _ in [:bk.defs.length + 1] do
+    if todo.isEmpty then break
+    let mut next := []
+    for k in todo do
+      if seen.contains k then continue
+      let some d := bk.get k | throw s!"missing type dependency: {k}"
+      seen := seen.insert k
+      extra := d :: extra
+      next := Projection.refs d.v ++ next
+    todo := next
+  return extra.reverse
+
 def exportBook (path : String) : IO Unit := do
   let input ← IO.FS.readFile path
   let bk ← IO.ofExcept (Book.parse input)
@@ -56,7 +72,16 @@ def exportBook (path : String) : IO Unit := do
     for d in selected.defs do
       out.putStrLn s!"{d.k}\t{d.o}\t{emit d.T}\t{emit d.v}"
   if linked then
+    let extra ← IO.ofExcept (typeDependencies bk selected)
     IO.FS.withFile (path ++ ".projection") .write fun out => do
+      out.putStrLn "abbrev pub types : Book\ntypes ="
+      for d in selected.defs do
+        out.putStrLn s!"    ({reprStr d.k}, {emit d.T}) ∷"
+      out.putStrLn "    []\n\nabbrev pub extra : Book\nextra ="
+      for d in extra do
+        unless Encoding.safe d.k && supported d.v do throw (IO.userError s!"cannot encode type dependency: {d.k}")
+        out.putStrLn s!"    ({reprStr d.k}, {emit d.v}) ∷"
+      out.putStrLn "    []\n"
       for d in selected.defs, i in [:selected.defs.length] do
         out.putStrLn s!"pub lookup_{i} : get book {reprStr d.k} ≡ some {emit d.v}"
         out.putStrLn s!"lookup_{i} = refl"

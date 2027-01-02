@@ -1,0 +1,135 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌/◌, ◌%◌, ◌≤◌
+from Prim.Native.String use String
+from BendMir.Bend use Book, Term, app, bound, enu, erased, is_value, lab, once, ref, sig, substitute, tup, var
+from BendMir.Bits use to_bits
+from BendMir.Numbers use u32_term
+from native.Bool use eqb
+from BendMir.Classify use parts, tag
+from BendMir.Operators use a_u32
+from BendMir.Parallel use Conv, inst, stay
+from BendMir.Preservation use Definitions, reverse
+from BendMir.Recognize use is_shape
+from BendMir.Reduces use ClosedBook
+from BendMir.ShapeBits use WordValue, con, nil, word_has_shape
+from BendMir.Typing use Member, Typed, here, there, label, pair, widen, by_conv
+from BendMir.Words use bit, unit, width, word_of
+from std.Bool use Bool, false, true
+from std.List use [], ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev one : Term
+one = enu [ "()" ]
+
+abbrev word : ℕ → Term
+word n = app once (ref "Word") (width n)
+
+abbrev arms : ℕ → Term
+arms n = app erased (ref "Word.Con.arms") (width n)
+
+abbrev pub WordBase : Book → Type 0
+WordBase book =
+    Conv book (ref "Bool") (sig once (enu [ "False", "True" ]) (app once (ref "Bool.arms") (var 0))) ×
+    Conv book (app once (ref "Bool.arms") (lab "False")) one ×
+    Conv book (app once (ref "Bool.arms") (lab "True")) one ×
+    Conv book (ref "U32") (sig once (enu [ "U32" ]) (app once (ref "U32.arms") (var 0))) ×
+    Conv book (app once (ref "U32.arms") (lab "U32")) (sig once (word 32) one) ×
+    Conv book (word 0) (sig once (enu [ "WNil" ]) (app once (ref "Word.Nil.arms") (var 0))) ×
+    Conv book (app once (ref "Word.Nil.arms") (lab "WNil")) one ×
+    ((n : ℕ) → n < 32 → Conv book (word (suc n)) (sig once (enu [ "WCon" ]) (app once (arms n) (var 0))) ×
+      Conv book (app once (arms n) (lab "WCon")) (sig once (ref "Bool") (sig once (word n) one)))
+
+singleton : {k j : String} → Member k [ j ] → k ≡ j
+singleton (here _ _) = refl
+singleton (there _ m) = elim m [ ]
+
+width_closed : (s : ℕ → Term) (n : ℕ) → substitute s (width n) ≡ width n
+width_closed s zero = refl
+width_closed s (suc n) = ap (λ t. tup once (lab "Succ") (tup once t unit)) (width_closed s n)
+
+mod _ (book types : Book) (closed : ClosedBook book) (defs : Definitions book types) where
+  same : {x : Term} → Conv book x x
+  same = (_, stay _, stay _)
+
+  end_tag : {x a : Term} → is_value book x ≡ true → Typed book types [] x a → Conv book a one → x ≡ unit
+  end_tag v h c = let r = tag book types closed defs v h c in r.2 ∙ ap lab (singleton r.1)
+
+  payload : {x a : Term} (k : String) (b : Term) → is_value book x ≡ true → Typed book types [] x a →
+      Conv book a (sig once (enu [ k ]) b) →
+      (y : Term) × (x ≡ tup once (lab k) y) × (is_value book y ≡ true) × Typed book types [] y (inst b (lab k))
+  payload k b v h c =
+      let r = parts book types closed defs v h c in
+      let l = tag book types closed defs r.3 r.5 same in
+      let e = l.2 ∙ ap lab (singleton l.1) in
+      (r.1, r.2 ∙ ap (λ t. tup once t r.1) e, r.4, subst (λ t. Typed book types [] r.1 (inst b t)) e r.6)
+
+  mod _ (base : WordBase book) where
+    boolean : {k : String} → Member k [ "False", "True" ] →
+        (b : Bool) × (tup once (lab k) unit ≡ bit b) × Conv book (app once (ref "Bool.arms") (lab k)) one
+    boolean (here _ _) = (false, refl, base.1)
+    boolean (there _ (here _ _)) = (true, refl, base.2)
+    boolean (there _ (there _ m)) = elim m [ ]
+
+    bit_form : {x : Term} → is_value book x ≡ true → Typed book types [] x (ref "Bool") →
+        (b : Bool) × (x ≡ bit b)
+    bit_form v h =
+        let r = parts book types closed defs v h base.0 in
+        let l = tag book types closed defs r.3 r.5 same in
+        let b = boolean l.1 in
+        let t = subst (λ u. Typed book types [] r.1 (app once (ref "Bool.arms") u)) l.2 r.6 in
+        (b.0, r.2 ∙ ap (λ u. tup once u r.1) l.2 ∙ ap (tup once (lab l.0)) (end_tag r.4 t b.2) ∙ b.1)
+
+    canonical : (n : ℕ) → n < 33 → (x : Term) → is_value book x ≡ true → Typed book types [] x (word n) → WordValue n x
+    canonical zero le x v h =
+        let p = payload "WNil" (app once (ref "Word.Nil.arms") (var 0)) v h base.5 in
+        subst (WordValue 0) (sym (p.1 ∙ ap (tup once (lab "WNil")) (end_tag p.2 p.3 base.6))) nil
+    canonical (suc n) le x v h =
+        let cell = base.7 n (omega only le) in
+        let p = payload "WCon" (app once (arms n) (var 0)) v h cell.0 in
+        let t = subst (λ w. Typed book types [] p.0 (app once (app erased (ref "Word.Con.arms") w) (lab "WCon")))
+                  (width_closed (bound [ lab "WCon" ]) n) p.3 in
+        let r = parts book types closed defs p.2 t cell.1 in
+        let b = bit_form r.3 r.5 in
+        let u = subst (λ w. Typed book types [] r.1 (sig once (app once (ref "Word") w) one))
+                  (width_closed (bound [ r.0 ]) n) r.6 in
+        let s = parts book types closed defs r.4 u same in
+        let rest = canonical n (omega only le) s.0 s.3 s.5 in
+        let tail = s.2 ∙ ap (tup once s.0) (end_tag s.4 s.6 same) in
+        let body = r.2 ∙ ap (λ a. tup once a r.1) b.1 ∙ ap (tup once (bit b.0)) tail in
+        subst (WordValue (suc n)) (sym (p.1 ∙ ap (tup once (lab "WCon")) body)) (con b.0 rest)
+
+    pub word_form : (x : Term) → is_value book x ≡ true → Typed book types [] x (ref "U32") → is_shape a_u32 x ≡ true
+    word_form x v h =
+        let p = payload "U32" (app once (ref "U32.arms") (var 0)) v h base.3 in
+        let r = parts book types closed defs p.2 p.3 base.4 in
+        let w = canonical 32 (omega) r.0 r.3 r.5 in
+        let e = p.1 ∙ ap (tup once (lab "U32")) (r.2 ∙ ap (tup once r.0) (end_tag r.4 r.6 same)) in
+        subst (λ t. is_shape a_u32 t ≡ true) (sym e) (word_has_shape w)
+
+mod _ (book types : Book) (base : WordBase book) where
+  terminal : Typed book types [] unit one
+  terminal = label "()" _ (here _ _)
+
+  typed_bit : (b : Bool) → Typed book types [] (bit b) (ref "Bool")
+  typed_bit false = widen (pair once {b = app once (ref "Bool.arms") (var 0)}
+      (label "False" _ (here _ _)) (widen terminal (by_conv (reverse book base.1)))) (by_conv (reverse book base.0))
+  typed_bit true = widen (pair once {b = app once (ref "Bool.arms") (var 0)}
+      (label "True" _ (there _ (here _ _))) (widen terminal (by_conv (reverse book base.2)))) (by_conv (reverse book base.0))
+
+  typed_word : (n x : ℕ) → n ≤ 32 → Typed book types [] (word_of (to_bits n x)) (word n)
+  typed_word zero x _ = widen (pair once {b = app once (ref "Word.Nil.arms") (var 0)}
+      (label "WNil" _ (here _ _)) (widen terminal (by_conv (reverse book base.6)))) (by_conv (reverse book base.5))
+  typed_word (suc n) x le =
+      let cell = base.7 n (omega only le) in
+      let b = eqb (x % 2) 1 in
+      let rest = pair once {b = one} (typed_word n (x / 2) (omega only le)) terminal in
+      let next = pair once {b = sig once (word n) one} (typed_bit b)
+        (rw (width_closed (bound [ bit b ]) n) rest) in
+      let body = widen next (by_conv (reverse book cell.1)) in
+      widen (pair once {b = app once (arms n) (var 0)} (label "WCon" _ (here _ _))
+        (rw (width_closed (bound [ lab "WCon" ]) n) body)) (by_conv (reverse book cell.0))
+
+  pub typed_number : (x : ℕ) → Typed book types [] (u32_term x) (ref "U32")
+  typed_number x =
+      let body = pair once {b = one} (typed_word 32 x (omega)) terminal in
+      widen (pair once {b = app once (ref "U32.arms") (var 0)} (label "U32" _ (here _ _))
+        (widen body (by_conv (reverse book base.4)))) (by_conv (reverse book base.3))

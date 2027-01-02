@@ -24,6 +24,8 @@ The compiler, the garbage collector and the loop that talks to Linux are all par
 
 AnTT checks every variable in the executable’s source book, including erased arguments and rewrite motives. [Parallel reduction](compiler/src/Parallel.antt) is confluent. [Each evaluation](compiler/src/Reduces.antt) reduces in this relation. On that book, `Certificate.source_unique` proves that two evaluations from the same term cannot return different trees of labels and ordinary pairs. These include natural numbers, words, Linux replies and exit terms. This does not establish subject reduction.
 
+The image claims `correct`, `observes` and `budgeted` accept [source runs](compiler/src/Source.antt) without operand checks. [Preservation](compiler/src/Preservation.antt) and [canonical forms](compiler/src/Classify.antt) imply the checks for every evaluated call. The proof uses the actual [numeric and IO layouts](compiler/src/Layouts.antt). Each build checks the entry type, each declaration in the exported type table and every optimized operator signature. The [type checker](compiler/src/TypeCheck.antt) constructs AnTT proofs. A failed check stops the build. Extra definitions for types may extend the book without changing any existing lookup. The [poll example](compiler/src/PollBudget.antt) supplies the table and proves the result for every legal reply.
+
 [`Evaluation.all_fit`](kernel/Evaluation.lean) extends this result to every step of a finite evaluation of a typed term in the checked book. Lean checks both directions between the kernel rules and a Lean version of the backend rules. The build checks the original export, then checks the linked book with the replacement libraries, Linux request adapters and generated entry point. It compares each reachable shared body with the one in AnTT.
 
 The scheduler and both socket retry loops have no attempt limit. When other tasks are queued, each accept and UDP receive yields even if the socket was already readable. Each step passes Bend’s termination check. After the kernel checks the linked book, [the driver linker](kernel/Loops.lean) replaces three opaque effects with core loops. It rechecks types and closure, not termination of the loops. `Loops.linked` proves the resulting book is well typed. `Loops.iteration` proves the exact one-step reduction. `Loops.unchanged` proves that all other definitions stay the same.
@@ -42,7 +44,7 @@ A non-tail call returning 37 needs four turns, two heap words and three stack wo
 The theorems do not establish:
 
 - **How much memory a program needs.** Without a budget proof, even a program that always stops for lack of memory could satisfy the general claim.
-- **That the Lean proof transfers to AnTT.** [`Responses.safe`](kernel/Responses.lean) derives the operand checks from the linked entry point through any finite sequence of replies. AnTT still requires `all_fit` for each evaluation. The two proof checkers do not exchange proofs.
+- **That both type systems accept the same programs.** [Lean](kernel/Responses.lean) and [AnTT](compiler/src/Source.antt) independently derive operand safety through any finite sequence of replies. Neither imports the other’s proof. The AnTT judgment checks runtime shape safety. It does not replace Bend’s checks for termination or affine use. A valid Bend program can still fail the AnTT checker.
 - **That Linux answers.** The program only has to end if each call returns and signals interrupt it finitely many times.
 
 The proof is in AnTT, the proof language of [Rattle](https://github.com/anthropics/rattle). This repo proves the step from BendTT, Bend's core language, to MIR, Rattle's intermediate language. Rattle proves the step from MIR to machine code.
@@ -53,7 +55,7 @@ The theorem is only as good as these parts, which are not proved:
 
 - Bend's front end, which writes the BendTT.
 - Lean, serialization in `kernel/Export.lean`, and the approved replacement table in `kernel/Link.lean`. `Link.preserves` proves that each user definition outside the three IO protocol definitions is unchanged or has an approved opaque replacement with the same type. The linker compares the original IO definitions with the unmodified runtime export before replacing them. The subsequent channel specialization and the scheduling policy are trusted.
-- The file read by `tools/image.py` must be the file you run. Each checked build proves that the backend computes every piece and that those pieces reconstruct the literal bytes read from disk. Both claims in `tools/Certificate.antt` still require the source execution premise.
+- The file read by `tools/image.py` must be the file you run. Each checked build proves that the backend computes every piece and that those pieces reconstruct the literal bytes read from disk. The executable claims in `tools/Certificate.antt` still require the source execution premise.
 - `compiler/src/Bend.antt`, a copy by hand of Bend's evaluation rules.
 - `compiler/src/Behaves.antt`, which says what each request asks of Linux and what the program gets back.
 - [UTF-8 encoding](kernel/TextEncoding.lean) and the final LF are proved for every string against the linked definitions. The reduction to kernel steps assumes `NumericCorrect` for addition, masking, right shift and comparison.

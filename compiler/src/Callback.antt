@@ -1,0 +1,44 @@
+from BendMir.Behaves use Request, request_term
+from BendMir.Bend use Book, Term, all, app, bound, enu, erased, lab, once, ref, sig, tup, var
+from BendMir.Formers use conv_sig
+from BendMir.Generation use gen_pair
+from BendMir.Parallel use Conv, inst, substitute_conv
+from BendMir.Subtyping use fits_sig
+from BendMir.Typing use Typed, by_conv, widen
+from std.List use [], ◌∷◌
+
+abbrev pub op : Term
+op = app erased (ref "IO.OP") (ref "Unit")
+
+abbrev arms : Term
+arms = app erased (ref "IO.OP.arms") (ref "Unit")
+
+abbrev fields : Term
+fields = sig once (ref "U32") (sig once (ref "U32") (sig once (ref "U32")
+    (sig once (ref "U32") (sig once (ref "U32")
+    (sig once (app erased (app erased (ref "List") (lab "Q2")) (ref "U32"))
+    (sig once (all once (ref "io.Raw") op) (enu [ "()" ])))))))
+
+pub record Interface (book : Book) : Type 0 where
+  pub io : Conv book op (sig once (enu [ "Emit", "Halt", "Exit", "io.linux", "io.fork", "io.done", "io.mail" ]) (app once arms (var 0)))
+  pub linux : Conv book (app once arms (lab "io.linux")) fields
+
+mod _ (book types : Book) where
+  parts : {x y a b : Term} → Typed book types [] (tup once x y) (sig once a b)
+      → Typed book types [] x a × Typed book types [] y (inst b x)
+  parts {x = x} h =
+      let t = gen_pair book types h in
+      let c = conv_sig book (fits_sig book t.3) in
+      (widen t.2.0 (by_conv c.1), widen t.2.1 (by_conv (substitute_conv book (bound [ x ]) c.2)))
+
+  pub callback : Interface book → (q : Request) (k : Term) → Typed book types [] (request_term q k) op
+      → Typed book types [] k (all once (ref "io.Raw") op)
+  callback r q k h =
+      let payload = (parts (widen h (by_conv r.io))).1 in
+      let args = (parts (widen payload (by_conv r.linux))).1 in
+      let after_a = (parts args).1 in
+      let after_b = (parts after_a).1 in
+      let after_c = (parts after_b).1 in
+      let after_d = (parts after_c).1 in
+      let rest = (parts after_d).1 in
+      (parts rest).0

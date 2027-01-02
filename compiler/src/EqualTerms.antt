@@ -1,0 +1,68 @@
+from BendMir.Bend use
+    Term, Quantity, erased, once, many, all, ann, app, efq, enu, eql, lab, lam, lett, mat, min,
+    prj, ref, rfl, rwt, sig, tup, typ, var
+from Prim.Native.Nat use Ordering, suc, zero, ℕ
+from Prim.Native.String use String, compare
+from native-text.TextEquality use path_by_compare
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
+
+abbrev unary : {A B : Type 0} (f : A → B) {x y : A} → Option (x ≡ y) → Option (f x ≡ f y)
+unary f (some p) = some (λ i. f (p i))
+unary f none = none
+
+abbrev binary : {A B C : Type 0} (f : A → B → C) {x y : A} {a b : B}
+    → Option (x ≡ y) → Option (a ≡ b) → Option (f x a ≡ f y b)
+binary f (some p) (some q) = some (λ i. f (p i) (q i))
+binary _ _ _ = none
+
+abbrev ternary : {A B C : Type 0} (f : A → B → C → Term) {x y : A} {a b : B} {u v : C}
+    → Option (x ≡ y) → Option (a ≡ b) → Option (u ≡ v) → Option (f x a u ≡ f y b v)
+ternary f (some p) (some q) (some r) = some (λ i. f (p i) (q i) (r i))
+ternary _ _ _ _ = none
+
+abbrev number : (m n : ℕ) → Option (m ≡ n)
+number zero zero = some refl
+number (suc m) (suc n) = unary suc (number m n)
+number _ _ = none
+
+abbrev text : (s t : String) → Option (s ≡ t)
+text s t = by (compare s t) refl
+  where
+    by : (o : Ordering) → compare s t ≡ o → Option (s ≡ t)
+    by Ordering.eq p = some (path_by_compare s t p)
+    by _ _ = none
+
+abbrev labels : (xs ys : List String) → Option (xs ≡ ys)
+labels [] [] = some refl
+labels (x ∷ xs) (y ∷ ys) = binary ◌∷◌ (text x y) (labels xs ys)
+labels _ _ = none
+
+abbrev pub quantity : (p q : Quantity) → Option (p ≡ q)
+quantity erased erased = some refl
+quantity once once = some refl
+quantity many many = some refl
+quantity _ _ = none
+
+abbrev pub equal : (a b : Term) → Option (a ≡ b)
+equal (var i) (var j) = unary var (number i j)
+equal (ref k) (ref j) = unary ref (text k j)
+equal (ann x t) (ann y u) = binary ann (equal x y) (equal t u)
+equal (lam p x) (lam q y) = binary lam (quantity p q) (equal x y)
+equal (app p f x) (app q g y) = ternary app (quantity p q) (equal f g) (equal x y)
+equal (tup p a b) (tup q c d) = ternary tup (quantity p q) (equal a c) (equal b d)
+equal (prj x) (prj y) = unary prj (equal x y)
+equal (lab k) (lab j) = unary lab (text k j)
+equal (mat k a b) (mat j c d) = ternary mat (text k j) (equal a c) (equal b d)
+equal efq efq = some refl
+equal (lett p x f) (lett q y g) = ternary lett (quantity p q) (equal x y) (equal f g)
+equal (typ x) (typ y) = unary typ (equal x y)
+equal (min a b) (min c d) = binary min (equal a c) (equal b d)
+equal (all p a b) (all q c d) = ternary all (quantity p q) (equal a c) (equal b d)
+equal (sig p a b) (sig q c d) = ternary sig (quantity p q) (equal a c) (equal b d)
+equal (enu xs) (enu ys) = unary enu (labels xs ys)
+equal (eql a b t) (eql c d u) = ternary eql (equal a c) (equal b d) (equal t u)
+equal rfl rfl = some refl
+equal (rwt e p f) (rwt d q g) = ternary rwt (equal e d) (equal p q) (equal f g)
+equal _ _ = none

@@ -1,0 +1,66 @@
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from BendMir.Bend use Book, Term, get, live, same, all
+from BendMir.Arguments use Unary, Binary, domain
+from BendMir.Code use Operator, operator_of, unary_of
+from BendMir.EqualTerms use equal
+from BendMir.Evaluator use when
+from BendMir.Operators use Shape, a_nat, left, right
+from BendMir.Reduces use ClosedBook
+from BendMir.Signatures use Signature, Declared, Rows
+from BendMir.TypeCheck use check, take
+from std.Bool use Bool, true, false, false≢true
+from std.List use [], ◌∷◌
+from std.Option use Option, none, some, some-injective, none-ne-some
+from std.Path use refl, subst, ◌≡◌
+
+abbrev unary : (t : Term) (a : Shape) → Option (Unary t a)
+unary (all p x y) a = when (live p) λ l. take (equal x (domain a)) λ e.
+    some (p, y, subst (λ u. all p x y ≡ all p u y) e refl, l)
+unary _ _ = none
+
+abbrev binary : (t : Term) (a b : Shape) → Option (Binary t a b)
+binary (all p x (all q y z)) a b = when (live p) λ l. when (live q) λ r.
+    take (equal x (domain a)) λ s. take (equal y (domain b)) λ t.
+      some (p, q, z, rw (s, t) refl, l, r)
+binary _ _ _ = none
+
+abbrev matches : (P : Operator → Type 0) (o : Option Operator) → ((i : Operator) → Option (P i)) →
+    Option ((i : Operator) → o ≡ some i → P i)
+matches P none f = some (λ i h. absurd (none-ne-some _ h))
+matches P (some a) f = take (f a) λ v. some (λ i h. subst P (some-injective a i h) v)
+
+abbrev divmod : (t : Term) (b : Bool) → Option (b ≡ true → Binary t a_nat a_nat)
+divmod t true = take (binary t a_nat a_nat) λ it. some (λ _. it)
+divmod t false = some (λ h. absurd (false≢true h))
+
+abbrev signature : (k : String) (t : Term) → Option (Signature k t)
+signature k t =
+    take (matches (λ o. Unary t (left o)) (unary_of k) (λ o. unary t (left o))) λ u.
+    take (matches (λ o. Binary t (left o) (right o)) (operator_of k) (λ o. binary t (left o) (right o))) λ b.
+    take (divmod t (same k "Nat.divmod")) λ d. some (u, b, d)
+
+abbrev pub rows : (P : String → Term → Type 0) → ((k : String) (t : Term) → Option (P k t)) →
+    (types : Book) → Option (Rows P types)
+rows P f [] = some tt
+rows P f ((k, t) ∷ rest) = take (f k t) λ h. take (rows P f rest) λ r. some (h, r)
+
+mod _ (book types : Book) (closed : ClosedBook book) (fuel : ℕ) where
+  abbrev found : (k : String) (t : Term) (o : Option Term) → get book k ≡ o → Option (Declared book types k t)
+  found k t none _ = none
+  found k t (some v) g = take (check book closed types fuel [] v t) λ h. some (v, g, h)
+
+  abbrev pub declared : (k : String) (t : Term) → Option (Declared book types k t)
+  declared k t = found k t (get book k) refl
+
+  abbrev pub evidence : Option (Rows Signature types × Rows (Declared book types) types)
+  evidence = take (rows Signature signature types) λ sigs.
+      take (rows (Declared book types) declared types) λ defs. some (sigs, defs)
+
+abbrev pub passed : {A : Type 0} → Option A → Bool
+passed (some _) = true
+passed none = false
+
+pub extract : {A : Type 0} (x : Option A) → passed x ≡ true → A
+extract (some v) _ = v
+extract none bad = absurd (false≢true bad)

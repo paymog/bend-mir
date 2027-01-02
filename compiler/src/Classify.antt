@@ -1,0 +1,148 @@
+from Prim.Native.Nat use suc, ℕ
+from Prim.Native.String use String
+from BendMir.Bend use
+    Book, Quantity, Term, all, ann, app, bound, efq, enu, eql, is_value, lab, lam, lett, mat, min, once, prj, ref, rfl, rwt, sig, tup, typ, var
+from BendMir.Calls use both
+from BendMir.Formers use former, conv_sig
+from BendMir.Generation use gen_pair, self
+from BendMir.Parallel use Conv, inst, substitute_conv
+from BendMir.Preservation use Definitions, in_labels, preserved
+from BendMir.Reduces use ClosedBook, Direct, direct_efq, direct_lam, direct_mat, direct_prj, partial_head
+from BendMir.Subtyping use fits_former, fits_sig
+from BendMir.Typing use
+    Fits, Member, Typed, annotation, apply, bind, branch, by_conv, empty, enumeration, equality, function, label, level,
+    minimum, pair, pair_type, pi_type, project, reference, reflexive, rewrite, through, variable, widen
+from std.Bool use false≢true, true
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub form : Term → ℕ
+form (typ _) = 1
+form (all _ _ _) = 1
+form (sig _ _ _) = 1
+form (enu _) = 1
+form (eql _ _ _) = 1
+form (tup _ _ _) = 3
+form (lab _) = 4
+form rfl = 5
+form _ = 2
+
+positive : {n : ℕ} → ¬ (suc n ≡ 0)
+positive e = omega only e
+
+mod _ (book types : Book) where
+  rigid : {ctx : List Term} {x a t : Term} → Typed book types ctx x a → Fits book a t →
+      ¬ (former x ≡ 0) → ¬ (former t ≡ 0) → form x ≡ former t
+  rigid (variable _) f x t = absurd (x refl)
+  rigid (reference _ _ _ _) f x t = absurd (x refl)
+  rigid (annotation _) f x t = absurd (x refl)
+  rigid (bind _ _ _ _) f x t = absurd (x refl)
+  rigid (level _) f x t = fits_former book f positive t
+  rigid (minimum _ _) f x t = absurd (x refl)
+  rigid (pi_type _ _ _) f x t = fits_former book f positive t
+  rigid (function _ _ _) f x t = fits_former book f positive t
+  rigid (apply _ _ _) f x t = absurd (x refl)
+  rigid (pair_type _ _ _ _) f x t = fits_former book f positive t
+  rigid (pair _ _ _) f x t = fits_former book f positive t
+  rigid (project _ _ _ _) f x t = fits_former book f positive t
+  rigid (enumeration _) f x t = fits_former book f positive t
+  rigid (label _ _ _) f x t = fits_former book f positive t
+  rigid (branch _ _ _ _ _ _ _ _) f x t = fits_former book f positive t
+  rigid (empty _ _) f x t = fits_former book f positive t
+  rigid (equality _ _ _) f x t = fits_former book f positive t
+  rigid (reflexive _ _) f x t = fits_former book f positive t
+  rigid (rewrite _ _ _ _) f x t = absurd (x refl)
+  rigid (widen h w) f x t = rigid h (through w f) x t
+
+  direct : {x a : Term} → Direct x → Typed book types [] x a → ¬ (former a ≡ 0) → 2 ≡ former a
+  direct (direct_lam _ _) h t = rigid h (self book types _) positive t
+  direct (direct_prj _) h t = rigid h (self book types _) positive t
+  direct (direct_mat _ _ _) h t = rigid h (self book types _) positive t
+  direct direct_efq h t = rigid h (self book types _) positive t
+
+  as_pair : (t : Term) → form t ≡ 3 → (q : Quantity) × (x : Term) × (y : Term) × (t ≡ tup q x y)
+  as_pair (var i) eq = absurd (omega only eq)
+  as_pair (ref k) eq = absurd (omega only eq)
+  as_pair (ann x t) eq = absurd (omega only eq)
+  as_pair (lam q f) eq = absurd (omega only eq)
+  as_pair (app q f x) eq = absurd (omega only eq)
+  as_pair (tup q a b) eq = (q, a, b, refl)
+  as_pair (prj h) eq = absurd (omega only eq)
+  as_pair (lab k) eq = absurd (omega only eq)
+  as_pair (mat k h m) eq = absurd (omega only eq)
+  as_pair efq eq = absurd (omega only eq)
+  as_pair (lett q v f) eq = absurd (omega only eq)
+  as_pair (typ x) eq = absurd (omega only eq)
+  as_pair (min a b) eq = absurd (omega only eq)
+  as_pair (all q a b) eq = absurd (omega only eq)
+  as_pair (sig q a b) eq = absurd (omega only eq)
+  as_pair (enu ks) eq = absurd (omega only eq)
+  as_pair (eql a b t) eq = absurd (omega only eq)
+  as_pair rfl eq = absurd (omega only eq)
+  as_pair (rwt e p f) eq = absurd (omega only eq)
+
+  as_label : (t : Term) → form t ≡ 4 → (j : String) × (t ≡ lab j)
+  as_label (var i) eq = absurd (omega only eq)
+  as_label (ref k) eq = absurd (omega only eq)
+  as_label (ann x t) eq = absurd (omega only eq)
+  as_label (lam q f) eq = absurd (omega only eq)
+  as_label (app q f x) eq = absurd (omega only eq)
+  as_label (tup q a b) eq = absurd (omega only eq)
+  as_label (prj h) eq = absurd (omega only eq)
+  as_label (lab k) eq = (k, refl)
+  as_label (mat k h m) eq = absurd (omega only eq)
+  as_label efq eq = absurd (omega only eq)
+  as_label (lett q v f) eq = absurd (omega only eq)
+  as_label (typ x) eq = absurd (omega only eq)
+  as_label (min a b) eq = absurd (omega only eq)
+  as_label (all q a b) eq = absurd (omega only eq)
+  as_label (sig q a b) eq = absurd (omega only eq)
+  as_label (enu ks) eq = absurd (omega only eq)
+  as_label (eql a b t) eq = absurd (omega only eq)
+  as_label rfl eq = absurd (omega only eq)
+  as_label (rwt e p f) eq = absurd (omega only eq)
+
+  mod _ (closed : ClosedBook book) (defs : Definitions book types) where
+    pub classification : (x : Term) {a : Term} → is_value book x ≡ true → Typed book types [] x a → ¬ (former a ≡ 0) → form x ≡ former a
+    classification (var i) value typing nz = absurd (false≢true value)
+    classification (ref k) value typing nz = 
+        let r = partial_head book closed (ref k) [] value in
+        direct r.2 (preserved book types defs typing r.1) nz
+    classification (ann x t) value typing nz = absurd (false≢true value)
+    classification (lam q f) value typing nz = rigid typing (self book types _) positive nz
+    classification (app q f x) value typing nz = 
+        let r = partial_head book closed f [ (q, x) ] (both _ _ value).1 in
+        direct r.2 (preserved book types defs typing r.1) nz
+    classification (tup q a b) value typing nz = rigid typing (self book types _) positive nz
+    classification (prj h) value typing nz = rigid typing (self book types _) positive nz
+    classification (lab k) value typing nz = rigid typing (self book types _) positive nz
+    classification (mat k h m) value typing nz = rigid typing (self book types _) positive nz
+    classification efq value typing nz = rigid typing (self book types _) positive nz
+    classification (lett q v f) value typing nz = absurd (false≢true value)
+    classification (typ x) value typing nz = rigid typing (self book types _) positive nz
+    classification (min a b) value typing nz = absurd (false≢true value)
+    classification (all q a b) value typing nz = rigid typing (self book types _) positive nz
+    classification (sig q a b) value typing nz = rigid typing (self book types _) positive nz
+    classification (enu ks) value typing nz = rigid typing (self book types _) positive nz
+    classification (eql a b t) value typing nz = rigid typing (self book types _) positive nz
+    classification rfl value typing nz = rigid typing (self book types _) positive nz
+    classification (rwt e p f) value typing nz = absurd (false≢true value)
+
+    pub tag : {x a : Term} {ks : List String} → is_value book x ≡ true → Typed book types [] x a → Conv book a (enu ks) →
+        (k : String) × Member k ks × (x ≡ lab k)
+    tag {x = x} {ks = ks} v h c =
+        let t = widen h (by_conv c) in
+        let l = as_label x (classification x v t positive) in
+        (l.0, in_labels book types (subst (λ y. Typed book types [] y (enu ks)) l.1 t) (self book types _), l.1)
+
+    pub parts : {x a b t : Term} → is_value book x ≡ true → Typed book types [] x t → Conv book t (sig once a b) →
+        (u : Term) × (v : Term) × (x ≡ tup once u v) × (is_value book u ≡ true) × (is_value book v ≡ true) ×
+        Typed book types [] u a × Typed book types [] v (inst b u)
+    parts {x = x} {a = a} {b = b} v h c =
+        let t = widen h (by_conv c) in
+        let r = as_pair x (classification x v t positive) in
+        let z = gen_pair book types (subst (λ y. Typed book types [] y (sig once a b)) r.3 t) in
+        let w = conv_sig book (fits_sig book z.3) in
+        let e = r.3 ∙ ap (λ q. tup q r.1 r.2) w.0 in
+        let vals = both _ _ (sym (ap (is_value book) e) ∙ v) in
+        (r.1, r.2, e, vals.0, vals.1, widen z.2.0 (by_conv w.1), widen z.2.1 (by_conv (substitute_conv book (bound [ r.1 ]) w.2)))

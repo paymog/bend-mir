@@ -1,0 +1,59 @@
+from Prim.Native.Nat use suc, zero, ℕ
+from Prim.Native.String use String
+from BendMir.Bend use Argument, Book, Term, app, efq, erased, get, lab, once, reaches, ref, rename, spine, tup, walk
+from BendMir.Callback use Interface
+from BendMir.Effects use with_base
+from BendMir.NatForm use NatBase
+from BendMir.Parallel use Conv, advance, convert, delta, stay
+from BendMir.Reduces use ClosedBook, apply_all, call
+from BendMir.ReplyFields use Layout
+from BendMir.WordForm use WordBase
+from BendMir.Words use unit, width
+from std.List use List, [], ◌∷◌
+from std.Option use none, some
+from std.Path use ap, refl, ◌≡◌
+
+abbrev body : String → Term
+body k = elim (get (with_base []) k) [ none ↦ efq | some v ↦ v ]
+
+stable : (n : ℕ) → rename suc (width n) ≡ width n
+stable zero = refl
+stable (suc n) = ap (λ x. tup once (lab "Succ") (tup once x unit)) (stable n)
+
+mod _ (user : Book) (closed : ClosedBook (with_base user)) where
+  expand : (k : String) (xs : List Argument) {t : Term} → get (with_base user) k ≡ some (body k) →
+      walk (body k) [] xs ≡ reaches t → Conv (with_base user) (spine (ref k) xs) t
+  expand k xs {t = t} found h =
+      (t, advance (apply_all (with_base user) xs (delta k (body k) found (closed k (body k) found)))
+          (call (with_base user) (body k) xs t h), stay t)
+
+  pub naturals : NatBase (with_base user)
+  naturals = (expand "Nat" [] refl refl,
+      expand "Nat.arms" [ (once, lab "Zero") ] refl refl,
+      expand "Nat.arms" [ (once, lab "Succ") ] refl refl)
+
+  pub words : WordBase (with_base user)
+  words = (expand "Bool" [] refl refl,
+      expand "Bool.arms" [ (once, lab "False") ] refl refl,
+      expand "Bool.arms" [ (once, lab "True") ] refl refl,
+      expand "U32" [] refl refl,
+      expand "U32.arms" [ (once, lab "U32") ] refl refl,
+      convert (with_base user) (expand "Word" [ (once, width 0) ] {t = ref "Word.Nil"} refl refl)
+        (expand "Word.Nil" [] refl refl),
+      expand "Word.Nil.arms" [ (once, lab "WNil") ] refl refl,
+      λ n _. (convert (with_base user)
+          (expand "Word" [ (once, width (suc n)) ] {t = app erased (ref "Word.Con") (width n)} refl refl)
+          (expand "Word.Con" [ (erased, width n) ] refl (rw (stable n) refl)),
+        expand "Word.Con.arms" [ (erased, width n), (once, lab "WCon") ] refl (rw (stable n) refl)))
+
+  pub interface : Interface (with_base user)
+  interface = record {
+    io = expand "IO.OP" [ (erased, ref "Unit") ] refl refl;
+    linux = expand "IO.OP.arms" [ (erased, ref "Unit"), (once, lab "io.linux") ] refl refl;
+  }
+
+  pub layout : Layout (with_base user)
+  layout = (expand "io.Raw" [] refl refl,
+      expand "List" [ (erased, lab "Q2"), (erased, ref "U32") ] refl refl,
+      expand "List.arms" [ (erased, lab "Q2"), (erased, ref "U32"), (once, lab "Nil") ] refl refl,
+      expand "List.arms" [ (erased, lab "Q2"), (erased, ref "U32"), (once, lab "Con") ] refl refl)

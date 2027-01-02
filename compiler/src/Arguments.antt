@@ -1,0 +1,111 @@
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from BendMir.Bend use
+    Argument, Book, Quantity, Term, all, app, are_values, bound, get, is_value, live, ref, same, spine, substitute, under
+from BendMir.Big use first_fits, both_fit, fits
+from BendMir.Calls use both
+from BendMir.Code use Operator, operator_of, unary_of
+from BendMir.Generation use gen_app, gen_ref
+from BendMir.Operators use Shape, a_nat, a_u32, left, right
+from BendMir.Subtyping use fits_all
+from BendMir.Typing use Typed, map_fit, through, widen
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from BendMir.Recognize use is_shape
+
+abbrev pub domain : Shape → Term
+domain a_nat = ref "Nat"
+domain a_u32 = ref "U32"
+
+stable : (s : Shape) (σ : ℕ → Term) → substitute σ (domain s) ≡ domain s
+stable a_nat _ = refl
+stable a_u32 _ = refl
+
+abbrev pub Unary : Term → Shape → Type 0
+Unary t a = (p : Quantity) × (b : Term) × (t ≡ all p (domain a) b) × (live p ≡ true)
+
+abbrev pub Binary : Term → Shape → Shape → Type 0
+Binary t a b = (p : Quantity) × (q : Quantity) × (r : Term) ×
+    (t ≡ all p (domain a) (all q (domain b) r)) × (live p ≡ true) × (live q ≡ true)
+
+abbrev pub Signatures : Book → Type 0
+Signatures types = (k : String) (t : Term) → get types k ≡ some t →
+    ((o : Operator) → unary_of k ≡ some o → Unary t (left o)) ×
+    ((o : Operator) → operator_of k ≡ some o → Binary t (left o) (right o)) ×
+    (same k "Nat.divmod" ≡ true → Binary t a_nat a_nat)
+
+live_value : (book : Book) (p : Quantity) (x : Term) (xs : List Argument) →
+    are_values book ((p, x) ∷ xs) ≡ true → live p ≡ true → is_value book x ≡ true
+live_value book p x xs h l = sym (ap (λ b. cond b (is_value book x) true) l) ∙ (both _ _ h).0
+
+mod _ (book types : Book) where
+  abbrev pub Has : Term → Type 0
+  Has x = (t : Term) × Typed book types [] x t
+
+  pub head : (f : Term) (xs : List Argument) → Has (spine f xs) → Has f
+  head f [] h = h
+  head f ((p, x) ∷ xs) h =
+      let g = gen_app book types (head (app p f x) xs h).1 in
+      (all p g.0 g.1, g.2.0)
+
+  mod _ (sigs : Signatures types)
+        (shapes : (s : Shape) (x : Term) → is_value book x ≡ true → Typed book types [] x (domain s) → is_shape s x ≡ true) where
+    unary : (k : String) (p : Quantity) (x : Term) (xs : List Argument) →
+        Has (spine (ref k) ((p, x) ∷ xs)) → are_values book ((p, x) ∷ xs) ≡ true →
+        (o : Operator) → unary_of k ≡ some o → is_shape (left o) x ≡ true
+    unary k p x xs h v o eq =
+        let a = gen_app book types (head (app p (ref k) x) xs h).1 in
+        let f = gen_ref book types a.2.0 in
+        let u = (sigs k f.0 f.2).0 o eq in
+        let fit = fits_all book (subst (λ t. BendMir.Typing.Fits book (substitute f.1 t) (all p a.0 a.1)) u.2 f.3) in
+        shapes (left o) x (live_value book p x xs v (sym (ap live fit.0) ∙ u.3))
+          (subst (Typed book types [] x) (stable (left o) f.1) (widen a.2.1 fit.1))
+
+    binary : (k : String) (p q : Quantity) (x y : Term) (xs : List Argument) →
+        Has (spine (ref k) ((p, x) ∷ (q, y) ∷ xs)) → are_values book ((p, x) ∷ (q, y) ∷ xs) ≡ true →
+        (l r : Shape) → ((t : Term) → get types k ≡ some t → Binary t l r) →
+        is_shape l x && is_shape r y ≡ true
+    binary k p q x y xs h v l r signature =
+        let b = gen_app book types (head (app q (app p (ref k) x) y) xs h).1 in
+        let a = gen_app book types b.2.0 in
+        let f = gen_ref book types a.2.0 in
+        let u = signature f.0 f.2 in
+        let fit = fits_all book (subst (λ t. BendMir.Typing.Fits book (substitute f.1 t) (all p a.0 a.1)) u.3 f.3) in
+        let fit2 = fits_all book (through (map_fit book (bound [ x ]) fit.2) a.3) in
+        let l_ok = shapes l x (live_value book p x ((q, y) ∷ xs) v (sym (ap live fit.0) ∙ u.4))
+          (subst (Typed book types [] x) (stable l f.1) (widen a.2.1 fit.1)) in
+        let r_ok = shapes r y (live_value book q y xs (both _ _ v).1 (sym (ap live fit2.0) ∙ u.5))
+          (subst (Typed book types [] y) (ap (substitute (bound [ x ])) (stable r (under f.1)) ∙ stable r (bound [ x ]))
+            (widen b.2.1 fit2.1)) in
+        rw (l_ok, r_ok) refl
+
+    first : (k : String) (x : Argument) (xs : List Argument) → Has (spine (ref k) (x ∷ xs)) →
+        are_values book (x ∷ xs) ≡ true → first_fits k x ≡ true
+    first k x xs h v = pick (unary_of k) refl
+      where
+        pick : (o : Option Operator) → unary_of k ≡ o →
+            elim o [ some a ↦ is_shape (left a) x.1 | none ↦ true ] ≡ true
+        pick none _ = refl
+        pick (some o) eq = unary k x.0 x.1 xs h v o eq
+
+    two : (k : String) (x y : Argument) (xs : List Argument) → Has (spine (ref k) (x ∷ y ∷ xs)) →
+        are_values book (x ∷ y ∷ xs) ≡ true → both_fit k x y ≡ true
+    two k x y xs h v = pick (operator_of k) refl
+      where
+        special : (b : Bool) → same k "Nat.divmod" ≡ b → cond b (is_shape a_nat x.1 && is_shape a_nat y.1) true ≡ true
+        special false _ = refl
+        special true eq = binary k x.0 y.0 x.1 y.1 xs h v a_nat a_nat (λ t g. (sigs k t g).2 eq)
+
+        pick : (o : Option Operator) → operator_of k ≡ o → elim o [
+          | some a ↦ is_shape (left a) x.1 && is_shape (right a) y.1
+          | none ↦ cond (same k "Nat.divmod") (is_shape a_nat x.1 && is_shape a_nat y.1) true
+        ] ≡ true
+        pick none _ = special (same k "Nat.divmod") refl
+        pick (some o) eq = binary k x.0 y.0 x.1 y.1 xs h v (left o) (right o) (λ t g. (sigs k t g).1 o eq)
+
+    pub arguments : (k : String) (xs : List Argument) → Has (spine (ref k) xs) → are_values book xs ≡ true → fits k xs ≡ true
+    arguments k [] h v = refl
+    arguments k (x ∷ []) h v = first k x [] h v
+    arguments k (x ∷ y ∷ xs) h v = rw (first k x (y ∷ xs) h v, two k x y xs h v) refl

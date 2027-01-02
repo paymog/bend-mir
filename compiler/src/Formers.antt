@@ -1,0 +1,128 @@
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from BendMir.Bend use Book, Quantity, Term, all, efq, enu, eql, lab, lam, mat, prj, rfl, sig, tup, typ
+from BendMir.Parallel use
+    Conv, Pars, advance, beta, cast, delta, erase_ann, hit, inline, least, miss, p_all, p_ann, p_app,
+    p_efq, p_enu, p_eql, p_lab, p_lam, p_lett, p_mat, p_min, p_prj, p_ref, p_rfl, p_rwt, p_sig,
+    p_tup, p_typ, p_var, split, stay
+from std.List use List, []
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub former : Term → ℕ
+former (typ _) = 1
+former (all _ _ _) = 2
+former (sig _ _ _) = 3
+former (enu _) = 4
+former (eql _ _ _) = 5
+former (lam _ _) = 6
+former (prj _) = 7
+former (mat _ _ _) = 8
+former efq = 9
+former (tup _ _ _) = 10
+former (lab _) = 11
+former rfl = 12
+former _ = 0
+
+mod _ (book : Book) where
+  pub pars_former : {a b : Term} → Pars book a b → ¬ (former a ≡ 0) → former b ≡ former a
+  pars_former (stay _) _ = refl
+  pars_former (advance (p_typ _) ps) n = pars_former ps n
+  pars_former (advance (p_all _ _ _) ps) n = pars_former ps n
+  pars_former (advance (p_sig _ _ _) ps) n = pars_former ps n
+  pars_former (advance (p_enu _) ps) n = pars_former ps n
+  pars_former (advance (p_eql _ _ _) ps) n = pars_former ps n
+  pars_former (advance (p_lam _ _) ps) n = pars_former ps n
+  pars_former (advance (p_prj _) ps) n = pars_former ps n
+  pars_former (advance (p_mat _ _ _) ps) n = pars_former ps n
+  pars_former (advance p_efq ps) n = pars_former ps n
+  pars_former (advance (p_tup _ _ _) ps) n = pars_former ps n
+  pars_former (advance (p_lab _) ps) n = pars_former ps n
+  pars_former (advance p_rfl ps) n = pars_former ps n
+  pars_former (advance (p_var _) _) n = absurd (n refl)
+  pars_former (advance (p_ref _) _) n = absurd (n refl)
+  pars_former (advance (p_ann _ _) _) n = absurd (n refl)
+  pars_former (advance (p_app _ _ _) _) n = absurd (n refl)
+  pars_former (advance (p_lett _ _ _) _) n = absurd (n refl)
+  pars_former (advance (p_min _ _) _) n = absurd (n refl)
+  pars_former (advance (p_rwt _ _ _) _) n = absurd (n refl)
+  pars_former (advance (delta _ _ _ _) _) n = absurd (n refl)
+  pars_former (advance (erase_ann _ _) _) n = absurd (n refl)
+  pars_former (advance (inline _ _ _) _) n = absurd (n refl)
+  pars_former (advance (beta _ _ _ _) _) n = absurd (n refl)
+  pars_former (advance (split _ _ _ _ _) _) n = absurd (n refl)
+  pars_former (advance (hit _ _ _ _ _ _) _) n = absurd (n refl)
+  pars_former (advance (miss _ _ _ _ _ _) _) n = absurd (n refl)
+  pars_former (advance (cast _ _) _) n = absurd (n refl)
+  pars_former (advance (least _ _) _) n = absurd (n refl)
+
+  pub conv_former : {a b : Term} → Conv book a b → ¬ (former a ≡ 0) → ¬ (former b ≡ 0) → former a ≡ former b
+  conv_former (_, p, q) m n = sym (pars_former p m) ∙ pars_former q n
+
+  data Parts : Term → Term → Type 0 where
+    domains : {q : Quantity} {a b c d : Term} → Pars book a c → Pars book b d → Parts (all q a b) (all q c d)
+    fields : {q : Quantity} {a b c d : Term} → Pars book a c → Pars book b d → Parts (sig q a b) (sig q c d)
+
+  pars_all : {q : Quantity} {a b t : Term} → Pars book (all q a b) t → Parts (all q a b) t
+  pars_all (stay _) = domains (stay _) (stay _)
+  pars_all {q} {a} {b} (advance (p_all _ {a' = c} {b' = d} x y) ps) = prepend (pars_all ps)
+    where
+      prepend : {u : Term} → Parts (all q c d) u → Parts (all q a b) u
+      prepend (domains r s) = domains (advance x r) (advance y s)
+
+  pars_sig : {q : Quantity} {a b t : Term} → Pars book (sig q a b) t → Parts (sig q a b) t
+  pars_sig (stay _) = fields (stay _) (stay _)
+  pars_sig {q} {a} {b} (advance (p_sig _ {a' = c} {b' = d} x y) ps) = prepend (pars_sig ps)
+    where
+      prepend : {u : Term} → Parts (sig q c d) u → Parts (sig q a b) u
+      prepend (fields r s) = fields (advance x r) (advance y s)
+
+  pub conv_all : {p q : Quantity} {a b c d : Term} → Conv book (all p a b) (all q c d)
+      → (p ≡ q) × Conv book a c × Conv book b d
+  conv_all (_, x, y) = join (pars_all x) (pars_all y)
+    where
+      join : {p q : Quantity} {a b c d t : Term} → Parts (all p a b) t → Parts (all q c d) t
+          → (p ≡ q) × Conv book a c × Conv book b d
+      join (domains a b) (domains c d) = (refl, (_, a, c), (_, b, d))
+
+  pub conv_sig : {p q : Quantity} {a b c d : Term} → Conv book (sig p a b) (sig q c d)
+      → (p ≡ q) × Conv book a c × Conv book b d
+  conv_sig (_, x, y) = join (pars_sig x) (pars_sig y)
+    where
+      join : {p q : Quantity} {a b c d t : Term} → Parts (sig p a b) t → Parts (sig q c d) t
+          → (p ≡ q) × Conv book a c × Conv book b d
+      join (fields a b) (fields c d) = (refl, (_, a, c), (_, b, d))
+
+  enu_fix : {ks : List String} {t : Term} → Pars book (enu ks) t → t ≡ enu ks
+  enu_fix (stay _) = refl
+  enu_fix (advance (p_enu _) ps) = enu_fix ps
+
+  pub enu_inj : {ks js : List String} → Conv book (enu ks) (enu js) → ks ≡ js
+  enu_inj (_, p, q) = ap labels (sym (enu_fix p) ∙ enu_fix q)
+    where
+      labels : Term → List String
+      labels (enu ks) = ks
+      labels _ = []
+
+  pub pars_eql : {s c a b t : Term} → Pars book s c → s ≡ eql a b t
+      → (x : Term) × (y : Term) × (z : Term) × (c ≡ eql x y z) × Pars book a x × Pars book b y
+  pars_eql {c = c} h eq = invert (subst (λ s. Pars book s c) eq h)
+    where
+      invert : {a b t u : Term} → Pars book (eql a b t) u
+          → (x : Term) × (y : Term) × (z : Term) × (u ≡ eql x y z) × Pars book a x × Pars book b y
+      invert (stay _) = (_, _, _, refl, stay _, stay _)
+      invert (advance (p_eql a b _) ps) = let r = invert ps in
+          (_, _, r.2, r.3, advance a r.4, advance b r.5)
+
+  pub lab_fix : {k : String} {c : Term} → Pars book (lab k) c → c ≡ lab k
+  lab_fix (stay _) = refl
+  lab_fix (advance (p_lab _) ps) = lab_fix ps
+
+  pub conv_lab : {t : Term} {k : String} → Conv book t (lab k) → Pars book t (lab k)
+  conv_lab {t = t} (_, p, q) = subst (Pars book t) (lab_fix q) p
+
+  pub lab_inj : {j k : String} → Conv book (lab j) (lab k) → k ≡ j
+  lab_inj h = ap label (lab_fix (conv_lab h))
+    where
+      label : Term → String
+      label (lab k) = k
+      label _ = ""

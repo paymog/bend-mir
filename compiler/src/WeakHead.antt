@@ -1,0 +1,78 @@
+from Prim.Native.Nat use suc, zero, ℕ
+from Prim.Native.String use String
+from BendMir.Bend use
+    Book, Quantity, Term, ann, app, field, get, lab, lam, lett, mat, meet, min, prj, ref, rfl, rwt, same, tup
+from BendMir.Operators use same_is
+from BendMir.Parallel use
+    Par, Pars, across, advance, beta, cast, delta, erase_ann, hit, inline, inst, least, miss,
+    p_app, p_min, p_rwt, parallel, split, stay, trans
+from BendMir.Reduces use ClosedBook
+from native-text.TextPositions use compare_refl
+from std.Bool use Bool, false, false≢true, true
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+mod _ (book : Book) where
+  abbrev Result : Term → Type 0
+  Result t = (v : Term) × Pars book t v
+
+  abbrev prefix : {a b : Term} → Pars book a b → Result b → Result a
+  prefix path (v, rest) = (v, trans book path rest)
+
+  mod _ (go : (t : Term) → Result t) where
+    abbrev next : {a : Term} (b : Term) → Par book a b → Result a
+    next b step = ((go b).0, advance step (go b).1)
+
+    abbrev resolve_ref : ClosedBook book → (k : String) (v : Option Term) → get book k ≡ v → Result (ref k)
+    resolve_ref _ k none _ = (_, stay _)
+    resolve_ref closed k (some v) eq = next v (delta k v eq (closed k v eq))
+
+    abbrev choose : (q : Quantity) (k : String) (h m : Term) (j : String) (b : Bool) → same j k ≡ b
+        → Result (app q (mat k h m) (lab j))
+    choose q k h m j true eq = next h (hit q j k m (same_is j k eq) (parallel book h))
+    choose q k h m j false ne = next (app q m (lab j)) (miss q j k h different (parallel book m))
+      where
+        different : ¬ (j ≡ k)
+        different eq = false≢true (sym ne ∙ ap (same j) (sym eq) ∙ rw (compare_refl j) refl)
+
+    abbrev eliminate : (q : Quantity) (f x g y : Term) → Pars book (app q f x) (app q g y) → Result (app q f x)
+    eliminate q f x (prj h) (tup r a b) path =
+        prefix path (next (app q (app (field r q) h a) b) (split q r (parallel book h) (parallel book a) (parallel book b)))
+    eliminate q f x (mat k h m) (lab j) path = prefix path (choose q k h m j (same j k) refl)
+    eliminate q f x _ _ _ = (_, stay _)
+
+    abbrev argument : (q : Quantity) (f x g : Term) → Pars book (app q f x) (app q g x) → Result (app q f x)
+    argument q f x g path = eliminate q f x g (go x).0
+        (trans book path (across book (app q g) (λ _ _ e. p_app q (parallel book g) e) (go x).1))
+
+    abbrev apply : (q : Quantity) (f x g : Term) → Pars book (app q f x) (app q g x) → Result (app q f x)
+    apply q f x (lam p body) path = prefix path (next (inst body x) (beta p q (parallel book body) (parallel book x)))
+    apply q f x (prj h) path = argument q f x (prj h) path
+    apply q f x (mat k h m) path = argument q f x (mat k h m) path
+    apply q f x _ _ = (_, stay _)
+
+    abbrev minimum : (a b : Term) (x y : Term) → Pars book a x → Pars book b y → Result (min a b)
+    minimum a b (lab i) (lab j) u v = (lab (meet i j),
+        trans book (across book (λ t. min t b) (λ _ _ e. p_min e (parallel book b)) u)
+          (trans book (across book (min (lab i)) (λ _ _ e. p_min (parallel book (lab i)) e) v)
+            (advance (least i j) (stay _))))
+    minimum a b _ _ _ _ = (_, stay _)
+
+    abbrev rewrite : (e p f d : Term) → Pars book e d → Result (rwt e p f)
+    rewrite e p f rfl path = prefix (across book (λ x. rwt x p f) (λ _ _ h. p_rwt h (parallel book p) (parallel book f)) path)
+        (next f (cast p (parallel book f)))
+    rewrite e p f _ _ = (_, stay _)
+
+    abbrev reduce : ClosedBook book → (t : Term) → Result t
+    reduce closed (ref k) = resolve_ref closed k (get book k) refl
+    reduce _ (ann x t) = next x (erase_ann t (parallel book x))
+    reduce _ (lett q x f) = next (inst f x) (inline q (parallel book x) (parallel book f))
+    reduce _ (app q f x) = apply q f x (go f).0
+        (across book (λ t. app q t x) (λ _ _ e. p_app q e (parallel book x)) (go f).1)
+    reduce _ (min a b) = minimum a b (go a).0 (go b).0 (go a).1 (go b).1
+    reduce _ (rwt e p f) = rewrite e p f (go e).0 (go e).1
+    reduce _ t = (t, stay t)
+
+  abbrev pub whnf : ClosedBook book → (fuel : ℕ) → (t : Term) → (v : Term) × Pars book t v
+  whnf _ zero t = (t, stay t)
+  whnf closed (suc n) t = reduce (whnf closed n) closed t

@@ -1,0 +1,91 @@
+-- A source run supplies kernel reductions and replies, but no backend operand tests.
+from Prim.Native.Nat use ℕ, ◌<◌
+from BendMir.Arguments use Signatures
+from BendMir.Behaves use
+    Replies, Reply, Request, RunsFor, are_words, asks, exit_term, exits, is_supported, paused, remaining, reply_term, request_term
+from BendMir.Bend use Book, Evaluates, Term, app, get, is_value, once, ref, var
+from BendMir.Big use all_fit
+from BendMir.Callback use Interface, callback, op
+from BendMir.Effects use with_base
+from BendMir.Layouts use naturals, words, interface, layout
+from BendMir.Signatures use Rows, Signature, Declared, definitions, recognized
+from BendMir.Extension use Extends, run, extended
+from BendMir.NatForm use NatBase
+from BendMir.Preservation use Definitions, preserved
+from BendMir.Reduces use ClosedBook, evaluation
+from BendMir.Registers use modulus
+from BendMir.ReplyFields use Layout, reply
+from BendMir.Safety use safe_run
+from BendMir.Typing use Typed, apply, reference
+from BendMir.WordForm use WordBase, typed_number
+from RattleDenotation.Platform use Event
+from RattleLinuxInputs.Inputs use Inputs
+from std.Bool use true, ◌&&◌
+from std.List use List, [], ◌++◌
+from std.Option use Option, some
+from std.Path use ◌∙◌, ◌≡◌
+
+pub record Runtime (book : Book) : Type 0 where
+  pub full : Book
+  pub types : Book
+  pub includes : Extends book full
+  pub closed : ClosedBook full
+  pub definitions : Definitions full types
+  pub signatures : Signatures types
+  pub naturals : NatBase full
+  pub words : WordBase full
+  pub interface : Interface full
+  pub layout : Layout full
+  pub entry : Typed full types [] (ref "io.start") op
+
+mod _ (input : Inputs) (book : Book) where
+  pub data Source : Option ℕ → Term → Type 0 where
+    pause : {d : Option ℕ} (t v : Term) → d ≡ some 0 → Evaluates book t v → is_value book v ≡ true → Source d t
+    exit : {d : Option ℕ} (t : Term) (n : ℕ) → n < modulus → Evaluates book t (exit_term n) → Source d t
+    ask : {d : Option ℕ} (t : Term) (q : Request) (next : Term)
+        → (are_words q && is_supported q.job q) ≡ true
+        → is_value book next ≡ true
+        → Evaluates book t (request_term q next)
+        → ((r : Reply) (events : List Event) → Replies input q r events → Source (remaining input book d events) (app once next (reply_term r)))
+        → Source d t
+
+  mod _ (rt : Runtime book) where
+    abbrev Active : Term → Type 0
+    Active t = Typed rt.full rt.types [] t op
+
+    pub safe : {x y : Term} (p : Evaluates book x y) → Active x → all_fit p ≡ true
+    safe p h = let q = run book rt.full rt.includes p in
+        q.1 ∙ safe_run rt.full rt.types rt.closed rt.definitions rt.signatures rt.naturals rt.words q.0 h
+
+    pub resume : {t : Term} (q : Request) (k : Term) → Evaluates book t (request_term q k) → Active t →
+        (r : Reply) → Active (app once k (reply_term r))
+    resume q k p h r =
+        let lifted = run book rt.full rt.includes p in
+        let end_ty = preserved rt.full rt.types rt.definitions h (evaluation rt.full rt.closed lifted.0) in
+        apply once {b = op} (callback rt.full rt.types rt.interface q k end_ty)
+          (reply rt.full rt.types rt.layout (typed_number rt.full rt.types rt.words) r)
+
+    pub checked : {d : Option ℕ} {t : Term} → Source d t → Active t → RunsFor input book d t
+    checked (pause t v cutoff p value) h = paused t v cutoff p (safe p h) value
+    checked (exit t n small p) h = exits t n small p (safe p h)
+    checked (ask t q k valid value p each) h = asks t q k valid value p (safe p h)
+        (λ r events answer. checked (each r events answer) (resume q k p h r))
+
+    pub executions : {d : Option ℕ} → Source d (ref "io.start") → RunsFor input book d (ref "io.start")
+    executions source = checked source rt.entry
+
+pub runtime : (user extra types : Book) → ClosedBook (with_base (user ++ extra)) →
+    get types "io.start" ≡ some op → Rows Signature types → Rows (Declared (with_base (user ++ extra)) types) types → Runtime (with_base user)
+runtime user extra types closed_book start sigs typed = record {
+    full = with_base (user ++ extra);
+    types = types;
+    includes = extended user extra;
+    closed = closed_book;
+    definitions = definitions (with_base (user ++ extra)) types typed;
+    signatures = recognized types sigs;
+    naturals = naturals (user ++ extra) closed_book;
+    words = words (user ++ extra) closed_book;
+    interface = interface (user ++ extra) closed_book;
+    layout = layout (user ++ extra) closed_book;
+    entry = reference "io.start" op var start;
+  }
