@@ -1,0 +1,233 @@
+from Prim.Native.Nat use ℕ, zero, suc, ◌≤◌, ◌%◌, ◌+◌
+from BendMir.Behaves use Reply, Replies, octets, Request, at_once, takes, writes, nothing_done
+from BendMir.Buffered use Buffer, barrier, barrier_order, synced, join
+from BendMir.Calls use both
+from BendMir.Descriptor use clean, success, project, append
+from BendMir.Diagnostic use accepted, acknowledged, message
+from BendMir.Drain use Tree, cost, positive, nap, leaf, branch, send, exits, fails, model
+from BendMir.Output use delivered, complete, shortfall
+from BendMir.Print use output
+from BendMir.Quantum use State, active, loop, resume, awake, batch, ready, weight, push, Run, done, pop, emit, spawn, write, exit, halt, equivalent
+from BendMir.Semantics use Trace, specification, map_trace
+from BendMir.Utf8Text use bytes, valid_bytes
+from Rattle.linux.specs.Claim use MeetsClaim
+from RattleBehavior.Budget use RuntimeConfig
+from RattleDenotation.Program use Program
+from RattleLanguage.Syntax use FunctionId
+from X86User.Abi.Elf use File
+from RattleDenotation.Platform use Event
+from RattleLinuxInputs.Inputs use Inputs
+from native.List use length
+from native.Bool use eqb, ltb, eqb-eq-true_iff
+from std.Bool use false≢true, Bool, true, false, cond
+from std.List use List, [], ◌∷◌, ◌++◌, append_assoc, append-nil
+from std.Path use refl, sym, subst, ap, ◌≡◌, ◌∙◌
+
+abbrev pub Log : Type 0
+Log = List (ℕ × List ℕ)
+
+abbrev pub merged : Log → List ℕ
+merged [] = []
+merged ((_,xs) ∷ rest) = xs ++ merged rest
+
+abbrev pub stream : ℕ → Log → List ℕ
+stream fd [] = []
+stream fd ((dst,xs) ∷ l) = cond (eqb fd dst) xs [] ++ stream fd l
+
+abbrev pub Matches : List Event → Log → Type 0
+Matches es l = (delivered es ≡ merged l) × ((fd : ℕ) → delivered (project fd es) ≡ stream fd l)
+
+empty : Matches [] []
+empty = (refl,λ _. refl)
+
+abbrev code : ℕ → Bool → ℕ
+code n true = n % 256
+code _ false = 1
+
+abbrev refused : Bool → Log
+refused true = []
+refused false = [ (2,bytes message [ 10 ]) ]
+
+pub data Schedule : State → ℕ → Log → Type 0 where
+  finish : Schedule (loop []) 0 []
+  start : (x : Tree) (q : List Tree) {n : ℕ} {l : Log} → Schedule (active 64 x q) n l → Schedule (loop (x ∷ q)) n l
+  drop : (i : ℕ) (q : List Tree) {n : ℕ} {l : Log} → Schedule (loop q) n l → Schedule (active (suc i) leaf q) n l
+  fork : (i : ℕ) (c p : Tree) (q : List Tree) {n : ℕ} {l : Log} → Schedule (resume i p (q ++ [ c ])) n l → Schedule (active (suc i) (branch c p) q) n l
+  print : (i fd : ℕ) (xs : List ℕ) (x y : Tree) (q : List Tree) {n : ℕ} {l : Log} → Schedule (resume i x q) n l →
+    Schedule (active (suc i) (send fd xs x y) q) n ((fd,octets xs) ∷ l)
+  stop : (i n : ℕ) (q : List Tree) → Schedule (active (suc i) (exits n) q) (code n (ltb n 256)) (refused (ltb n 256))
+  die : (i n : ℕ) (xs : List ℕ) (q : List Tree) → Schedule (active (suc i) (fails n xs) q) (code n (ltb n 256)) ((2,bytes xs [ 10 ]) ∷ refused (ltb n 256))
+
+abbrev pub Plan : State → Type 0
+Plan s = (n : ℕ) × (l : Log) × Schedule s n l
+
+restart : (q : List Tree) → Plan (batch 63 q) → Plan (loop q)
+restart [] p = p
+restart (x ∷ q) p = (p.0,p.1,start x q p.2)
+
+plan : (d n : ℕ) (q : List Tree) → ready q → weight q ≤ d → Plan (batch n q)
+plan _ _ [] _ _ = (0,[],finish)
+plan zero _ (x ∷ q) _ w = absurd (omega only (positive x,w))
+plan (suc d) n (leaf ∷ q) h w = let p = restart q (plan d 63 q h.1 (omega only w)) in (p.0,p.1,drop n q p.2)
+plan (suc d) zero (branch c x ∷ q) h w = let a = both (awake c) (awake x) h.0 in
+  let t = q ++ [ c ] in let r = BendMir.Quantum.append q c h.1 a.0 in
+  let p = restart (t ++ [ x ]) (plan d 63 (t ++ [ x ]) (BendMir.Quantum.append t x r a.1) (omega only (w,push q c,push t x))) in
+  (p.0,p.1,fork 0 c x q p.2)
+plan (suc d) (suc n) (branch c x ∷ q) h w = let a = both (awake c) (awake x) h.0 in
+  let p = plan d n (x ∷ (q ++ [ c ])) (a.1,BendMir.Quantum.append q c h.1 a.0) (omega only (w,push q c)) in
+  (p.0,p.1,fork (suc n) c x q p.2)
+plan (suc d) zero (send fd xs x y ∷ q) h w = let a = both (awake x) (awake y) h.0 in
+  let p = restart (q ++ [ x ]) (plan d 63 (q ++ [ x ]) (BendMir.Quantum.append q x h.1 a.0) (omega only (w,push q x))) in
+  (p.0,(fd,octets xs) ∷ p.1,print 0 fd xs x y q p.2)
+plan (suc d) (suc n) (send fd xs x y ∷ q) h w = let a = both (awake x) (awake y) h.0 in
+  let p = plan d n (x ∷ q) (a.0,h.1) (omega only w) in
+  (p.0,(fd,octets xs) ∷ p.1,print (suc n) fd xs x y q p.2)
+plan (suc _) n (exits v ∷ q) _ _ = (code v (ltb v 256),refused (ltb v 256),stop n v q)
+plan (suc _) n (fails v xs ∷ q) _ _ = (code v (ltb v 256),(2,bytes xs [ 10 ]) ∷ refused (ltb v 256),die n v xs q)
+plan (suc _) n (nap _ _ ∷ q) h _ = absurd (std.Bool.false≢true h.0)
+
+pub total : (tree : Tree) → awake tree ≡ true → Plan (loop [ tree ])
+total tree h = restart [ tree ] (plan (cost tree) 63 [ tree ] (h,tt) omega)
+
+pub unique : {s : State} {i j : ℕ} {l r : Log} → Schedule s i l → Schedule s j r → (i ≡ j) × (l ≡ r)
+unique finish finish = (refl,refl)
+unique (start _ _ p) (start _ _ q) = unique p q
+unique (drop _ _ p) (drop _ _ q) = unique p q
+unique (fork _ _ _ _ p) (fork _ _ _ _ q) = unique p q
+unique (print _ fd xs _ _ _ p) (print _ _ _ _ _ _ q) = let h = unique p q in (h.0,ap (λ l. (fd,octets xs) ∷ l) h.1)
+unique (stop _ _ _) (stop _ _ _) = (refl,refl)
+unique (die _ _ _ _) (die _ _ _ _) = (refl,refl)
+
+mod _ (input : Inputs) where
+  prepend : (dst : ℕ) (xs chunk : List ℕ) (r : Reply) (a b : List Event) (l : Log) →
+    Replies input (output dst xs) r a → delivered a ≡ chunk → Matches b l → Matches (a ++ b) ((dst,chunk) ∷ l)
+  prepend dst xs chunk r a b l p eq h = (rw (join a b,eq,h.0) refl,
+    λ fd. rw (append fd a b,join (project fd a) (project fd b),h.1 fd,BendMir.Descriptor.write fd input p refl,select (eqb fd dst)) refl)
+    where
+      select : (v : Bool) → delivered (cond v a []) ≡ cond v chunk []
+      select true = eq
+      select false = refl
+
+  full : (fd : ℕ) (xs : List ℕ) (r : Reply) (a b : List Event) → Replies input (output fd xs) r a → clean (a ++ b) ≡ true →
+    (eqb r.error 0 ≡ true) × (clean b ≡ true) × (delivered a ≡ octets xs)
+  full fd xs r a b ok good = let p = both (eqb r.error 0) (clean b) (sym (success input ok refl b) ∙ good) in
+    (p.0,p.1,complete input ok refl ((eqb-eq-true_iff r.error 0).0 p.0))
+
+  terminal : (n : ℕ) (valid : Bool) (status : ℕ) (es : List Event) → accepted input n valid status es → clean es ≡ true →
+    (status ≡ code n valid) × Matches es (refused valid)
+  terminal n true status es h _ = (h.0,rw (h.1) empty)
+  terminal n false status es (r,a,b,ok,e,p) good = let w = full 2 (bytes message [ 10 ]) r a b ok (rw (← e) good) in
+    (p.0,rw (e) (prepend 2 _ _ r a b [] ok (w.2 ∙ (valid_bytes message [ 10 ] (refl,refl)).1) (rw (p.1) empty)))
+
+  pub successful : {n : ℕ} {s : State} {es : List Event} → Run input n s es → clean es ≡ true →
+    (l : Log) × Schedule s n l × Matches es l
+  successful (done h) _ = ([],rw (h.0) finish,empty)
+  successful (pop x q _ run) ok = let p = successful run ok in (p.0,start x q p.1,p.2)
+  successful (emit i q _ run) ok = let p = successful run ok in (p.0,drop i q p.1,p.2)
+  successful (spawn i c p q _ run) ok = let h = successful run ok in (h.0,fork i c p q h.1,h.2)
+  successful {n = n} (write i fd xs x y q r a b ok run) good = let h = full fd xs r a b ok good in
+    let p = successful run h.1 in
+    ((fd,octets xs) ∷ p.0,print i fd xs x y q (subst (λ z. Schedule (resume i (cond z x y) q) n p.0) h.0 p.1),
+      prepend fd xs _ r a b p.0 ok h.2 p.2)
+  successful {n = n} (exit i v q es h) good = let p = terminal v (ltb v 256) n es h good in
+    (refused (ltb v 256),rw (p.0) (stop i v q),p.1)
+  successful {n = n} (halt i v xs q es (r,a,b,ok,e,h)) good = let w = full 2 (bytes xs [ 10 ]) r a b ok (rw (← e) good) in
+    let p = terminal v (ltb v 256) n b (subst (λ z. acknowledged input v z n b) w.0 h) w.1 in
+    ((2,bytes xs [ 10 ]) ∷ refused (ltb v 256),rw (p.0) (die i v xs q),rw (e) (prepend 2 _ _ r a b _ ok (w.2 ∙ (valid_bytes xs [ 10 ] (refl,refl)).1) p.1))
+
+abbrev part : ℕ → ℕ → List ℕ → Request
+part fd offset xs = record { job = writes; a = fd; b = 0; c = offset; d = 0; bytes = xs; }
+
+mod _ (input : Inputs) where
+  chunks : (fd offset : ℕ) (xs : List ℕ) → (es : List Event) × Replies input (part fd offset xs) nothing_done es
+  chunks fd offset [] = ([],at_once _ _ refl)
+  chunks fd offset (x ∷ xs) = let p = chunks fd (offset + 1) xs in
+    (_,takes (part fd offset (x ∷ xs)) nothing_done 1 [] p.0 refl refl ((native.Bool.leb-eq-true_iff 1 (suc (length xs))).1 omega) p.1)
+
+  ending : (v : ℕ) (b : Bool) → (es : List Event) × accepted input v b (code v b) es × (clean es ≡ true)
+  ending v true = ([],(refl,refl),refl)
+  ending v false = let p = chunks 2 0 (bytes message [ 10 ]) in
+    (p.0 ++ [],(nothing_done,p.0,[],p.1,refl,(refl,refl)),success input p.1 refl [])
+
+  pub realize : {s : State} {n : ℕ} {l : Log} → Schedule s n l → (es : List Event) × Run input n s es × (clean es ≡ true)
+  realize finish = ([],done (refl,refl),refl)
+  realize (start x q h) = let p = realize h in (p.0,pop x q _ p.1,p.2)
+  realize (drop i q h) = let p = realize h in (p.0,emit i q _ p.1,p.2)
+  realize (fork i c t q h) = let p = realize h in (p.0,spawn i c t q _ p.1,p.2)
+  realize (print i fd xs x y q h) = let a = chunks fd 0 xs in let b = realize h in
+    (a.0 ++ b.0,write i fd xs x y q nothing_done a.0 b.0 a.1 b.1,success input a.1 refl b.0 ∙ b.2)
+  realize (stop i n q) = let p = ending n (ltb n 256) in (p.0,exit i n q _ p.1,p.2)
+  realize (die i n xs q) = let a = chunks 2 0 (bytes xs [ 10 ]) in let b = ending n (ltb n 256) in
+    (a.0 ++ b.0,halt i n xs q _ (nothing_done,a.0,b.0,a.1,refl,b.1),success input a.1 refl b.0 ∙ b.2)
+
+mod _ (host : Inputs) where
+  abbrev pub Flush : Log → List ℕ → List Event → Type 0
+  Flush [] pending es = Buffer host 1 [] pending es []
+  Flush ((fd,xs) ∷ l) pending es = barrier host (eqb fd 1) fd pending xs es (Flush l)
+
+  pub order : (l : Log) (pending : List ℕ) (es : List Event) → Flush l pending es → delivered es ≡ pending ++ merged l
+  order [] pending es h = synced host 1 h ∙ sym (append-nil pending)
+  order ((fd,xs) ∷ l) pending es h = barrier_order host (eqb fd 1) fd pending xs (merged l) es (Flush l) h (order l)
+
+mod _ (input : Inputs) where
+  abbrev pub Failure : Log → List Event → Type 0
+  Failure l es = (before after : Log) × (first failed rest : List Event) × (fd : ℕ) × (xs : List ℕ) × (r : Reply) ×
+    (l ≡ before ++ ((fd,octets xs) ∷ after)) × (es ≡ first ++ (failed ++ rest)) × (clean first ≡ true) × Matches first before ×
+    Replies input (output fd xs) r failed × (eqb r.error 0 ≡ false) × (missing : List ℕ) × (delivered failed ++ missing ≡ octets xs) × (missing ≡ [] → ⊥)
+
+  before_write : (fd : ℕ) (xs chunk : List ℕ) (r : Reply) (a b : List Event) (l : Log) →
+    Replies input (output fd xs) r a → octets xs ≡ chunk → clean (a ++ b) ≡ false →
+    (eqb r.error 0 ≡ true → clean b ≡ false → Failure l b) → Failure ((fd,chunk) ∷ l) (a ++ b)
+  before_write fd xs chunk r a b l ok oct bad more = by (eqb r.error 0) refl
+    where
+      by : (v : Bool) → eqb r.error 0 ≡ v → Failure ((fd,chunk) ∷ l) (a ++ b)
+      by false eq = let w = shortfall input ok refl eq in
+        ([],l,[],a,b,fd,xs,r,rw (oct) refl,refl,refl,empty,ok,eq,w.0,w.1,w.2)
+      by true eq =
+        let tail = sym (success input ok refl b) ∙ bad in
+        let p = more eq (rw (eq) at tail) in
+        let e = complete input ok refl ((eqb-eq-true_iff r.error 0).0 eq) ∙ oct in
+        ((fd,chunk) ∷ p.0,p.1,a ++ p.2,p.3,p.4,p.5,p.6,p.7,rw (p.8) refl,
+          rw (p.9,append_assoc a p.2 (p.3 ++ p.4)) refl,rw (success input ok refl p.2,eq) p.10,
+          prepend input fd xs chunk r a p.2 p.0 ok e p.11,p.12,p.13,p.14,p.15,p.16)
+
+  invalid : (v n : ℕ) (d : Bool) (es : List Event) → accepted input v d n es → clean es ≡ false → Failure (refused d) es
+  invalid v n true es h bad = absurd (false≢true (sym bad ∙ ap clean h.1))
+  invalid v n false es (r,a,b,ok,e,p) bad = rw (e) (before_write 2 _ _ r a b [] ok (valid_bytes message [ 10 ] (refl,refl)).1
+    (rw (← e) bad) (λ _ not_clean. absurd (false≢true (sym not_clean ∙ ap clean p.1))))
+
+  pub failed : {s : State} {n m : ℕ} {l : Log} {es : List Event} → Schedule s n l → Run input m s es → clean es ≡ false → Failure l es
+  failed finish (done _) bad = absurd (false≢true (sym bad))
+  failed (start _ _ h) (pop _ _ _ r) bad = failed h r bad
+  failed (drop _ _ h) (emit _ _ _ r) bad = failed h r bad
+  failed (fork _ _ _ _ h) (spawn _ _ _ _ _ r) bad = failed h r bad
+  failed {m = m} (print i fd xs x y q {l = l} h) (write _ _ _ _ _ _ r a b ok run) bad =
+    before_write fd xs _ r a b l ok refl bad (λ eq tail. failed h (subst (λ z. Run input m (resume i (cond z x y) q) b) eq run) tail)
+  failed (stop _ v _) (exit _ _ _ es h) bad = invalid v _ (ltb v 256) es h bad
+  failed {m = m} (die _ v xs _) (halt _ _ _ _ es (r,a,b,ok,e,h)) bad = rw (e) (before_write 2 _ _ r a b _ ok
+    (valid_bytes xs [ 10 ] (refl,refl)).1 (rw (← e) bad) (λ eq tail. invalid v m (ltb v 256) b
+      (subst (λ z. acknowledged input v z m b) eq h) tail))
+
+abbrev pub observed : (tree : Tree) → Plan (loop [ tree ]) → Inputs → Trace
+observed tree p input n es = Run input n (loop [ tree ]) es × (clean es ≡ true →
+  (n ≡ p.0) × Matches es p.1 × ((host : Inputs) (actual : List Event) → Flush host p.1 [] actual → delivered actual ≡ delivered es)) ×
+  (clean es ≡ false → Failure input p.1 es)
+
+mod _ (tree : Tree) (p : Plan (loop [ tree ])) where
+  pub observe : (input : Inputs) (n : ℕ) (es : List Event) → Run input n (loop [ tree ]) es → observed tree p input n es
+  observe input n es run = (run,(λ good. let q = successful input run good in let e = unique q.1 p.2 in
+    (e.0,subst (Matches es) e.1 q.2,λ host actual f. order host p.1 [] actual f ∙ sym (q.2.0 ∙ ap merged e.1))),failed input p.2 run)
+
+  pub possible : (input : Inputs) → (es : List Event) × observed tree p input p.0 es × (clean es ≡ true)
+  possible input = let r = realize input p.2 in (r.0,observe input p.0 r.0 r.1,r.2)
+
+  pub agreement : (a b : Inputs) (i j : ℕ) (xs ys : List Event) → observed tree p a i xs → observed tree p b j ys →
+      clean xs ≡ true → clean ys ≡ true → (i ≡ j) × (delivered xs ≡ delivered ys) × ((fd : ℕ) → delivered (project fd xs) ≡ delivered (project fd ys))
+  agreement a b i j xs ys l r h k = let x = l.1 h in let y = r.1 k in
+    (x.0 ∙ sym y.0,x.1.0 ∙ sym y.1.0,λ fd. x.1.1 fd ∙ sym (y.1.1 fd))
+
+pub executable : (tree : Tree) (h : awake tree ≡ true) → {config : RuntimeConfig} {program : Program} {main : FunctionId} {image : File} →
+    MeetsClaim config program main (specification (λ input. model input tree)) image →
+    MeetsClaim config program main (specification (observed tree (total tree h))) image
+executable tree h = map_trace (λ input. model input tree) (observed tree (total tree h)) λ i n es modelled.
+  observe tree (total tree h) i n es ((equivalent i n tree h es).1 modelled)

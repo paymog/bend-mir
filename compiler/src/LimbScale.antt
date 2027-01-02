@@ -1,0 +1,111 @@
+from Prim.Native.Nat use ℕ, ◌<◌, ◌+◌, ◌*◌, ◌%◌, ◌/◌
+from BendMir.Bend use Book, Evaluates, Term, app, bound, done, get, many, once, ref
+from BendMir.LimbBook use body
+from BendMir.Calls use called, no_more
+from BendMir.Carry use binding, carry_body, cons, propagate_run, stable
+from BendMir.Effects use with_base
+from BendMir.Extension use Extends
+from BendMir.LimbCalls use masked, upper
+from BendMir.LimbValues use arg, copyable, encode
+from BendMir.Numbers use add_u32, mul_u32, same_number, u32_argument, u32_term, zero_u32
+from BendMir.Radix use add, double, succ, Canonical, propagate, scale_add, scale_bounds
+from BendMir.Registers use modulus
+from BendMir.WordTests use basic, eq_u32
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
+from std.Bool use Bool, cond, true, false
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+abbrev pub succ_body : Term
+succ_body = body "big.succ"
+
+abbrev pub add_body : Term
+add_body = body "big.add"
+
+abbrev pub double_body : Term
+double_body = body "big.double"
+
+abbrev pub scale_body : Term
+scale_body = body "big.scale__add"
+
+abbrev pub run_scale : Term → Term → Term → Term → Term
+run_scale x y k c = app many (app many (app once (app once (ref "big.scale__add") x) y) k) c
+
+mod _ (book : Book) (has : Extends (with_base []) book) where
+  pub product : (k a : ℕ) → k < 65536 → a < 65536 → k * a < modulus
+      → Evaluates book (app once (app once (ref "U32.mul") (u32_term k)) (u32_term a)) (u32_term (k * a))
+  product k a hk ha h = same_number book (basic book has) {m = k * a % modulus} omega
+      (mul_u32 book (basic book has) once once k a refl refl omega omega (done _) (done _))
+
+  pub plus : (a b : ℕ) {x : Term} → a + b < modulus → Evaluates book x (u32_term a)
+      → Evaluates book (app once (app once (ref "U32.add") x) (u32_term b)) (u32_term (a + b))
+  plus a b h x = same_number book (basic book has) {m = (a + b) % modulus} omega
+      (add_u32 book (basic book has) once once a b refl refl omega omega x (done _))
+
+  mod _ (mask : get book "U32.lit65535" ≡ some (u32_term 65535))
+      (carry : get book "big.propagate" ≡ some carry_body)
+      (found : get book "big.scale__add" ≡ some scale_body) where
+    pub scale_run : (xs ys : List ℕ) (k c : ℕ) {x y m n : Term}
+        → Canonical xs → Canonical ys → k < 65536 → c < 65536
+        → Evaluates book x (encode xs) → Evaluates book y (encode ys)
+        → Evaluates book m (u32_term k) → Evaluates book n (u32_term c)
+        → Evaluates book (run_scale x y m n) (encode (scale_add xs ys k c))
+    scale_run [] ys k c _ hy hk hc x y m n = called book "big.scale__add" _ found
+      (arg book [] x (arg book ys y (u32_argument book (basic book has) many k refl m
+        (u32_argument book (basic book has) many c refl n no_more)))) refl refl
+      (rw (agree (eqb c 0) refl)
+        (propagate_run book has mask carry ys (eqb c 0) c hy (λ e. omega only ((eqb-eq-false_iff c 0).0 e)) hc (done _)
+          (eq_u32 book has c 0 omega omega (done _) (zero_u32 book (basic book has))) (done _)))
+      where
+        agree : (b : Bool) → eqb c 0 ≡ b → encode (propagate ys c) ≡ encode (propagate ys (cond b 0 c))
+        agree true e = rw ((eqb-eq-true_iff c 0).0 e) refl
+        agree false _ = refl
+    scale_run (a ∷ xs) [] k c (ha, hx, _) _ hk hc x y m n =
+      let zero : k * a + 0 ≡ k * a = omega in
+      let s = k * a + c in
+      let h = scale_bounds k a 0 c hk ha omega hc in
+      called book "big.scale__add" _ found
+        (arg book (a ∷ xs) x (arg book [] y (u32_argument book (basic book has) many k refl m
+          (u32_argument book (basic book has) many c refl n no_more))))
+        (rw (copyable xs) refl) (rw (copyable xs) refl)
+        (rw (copyable xs) (binding book _ s
+          (plus (k * a) c (omega only h.2) (product k a hk ha h.0))
+          (rw (stable xs (bound [ u32_term s ]), zero)
+            (cons book (s % 65536) (scale_add xs [] k (s / 65536))
+              (masked book has mask s (omega only h.2) (done _))
+              (scale_run xs [] k (s / 65536) hx tt hk (omega only h.3)
+                (done _) (done _) (done _) (upper book has s (omega only h.2) (done _)))))))
+    scale_run (a ∷ xs) (b ∷ ys) k c (ha, hx, _) (hb, hy, _) hk hc x y m n =
+      let s = k * a + b + c in
+      let h = scale_bounds k a b c hk ha hb hc in
+      called book "big.scale__add" _ found
+        (arg book (a ∷ xs) x (arg book (b ∷ ys) y (u32_argument book (basic book has) many k refl m
+          (u32_argument book (basic book has) many c refl n no_more))))
+        (rw (copyable xs) refl) (rw (copyable xs) refl)
+        (rw (copyable xs) (binding book _ s
+          (plus (k * a + b) c (omega only h.2) (plus (k * a) b h.1 (product k a hk ha h.0)))
+          (rw (stable xs (bound [ u32_term s ]), stable ys (bound [ u32_term s ]))
+            (cons book (s % 65536) (scale_add xs ys k (s / 65536))
+              (masked book has mask s (omega only h.2) (done _))
+              (scale_run xs ys k (s / 65536) hx hy hk (omega only h.3)
+                (done _) (done _) (done _) (upper book has s (omega only h.2) (done _)))))))
+
+    pub add_run : get book "big.add" ≡ some add_body → (xs ys : List ℕ) {x y : Term}
+        → Canonical xs → Canonical ys → Evaluates book x (encode xs) → Evaluates book y (encode ys)
+        → Evaluates book (app once (app once (ref "big.add") x) y) (encode (add xs ys))
+    add_run g xs ys a b x y = called book "big.add" _ g (arg book xs x (arg book ys y no_more)) refl refl
+        (scale_run xs ys 1 0 a b omega omega (done _) (done _)
+          (called book "U32.lit1" _ (has "U32.lit1" _ refl) no_more refl refl (done _)) (zero_u32 book (basic book has)))
+
+    pub double_run : get book "big.double" ≡ some double_body → (xs : List ℕ) {x : Term}
+        → Canonical xs → Evaluates book x (encode xs) → Evaluates book (app once (ref "big.double") x) (encode (double xs))
+    double_run g xs a x = called book "big.double" _ g (arg book xs x no_more) refl refl
+        (scale_run xs [] 2 0 a tt omega omega (done _) (done _)
+          (called book "U32.lit2" _ (has "U32.lit2" _ refl) no_more refl refl (done _)) (zero_u32 book (basic book has)))
+
+    pub succ_run : get book "big.succ" ≡ some succ_body → (xs : List ℕ) {x : Term}
+        → Canonical xs → Evaluates book x (encode xs) → Evaluates book (app once (ref "big.succ") x) (encode (succ xs))
+    succ_run g xs a x = called book "big.succ" _ g (arg book xs x no_more) refl refl
+        (propagate_run book has mask carry xs false 1 a (λ _. omega) omega (done _) (done _)
+          (called book "U32.lit1" _ (has "U32.lit1" _ refl) no_more refl refl (done _)))

@@ -1,0 +1,182 @@
+from Prim.Native.String use String
+from BendMir.Parking use drop, raise as shift
+from BendMir.Mail use captured
+from BendMir.Bend use applies, in_function, step, Book, Term, Evaluates, app, done, erased, is_value, once, prj, ref, raise, rename, var, lam
+from BendMir.Calls use and_then, another, called, no_more, unused
+from BendMir.ExpireRow use box, unbox
+from BendMir.Expiry use one, nothing, Waiter, wake, returned
+from BendMir.Capacity use Row
+from BendMir.MailAdapter use resumed, resume, strip
+from BendMir.Packets use available, Ready, safe, decoder, result, call, wrap, finish, packet, absent, direct, boxed
+from BendMir.Parallel use Closed
+from BendMir.Print use eta, execute
+from BendMir.Tags use Selects, accepts, payload
+from BendMir.Timed use then_do, continue, unwrap
+from BendMir.TimedAdapter use poll, name
+from BendMir.TimerScan use two
+from BendMir.Utf8 use book
+from BendMir.Words use bit
+from BendMir.WriteTrace use token
+from std.Bool use true, false, Bool
+from std.Option use some
+from std.Path use refl, ◌≡◌, sym, ◌∙◌, ap
+from Prim.Native.Nat use ℕ, suc
+from BendMir.Substitution use substitute_var, substitute_renamed
+
+slide : (r : ℕ → ℕ) (t : Term) → rename (raise r) (rename suc t) ≡ rename suc (rename r t)
+slide r t = sym (substitute_var (rename (raise r) (rename suc t))) ∙ substitute_renamed var (raise r) (rename suc t)
+  ∙ substitute_renamed (λ i. var (raise r i)) suc t ∙ sym (substitute_renamed (λ i. var (suc i)) r t)
+  ∙ sym (substitute_renamed var suc (rename r t)) ∙ substitute_var (rename suc (rename r t))
+
+lift : (r : ℕ → ℕ) (f : Term) → rename r (decoder f) ≡ decoder (rename r f)
+lift r f = rw (slide (raise (raise r)) (rename suc (rename suc f)),slide (raise r) (rename suc f),slide r f) refl
+
+twice : (f : Term) → rename suc (rename suc (decoder f)) ≡ decoder (rename suc (rename suc f))
+twice f = ap (rename suc) (lift suc f) ∙ lift suc (rename suc f)
+
+abbrev pub failed : Bool → Term → Term
+failed true x = one "Wait" x
+failed false x = one "Ready" (one "Fail" x)
+
+abbrev status : Term → Bool → Term
+status a late = lam once (box (app once (app once (app erased (ref "io.sent__status") (rename suc a)) (bit late)) (var 0)))
+
+abbrev pub reply : Bool → Term → Term
+reply late item = two "Answered" (bit late) item
+
+abbrev read : Term → Term → Term → Term
+read a arms item = call "io.unpack__recv" a item (decoder (prj arms))
+
+mod _ (user : Book) where
+  pure : (ty t k : Term) → is_value (book user) t ≡ true
+      → Evaluates (book user) (execute (app once (app erased (ref "IO.pure") ty) t) (eta k)) (app once k t)
+  pure ty t k v = let bk = book user in
+    called bk "IO.pure" _ refl (unused ty _ _ (another once _ t _ _ refl v (done _)
+      (unused (ref "Unit") _ _ (another once _ (eta k) _ _ refl refl (done _) no_more)))) refl refl (unwrap user k t v)
+
+  receive : (a arms item k y : Term) → is_value (book user) item ≡ true → is_value (book user) k ≡ true → is_value (book user) y ≡ true
+      → ((c : Term) → is_value (book user) c ≡ true → Evaluates (book user) (execute (read a arms item) c) (app once c y))
+      → Evaluates (book user) (execute (call (name false) a (reply false item) (prj arms)) k) (app once k (one "Ready" y))
+  receive a arms item k y v h vy p = let bk = book user in let t = read a arms item in let g = wrap "Ready" (poll false a) in
+    called bk (name false) _ refl (unused a _ _ (another once _ (reply false item) _ _ refl (rw (v) refl) (done _)
+      (another once _ (decoder (prj arms)) _ _ refl refl (done _) (unused (ref "Unit") _ _ (another once _ k _ _ refl h (done _) no_more))))) refl refl
+      (rw (← twice (decoder (prj arms))) (called bk "IO.bind" _ refl (unused (result false a) _ _ (unused (poll false a) _ _ (another once _ (box t) _ _ refl refl (done _)
+        (another once _ g _ _ refl refl (done _) (unused (ref "Unit") _ _ (another once _ (eta k) _ _ refl refl (done _) no_more)))))) refl refl
+        (and_then bk (unbox user t (then_do g k) refl) (and_then bk (p (eta (then_do g k)) refl)
+          (and_then bk (continue user g k y vy) (finish user "Ready" (poll false a) y k vy))))))
+
+  timeout : (a arms item k : Term) → is_value (book user) item ≡ true → is_value (book user) k ≡ true
+      → Evaluates (book user) (execute (call (name false) a (reply true item) (prj arms)) k) (app once k (one "Wait" token))
+  timeout a arms item k v h = let bk = book user in
+    called bk (name false) _ refl (unused a _ _ (another once _ (reply true item) _ _ refl (rw (v) refl) (done _)
+      (another once _ (decoder (prj arms)) _ _ refl refl (done _) (unused (ref "Unit") _ _ (another once _ k _ _ refl h (done _) no_more))))) refl refl
+      (pure (poll false a) (one "Wait" token) k refl)
+
+  sent : (a arms k : Term) (late : Bool) → is_value (book user) k ≡ true
+      → Evaluates (book user) (execute (call (name true) a (reply late nothing) (prj arms)) k) (app once k (one "Ready" (one "Done" token)))
+  sent a arms k late h = let bk = book user in
+    called bk (name true) _ refl (unused a _ _ (another once _ (reply late nothing) _ _ refl refl (done _)
+      (another once _ (decoder (prj arms)) _ _ refl refl (done _) (unused (ref "Unit") _ _ (another once _ k _ _ refl h (done _) no_more))))) refl refl
+      (pure (poll true a) (one "Ready" (one "Done" token)) k refl)
+
+  outcome : (a x k : Term) (late : Bool) → is_value (book user) x ≡ true → is_value (book user) k ≡ true
+      → Evaluates (book user) (execute (app once (app once (app erased (ref "io.sent__status") a) (bit late)) x) k) (app once k (failed late x))
+  outcome a x k true v h = let bk = book user in
+    called bk "io.sent__status" _ refl (unused a _ _ (another once _ (bit true) _ _ refl refl (done _)
+      (another once _ x _ _ refl v (done _) (unused (ref "Unit") _ _ (another once _ k _ _ refl h (done _) no_more))))) refl refl
+      (pure (poll true a) (failed true x) k (rw (v) refl))
+  outcome a x k false v h = let bk = book user in
+    called bk "io.sent__status" _ refl (unused a _ _ (another once _ (bit false) _ _ refl refl (done _)
+      (another once _ x _ _ refl v (done _) (unused (ref "Unit") _ _ (another once _ k _ _ refl h (done _) no_more))))) refl refl
+      (pure (poll true a) (failed false x) k (rw (v) refl))
+
+  value : (late : Bool) (x : Term) → is_value (book user) x ≡ true → is_value (book user) (failed late x) ≡ true
+  value true x v = rw (v) refl
+  value false x v = rw (v) refl
+
+  decide : (a x k : Term) (late : Bool) → is_value (book user) x ≡ true
+      → Evaluates (book user) (execute (app once (status a late) x) (eta (eta k))) (app once k (failed late x))
+  decide a x k late v = let bk = book user in
+    step _ _ _ (in_function once _ _ _ (in_function erased _ _ _ (applies once once _ _ v refl)))
+      (rw (drop user 2 x a) (and_then bk (unbox user (app once (app once (app erased (ref "io.sent__status") a) (bit late)) x) (eta (eta k)) refl)
+        (and_then bk (outcome a x (eta (eta (eta k))) late v refl) (strip user k (failed late x) (value late x v)))))
+
+  unsent : (a arms k x : Term) (late : Bool) (tag : String) → Selects tag a arms → Closed a → is_value (book user) x ≡ true → is_value (book user) k ≡ true
+      → Evaluates (book user) (execute (call (name true) a (reply late (one "Some" (one tag x))) (prj arms)) k) (app once k (failed late x))
+  unsent a arms k x late tag sel c v h = let bk = book user in let g = status a late in let t = app once (decoder (prj arms)) (one tag x) in
+    called bk (name true) _ refl (unused a _ _ (another once _ (reply late (one "Some" (one tag x))) _ _ refl (rw (v) refl) (done _)
+      (another once _ (decoder (prj arms)) _ _ refl refl (done _) (unused (ref "Unit") _ _ (another once _ k _ _ refl h (done _) no_more))))) refl refl
+      (called bk "IO.bind" _ refl (unused a _ _ (unused (poll true a) _ _ (another once _ (box t) _ _ refl refl (done _)
+        (another once _ g _ _ refl refl (done _) (unused (ref "Unit") _ _ (another once _ (eta k) _ _ refl refl (done _) no_more)))))) refl refl
+        (and_then bk (unbox user t (then_do g k) refl) (and_then bk (boxed user tag (prj arms) x v (direct user tag a arms x sel c v) (then_do g k))
+          (and_then bk (continue user g k x v) (decide a x k late v)))))
+
+  pub data Outcome (a arms : Term) : Bool → Bool → Term → Term → Type 0 where
+    delivered : Outcome a arms true false nothing (one "Ready" (one "Done" token))
+    rejected : (late : Bool) (tag : String) (x : Term) → Selects tag a arms → Closed a → is_value (book user) x ≡ true
+        → Outcome a arms true late (one "Some" (one tag x)) (failed late x)
+    expired : Outcome a arms false true nothing (one "Wait" token)
+    closed : Outcome a arms false false nothing (one "Ready" nothing)
+    got : (tag : String) (x : Term) → Selects tag a arms → Closed a → is_value (book user) x ≡ true
+        → Outcome a arms false false (one "Some" (one tag x)) (one "Ready" (one "Some" x))
+
+  resolve : (a arms k : Term) {side late : Bool} {item y : Term} → Outcome a arms side late item y → is_value (book user) k ≡ true
+      → (is_value (book user) (reply late item) ≡ true) × (is_value (book user) y ≡ true) ×
+        Evaluates (book user) (execute (call (name side) a (reply late item) (prj arms)) k) (app once k y)
+  resolve a arms k delivered h = (refl,refl,sent a arms k false h)
+  resolve a arms k (rejected late tag x sel c v) h = (rw (v) refl,value late x v,unsent a arms k x late tag sel c v h)
+  resolve a arms k expired h = (refl,refl,timeout a arms nothing k refl h)
+  resolve a arms k closed h = (refl,refl,receive a arms nothing k nothing refl h refl
+    (λ u vu. absent user false a (decoder (prj arms)) u vu))
+  resolve a arms k (got tag x sel c v) h = (rw (v) refl,rw (v) refl,receive a arms (one "Some" (one tag x)) k (one "Some" x)
+    (rw (v) refl) h (rw (v) refl) (λ u vu. packet user false a (decoder (prj arms)) x u tag
+      (boxed user tag (prj arms) x v (direct user tag a arms x sel c v)) v vu))
+
+  abbrev pub stored : Term → Term
+  stored cb = captured (shift 3 (captured (shift 3 cb)))
+
+  pub answer : (a arms k u : Term) (side late : Bool) (item y : Term) → Outcome a arms side late item y → is_value (book user) u ≡ true
+      → Evaluates (book user) (execute (app once (stored (resumed (name side) a arms k)) (reply late item)) u) (app once k y)
+  answer a arms k u side late item y p h = let bk = book user in let cb = resumed (name side) a arms k in let t = reply late item in
+    let r = resolve a arms (eta (eta (eta k))) p refl in
+    and_then bk (BendMir.Mail.unwrap user (captured (shift 3 cb)) t u r.0 h)
+      (and_then bk (BendMir.Mail.unwrap user cb t (eta u) r.0 refl)
+        (and_then bk (resume user (name side) a arms k t (eta (eta u)) r.0 refl) (and_then bk r.2 (strip user k y r.1))))
+
+  abbrev pub queued : Bool → Term → Term → Term → Term → Term
+  queued side a arms k item = box (box (BendMir.Wake.deliver (stored (resumed (name side) a arms k)) item))
+
+  pub scheduled : (a arms k u : Term) (side : Bool) (item y : Term) → Outcome a arms side false item y → is_value (book user) u ≡ true
+      → Evaluates (book user) (execute (queued side a arms k item) u) (app once k y)
+  scheduled a arms k u side item y p h = and_then (book user)
+    (BendMir.Wake.dispatch user (stored (resumed (name side) a arms k)) item u h)
+    (answer a arms k (eta (eta u)) side false item y p refl)
+
+  pub buffered : (tag : String) (a arms k u item : Term) {cap m : ℕ} {t : Term} (row : Row user (accepts tag) cap t m)
+      → available user tag row ≡ some item → Selects tag a arms → Closed a → is_value (book user) u ≡ true
+      → (x : Term) × (item ≡ one tag x) × Evaluates (book user) (execute (queued false a arms k (one "Some" item)) u)
+          (app once k (one "Ready" (one "Some" x)))
+  buffered tag a arms k u item row found sel c h = let v : Ready user tag (some item) = std.Path.subst (Ready user tag) found (safe user tag row) in
+    let x = payload user tag item v.0 v.1 in
+    (x.0,x.1,rw (x.1) (scheduled a arms k u false (one "Some" (one tag x.0)) _ (got tag x.0 sel c x.2) h))
+
+  alarm : (a arms k u : Term) (side : Bool) (w : Waiter user) (y : Term) → w.k ≡ one "Wake" (stored (resumed (name side) a arms k))
+      → is_value (book user) u ≡ true
+      → Outcome a arms side true (returned user side w) y
+      → Evaluates (book user) (execute (box (box (wake w.k (returned user side w)))) u) (app once k y)
+  alarm a arms k u side w y g h p = and_then (book user)
+    (BendMir.ExpireRow.dispatch user side w (stored (resumed (name side) a arms k)) u g h)
+    (answer a arms k (eta (eta (eta (eta u)))) side true (returned user side w) y p refl)
+
+  pub send_timeout : (tag : String) (a arms k u : Term) (w : Waiter user) → w.k ≡ one "Wake" (stored (resumed (name true) a arms k))
+      → is_value (book user) u ≡ true
+      → accepts tag w.item ≡ true → Selects tag a arms → Closed a
+      → (x : Term) × (w.item ≡ one tag x) × Evaluates (book user) (execute (box (box (wake w.k (returned user true w)))) u)
+          (app once k (one "Wait" x))
+  send_timeout tag a arms k u w g h accepted sel c = let x = payload user tag w.item w.payload accepted in
+    (x.0,x.1,alarm a arms k u true w (one "Wait" x.0) g h (rw (x.1) (rejected true tag x.0 sel c x.2)))
+
+  pub receive_timeout : (a arms k u : Term) (w : Waiter user) → w.k ≡ one "Wake" (stored (resumed (name false) a arms k))
+      → is_value (book user) u ≡ true
+      → Evaluates (book user) (execute (box (box (wake w.k (returned user false w)))) u) (app once k (one "Wait" token))
+  receive_timeout a arms k u w g h = alarm a arms k u false w (one "Wait" token) g h expired

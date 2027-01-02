@@ -66,9 +66,18 @@ abbrev differ : String → List Argument → Option Term
 differ k (_ ∷ _ ∷ _) = cond (same k "U32.is__eq") (some (bit false)) none
 differ _ _ = none
 
+abbrev warning : Request
+warning = BendMir.Diagnostic.stderr (BendMir.Utf8Text.bytes BendMir.Diagnostic.short [ 10 ])
+
+abbrev last_reply : Term
+last_reply = elim (first_of (summary book (find book differ 8000 (app once next_ (reply_term (refused 1)))))) [ some t ↦ t | none ↦ rfl ]
+
+reported : (n : ℕ) → Goes book (app once last_reply (reply_term (refused n))) (exit_term 1)
+reported n = settled book (find book no_claims 2000 (app once last_reply (reply_term (refused n)))) _ [] refl tt
+
 bad : (m : ℕ) → Goes book (spine (ref "U32.is__eq") [ (once, u32_term (suc m)), (once, u32_term 0) ]) (bit false)
-    → Goes book (app once next_ (reply_term (refused (suc m)))) (exit_term 1)
-bad m it = settled book (find book differ 2000 (app once next_ (reply_term (refused (suc m))))) _
+    → Goes book (app once next_ (reply_term (refused (suc m)))) (request_term warning last_reply)
+bad m it = settled book (find book differ 8000 (app once next_ (reply_term (refused (suc m))))) _
     [ ("U32.is__eq", [ (once, u32_term (suc m)), (once, u32_term 0) ], bit false) ] refl (it, tt)
 
 -- ---- A number that is not zero, compared with zero
@@ -155,7 +164,7 @@ mod _ (input : Inputs) (P : Reply → Type 0) (well : P nothing_done)
       by : (bytes : List ℕ) → if_any bytes ≡ some r → P r
       by [] it = subst P (some-injective _ _ it) well
       by (_ ∷ _) never = absurd (none-ne-some _ never)
-  written is (asks_again q r received rest _ it) = written is it
+  written is (asks_again q r received rest _ _ it) = written is it
   written is (fails q m received _ _ small) = badly m small
   written is (gives q n received _ never _) =
       absurd (false≢true (sym never ∙ ap is_write is))
@@ -168,7 +177,11 @@ hi_runs input =
     asks (ref "io.start") asked next_ refl refl begins.0 begins.1 λ r events it.
       written input (λ r. Runs input book (app once next_ (reply_term r)))
         (exits _ 0 omega good.0 good.1)
-        (λ m small. let it = bad m (not_zero m (omega only small)) in exits _ 1 omega it.0 it.1) refl it
+        (λ m small. let it = bad m (not_zero m (omega only small)) in
+          asks _ warning last_reply refl refl it.0 it.1 λ s more ok.
+            written input (λ s. Runs input book (app once last_reply (reply_term s)))
+              (exits _ 1 omega (reported 0).0 (reported 0).1)
+              (λ n _. exits _ 1 omega (reported (suc n)).0 (reported (suc n)).1) refl ok) refl it
 
 -- So the theorem holds for it with no premise about the program.
 pub hi_is_verified : (capacity : ℕ) (f : Function)

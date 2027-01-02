@@ -1,0 +1,72 @@
+from Prim.Native.Nat use ℕ, ◌%◌, ◌<◌
+from BendMir.Registers use modulus
+from BendMir.Behaves use Replies, Reply, Request, asks_again, at_once, fails, gives, if_any, is_write, octets,
+    takes, takes_nothing, without_call, writes
+from RattleDenotation.Platform use Event, replied
+from RattleIntegers.Integer use ℤ, negsuc, pos
+from RattleLinuxInputs.Inputs use Inputs
+from native.List use get_or, map-drop, take, take-append-drop
+from std.Bool use false≢true, false
+from native.Bool use eqb, eqb-eq-true_iff
+from std.List use append-nil, List, [], ◌++◌, ◌∷◌
+from std.Option use some-injective, none, none-ne-some, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- Interpret a write trace using only the bytes and return counts visible at the syscall boundary.
+abbrev consumed : ℤ → List ℕ → List ℕ
+consumed (negsuc _) _ = []
+consumed (pos n) bytes = take n bytes
+
+abbrev pub delivered : List Event → List ℕ
+delivered [] = []
+delivered (replied _ e ∷ rest) = consumed e.result (get_or e.request.sent 0 []) ++ delivered rest
+delivered (_ ∷ rest) = delivered rest
+
+pub succeeded : (xs : List ℕ) (r : Reply) → if_any xs ≡ some r → (octets xs ≡ []) × (r.error ≡ 0)
+succeeded [] r e = (refl,ap (λ t. t.error) (sym (some-injective _ r e)))
+succeeded (_ ∷ _) r e = absurd (none-ne-some _ e)
+
+nonempty : (xs : List ℕ) → if_any xs ≡ none → octets xs ≡ [] → ⊥
+nonempty [] e _ = none-ne-some _ (sym e)
+nonempty (_ ∷ _) _ e = omega only (ap native.List.length e)
+
+abbrev pub Written : Request → Reply → List Event → Type 0
+Written q r events = (missing : List ℕ) × (delivered events ++ missing ≡ octets q.bytes) × (r.error ≡ 0 → missing ≡ []) × (missing ≡ [] → r.error ≡ 0)
+
+join : (a b c : List ℕ) → (a ++ b) ++ c ≡ a ++ (b ++ c)
+join [] _ _ = refl
+join (x ∷ xs) b c = ap (λ rest. x ∷ rest) (join xs b c)
+
+mod _ (input : Inputs) where
+  pub write_exact : {q : Request} {r : Reply} {events : List Event} → Replies input q r events → q.job ≡ writes → Written q r events
+  write_exact (at_once q r now) w = let p = succeeded q.bytes r (sym (ap (λ j. without_call input j q) w) ∙ now) in
+    ([],sym p.0,(λ _. refl),λ _. p.1)
+  write_exact (asks_again _ _ _ _ _ _ rest) w = write_exact rest w
+  write_exact (fails q m _ needed _ _) w = (octets q.bytes, refl, (λ zero. absurd (omega only zero)),
+    λ e. absurd (nonempty q.bytes (sym (ap (λ j. without_call input j q) w) ∙ needed) e))
+  write_exact (gives q _ _ _ not_write _) w = absurd (false≢true (sym not_write ∙ ap is_write w))
+  write_exact (takes_nothing q _ needed _) w = (octets q.bytes, refl, (λ zero. absurd (omega only zero)),
+    λ e. absurd (nonempty q.bytes (sym (ap (λ j. without_call input j q) w) ∙ needed) e))
+  write_exact (takes q r n received rest _ _ _ later) w =
+      let tail = write_exact later w in
+      (tail.0, rw (w) (join (take n (octets q.bytes)) (delivered rest) tail.0 ∙
+        ap (λ xs. take n (octets q.bytes) ++ xs) (tail.1 ∙ map-drop (λ x. x % 256) n q.bytes) ∙
+        take-append-drop n (octets q.bytes)), tail.2,tail.3)
+
+  pub complete : {q : Request} {r : Reply} {es : List Event} → Replies input q r es → q.job ≡ writes → r.error ≡ 0 → delivered es ≡ octets q.bytes
+  complete {es = es} ok job h = let w = write_exact ok job in
+    sym (append-nil (delivered es)) ∙ ap (λ t. delivered es ++ t) (sym (w.2 h)) ∙ w.1
+
+  pub shortfall : {q : Request} {r : Reply} {es : List Event} → Replies input q r es → q.job ≡ writes → eqb r.error 0 ≡ false →
+    (missing : List ℕ) × (delivered es ++ missing ≡ octets q.bytes) × (missing ≡ [] → ⊥)
+  shortfall {r = r} ok job bad = let w = write_exact ok job in
+    (w.0,w.1,λ all. false≢true (sym bad ∙ (eqb-eq-true_iff r.error 0).1 (w.3 all)))
+
+pub bounded : (input : Inputs) {q : Request} {r : Reply} {events : List Event}
+    → Replies input q r events → q.job ≡ writes → r.error < modulus
+bounded input (at_once q r now) w = rw ((succeeded q.bytes r (sym (ap (λ j. without_call input j q) w) ∙ now)).1) omega
+bounded input (asks_again _ _ _ _ _ _ rest) w = bounded input rest w
+bounded input (fails _ _ _ _ _ h) _ = omega only h
+bounded input (gives _ _ _ _ _ _) _ = omega
+bounded input (takes_nothing _ _ _ _) _ = omega
+bounded input (takes _ _ _ _ _ _ _ _ later) w = bounded input later w

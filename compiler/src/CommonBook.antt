@@ -1,0 +1,36 @@
+from Prim.Native.String use String
+from BendMir.Bend use Book, Term, get
+from BendMir.EqualTerms use equal
+from BendMir.Extension use Extends
+from BendMir.Signatures use Rows, row
+from std.List use [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, ◌≡◌, ◌∙◌
+
+mod _ (left right : Book) where
+  abbrev Same : String → Term → Type 0
+  Same k t = (get left k ≡ some t) × (get right k ≡ some t)
+
+  abbrev Part : Type 0
+  Part = (bk : Book) × Rows Same bk
+
+  abbrev agree : (k : String) (a b : Term) → get left k ≡ some a → get right k ≡ some b → Option (a ≡ b) → Part → Part
+  agree k a b p q (some e) r = ((k,b) ∷ r.0,((p ∙ ap some e,q),r.1))
+  agree _ _ _ _ _ none r = r
+
+  abbrev include : (k : String) (a b : Option Term) → get left k ≡ a → get right k ≡ b → Part → Part
+  include k (some a) (some b) p q r = agree k a b p q (equal a b) r
+  include _ _ _ _ _ r = r
+
+  abbrev gather : Book → Part
+  gather [] = ([],tt)
+  gather ((k,_) ∷ rest) = include k (get left k) (get right k) refl refl (gather rest)
+
+  abbrev pub common : Book
+  common = (gather left).0
+
+  pub source : Extends common left
+  source k t h = (row Same common (gather left).1 k t h).0
+
+  pub target : Extends common right
+  target k t h = (row Same common (gather left).1 k t h).1

@@ -1,0 +1,206 @@
+from Prim.Native.Nat use ℕ, zero, suc
+from BendMir.Bend use Book, Term, Evaluates, is_value, ref, get
+from BendMir.Semantics use Implements
+from std.Option use some, none, Option
+from BendMir.Source use Runtime
+from BendMir.Replay use Execution, current
+from BendMir.ActionMove use Outcome, turn
+from BendMir.ProcessHistory use History
+from RattleLinuxInputs.Inputs use Inputs
+from BendMir.Capacity use Shift, stayed, handed, released
+from BendMir.Close use Blocked, release, returned
+from BendMir.ExpireRow use box
+from BendMir.Expiry use End, forever, until
+from BendMir.IdleScan use Slot, run as running, timer as alarm
+from BendMir.IdleTurn use slot, scanned, queue_of
+from BendMir.Ledger use add
+from BendMir.Mailboxes use Cell
+from BendMir.Ownership use front, back
+from BendMir.Prefix use At
+from BendMir.Reachable use Queued, work, clock, sleeper, Reach, entry, pop, push, run, flip_back, defer, scan, scan_front, create, update, block, expire
+from BendMir.RequestTurn use Selected, fresh
+from BendMir.Utf8 use book
+from BendMir.TimerQueue use reverse
+from BendMir.TimerScan use Task, Alarm, insert, hit, scan as cut
+from BendMir.Wake use ready, remove, deliver
+from std.Bool use Bool, true, false, cond, ◌&&◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use refl, ◌≡◌, ◌∙◌
+
+mod _ (user : Book) where
+  abbrev Fits : Task user → Type 0
+  Fits t = (s : Queued user) × (t ≡ slot user (BendMir.Reachable.decode user s))
+
+  abbrev Shape : List (Task user) → Type 0
+  Shape [] = Unit
+  Shape (t ∷ ts) = Fits t × Shape ts
+
+  restored : (xs : List (Slot user)) → Shape (queue_of user xs) → Shape (scanned user xs)
+  restored [] _ = tt
+  restored (running k _ ∷ xs) h = ((work (fresh (box k) refl),refl),h.1)
+  restored (alarm a ∷ xs) h = (h.0,restored xs h.1)
+  restored (BendMir.IdleScan.park a k v ∷ xs) h = (h.0,restored xs h.1)
+  restored (BendMir.IdleScan.poll a r k h v ∷ xs) p = (p.0,restored xs p.1)
+
+  append : (xs ys : List (Task user)) → Shape xs → Shape ys → Shape (xs ++ ys)
+  append [] _ _ h = h
+  append (_ ∷ xs) ys p h = (p.0,append xs ys p.1 h)
+
+  reversed : (xs : List (Task user)) → Shape xs → Shape (reverse user xs)
+  reversed [] _ = tt
+  reversed (x ∷ xs) p = append (reverse user xs) [ x ] (reversed xs p.1) (p.0,tt)
+
+  inserted : (x : Task user) (h : Bool) (p : Bool × List (Task user)) → Fits x → Shape p.1 → Shape (insert user x h p).1
+  inserted x true (false,_) _ g = g
+  inserted x true (true,_) v g = (v,g)
+  inserted x false (_,_) v g = (v,g)
+
+  trimmed : (a : Alarm) (first : Bool) (xs : List (Task user)) (stop : Bool) → Shape xs → Shape (cut user a first xs stop).1
+  trimmed _ _ [] _ _ = tt
+  trimmed _ _ (_ ∷ _) true h = h
+  trimmed a first (x ∷ xs) false h = let flag = hit user a x in inserted x flag (cut user a first xs (first && flag)) h.0 (trimmed a first xs (first && flag) h.1)
+
+  abbrev Both : List (Task user) → List (Task user) → Type 0
+  Both f b = Shape f × Shape b
+
+  removed : (id : ℕ) (e : End) (f b : List (Task user)) → Both f b → Both (remove user id e f b).0 (remove user id e f b).1
+  removed _ forever _ _ h = h
+  removed id (until t) f b h = let a = record t { id = id; } in
+    (trimmed a true f false h.0,select (cut user a true f false).0 h.1 (trimmed a false b false h.1))
+    where
+      select : (flag : Bool) {u : List (Task user)} → Shape b → Shape u → Shape (cond flag b u)
+      select true h _ = h
+      select false _ p = p
+
+  handed_off : (w : Blocked user) (item : Term) (f b : List (Task user)) → Both f b → let p = remove user w.id w.end f b in
+      Both p.0 (ready user w.k item ∷ p.1)
+  handed_off w item f b h = let p = removed w.id w.end f b h in (p.0,((work (fresh (box (box (deliver w.k item))) refl),refl),p.1))
+
+  closed : (send : Bool) (ws : List (Blocked user)) (f b : List (Task user)) → Both f b → Both (release user send ws f b).0 (release user send ws f b).1
+  closed _ [] _ _ h = h
+  closed send (w ∷ ws) f b h = let p = remove user w.id w.end f b in let item = returned user send w in
+    closed send ws p.0 (ready user w.k item ∷ p.1) (handed_off w item f b h)
+
+  shifted : {f b : List (Task user)} {ws zs : List (Blocked user)} {u z : List (Task user)} → Shift user f b ws zs u z → Both f b → Both u z
+  shifted (stayed _) h = h
+  shifted {f} {b} (handed w _ item) h = handed_off w item f b h
+  shifted {f} {b} (released send ws) h = closed send ws f b h
+
+  scheduled : (n : ℕ) (t : Term) (f b : List (Task user)) → Both f b → Both (front user n f t) (back user n b t)
+  scheduled zero t _ _ h = (h.0,((work (fresh (box t) refl),refl),h.1))
+  scheduled (suc _) t _ _ h = (((work (fresh (box t) refl),refl),h.0),h.1)
+
+  added : (id : ℕ) (e : End) (b : List (Task user)) → Shape b → Shape (add user id e b)
+  added _ forever _ h = h
+  added id (until t) _ h = ((clock (record t { id = id; }),refl),h)
+
+  shapes : {xs : List (Cell user)} {f b : List (Task user)} → Reach user xs f b → Both f b
+  shapes entry = (((work (fresh (box BendMir.Drain.main) refl),refl),tt),tt)
+  shapes (pop _ _ _ _ _ r) = let h = shapes r in (h.0.1,h.1)
+  shapes (push _ _ _ s _ r) = let h = shapes r in (h.0,((s,refl),h.1))
+  shapes (run _ f b n t r) = scheduled n t f b (shapes r)
+  shapes (flip_back _ b r) = (reversed b (shapes r).1,tt)
+  shapes (defer _ _ _ a r) = let h = shapes r in (h.0.1,((clock a,refl),h.1))
+  shapes (scan _ f b r) = let h = shapes r in (restored f h.0,restored b h.1)
+  shapes (scan_front _ f _ r) = let h = shapes r in (restored f h.0,h.1)
+  shapes (create _ _ _ _ _ r) = shapes r
+  shapes (update _ _ _ _ _ _ u z n t step _ r) = scheduled n t u z (shifted step (shapes r))
+  shapes (block _ _ _ _ _ b w _ _ _ r) = let h = shapes r in (h.0,added w.id w.end b h.1)
+  shapes (expire _ _ _ _ _ _ _ _ _ _ r) = let h = shapes r in (h.0.1,h.1)
+
+  decode : (xs : List (Task user)) → Shape xs → (ss : List (Slot user)) × (xs ≡ queue_of user ss)
+  decode [] _ = ([],refl)
+  decode (x ∷ xs) h = let g = decode xs h.1 in (BendMir.Reachable.decode user h.0.0 ∷ g.0,rw (h.0.1,g.1) refl)
+
+  pub queues : {xs : List (Cell user)} {f b : List (Task user)} → Reach user xs f b →
+      (front0 back0 : List (Slot user)) × (f ≡ queue_of user front0) × (b ≡ queue_of user back0)
+  queues {xs} {f} {b} r = let h = shapes r in let u = decode f h.0 in let z = decode b h.1 in (u.0,z.0,u.1,z.1)
+
+  pub selected : {source : Term} {xs : List (Cell user)} {t : Task user} {f b : List (Task user)} {n : ℕ} {k : Term}
+      → At user source xs (t ∷ f) b n k → (s : Queued user) × (u z : List (Slot user)) × (t ≡ slot user (BendMir.Reachable.decode user s)) × (f ≡ queue_of user u) × (b ≡ queue_of user z) ×
+        At user source xs (slot user (BendMir.Reachable.decode user s) ∷ queue_of user u) (queue_of user z) n k
+  selected {source} {xs} {t} {f} {b} h = let p = shapes h.0 in let g = decode f p.0.1 in let r = decode b p.1 in
+    (p.0.0.0,g.0,r.0,p.0.0.1,g.1,r.1,rw (← p.0.0.1,← g.1,← r.1) h)
+
+  mod _ (rt : Runtime (book user)) (input : Inputs) (source : Term) (xs : List (Cell user)) (n : ℕ) (k : Term) where
+    abbrev Head : Task user → List (Slot user) → List (Slot user) → Type 0
+    Head t f b = At user source xs (t ∷ queue_of user f) (queue_of user b) n k
+
+    pub data Selection : List (Task user) → List (Task user) → Type 1 where
+      idle : BendMir.Reachable.Waiting user xs → Implements input (book user) source (BendMir.Drain.outcome input (BendMir.Reachable.size user xs)) → Selection [] []
+      worker : (s : Selected user) (u z : List (Slot user)) → Head (BendMir.RequestTurn.selected user s) u z →
+          (x : Term) → Evaluates (book user) (BendMir.RequestTurn.action user s) x → is_value (book user) x ≡ true →
+          Outcome user rt input source xs u z n s k x → Selection (BendMir.RequestTurn.selected user s ∷ queue_of user u) (queue_of user z)
+      timer : (a : Alarm) (u z : List (Slot user)) (h : Head (BendMir.TimerScan.timer a) u z) →
+          BendMir.AlarmHistory.Transition user input source xs a u z n k h →
+          Selection (BendMir.TimerScan.timer a ∷ queue_of user u) (queue_of user z)
+      sleeping : (a : BendMir.Stamp.Deadline) (cb : Term) (v : is_value (book user) cb ≡ true) (u z : List (Slot user)) →
+          Head (slot user (BendMir.IdleScan.park a (BendMir.RequestTurn.saved cb) (rw (v) refl))) u z →
+          BendMir.ParkHistory.Resume user input xs k cb v source a n u z →
+          Selection (slot user (BendMir.IdleScan.park a (BendMir.RequestTurn.saved cb) (rw (v) refl)) ∷ queue_of user u) (queue_of user z)
+
+    abbrev pub Next : List (Task user) → List (Task user) → Type 1
+    Next [] b = Selection (reverse user b) []
+    Next f b = Selection f b
+
+    abbrev pub Action : Selected user → List (Slot user) → List (Slot user) → Type 1
+    Action s u z = (x : Term) × Evaluates (book user) (BendMir.RequestTurn.action user s) x × (is_value (book user) x ≡ true) ×
+        Outcome user rt input source xs u z n s k x
+
+    mod _ (hist : History user input source) (run0 : Execution user input) where
+      evaluate : (s : Selected user) (u z : List (Slot user)) → Head (BendMir.RequestTurn.selected user s) u z → Action s u z
+      evaluate s u z g = let p = BendMir.Worker.returned user source xs (queue_of user u) (queue_of user z) n s k input g (current user input hist run0).2 in
+        (p.0,p.1.0,p.1.1,turn user rt input source xs u z n s k g hist run0 p.1.0 p.1.1)
+
+      dispatch : (s : Queued user) (u z : List (Slot user)) → Head (slot user (BendMir.Reachable.decode user s)) u z →
+          Selection (slot user (BendMir.Reachable.decode user s) ∷ queue_of user u) (queue_of user z)
+      dispatch (work s) u z g = let p = evaluate s u z g in worker s u z g p.0 p.1 p.2 p.3
+      dispatch (clock a) u z g = timer a u z g (BendMir.AlarmHistory.alarm user input source xs a u z n k g)
+      dispatch (sleeper a cb v) u z g = sleeping a cb v u z g (BendMir.ParkHistory.parked user input xs k cb v source a n u z g)
+
+      cases : {t : Task user} {f b : List (Task user)} → At user source xs (t ∷ f) b n k → Selection (t ∷ f) b
+      cases h = let p = selected h in rw (p.3,p.4,p.5) (dispatch p.0 p.1 p.2 p.6)
+
+      pub select : (f b : List (Task user)) → At user source xs f b n k → Next f b
+      select (_ ∷ _) b h = cases h
+      select [] b h = rotated (reverse user b) (BendMir.Prefix.reverse user source xs b n k h)
+        where
+          rotated : (f : List (Task user)) → At user source xs f [] n k → Selection f []
+          rotated [] g = let p = BendMir.Prefix.end user source input xs n k g in idle p.0 p.1
+          rotated (_ ∷ _) g = cases g
+
+  abbrev pub Coverage : Runtime (book user) → Inputs → Type 1
+  Coverage rt input = (source : Term) (xs : List (Cell user)) (n : ℕ) (k : Term) → History user input source →
+      (f b : List (Task user)) → At user source xs f b n k → Next rt input source xs n k f b
+
+  pub coverage : (rt : Runtime (book user)) (input : Inputs) → Execution user input → Coverage rt input
+  coverage rt input run0 source xs n k hist = select rt input source xs n k hist run0
+
+  pub resume : (rt : Runtime (book user)) (input : Inputs) → Execution user input →
+      {t : Term} {s : BendMir.Segment.Plan} → BendMir.Arrival.Turn user input t s → History user input t →
+      (p : BendMir.Segment.Path user input s) → let y = BendMir.Segment.destination user input s p in
+      (a : BendMir.Arrival.Ready user y) × Next rt input y a.0 a.3 a.4 a.1 a.2
+  resume rt input run0 turn0 hist p = let g = BendMir.Arrival.resume user input turn0 hist p in let a = g.1 in
+    (a,coverage rt input run0 _ a.0 a.3 a.4 g.2 a.1 a.2 a.5)
+
+  abbrev pub expected : Option Term → Option Term
+  expected none = get (book user) "io.start"
+  expected (some _) = some BendMir.Drain.start
+
+  abbrev pub Entry : Book → Type 0
+  Entry types = get (book user) "io.start" ≡ expected (get types "io.schedule")
+
+  pub data Start (rt : Runtime (book user)) (input : Inputs) (types : Book) : Type 1 where
+    direct : get types "io.schedule" ≡ none → Start rt input types
+    first_worker : (t : Term) → get types "io.schedule" ≡ some t →
+        Action rt input (ref "io.start") [] 63 (BendMir.Print.eta (ref "io.emit"))
+          (fresh (BendMir.ExpireRow.box BendMir.Drain.main) refl) [] [] → Start rt input types
+
+  pub begin : (rt : Runtime (book user)) (input : Inputs) → Execution user input → (types : Book) → Entry types → Start rt input types
+  begin rt input run0 types ok = choose (get types "io.schedule") refl
+    where
+      choose : (o : Option Term) → get types "io.schedule" ≡ o → Start rt input types
+      choose none e = direct e
+      choose (some t) e = let k = BendMir.Print.eta (ref "io.emit") in
+        let h = BendMir.Prefix.begin user (ok ∙ std.Path.ap expected e) in
+        first_worker t e (evaluate rt input (ref "io.start") [] 63 k BendMir.ProcessHistory.initial run0 (fresh (BendMir.ExpireRow.box BendMir.Drain.main) refl) [] [] h)

@@ -34,7 +34,7 @@ rename_twice r p (rwt a b c) = rw (rename_twice r p a, rename_twice (raise (rais
 under_raise : (s : ℕ → Term) (r : ℕ → ℕ) → (λ i. under s (raise r i)) ≡ under λ i. s (r i)
 under_raise s r = fun_ext λ i. elim i as (λ i. under s (raise r i) ≡ under (λ j. s (r j)) i) [ zero ↦ refl | suc _ ↦ refl ]
 
-substitute_renamed : (s : ℕ → Term) (r : ℕ → ℕ) (t : Term)
+pub substitute_renamed : (s : ℕ → Term) (r : ℕ → ℕ) (t : Term)
     → substitute s (rename r t) ≡ substitute (λ i. s (r i)) t
 substitute_renamed s r (var i) = refl
 substitute_renamed s r (ref k) = refl
@@ -63,7 +63,7 @@ raise_under r s = fun_ext λ i. elim i as (λ i. rename (raise r) (under s i) �
   | suc j ↦ rename_twice (raise r) suc (s j) ∙ sym (rename_twice suc r (s j))
 ]
 
-rename_substituted : (r : ℕ → ℕ) (s : ℕ → Term) (t : Term)
+pub rename_substituted : (r : ℕ → ℕ) (s : ℕ → Term) (t : Term)
     → rename r (substitute s t) ≡ substitute (λ i. rename r (s i)) t
 rename_substituted r s (var i) = refl
 rename_substituted r s (ref k) = refl

@@ -1,0 +1,107 @@
+from BendMir.Fields use fields
+from Prim.Native.Nat use ℕ, ◌<◌
+from BendMir.Allocation use quantum
+from BendMir.Behaves use reply_term, Request, Reply, Replies, are_words, is_supported, request_term
+from BendMir.Bend use app, once, Book, Term, Evaluates, done, is_value
+from BendMir.Close use list, repr, valid_list
+from BendMir.AlarmTurn use cells
+from BendMir.Diagnostic use halt, report, result
+from BendMir.Behaves use exit_term
+from BendMir.ExpireRow use queue
+from BendMir.QueueOrder use items
+from BendMir.Utf8Text use Words
+from BendMir.Drain use extend
+from BendMir.Mailboxes use Cell, table
+from BendMir.Monotonic use read
+from BendMir.Ownership use front, back
+from BendMir.ProcessHistory use History, advance
+from BendMir.Prefix use At, resume
+from BendMir.Reachable use ordinary, change, invariant, pop, run
+from BendMir.Registers use modulus
+from BendMir.RequestTurn use Selected, selected, action, active_task, live, observed, saved, remaining, cont, restore, after
+from BendMir.RunCall use task, reply
+from BendMir.Dispatch use shared_queue
+from BendMir.Schedule use state
+from BendMir.Semantics use Implements, prepend
+from BendMir.TimerScan use Task
+from BendMir.Utf8 use book
+from BendMir.WriteReply use boxed
+from RattleDenotation.Platform use Event
+from RattleLinuxInputs.Inputs use Inputs
+from std.Bool use Bool, true, ◌&&◌
+from std.List use List, ◌∷◌, ◌++◌
+from std.Path use refl, ◌≡◌
+
+abbrev pub callback : (user : Book) → List (Task user) → List (Task user) → ℕ → Term → List (Cell user) → BendMir.Fields.Fields → Term → Term
+callback user f b n k xs q cb = let a = list user f in let z = list user b in
+  reply (remaining a z n q) (queue (items a) (items z)) (saved cb) (cont a z (table user xs) k)
+
+mod _ (user : Book) (input : Inputs) (source : Term) (k : Term) where
+  abbrev pub Returned : History user input source → Term → Reply → List Event → List (Cell user) → List (Task user) → List (Task user) → ℕ → Type 0
+  Returned hist c r es xs a z m = let target = state user xs a z m (resume k) in
+    Evaluates (book user) (app once c (reply_term r)) target × (next : History user input target) ×
+    ((tail : List Event) → BendMir.ProcessHistory.events user input next tail ≡ BendMir.ProcessHistory.events user input hist (es ++ tail)) ×
+    At user target xs a z m (resume k)
+
+  pub restored : (hist : History user input source) (q : Request) (c : Term) (r : Reply) (es : List Event) → Replies input q r es →
+      (are_words q && is_supported q.job q) ≡ true → is_value (book user) c ≡ true → Evaluates (book user) source (request_term q c) →
+      (xs : List (Cell user)) (a z : List (Task user)) (m : ℕ) → BendMir.Reachable.Reach user xs a z → BendMir.Drain.Emit user k →
+      Evaluates (book user) (app once c (reply_term r)) (state user xs a z m (resume k)) → Returned hist c r es xs a z m
+  restored hist q c r es p ok v e xs a z m g emit s =
+    (s,advance (BendMir.ProcessHistory.reply q c r es hist ok v e p) s,(λ _. refl),(g,refl,extend user k emit,done _))
+
+mod _ (user : Book) (input : Inputs) (source : Term) (f b : List (Task user)) (n : ℕ) (k : Term) where
+  abbrev pub Delivery : List (Cell user) → Request → Term → Type 0
+  Delivery xs q cb = let c = callback user f b n k xs (fields q) cb in
+    Evaluates (book user) source (request_term q c) ×
+    ((hist : History user input source) (r : Reply) (es : List Event) → Replies input q r es → let m = remaining (list user f) (list user b) n (fields q) in
+      let t = task (saved cb) (boxed r) in let a = front user m f t in let z = back user m b t in
+      Returned user input source k hist c r es xs a z (quantum m))
+
+  pub request : (xs : List (Cell user)) → BendMir.Reachable.Reach user xs f b → BendMir.Drain.Emit user k →
+      (q : Request) (cb : Term) → (are_words q && is_supported q.job q) ≡ true →
+      Evaluates (book user) source (request_term q (callback user f b n k xs (fields q) cb)) → Delivery xs q cb
+  request xs removed emit q cb ok e =
+    let a = list user f in let z = list user b in let m = remaining a z n (fields q) in
+    let c = callback user f b n k xs (fields q) cb in
+    (e,λ hist r es p. let g = after user xs f b k m cb (cont a z (table user xs) k) r (invariant user removed)
+        (λ s. restore user (shared_queue a z) s (table user xs) k) in
+      restored user input source k hist q c r es p ok refl e xs _ _ (quantum m)
+        (run xs f b m (task (saved cb) (boxed r)) removed) emit g.1)
+
+mod _ (user : Book) (input : Inputs) (source : Term) (f b : List (Task user)) (n : ℕ) (w : Selected user) (k : Term) where
+
+  mod _ (xs : List (Cell user)) (h : At user source xs (selected user w ∷ f) b n k) where
+    pub exit : (code : ℕ) → code < modulus → Evaluates (book user) (action user w) (exit_term code)
+        → Implements input (book user) source (result input code)
+    exit code small p = prepend input (book user) h.3
+      (BendMir.StopTurn.exit user input n w (queue (items (list user f)) (items (list user b))) (table user xs) k
+        (rw (valid_list user f,valid_list user b) refl) (cells user xs) h.1 code small p)
+
+    pub fail : (code : ℕ) (text : List ℕ) → code < modulus → Words text → Evaluates (book user) (action user w) (halt code text)
+        → Implements input (book user) source (report input code text)
+    fail code text small words p = prepend input (book user) h.3
+      (BendMir.StopTurn.fail user input n w (queue (items (list user f)) (items (list user b))) (table user xs) k
+        (rw (valid_list user f,valid_list user b) refl) (cells user xs) h.1 code text small words p)
+
+  abbrev pub Sample : (xs ys : List (Cell user)) (x : Cell user) (h : At user source (xs ++ (x ∷ ys)) (selected user w ∷ f) b n k)
+      (put : Bool) (item cb : Term) (ms : ℕ) → (small : ms < modulus) →
+      (request0 : BendMir.TimedAdapter.Checked user xs x w put item cb ms) → Type 0
+  Sample xs ys x h put item cb ms small request0 =
+    let c = BendMir.Mailboxes.handler user xs ys x f b n (active_task user w) k (live user w) h.1 put item cb ms in
+    Evaluates (book user) source (request_term read c) ×
+    ((hist : History user input source) (r : Reply) (es : List Event) (ok : Replies input read r es) →
+      let p = BendMir.Mailboxes.resume user xs ys x f b n (active_task user w) k (live user w) h.1 put item cb ms input r es small request0.0 request0.2 ok in
+      let g = change user xs ys x f b p.0 p.8 refl (p.4,p.5) (pop (xs ++ (x ∷ ys)) f b (selected user w) (ordinary user w) h.0) in
+      Returned user input source k hist c r es (xs ++ (p.0 ∷ ys)) g.0 g.1 p.3)
+
+  pub sample : (xs ys : List (Cell user)) (x : Cell user) (h : At user source (xs ++ (x ∷ ys)) (selected user w ∷ f) b n k)
+      (put : Bool) (item cb : Term) (ms : ℕ) → 0 < ms → (small : ms < modulus) →
+      (request0 : BendMir.TimedAdapter.Checked user xs x w put item cb ms) → Sample xs ys x h put item cb ms small request0
+  sample xs ys x h put item cb ms pos small req =
+    let c = BendMir.Mailboxes.handler user xs ys x f b n (active_task user w) k (live user w) h.1 put item cb ms in
+    let e : Evaluates (book user) source (request_term read c) = BendMir.Calls.and_then (book user) h.3 (rw (repr user f,repr user b)
+      (BendMir.Mailboxes.sample user xs ys x f b n (active_task user w) k (live user w) h.1 put item cb ms pos small req.0 req.1 (observed user w req.3))) in
+    (e,λ hist r es ok. let p = BendMir.Mailboxes.resume user xs ys x f b n (active_task user w) k (live user w) h.1 put item cb ms input r es small req.0 req.2 ok in
+      let g = change user xs ys x f b p.0 p.8 refl (p.4,p.5) (pop (xs ++ (x ∷ ys)) f b (selected user w) (ordinary user w) h.0) in
+      restored user input source k hist read c r es ok refl refl e (xs ++ (p.0 ∷ ys)) g.0 g.1 p.3 g.2 h.2 (rw (g.3,g.4) p.9))

@@ -1,0 +1,46 @@
+from Prim.Native.Nat use ℕ
+from BendMir.Bend use Term
+from BendMir.Behaves use Request, sleeps, is_supported, list_term
+from BendMir.ClockWord use stamp, valid
+from BendMir.DecodeWord use widen
+from BendMir.TimerScan use Alarm
+from BendMir.TimeLeft use raw_ns
+from BendMir.Utf8Text use Words
+from std.List use List, [], ◌∷◌
+from std.Bool use true, false≢true
+from std.Path use refl, ◌≡◌
+
+abbrev pub request : List ℕ → Request
+request xs = record { job = sleeps; a = 0; b = 0; c = 0; d = 0; bytes = xs; }
+
+pub record Deadline : Type 0 where
+  pub head : ℕ
+  pub tail : List ℕ
+  pub words : Words (head ∷ tail)
+  pub valid_size : is_supported sleeps (request (head ∷ tail)) ≡ true
+
+abbrev pub bytes : Deadline → List ℕ
+bytes d = d.head ∷ d.tail
+
+abbrev pub time : Deadline → Term
+time d = list_term (bytes d)
+
+abbrev pub sleep : Deadline → Request
+sleep d = request (bytes d)
+
+abbrev pub tick : Deadline → ℕ
+tick d = raw_ns (bytes d)
+
+abbrev pub wrap : (xs : List ℕ) → Words xs → is_supported sleeps (request xs) ≡ true → Deadline
+wrap [] _ h = absurd (false≢true h)
+wrap (x ∷ xs) w h = record { head = x; tail = xs; words = w; valid_size = h; }
+
+pub exact : (xs : List ℕ) (w : Words xs) (h : is_supported sleeps (request xs) ≡ true) → xs ≡ bytes (wrap xs w h)
+exact [] _ h = absurd (false≢true h)
+exact (_ ∷ _) _ _ = refl
+
+abbrev pub encode : Alarm → Deadline
+encode a = wrap (stamp a.hi a.lo a.ns) (widen (stamp a.hi a.lo a.ns) (valid a.hi a.lo a.ns)) refl
+
+pub canonical : (a : Alarm) → tick (encode a) ≡ BendMir.Deadline.instant a.hi a.lo a.ns
+canonical a = BendMir.TimeLeft.canonical a.hi a.lo a.ns a.high a.low (omega only a.normalized)

@@ -1,0 +1,95 @@
+from Prim.Native.Nat use ◌<◌, ℕ
+from BendMir.Behaves use Reply, Replies
+from BendMir.Handles use Located, try_recv, try_send, Changed, sending, receiving, close
+from BendMir.Expiry use one, nothing
+from BendMir.MailAdapter use resumed, send
+from BendMir.Monotonic use read
+from BendMir.Numbers use u32_term
+from BendMir.Reachable use change, pop, ordinary
+from BendMir.Registers use modulus
+from BendMir.RequestTurn use active_task, live, Selected, selected, action
+from BendMir.ProcessHistory use History
+from BendMir.Tags use pack
+from BendMir.TimedAdapter use name, immediate
+from RattleDenotation.Platform use Event
+from RattleLinuxInputs.Inputs use Inputs
+from std.Bool use Bool, false, true
+from std.Path use refl, sym, ap, ◌∙◌, ◌≡◌
+from Prim.Native.String use String
+from BendMir.Bend use Book, Term, Evaluates, app, erased, is_value, once, prj, ref
+from BendMir.CheckHandle use Checked
+from BendMir.Mailboxes use Cell
+from BendMir.Origins use allocations, stable, layout, replace, Refers
+from BendMir.Prefix use At, mail, resume
+from BendMir.Print use execute
+from BendMir.Sites use Match
+from BendMir.TimerScan use Task
+from BendMir.TokenWorld use World
+from BendMir.Utf8 use book
+from std.List use List, ◌∷◌, ◌++◌
+
+mod _ (user full : Book) (ctx : List Term) (s : ℕ → Term) (start : Term) (cells : List (Cell user))
+    (f b : List (Task user)) (n : ℕ) (w : Selected user) (k : Term) (h : At user start cells (selected user w ∷ f) b n k)
+    (world : World full ctx (allocations user h.0) s) where
+  abbrev pub Next : Type 0
+  Next = (rows : List (Cell user)) × (front back : List (Task user)) × (m : ℕ) ×
+    (next : At user start rows front back m (resume k)) × (allocations user h.0 ≡ allocations user next.0) ×
+    World full ctx (allocations user next.0) s
+
+  advance : (cap : ℕ) (tag : String) (x : Term) (p : Refers user (allocations user h.0) cap tag x)
+      → Changed user cells f b w h.0 cap tag x p n k h.1 → Next
+  advance cap tag x p (xs,ys,row,e,_,_,change) =
+    let before : At user start (xs ++ (row ∷ ys)) (selected user w ∷ f) b n k = (rw (← e) h.0,h.1,h.2,rw (← e) h.3) in
+    let q = mail user start xs ys row f b n w k before change in
+    let same = stable user h.0 ∙ ap (layout user) e ∙ replace user xs ys row change.0 (change.4,change.5) ∙ sym (stable user q.2.0) in
+    (xs ++ (change.0 ∷ ys),q.0,q.1,change.3,q.2,same,rw (← same) world)
+
+  abbrev pub Answer : Bool → Term → Term → ℕ → Type 0
+  Answer put item cb ms = (cap : ℕ) × (tag : String) × (x : Term) × (p : Refers user (allocations user h.0) cap tag x) ×
+    Located user cells f b w h.0 cap tag x p (λ xs _ row. BendMir.TimedAdapter.Checked user xs row w put item cb ms)
+
+  pub now : (put : Bool) (item cb : Term) → Answer put item cb 0 → Next
+  now put item cb (cap,tag,x,p,(xs,ys,row,e,size,accept,req)) = advance cap tag x p
+    (xs,ys,row,e,size,accept,immediate user xs row w ys f b n k h.1 put item cb req)
+
+  pub timed : (put : Bool) (item cb : Term) (ms : ℕ) (a : Answer put item cb ms) (input : Inputs) → 0 < ms → (small : ms < modulus) →
+      let xs = a.4.0 in let ys = a.4.1 in let row = a.4.2 in let req = a.4.6 in
+      let c = BendMir.Mailboxes.handler user xs ys row f b n (active_task user w) k (live user w) h.1 put item cb ms in
+      Evaluates (book user) start (BendMir.Behaves.request_term read c) ×
+      ((hist : History user input start) (r : Reply) (es : List Event) (ok : Replies input read r es) →
+        let before : At user start (xs ++ (row ∷ ys)) (selected user w ∷ f) b n k = (rw (← a.4.3) h.0,h.1,h.2,rw (← a.4.3) h.3) in
+        let p = BendMir.Mailboxes.resume user xs ys row f b n (active_task user w) k (live user w) h.1 put item cb ms input r es small req.0 req.2 ok in
+        let g = change user xs ys row f b p.0 p.8 refl (p.4,p.5) (pop (xs ++ (row ∷ ys)) f b (selected user w) (ordinary user w) before.0) in
+        (result : BendMir.Events.Returned user input start k hist c r es (xs ++ (p.0 ∷ ys)) g.0 g.1 p.3) ×
+          (allocations user h.0 ≡ allocations user result.3.0) × World full ctx (allocations user result.3.0) s)
+  timed put item cb ms (cap,tag,x,handle,(xs,ys,row,e,_,_,req)) input pos small =
+    let before : At user start (xs ++ (row ∷ ys)) (selected user w ∷ f) b n k = (rw (← e) h.0,h.1,h.2,rw (← e) h.3) in
+    let z = BendMir.Events.sample user input start f b n w k xs ys row before put item cb ms pos small req in
+    (z.0,λ hist r es ok. let result = z.1 hist r es ok in
+      let p = BendMir.Mailboxes.resume user xs ys row f b n (active_task user w) k (live user w) h.1 put item cb ms input r es small req.0 req.2 ok in
+      let same = stable user h.0 ∙ ap (layout user) e ∙ replace user xs ys row p.0 (p.4,p.5) ∙ sym (stable user result.3.0) in
+      (result,same,rw (← same) world))
+
+  mod _ (source types : Book) (t a x arms : Term) (m : Match full a arms)
+      (p : Checked source types user ctx (allocations user h.0) s t a x m.0) (cb : Term) (v : is_value (book user) cb ≡ true) where
+    pub put : (item : Term) → is_value (book user) item ≡ true →
+        Evaluates (book user) (action user w) (execute (send a m.0 arms x item) cb) → Next
+    put item vi e = advance p.5 m.0 x p.6 (sending user cells f b w h.0 p.5 m.0 x p.6 n k h.1 a arms cb item vi v e)
+
+    pub take : Evaluates (book user) (action user w) (execute (app once (app once (app erased (ref "io.mail__recv") a) (prj arms)) x) cb) → Next
+    take e = advance p.5 m.0 x p.6 (receiving user cells f b w h.0 p.5 m.0 x p.6 n k h.1 a arms cb v e)
+
+    pub shut : Evaluates (book user) (action user w) (execute (app once (app erased (ref "io.shut") a) x) cb) → Next
+    shut e = advance p.5 m.0 x p.6 (close user cells f b w h.0 p.5 m.0 x p.6 n k h.1 a cb v e)
+
+    pub offer : (item : Term) (ms : ℕ) → is_value (book user) item ≡ true →
+        let prefix = app once (app once (app erased (ref "io.mail__try__send") a) (pack m.0)) (prj arms) in
+        Evaluates (book user) (action user w) (execute (app once (app once (app once prefix x) item) (u32_term ms)) cb)
+        → Answer true (one m.0 item) (resumed (name true) a arms cb) ms
+    offer item ms vi e = (p.5,m.0,x,p.6,try_send user cells f b w h.0 p.5 m.0 x p.6 a arms cb item ms vi v e)
+
+    pub poll : (ms : ℕ) →
+        let prefix = app once (app erased (ref "io.mail__try__recv") a) (prj arms) in
+        Evaluates (book user) (action user w) (execute (app once (app once prefix x) (u32_term ms)) cb)
+        → Answer false nothing (resumed (name false) a arms cb) ms
+    poll ms e = (p.5,m.0,x,p.6,try_recv user cells f b w h.0 p.5 m.0 x p.6 a arms cb ms v e)

@@ -1,0 +1,134 @@
+from Prim.Native.Nat use ℕ, min
+from BendMir.Behaves use list_term
+from BendMir.Bend use Book, Evaluates, Term, app, done, is_value, lets, many, once, ref, step
+from BendMir.Calls use another, called, no_more, and_then
+from BendMir.ClockWord use inside
+from BendMir.Earliest use earlier, exact, select
+from BendMir.Stamp use Deadline, encode, time, tick, bytes
+from BendMir.ExpireRow use box
+from BendMir.Expiry use one
+from BendMir.QueueOrder use All, cons, items
+from BendMir.TimerScan use Alarm, two, cancel
+from BendMir.UpdateRow use three
+from BendMir.Utf8 use book, list_value, core
+from BendMir.Words use width, value_width
+from std.Bool use true
+from std.List use List, [], ◌∷◌
+from std.Option use Option, some, none
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+abbrev pub limit : Option Deadline → Term
+limit none = list_term []
+limit (some a) = time a
+
+abbrev pub idle : Option Deadline → List Term → Term
+idle t xs = two "Idle" (limit t) (items xs)
+
+abbrev pub scan : List Term → Deadline → Term
+scan xs t = app many (app once (ref "io.idle__until") (items xs)) (time t)
+
+mod _ (user : Book) where
+  pub data Slot : Type 0 where
+    run : (k : Term) → is_value (book user) k ≡ true → Slot
+    timer : Alarm → Slot
+    park : Deadline → (k : Term) → is_value (book user) k ≡ true → Slot
+    poll : Alarm → (r k : Term) → is_value (book user) r ≡ true → is_value (book user) k ≡ true → Slot
+
+  abbrev pub task : Slot → Term
+  task (run k _) = one "RunTask" k
+  task (timer a) = two "Timer" (width a.id) (time (encode a))
+  task (park a k _) = two "Parked" (time a) k
+  task (poll a r k _ _) = three "Polled" (time (encode a)) r k
+
+  abbrev pub tasks : List Slot → List Term
+  tasks [] = []
+  tasks (t ∷ ts) = task t ∷ tasks ts
+
+  abbrev pub restore : List Slot → List Term
+  restore [] = []
+  restore (run k _ ∷ ts) = one "RunTask" (box k) ∷ tasks ts
+  restore ((park a k v) ∷ ts) = task (park a k v) ∷ restore ts
+  restore ((timer a) ∷ ts) = task (timer a) ∷ restore ts
+  restore ((poll a r k h v) ∷ ts) = task (poll a r k h v) ∷ restore ts
+
+  abbrev pub first : List Slot → Deadline → Option Deadline
+  first [] end = some end
+  first (run _ _ ∷ _) _ = none
+  first ((park a k v) ∷ ts) end = first ts (earlier a end)
+  first ((timer a) ∷ ts) end = first ts (earlier (encode a) end)
+  first ((poll a r k h v) ∷ ts) end = first ts (earlier (encode a) end)
+
+  abbrev pub deadline : List Slot → ℕ → Option ℕ
+  deadline [] n = some n
+  deadline (run _ _ ∷ _) _ = none
+  deadline ((park a k v) ∷ xs) n = deadline xs (min (tick a) n)
+  deadline ((timer a) ∷ xs) n = deadline xs (min (tick (encode a)) n)
+  deadline ((poll a r k h v) ∷ xs) n = deadline xs (min (tick (encode a)) n)
+
+  abbrev pub ticks : Option Deadline → Option ℕ
+  ticks none = none
+  ticks (some t) = some (tick t)
+
+  pub minimum : (xs : List Slot) (end : Deadline) → ticks (first xs end) ≡ deadline xs (tick end)
+  minimum [] _ = refl
+  minimum (run _ _ ∷ _) _ = refl
+  minimum ((park a k v) ∷ xs) end = minimum xs (earlier a end) ∙ ap (deadline xs) (exact a end)
+  minimum ((timer a) ∷ xs) end = minimum xs (earlier (encode a) end) ∙ ap (deadline xs) (exact (encode a) end)
+  minimum ((poll a r k h v) ∷ xs) end = minimum xs (earlier (encode a) end) ∙ ap (deadline xs) (exact (encode a) end)
+
+  value : (s : Slot) → is_value (book user) (task s) ≡ true
+  value (run k h) = rw (h) refl
+  value (timer a) = rw (value_width (book user) (core user) a.id) refl
+  value (park a k h) = rw (list_value user (bytes a),h) refl
+  value (poll a r k h v) = rw (h,v) refl
+
+  pub values : (ts : List Slot) → All user (tasks ts)
+  values [] = refl
+  values (s ∷ ts) = cons user (task s) (tasks ts) (value s) (values ts)
+
+  pub restored : (ts : List Slot) → All user (restore ts)
+  restored [] = refl
+  restored (run k h ∷ ts) = cons user (one "RunTask" (box k)) (tasks ts) refl (values ts)
+  restored ((park a k v) ∷ ts) = cons user (task (park a k v)) (restore ts) (value (park a k v)) (restored ts)
+  restored ((timer a) ∷ ts) = cons user (task (timer a)) (restore ts) (value (timer a)) (restored ts)
+  restored ((poll a r k h v) ∷ ts) = cons user (task (poll a r k h v)) (restore ts) (value (poll a r k h v)) (restored ts)
+
+  pub valid : (t : Option Deadline) → is_value (book user) (limit t) ≡ true
+  valid none = refl
+  valid (some a) = list_value user (bytes a)
+
+  put : (s : Slot) (t : Option Deadline) (xs : List Term) {u : Term} → All user xs → Evaluates (book user) u (idle t xs)
+      → Evaluates (book user) (app once (app once (ref "io.restore__task") (task s)) u) (idle t (task s ∷ xs))
+  put s t xs h p = called (book user) "io.restore__task" _ refl (another once _ (task s) _ _ refl (value s) (done _)
+      (another once _ (idle t xs) _ _ refl (rw (valid t,h) refl) p no_more)) refl refl (done _)
+
+  pub compute : (xs : List Slot) (end : Deadline) → Evaluates (book user) (scan (tasks xs) end) (idle (first xs end) (restore xs))
+  compute [] end = called (book user) "io.idle__until" _ refl
+      (another once _ (items (tasks [])) _ _ refl (values []) (done _)
+        (another many _ (time end) _ _ refl (list_value user (bytes end)) (done _) no_more)) refl (rw (BendMir.ClockWord.copyable end.tail) refl)
+      (rw (BendMir.ClockWord.copyable end.tail) (done _))
+  compute (run k h ∷ ts) end = called (book user) "io.idle__until" _ refl
+      (another once _ (items (tasks (run k h ∷ ts))) _ _ refl (values (run k h ∷ ts)) (done _)
+        (another many _ (time end) _ _ refl (list_value user (bytes end)) (done _) no_more)) refl (rw (BendMir.ClockWord.copyable end.tail) refl)
+      (rw (BendMir.ClockWord.copyable end.tail) (done _))
+  compute ((park a k v) ∷ ts) end = called (book user) "io.idle__until" _ refl
+      (another once _ (items (tasks ((park a k v) ∷ ts))) _ _ refl (values ((park a k v) ∷ ts)) (done _)
+        (another many _ (time end) _ _ refl (list_value user (bytes end)) (done _) no_more)) (rw (BendMir.ClockWord.copyable a.tail) refl) (rw (BendMir.ClockWord.copyable a.tail,BendMir.ClockWord.copyable end.tail) refl)
+      (rw (BendMir.ClockWord.copyable a.tail,BendMir.ClockWord.copyable end.tail) (and_then (book user) (inside user once _ (select user a end) refl)
+        (step _ _ _ (lets once (time (earlier a end)) _ (list_value user (bytes (earlier a end))) refl)
+          (rw (cancel user (time (earlier a end)) (time a),cancel user (time (earlier a end)) k, cancel user (time (earlier a end)) (items (tasks ts)))
+            (put (park a k v) (first ts (earlier a end)) (restore ts) (restored ts) (compute ts (earlier a end)))))))
+  compute ((timer a) ∷ ts) end = called (book user) "io.idle__until" _ refl
+      (another once _ (items (tasks ((timer a) ∷ ts))) _ _ refl (values ((timer a) ∷ ts)) (done _)
+        (another many _ (time end) _ _ refl (list_value user (bytes end)) (done _) no_more)) refl (rw (BendMir.ClockWord.copyable end.tail) refl)
+      (rw (BendMir.ClockWord.copyable end.tail) (and_then (book user) (inside user once _ (select user (encode a) end) refl)
+        (step _ _ _ (lets once (time (earlier (encode a) end)) _ (list_value user (bytes (earlier (encode a) end))) refl)
+          (rw (cancel user (time (earlier (encode a) end)) (width a.id), cancel user (time (earlier (encode a) end)) (items (tasks ts)))
+            (put (timer a) (first ts (earlier (encode a) end)) (restore ts) (restored ts) (compute ts (earlier (encode a) end)))))))
+  compute ((poll a r k h v) ∷ ts) end = called (book user) "io.idle__until" _ refl
+      (another once _ (items (tasks ((poll a r k h v) ∷ ts))) _ _ refl (values ((poll a r k h v) ∷ ts)) (done _)
+        (another many _ (time end) _ _ refl (list_value user (bytes end)) (done _) no_more)) refl (rw (BendMir.ClockWord.copyable end.tail) refl)
+      (rw (BendMir.ClockWord.copyable end.tail) (and_then (book user) (inside user once _ (select user (encode a) end) refl)
+        (step _ _ _ (lets once (time (earlier (encode a) end)) _ (list_value user (bytes (earlier (encode a) end))) refl)
+          (rw (cancel user (time (earlier (encode a) end)) r, cancel user (time (earlier (encode a) end)) k, cancel user (time (earlier (encode a) end)) (items (tasks ts)))
+            (put (poll a r k h v) (first ts (earlier (encode a) end)) (restore ts) (restored ts) (compute ts (earlier (encode a) end)))))))

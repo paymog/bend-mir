@@ -1,0 +1,61 @@
+from Prim.Native.Nat use ℕ, ◌<◌, ◌+◌, ◌*◌, ◌/◌, ◌%◌
+from BendMir.Bend use Book, Evaluates, Term, app, bound, done, get, many, once, ref
+from BendMir.Calls use another, called, no_more
+from BendMir.Carry use binding, stable
+from BendMir.Division use div_u32, mod_u32
+from BendMir.Effects use with_base
+from BendMir.Extension use Extends
+from BendMir.LimbBook use body
+from BendMir.LimbCalls use build, limb_body, small_body
+from BendMir.LimbScale use plus
+from BendMir.LimbValues use arg, encode, value
+from BendMir.Naturals use couple, coupled
+from BendMir.Numbers use mul_u32, same_number, u32_argument, u32_term, zero_u32
+from BendMir.Radix use Canonical, limb
+from BendMir.RadixDivide use digit_div, digit_div_exact, digit_bounds, digit_step
+from BendMir.Registers use modulus
+from BendMir.WordTests use basic
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+abbrev pub pair : List ℕ × ℕ → Term
+pair qr = couple (encode qr.0) (u32_term qr.1)
+
+mod _ (book : Book) (has : Extends (with_base []) book)
+    (small : get book "big.small" ≡ some small_body)
+    (make : get book "big.limb" ≡ some limb_body)
+    (next : get book "big.digit__step" ≡ some (body "big.digit__step"))
+    (found : get book "big.digit__div" ≡ some (body "big.digit__div")) where
+  part : (q : List ℕ) (r a d : ℕ) {t : Term} → a < 65536 → r < d → d < 65536
+      → Evaluates book t (pair (q,r))
+      → Evaluates book (app many (app once (app once (ref "big.digit__step") t) (u32_term a)) (u32_term d))
+          (pair (digit_step (q,r) a d))
+  part q r a d ha hr hd t =
+      let v = a + 65536 * r in
+      let h = digit_bounds a r d ha hr hd in
+      called book "big.digit__step" _ next
+        (another once _ (pair (q,r)) _ _ refl (rw (value book q) refl) t
+          (u32_argument book (basic book has) once a refl (done _) (u32_argument book (basic book has) many d refl (done _) no_more)))
+        refl refl (binding book _ v
+          (same_number book (basic book has) {m = r * 65536 + a} omega
+            (plus book has (r * 65536) a (omega only h.1)
+              (same_number book (basic book has) {m = r * 65536 % modulus} (omega only h.0)
+                (mul_u32 book (basic book has) once once r 65536 refl refl omega omega (done _)
+                  (called book "U32.lit65536" _ (has "U32.lit65536" _ refl) no_more refl refl (done _))))))
+          (rw (stable q (bound [ u32_term v ]))
+            (coupled book (basic book has) (encode (limb (v / d) q)) (u32_term (v % d)) (value book (limb (v / d) q))
+              (build book has small make (v / d) q (omega only h.2)
+                (div_u32 book (basic book has) once once v d refl refl h.1 omega (done _) (done _)) (done _))
+              (mod_u32 book (basic book has) once once v d refl refl h.1 omega (done _) (done _)))))
+
+  pub divide : (xs : List ℕ) (d : ℕ) {x y : Term} → Canonical xs → 0 < d → d < 65536
+      → Evaluates book x (encode xs) → Evaluates book y (u32_term d)
+      → Evaluates book (app many (app once (ref "big.digit__div") x) y) (pair (digit_div xs d))
+  divide [] d _ _ _ x y = called book "big.digit__div" _ found
+      (arg book [] x (u32_argument book (basic book has) many d refl y no_more)) refl refl
+      (coupled book (basic book has) (encode []) (u32_term 0) refl (done _) (zero_u32 book (basic book has)))
+  divide (a ∷ xs) d (ha, hx, _) hp hd x y = called book "big.digit__div" _ found
+      (arg book (a ∷ xs) x (u32_argument book (basic book has) many d refl y no_more)) refl refl
+      (part (digit_div xs d).0 (digit_div xs d).1 a d ha (digit_div_exact xs d hx hp hd).1 hd
+        (divide xs d hx hp hd (done _) (done _)))

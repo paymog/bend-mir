@@ -1,0 +1,112 @@
+from Prim.Native.Nat use ℕ, ◌<◌
+from BendMir.Bend use Book, Evaluates, Term, app, done, many, once, ref, same
+from BendMir.Calls use another, called, no_more
+from BendMir.LimbBit use core, digit, run, shared
+from BendMir.LimbBook use body
+from BendMir.LimbCalls use build
+from BendMir.LimbCorrect use linked
+from BendMir.LimbOrder use compare
+from BendMir.LimbSmall use result
+from BendMir.LimbValues use arg, copyable, encode, value
+from BendMir.Naturals use coupled, order_term
+from BendMir.Numbers use u32_argument
+from BendMir.Radix use Canonical, magnitude, limb
+from BendMir.RadixBorrow use cmp, cmp_exact, compare_cases
+from BendMir.RadixLong use bit, bits, bits_exact, long_step, long_div, long_div_exact
+from BendMir.Words use bit as flag
+from std.Bool use Bool, true, false, cond
+from Prim.Native.String use String
+from std.List use List, [], ◌∷◌
+from std.Path use refl
+
+mod _ (user : Book) where
+  four : (wr : ℕ × List ℕ) (d : List ℕ) {x : Term}
+      → wr.0 < 65536 → Canonical wr.1 → Canonical d → magnitude wr.1 < magnitude d
+      → Evaluates (linked user) x (digit wr)
+      → Evaluates (linked user) (app many (app once (ref "big.div__four") x) (encode d)) (digit (bits 4 wr d))
+  four wr d hw hr hd hlt x =
+    let a = bits_exact 1 wr d hw hr hd hlt in
+    let b = bits_exact 2 wr d hw hr hd hlt in
+    let c = bits_exact 3 wr d hw hr hd hlt in
+    called (linked user) "big.div__four" (body "big.div__four") refl
+      (another once _ (digit wr) _ _ refl (rw (value (linked user) wr.1) refl) x
+        (another many _ (encode d) _ _ refl (value (linked user) d) (done _) no_more))
+      refl (rw (copyable d) refl) (rw (copyable d)
+        (run user (bits 3 wr d).0 (bits 3 wr d).1 d c.0 c.1 hd c.2
+          (run user (bits 2 wr d).0 (bits 2 wr d).1 d b.0 b.1 hd b.2
+            (run user (bit wr d).0 (bit wr d).1 d a.0 a.1 hd a.2
+              (run user wr.0 wr.1 d hw hr hd hlt (done _))))))
+
+  advance : (qr : List ℕ × List ℕ) (a : ℕ) (d : List ℕ) {x : Term}
+      → a < 65536 → Canonical qr.1 → Canonical d → magnitude qr.1 < magnitude d
+      → Evaluates (linked user) x (result qr)
+      → Evaluates (linked user) (app many (app once (app once (ref "big.long__step") x) (BendMir.Numbers.u32_term a)) (encode d))
+          (result (long_step qr a d))
+  advance qr a d ha hr hd hlt x =
+    let wr : ℕ × List ℕ = (a,qr.1) in
+    let out = bits 16 wr d in
+    let h = bits_exact 16 wr d ha hr hd hlt in
+    let i = bits_exact 4 wr d ha hr hd hlt in
+    let j = bits_exact 8 wr d ha hr hd hlt in
+    let k = bits_exact 12 wr d ha hr hd hlt in
+    called (linked user) "big.long__step" (body "big.long__step") refl
+      (another once _ (result qr) _ _ refl (rw (value (linked user) qr.0, value (linked user) qr.1) refl) x
+        (u32_argument (linked user) (core user) once a refl (done _)
+          (another many _ (encode d) _ _ refl (value (linked user) d) (done _) no_more)))
+      refl (rw (copyable d) refl) (rw (copyable d)
+        (called (linked user) "big.long__result" (body "big.long__result") refl
+          (another once _ (digit out) _ _ refl (rw (value (linked user) out.1) refl)
+            (four (bits 12 wr d) d k.0 k.1 hd k.2
+              (four (bits 8 wr d) d j.0 j.1 hd j.2
+                (four (bits 4 wr d) d i.0 i.1 hd i.2
+                  (four wr d ha hr hd hlt (done _))))) (arg (linked user) qr.0 (done _) no_more)) refl refl
+          (coupled (linked user) (core user) (encode (limb out.0 qr.0)) (encode out.1) (value (linked user) (limb out.0 qr.0))
+            (build (linked user) (shared user) refl refl out.0 qr.0 (omega only h.0) (done _) (done _)) (done _))))
+
+  abbrev Test : Term → String → Type 0
+  Test t o = Evaluates (linked user) t (order_term o) → Evaluates (linked user) (app once (ref "Cmp.is__lt") t) (flag (same o "LT"))
+
+  check : (xs d : List ℕ) → Canonical xs → Canonical d
+      → Evaluates (linked user) (app once (ref "Cmp.is__lt") (app once (app once (ref "big.cmp") (encode xs)) (encode d)))
+          (flag (same (cmp xs d) "LT"))
+  check xs d hx hd =
+    let t = app once (app once (ref "big.cmp") (encode xs)) (encode d) in
+    let go : Test t (cmp xs d) = rw (cmp_exact xs d hx hd)
+      (compare_cases (magnitude xs) (magnitude d) (Test t)
+        (λ _ h. called (linked user) "Cmp.is__lt" _ refl (another once _ (order_term "LT") _ _ refl refl h no_more) refl refl (done _))
+        (λ _ h. called (linked user) "Cmp.is__lt" _ refl (another once _ (order_term "EQ") _ _ refl refl h no_more) refl refl (done _))
+        (λ _ h. called (linked user) "Cmp.is__lt" _ refl (another once _ (order_term "GT") _ _ refl refl h no_more) refl refl (done _))) in
+    go (compare (linked user) (shared user) refl refl xs d hx hd (done _) (done _))
+
+  abbrev pub routine : List ℕ → List ℕ → Term
+  routine xs d = app once (app many (app once (ref "big.long__div") (encode xs)) (encode d))
+      (app once (ref "Cmp.is__lt") (app once (app once (ref "big.cmp") (encode xs)) (encode d)))
+
+  pub divide : (xs d : List ℕ) → Canonical xs → Canonical d → 0 < magnitude d
+      → Evaluates (linked user) (routine xs d) (result (long_div xs d))
+  divide [] [] _ _ hp = absurd (omega only hp)
+  divide [] (a ∷ ds) hx hd hp =
+      let d = a ∷ ds in called (linked user) "big.long__div" (body "big.long__div") refl
+      (arg (linked user) [] (done _) (another many _ (encode d) _ _ refl (value (linked user) d) (done _)
+        (another once _ (flag true) _ _ refl refl (check [] d hx hd) no_more)))
+      (rw (copyable d) refl) (rw (copyable d) refl) (rw (copyable d) (done _))
+  divide (a ∷ xs) d (ha, hx, p) hd hp =
+    let h = long_div_exact xs d hx hd hp in
+    let next = advance (long_div xs d) a d ha h.1 hd h.2 (divide xs d hx hd hp) in
+    by (same (cmp (a ∷ xs) d) "LT") next (check (a ∷ xs) d (ha, hx, p) hd)
+    where
+      by : (test : Bool) → Evaluates (linked user)
+          (app many (app once (app once (ref "big.long__step") (routine xs d)) (BendMir.Numbers.u32_term a)) (encode d))
+          (result (long_step (long_div xs d) a d))
+        → Evaluates (linked user) (app once (ref "Cmp.is__lt") (app once (app once (ref "big.cmp") (encode (a ∷ xs))) (encode d))) (flag test)
+        → Evaluates (linked user) (routine (a ∷ xs) d) (result (cond test ([], a ∷ xs) (long_step (long_div xs d) a d)))
+      by true next h = called (linked user) "big.long__div" (body "big.long__div") refl
+          (arg (linked user) (a ∷ xs) (done _) (another many _ (encode d) _ _ refl (value (linked user) d) (done _)
+            (another once _ (flag true) _ _ refl refl h no_more)))
+          (rw (copyable xs, copyable d) refl) (rw (copyable xs, copyable d) refl)
+          (rw (copyable xs, copyable d) (done _))
+      by false next h = called (linked user) "big.long__div" (body "big.long__div") refl
+          (arg (linked user) (a ∷ xs) (done _) (another many _ (encode d) _ _ refl (value (linked user) d) (done _)
+            (another once _ (flag false) _ _ refl refl h no_more)))
+          (rw (copyable xs, copyable d) refl) (rw (copyable xs, copyable d) refl)
+          (rw (copyable xs, copyable d) next)

@@ -1,0 +1,311 @@
+from BendMir.Fields use fields
+from Prim.Native.Nat use ℕ, ◌<◌, zero, suc, ◌+◌, ◌≤◌
+from BendMir.Bend use Book, Term, Evaluates, app, calls, erased, get, lam, var, done, is_value, lab, once, ref, tup
+from BendMir.Calls use and_then, argument, called, another, unused, no_more
+from BendMir.Diagnostic use report, halt, result
+from BendMir.Behaves use exit_term, request_term, Reply, Replies, are_words, is_supported
+from BendMir.Registers use modulus
+from BendMir.Utf8Text use Words
+from BendMir.ExpireRow use queue
+from BendMir.Allocation use quantum
+from BendMir.DriverTurn use completed, stop
+from BendMir.RequestTurn use fresh, observed
+from BendMir.ExpireRow use box
+from BendMir.Fork use fork, task, step_fork
+from BendMir.Expiry use one
+from BendMir.Idle use drive, done_tasks, deadlock, message
+from BendMir.Print use eta, execute
+from BendMir.QueueOrder use All, cons, reverse, take, items
+from BendMir.Semantics use Implements, Trace, prepend, finish as status
+from BendMir.UpdateRow use boxes, boxes_value, running, three
+from BendMir.Utf8 use book
+from BendMir.Words use unit, width
+from BendMir.WriteReply use finish, unwrap
+from BendMir.WriteTrace use token
+from RattleLinuxInputs.Inputs use Inputs
+from RattleDenotation.Platform use Event
+from std.Option use some
+from std.Bool use true, false, cond, Bool, ◌&&◌
+from native.Bool use eqb
+from BendMir.Print use output
+from BendMir.RequestTurn use saved, regular_turn, launch
+from BendMir.WriteReply use boxed
+from BendMir.Semantics use perform
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use refl, ◌≡◌
+
+abbrev pub outcome : Inputs → ℕ → Trace
+outcome _ zero = status 0
+outcome input (suc _) = report input 1 message
+
+pub data Tree : Type 0 where
+  leaf : Tree
+  branch : Tree → Tree → Tree
+  exits : ℕ → Tree
+  fails : ℕ → List ℕ → Tree
+  nap : ℕ → Tree → Tree
+  send : ℕ → List ℕ → Tree → Tree → Tree
+
+abbrev pub cost : Tree → ℕ
+cost (branch x y) = suc (cost x + cost y)
+cost (send _ _ x y) = suc (cost x + cost y)
+cost (nap _ x) = suc (cost x)
+cost _ = 1
+
+pub positive : (x : Tree) → 1 ≤ cost x
+positive leaf = omega
+positive (branch _ _) = omega
+positive (send _ _ _ _) = omega
+positive (exits _) = omega
+positive (fails _ _) = omega
+positive (nap _ _) = omega
+
+abbrev pub eligible : ℕ → List Tree → ℕ → Bool
+eligible zero _ _ = true
+eligible (suc _) [] _ = true
+eligible (suc fuel) (leaf ∷ tail) _ = eligible fuel tail 63
+eligible (suc fuel) (branch c p ∷ tail) zero = eligible fuel (tail ++ [ c,p ]) 63
+eligible (suc fuel) (branch c p ∷ tail) (suc slice) = eligible fuel (p ∷ (tail ++ [ c ])) slice
+eligible (suc fuel) (send _ _ x y ∷ tail) zero = eligible fuel (tail ++ [ x ]) 63 && eligible fuel (tail ++ [ y ]) 63
+eligible (suc fuel) (send _ _ x y ∷ tail) (suc slice) = eligible fuel (x ∷ tail) slice && eligible fuel (y ∷ tail) slice
+eligible (suc fuel) (nap _ x ∷ []) n = eligible fuel [ x ] (quantum (quantum n))
+eligible (suc _) (nap _ _ ∷ _ ∷ _) _ = false
+eligible (suc _) _ _ = true
+
+pick : (P : Tree → Bool) (b : Bool) (x y : Tree) → (P x && P y) ≡ true → P (cond b x y) ≡ true
+pick P true x y p = left (P x) (P y) p
+  where
+    left : (a c : Bool) → (a && c) ≡ true → a ≡ true
+    left true _ _ = refl
+    left false _ h = h
+pick P false x y p = right (P x) (P y) p
+  where
+    right : (a c : Bool) → (a && c) ≡ true → c ≡ true
+    right true _ h = h
+    right false _ h = absurd (std.Bool.false≢true h)
+
+abbrev pub fifo : Inputs → ℕ → ℕ → List Tree → ℕ → Trace
+fifo input n zero [] _ = outcome input n
+fifo _ _ zero (_ ∷ _) _ = λ _ _. ⊥
+fifo input n (suc _) [] _ = outcome input n
+fifo input n (suc fuel) (leaf ∷ tail) _ = fifo input n fuel tail 63
+fifo input n (suc fuel) (branch c p ∷ tail) zero = fifo input n fuel (tail ++ [ c,p ]) 63
+fifo input n (suc fuel) (branch c p ∷ tail) (suc slice) = fifo input n fuel (p ∷ (tail ++ [ c ])) slice
+fifo input n (suc fuel) (send fd data0 x y ∷ tail) zero = perform input (output fd data0)
+  (λ r. fifo input n fuel (tail ++ [ cond (eqb r.error 0) x y ]) 63)
+fifo input n (suc fuel) (send fd data0 x y ∷ tail) (suc slice) = perform input (output fd data0)
+  (λ r. fifo input n fuel (cond (eqb r.error 0) x y ∷ tail) slice)
+fifo input n (suc fuel) (nap ms x ∷ tail) slice = BendMir.Sleep.plan input ms (fifo input n fuel (x ∷ tail) (quantum (quantum slice)))
+fifo input _ (suc _) (exits code ∷ _) _ = result input code
+fifo input _ (suc _) (fails code xs ∷ _) _ = report input code xs
+
+abbrev pub model : Inputs → Tree → Trace
+model input tree = fifo input 0 (cost tree) [ tree ] 63
+
+mod _ (user : Book) where
+  pub data Job : Term → Tree → Type 0 where
+    returns : (w : Term) → is_value (book user) w ≡ true → Evaluates (book user) (execute w (eta stop)) (tup once (lab "io.done") unit) → Job w leaf
+    exits_now : (w : Term) (code : ℕ) → is_value (book user) w ≡ true → code < modulus
+        → Evaluates (book user) (execute w (eta stop)) (exit_term code) → Job w (exits code)
+    fails_now : (w : Term) (code : ℕ) (xs : List ℕ) → is_value (book user) w ≡ true → code < modulus → Words xs
+        → Evaluates (book user) (execute w (eta stop)) (halt code xs) → Job w (fails code xs)
+    sleeping : (w c : Term) (ms : ℕ) (x : Tree) → is_value (book user) w ≡ true → ms < modulus
+        → Evaluates (book user) (execute w (eta stop)) (request_term BendMir.Monotonic.read (BendMir.Solo.clock ms c))
+        → ((r : Reply) → Job (BendMir.Solo.restored c r) x) → Job w (nap ms x)
+    writes : (w cb : Term) (fd : ℕ) (data0 : List ℕ) (x y : Tree) → is_value (book user) w ≡ true → is_value (book user) cb ≡ true
+        → (are_words (output fd data0) && is_supported BendMir.Behaves.writes (output fd data0)) ≡ true
+        → Evaluates (book user) (execute w (eta stop)) (request_term (output fd data0) cb)
+        → ((input : Inputs) (r : Reply) (events : List Event) → Replies input (output fd data0) r events → Job (box (BendMir.RunCall.task (saved cb) (boxed r))) (cond (eqb r.error 0) x y))
+        → Job w (send fd data0 x y)
+    splits : (w c p : Term) (i j : Tree) → is_value (book user) w ≡ true → is_value (book user) c ≡ true → is_value (book user) p ≡ true
+        → Evaluates (book user) (execute w (eta stop)) (fork c p)
+        → Job (box (task c)) i → Job (box (box (task p))) j → Job w (branch i j)
+
+  pub record Work : Type 0 where
+    pub work : Term
+    pub tree : Tree
+    pub job : Job work tree
+
+  live : {w : Term} {n : Tree} → Job w n → is_value (book user) w ≡ true
+  live (returns w v _) = v
+  live (exits_now _ _ v _ _) = v
+  live (fails_now _ _ _ v _ _ _) = v
+  live (sleeping _ _ _ _ v _ _ _) = v
+  live (writes _ _ _ _ _ _ v _ _ _ _) = v
+  live (splits w c p i j v _ _ _ _ _) = v
+
+  normal : (f b : List Term) (n fd : ℕ) (xs : List ℕ) → BendMir.RequestTurn.remaining f b n (fields (output fd xs)) ≡ n
+  normal f b n fd xs = choose (BendMir.Dispatch.shared_queue f b)
+    where
+      choose : (c : Bool) → cond (c && false) 0 n ≡ n
+      choose true = refl
+      choose false = refl
+
+  within : (b : Bool) (x y : Tree) → cost (cond b x y) ≤ cost x + cost y
+  within true _ _ = omega
+  within false _ _ = omega
+
+  abbrev pub weight : List Work → ℕ
+  weight [] = 0
+  weight (x ∷ xs) = cost x.tree + weight xs
+
+  abbrev rev : List Work → List Work → List Work
+  rev [] ys = ys
+  rev (x ∷ xs) ys = rev xs (x ∷ ys)
+
+  cost_rev : (xs ys : List Work) → weight (rev xs ys) ≡ weight xs + weight ys
+  cost_rev [] ys = omega
+  cost_rev (x ∷ xs) ys = omega only (cost_rev xs (x ∷ ys))
+
+  abbrev names : List Work → List Tree
+  names [] = []
+  names (x ∷ xs) = x.tree ∷ names xs
+
+  nonempty : (x : Work) (xs ys : List Work) (ms fuel slice : ℕ) (t : Tree) → eligible (suc fuel) (nap ms t ∷ names (rev (x ∷ xs) ys)) slice ≡ true → ⊥
+  nonempty x [] ys _ _ _ _ h = std.Bool.false≢true h
+  nonempty x (a ∷ xs) ys ms fuel slice t h = nonempty a xs (x ∷ ys) ms fuel slice t h
+
+  abbrev line : List Work → List Work → List Tree
+  line xs ys = names xs ++ names (rev ys [])
+
+  append : (xs ys zs : List Tree) → (xs ++ ys) ++ zs ≡ xs ++ (ys ++ zs)
+  append [] ys zs = refl
+  append (_ ∷ xs) ys zs = rw (append xs ys zs) refl
+
+  snoc : (xs ys : List Work) → names (rev xs ys) ≡ names (rev xs []) ++ names ys
+  snoc [] ys = refl
+  snoc (x ∷ xs) ys = rw (snoc xs (x ∷ ys),snoc xs [ x ],append (names (rev xs [])) [ x.tree ] (names ys)) refl
+
+  right : (xs : List Tree) → xs ++ [] ≡ xs
+  right [] = refl
+  right (_ ∷ xs) = rw (right xs) refl
+
+  abbrev pub tasks : List Work → List Term
+  tasks [] = []
+  tasks (x ∷ xs) = one "RunTask" x.work ∷ tasks xs
+
+  values : (xs : List Work) → All user (tasks xs)
+  values [] = refl
+  values (x ∷ xs) = cons user (one "RunTask" x.work) (tasks xs) (rw (live x.job) refl) (values xs)
+
+  reversed : (xs ys : List Work) → reverse (tasks xs) (tasks ys) ≡ tasks (rev xs ys)
+  reversed [] _ = refl
+  reversed (x ∷ xs) ys = reversed xs (x ∷ ys)
+
+  abbrev pub Emit : Term → Type 0
+  Emit k = Evaluates (book user) (app once k token) (app once (ref "io.emit") token)
+
+  pub extend : (k : Term) → Emit k → Emit (eta (eta (eta k)))
+  extend k p = and_then (book user) (unwrap user (eta (eta k))) (and_then (book user) (unwrap user (eta k)) (and_then (book user) (unwrap user k) p))
+
+  mod _ (input : Inputs) (count : ℕ) (rows : List Term) (n : ℕ) (h : All user rows) where
+    abbrev Runs : Term → Term → Type 1
+    Runs x k = Implements input (book user) (finish (drive x k)) (outcome input n)
+
+  pub empty : (slice : ℕ) (input : Inputs) (count : ℕ) (rows : List Term) (n : ℕ) (h : All user rows) (k : Term) → is_value (book user) k ≡ true → Emit k
+      → Runs input count rows n h (running slice [] [] (boxes count rows n)) k
+  empty slice input count rows zero h k v p = done_tasks user k v input slice count rows h p
+  empty slice input count rows (suc n) h k v _ = deadlock user k v input slice count rows n h
+
+  mod _ (input : Inputs) (count : ℕ) (rows : List Term) (n : ℕ) (h : All user rows) where
+    abbrev Matches : Term → Term → ℕ → List Tree → ℕ → Type 1
+    Matches x k fuel queue0 slice = eligible fuel queue0 slice ≡ true → Implements input (book user) (finish (drive x k)) (fifo input n fuel queue0 slice)
+
+    abbrev Rest : ℕ → Type 1
+    Rest fuel = (xs ys : List Work) (slice : ℕ) (k : Term) → is_value (book user) k ≡ true → Emit k → weight xs + weight ys ≤ fuel
+        → Matches (running slice (tasks xs) (tasks ys) (boxes count rows n)) k fuel (line xs ys) slice
+
+    step_job : (fuel : ℕ) → Rest fuel → (w : Term) (i : Tree) → Job w i → (xs ys : List Work) (slice : ℕ) (k : Term)
+        → is_value (book user) k ≡ true → Emit k → cost i + weight xs + weight ys ≤ suc fuel
+        → Matches (running slice (one "RunTask" w ∷ tasks xs) (tasks ys) (boxes count rows n)) k (suc fuel) (i ∷ line xs ys) slice
+    step_job fuel ih _ _ (returns w v p) xs ys slice k vk e enough ok =
+      prepend input (book user) (argument (book user) once (ref "io.finish") refl refl
+        (completed user slice (one "RunTask" w) (tasks xs) (tasks ys) (boxes count rows n) k (rw (v) refl) (values xs) (values ys)
+          (boxes_value user count rows n h) vk BendMir.DriverTurn.ended (observed user (fresh w v) p))) (ih xs ys 63 (eta (eta (eta k))) refl (extend k e) (omega only enough) ok)
+    step_job _ _ _ _ (exits_now w code v small p) xs ys slice k vk _ _ _ =
+      BendMir.StopTurn.exit user input slice (fresh w v) (queue (items (tasks xs)) (items (tasks ys))) (boxes count rows n) k
+        (rw (values xs,values ys) refl) (boxes_value user count rows n h) vk code small p
+    step_job _ _ _ _ (fails_now w code text v small words p) xs ys slice k vk _ _ _ =
+      BendMir.StopTurn.fail user input slice (fresh w v) (queue (items (tasks xs)) (items (tasks ys))) (boxes count rows n) k
+        (rw (values xs,values ys) refl) (boxes_value user count rows n h) vk code text small words p
+    step_job fuel ih _ _ (sleeping w c ms x v small p cont) (_ ∷ _) ys slice k vk e enough safe = absurd (std.Bool.false≢true safe)
+    step_job fuel ih _ _ (sleeping w c ms x v small p cont) [] (y ∷ ys) slice k vk e enough safe = absurd (nonempty y ys [] ms fuel slice x safe)
+    step_job fuel ih _ _ (sleeping w c ms x v small p cont) [] [] slice k vk e enough safe =
+      BendMir.Solo.pause user input (boxes count rows n) (boxes_value user count rows n h) (fifo input n fuel [ x ] (quantum (quantum slice))) slice w k ms c small v vk p
+        (λ r. let a : Work = record { work = BendMir.Solo.restored c r; tree = x; job = cont r; } in
+          ih [ a ] [] (quantum (quantum slice)) (BendMir.Solo.extend (BendMir.Solo.extend k)) refl (extend (BendMir.Solo.extend k) (extend k e)) (omega only enough) safe)
+    step_job fuel ih _ _ (writes w cb fd data0 x y v vc ok call cont) xs ys zero k vk e enough safe =
+      let u = tasks xs in let z = tasks ys in let t = boxes count rows n in let vt = boxes_value user count rows n h in
+      let q = output fd data0 in let m = zero in
+      regular_turn user input m (one "RunTask" w) u z t k q cb
+        (λ r. fifo input n fuel (line xs ys ++ [ cond (eqb r.error 0) x y ]) 63)
+        (values xs) (values ys) vt vc (launch user m (fresh w v) u z t k (fields q) cb vc (values xs) (values ys) vt vk call) ok (λ _. (refl,refl))
+        (λ r events legal _. let j = cond (eqb r.error 0) x y in
+          let a : Work = record { work = box (BendMir.RunCall.task (saved cb) (boxed r)); tree = j; job = cont input r events legal; } in
+          rw (normal (tasks xs) (tasks ys) m fd data0,append (names xs) (names (rev ys [])) [ j ],← snoc ys [ a ])
+            (ih xs (a ∷ ys) 63 (eta (eta (eta k))) refl (extend k e) (omega only (enough,within (eqb r.error 0) x y)) (rw (snoc ys [ a ],← append (names xs) (names (rev ys [])) [ j ]) (pick (λ t0. eligible fuel (line xs ys ++ [ t0 ]) 63) (eqb r.error 0) x y safe))))
+    step_job fuel ih _ _ (writes w cb fd data0 x y v vc ok call cont) xs ys (suc slice) k vk e enough safe =
+      let u = tasks xs in let z = tasks ys in let t = boxes count rows n in let vt = boxes_value user count rows n h in
+      let q = output fd data0 in let m = suc slice in
+      regular_turn user input m (one "RunTask" w) u z t k q cb
+        (λ r. fifo input n fuel (cond (eqb r.error 0) x y ∷ line xs ys) slice)
+        (values xs) (values ys) vt vc (launch user m (fresh w v) u z t k (fields q) cb vc (values xs) (values ys) vt vk call) ok (λ _. (refl,refl))
+        (λ r events legal _. let j = cond (eqb r.error 0) x y in
+          let a : Work = record { work = box (BendMir.RunCall.task (saved cb) (boxed r)); tree = j; job = cont input r events legal; } in
+          rw (normal (tasks xs) (tasks ys) m fd data0)
+            (ih (a ∷ xs) ys slice (eta (eta (eta k))) refl (extend k e) (omega only (enough,within (eqb r.error 0) x y)) (pick (λ t0. eligible fuel (t0 ∷ line xs ys) slice) (eqb r.error 0) x y safe)))
+    step_job fuel ih _ _ (splits w c p i j v vc vp branch0 child parent) xs ys zero k vk e enough safe =
+      let a : Work = record { work = box (task c); tree = i; job = child; } in
+      let b : Work = record { work = box (box (task p)); tree = j; job = parent; } in
+      prepend input (book user) (argument (book user) once (ref "io.finish") refl refl
+        (step_fork user zero (one "RunTask" w) c p (tasks xs) (tasks ys) (boxes count rows n) k (rw (v) refl) vc vp (values xs) (values ys)
+          (boxes_value user count rows n h) vk (observed user (fresh w v) branch0))) (rw (append (names xs) (names (rev ys [])) [ i,j ],← snoc ys [ a,b ])
+            (ih xs (b ∷ a ∷ ys) 63 (eta (eta (eta k))) refl (extend k e) (omega only enough) (rw (snoc ys [ a,b ],← append (names xs) (names (rev ys [])) [ i,j ]) safe)))
+    step_job fuel ih _ _ (splits w c p i j v vc vp branch0 child parent) xs ys (suc slice) k vk e enough safe =
+      let a : Work = record { work = box (task c); tree = i; job = child; } in
+      let b : Work = record { work = box (box (task p)); tree = j; job = parent; } in
+      prepend input (book user) (argument (book user) once (ref "io.finish") refl refl
+        (step_fork user (suc slice) (one "RunTask" w) c p (tasks xs) (tasks ys) (boxes count rows n) k (rw (v) refl) vc vp (values xs) (values ys)
+          (boxes_value user count rows n h) vk (observed user (fresh w v) branch0))) (rw (append (names xs) (names (rev ys [])) [ i ],← snoc ys [ a ])
+            (ih (b ∷ xs) (a ∷ ys) slice (eta (eta (eta k))) refl (extend k e) (omega only enough) (rw (snoc ys [ a ],← append (names xs) (names (rev ys [])) [ i ]) safe)))
+
+    take_job : (fuel : ℕ) → ((m : ℕ) → suc m ≡ fuel → Rest m) → (x : Work) (xs ys : List Work) (slice : ℕ) (k : Term)
+        → is_value (book user) k ≡ true → Emit k → weight (x ∷ xs) + weight ys ≤ fuel
+        → Matches (running slice (tasks (x ∷ xs)) (tasks ys) (boxes count rows n)) k fuel (line (x ∷ xs) ys) slice
+    take_job zero _ x xs ys slice k v p small = absurd (omega only (positive x.tree,small))
+    take_job (suc fuel) ih x xs ys slice k v p small = step_job fuel (ih fuel refl) x.work x.tree x.job xs ys slice k v p small
+
+    forward : (fuel : ℕ) → ((m : ℕ) → suc m ≡ fuel → Rest m) → (xs : List Work) (slice : ℕ) (k : Term)
+        → is_value (book user) k ≡ true → Emit k → weight xs ≤ fuel
+        → Matches (three "DriverSlice" (width slice) (take (tasks xs) []) (boxes count rows n)) k fuel (names xs) slice
+    forward zero _ [] slice k v p _ = λ _. empty slice input count rows n h k v p
+    forward (suc _) _ [] slice k v p _ = λ _. empty slice input count rows n h k v p
+    forward fuel ih (x ∷ xs) slice k v p small = rw (← right (names (x ∷ xs))) (take_job fuel ih x xs [] slice k v p (omega only small))
+
+    drain_step : (fuel : ℕ) → ((m : ℕ) → suc m ≡ fuel → Rest m) → Rest fuel
+    drain_step fuel ih [] ys slice k v p small = rw (reversed ys []) (forward fuel ih (rev ys []) slice k v p (omega only (small,cost_rev ys [])))
+    drain_step fuel ih (x ∷ xs) ys slice k v p small = take_job fuel ih x xs ys slice k v p small
+
+    drain : (fuel : ℕ) → Rest fuel
+    drain zero = drain_step zero (λ m eq. absurd (omega only eq))
+    drain (suc fuel) = drain_step (suc fuel) (λ m eq. std.Path.subst Rest (let same : fuel ≡ m = omega only eq in same) (drain fuel))
+
+    pub terminate : (xs ys : List Work) (slice : ℕ) → eligible (weight xs + weight ys) (line xs ys) slice ≡ true → Implements input (book user)
+        (finish (drive (running slice (tasks xs) (tasks ys) (boxes count rows n)) (ref "io.emit"))) (fifo input n (weight xs + weight ys) (line xs ys) slice)
+    terminate xs ys slice = drain (weight xs + weight ys) xs ys slice (ref "io.emit") refl (done _) omega
+
+abbrev pub main : Term
+main = lam erased (lam once (execute (ref "main") (lam once (app once (var 1) token))))
+
+abbrev pub start : Term
+start = finish (execute (app once (ref "io.schedule") main) (ref "io.emit"))
+
+pub scheduled : (user : Book) (input : Inputs) (tree : Tree) → eligible (cost tree) [ tree ] 63 ≡ true → Job user (box main) tree
+    → get (book user) "io.start" ≡ some start → Implements input (book user) (ref "io.start") (model input tree)
+scheduled user input tree safe job entry = let bk = book user in
+  let x : Work user = record { work = box main; tree = tree; job = job; } in
+  prepend input bk (BendMir.Bend.step _ _ _ (calls "io.start" [] start start entry refl refl)
+    (argument bk once (ref "io.finish") refl refl
+      (called bk "io.schedule" _ refl (another once _ main _ _ refl refl (done _) (unused (ref "Unit") _ _
+        (another once _ (ref "io.emit") _ _ refl refl (done _) no_more))) refl refl (done _))))
+    (drain user input 0 [] 0 refl (cost tree) [ x ] [] 63 (eta (ref "io.emit")) refl (unwrap user (ref "io.emit")) omega safe)

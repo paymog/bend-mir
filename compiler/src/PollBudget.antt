@@ -1,0 +1,165 @@
+from BendMir.Callback use op
+from BendMir.Declarations use evidence, extract
+from BendMir.Scope use closed
+from BendMir.Source use Runtime, runtime, Source, executions, ask, exit
+from RattleMachine.Machine use State, Starts, Steps, halted, aborted
+from RattleLanguage.Syntax use AbortKind
+from RattleGuarantees.Guarantee use main_call
+from RattleDenotation.Platform use Event
+-- A compiled zero-timeout poll returns 37 after every Linux reply, including EINTR.
+from BendMir.Startup use Paid, BeforeIO, paid_image, paid_run
+from BendMir.Paths use initial, Good, Startup
+from Rattle.linux.specs.Settings use inputs_of
+from X86User.Linux.Execve.Loaded use Launch
+from Prim.Native.String use String
+from Prim.Native.Nat use zero, suc, ℕ, ◌*◌, ◌%◌, ◌+◌, ◌-◌, ◌≤◌
+from BendMir.Behaves use request_term, exit_term, poll_one, Runs, reply_term, does
+use BendMir.Behaves
+from BendMir.Bend use Book, lam, once, ref, calls, applies, step, done
+from BendMir.Values use reply_is_value
+from BendMir.Executable use executable_is_right
+from Rattle.link.specs.Loading use file_of
+from Rattle.linux.specs.Claim use MeetsClaim
+from RattleGuarantees.Crates use link
+from RattleLanguage.Target use x86_64
+from RattleLinux.SystemCalls use linux_calls
+from RattleMini.Linker.Directory use Hints
+from RattleMini.Program use usual_config
+from RattleMiniProof.Link.Claim use file_from
+from RattleMiniProof.Theorem use AreComputed
+from BendMir.Effects use with_base
+from BendMir.Emit use source_of, limits, crate_of, Routine, transfers_of, slots_of, routines_of, first_space, all_labels, cases_of, known_labels, main_from, main_of
+from BendMir.Resources use Budget, compiled_io, loaded
+from BendMir.Inputs use HasInputs
+from BendMir.Loop use leaving
+from BendMir.Lowered use Does
+from RattleDenotation.Expressions use Locals
+from RattleLanguage.Types use Declarations
+from RattleMemory.Memory use Block
+from RattleLinuxInputs.Inputs use Inputs, are_possible
+from std.List use List, [], ◌∷◌
+from std.Option use none, some
+from RattleIntegers.Integer use ℤ, pos, negsuc
+from BendMir.Acts use Updated, Gives, word_of
+from BendMir.Registers use Cases, Memory, change, Request
+from native.Bool use eqb, ltb
+use native.Bool
+from std.Bool use Bool, cond, true, false
+from std.Logic use inr, inl, ◌⊎◌
+from std.Path use refl, ◌≡◌
+
+abbrev query : BendMir.Behaves.Request
+query = record { job = poll_one; a = 0; b = 0; c = 1; d = 0; bytes = [] }
+
+abbrev user : Book
+user = [ ("io.start", request_term query (lam once (exit_term 37))) ]
+abbrev app : Book
+app = with_base user
+abbrev cap : ℕ
+cap = 16777216
+abbrev procs : List Routine
+procs = routines_of app "io.start"
+abbrev names : List String
+names = all_labels procs known_labels
+abbrev code : Cases
+code = cases_of names procs cap
+
+pub accepted : main_from app procs cap ≡ some (main_of names procs cap)
+accepted = refl
+
+abbrev types : Book
+types = [ ("io.start", op) ]
+
+pub typed : Runtime app
+typed =
+    let c = closed app refl in
+    let rows = extract (evidence app types c 160) refl in
+    runtime user [] types c refl refl rows.0 rows.1
+
+pub source : (input : Inputs) → Source input app none (ref "io.start")
+source input =
+    let k = lam once (exit_term 37) in
+    let t = request_term query k in
+    ask (ref "io.start") query k refl refl (step _ _ _ (calls "io.start" [] t t refl refl refl) (done t))
+      λ r events reply. exit _ 37 (omega)
+        (step _ _ _ (applies once once (exit_term 37) (reply_term r) (reply_is_value app r) refl) (done (exit_term 37)))
+
+pub runs : (input : Inputs) → are_possible input ≡ true → Runs input app (ref "io.start")
+runs input _ = executions input app typed (source input)
+
+pub executable : (hints : Hints) (pieces : List (List ℕ))
+    → AreComputed (source_of (main_of names procs cap)) [] hints pieces
+    → MeetsClaim usual_config (link x86_64 limits linux_calls [ crate_of (main_of names procs cap) ]) 0
+        (does app (ref "io.start") runs) (file_of (file_from pieces))
+executable = executable_is_right user "io.start" cap (main_of names procs cap) accepted runs
+
+preserved : (m m' : Memory) (received : List (List ℕ)) → Updated Request.poll_one m m' 8 8 received
+    → m' ≡ change m 1 (m' 1)
+preserved m m' received changed = λ i j. same j (eqb j 1) refl i
+  where
+    same : (j : ℕ) (b : Bool) → eqb j 1 ≡ b → m' j ≡ cond b (m' 1) (m j)
+    same j true is = let at = (native.Bool.eqb-eq-true_iff j 1).0 is in λ i. m' (at i)
+    same j false is = changed.0 j (inr (side j ((native.Bool.eqb-eq-false_iff j 1).0 is)))
+      where
+        side : (j : ℕ) → (j ≡ 1 → ⊥) → (8 * j + 8 ≤ 8) ⊎ (16 ≤ 8 * j)
+        side zero _ = inl (omega)
+        side (suc zero) never = absurd (never refl)
+        side (suc (suc j)) _ = inr (omega)
+
+branches : (b : Bool) {X Y : Type 0} → (b ≡ true → X) → (b ≡ false → Y) → cond b X Y
+branches true first _ = first refl
+branches false _ second = second refl
+
+not_zero : (value : ℤ) (given : List (List ℕ)) → Gives Request.poll_one 8 given value
+    → ltb 18446744073709547520 (word_of value) ≡ true
+    → eqb ((0 + (18446744073709551616 - word_of value)) % 18446744073709551616) 0 ≡ true → ⊥
+not_zero (pos n) given low high _ = let big = (native.Bool.ltb-eq-true_iff _ _).0 high in omega only (low, big)
+not_zero (negsuc n) given low _ is = let zero_ = (native.Bool.eqb-eq-true_iff _ _).0 is in omega only (low, zero_)
+
+pub bounded : (input : Inputs) (most : ℕ) → Budget (first_space cap + 64) (cap - 8) cap input (Good Unit (λ _ s _. s ≡ 37)) most code 32
+bounded input most =
+    ((omega), ((omega), ((omega), ((omega), ((omega), ((omega), ((omega), ((omega),
+    ((omega), ((omega), ((omega), ((omega), ((omega), ((omega), ((omega), ((omega),
+    ((omega), ((omega), ((omega), ((omega), ((omega), ((omega), ((omega), ((omega),
+    ((omega), ((omega), ((omega), ((omega), ((omega), ((omega), ((omega), ((omega),
+    ((refl, (omega), refl), (37, [], λ _. refl), λ received result m' ok _ changed _.
+      ((37, [], λ _. refl), rw (preserved _ _ received changed)
+        (branches (ltb 18446744073709547520 (word_of result))
+          (λ high. branches (eqb ((0 + (18446744073709551616 - word_of result)) % 18446744073709551616) 0)
+            (λ zero_. absurd (not_zero result received ok high zero_))
+            (λ _. ((omega), ((omega), ((omega), ((omega), ((omega), ((omega), ((omega), ((omega), ((omega), ((omega), λ _. refl))))))))))))
+          (λ _. ((omega), ((omega), ((omega), ((omega), ((omega), ((omega), ((omega), ((omega), ((omega), ((omega), λ _. refl))))))))))))))))))))))))))))))))))))))))))))))
+
+pub poll_body : (declarations : Declarations) (input : Inputs) (most : ℕ) (statics : List Block)
+    (known : HasInputs statics input) (l : Locals)
+    → Does declarations (transfers_of procs) (slots_of procs) cap input (Good Unit (λ _ s _. s ≡ 37)) most statics ⊥
+        (main_of names procs cap).body l
+        (leaving declarations (transfers_of procs) (slots_of procs) cap input (Good Unit (λ _ s _. s ≡ 37)) most statics ⊥ known code) initial []
+poll_body declarations input most statics known l =
+    compiled_io (first_space cap + 64) (cap - 8) cap input (Good Unit (λ _ s _. s ≡ 37)) most app "io.start" 32
+      refl refl (bounded input most) declarations statics known l
+
+mod _ (input : Inputs) where
+  abbrev program : RattleDenotation.Program.Program
+  program = loaded app "io.start" cap input
+
+  pub paid : Paid app "io.start" cap input
+  paid = record {
+    ceiling = first_space cap + 64;
+    floor = cap - 8;
+    turns = 32;
+    result = λ status _. status ≡ 37;
+    example = (37, [], refl);
+    checked = bounded input;
+  }
+
+  pub poll_exhaustion : are_possible input ≡ true
+      → (start : State) (reason : AbortKind) (trace : List Event) → Starts program (main_call 0) start
+      → Steps program start (halted (aborted reason) trace) → Startup cap reason trace
+  poll_exhaustion = paid_run app "io.start" cap (main_of names procs cap) accepted input paid
+
+pub no_late_overflow : (hints : Hints) (pieces : List (List ℕ))
+    → (computed : AreComputed (source_of (main_of names procs cap)) [] hints pieces) (launch : Launch)
+    → BeforeIO app "io.start" cap (main_of names procs cap) accepted (executable hints pieces computed) launch
+no_late_overflow hints pieces computed launch =
+    paid_image app "io.start" cap (main_of names procs cap) accepted (executable hints pieces computed) launch (paid (inputs_of launch))

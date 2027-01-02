@@ -1,0 +1,44 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from BendMir.Bend use Term, lab, once, tup
+from BendMir.Bits use is_bits, power, to_bits, worth, worth_small
+from BendMir.Operators use a_nat, a_u32
+from BendMir.Recognize use amount, is_shape, u32_has_shape
+from BendMir.Words use bit, unit, width, word_of
+from native.List use length
+from std.Bool use Bool, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub data WordValue : ℕ → Term → Type 0 where
+  nil : WordValue 0 (tup once (lab "WNil") unit)
+  con : {n : ℕ} {w : Term} (b : Bool) → WordValue n w →
+      WordValue (suc n) (tup once (lab "WCon") (tup once (bit b) (tup once w unit)))
+
+pub word_bits : {n : ℕ} {w : Term} → WordValue n w →
+    (xs : List Bool) × (length xs ≡ n) × (w ≡ word_of xs)
+word_bits nil = ([], refl, refl)
+word_bits (con b rest) =
+    let xs = word_bits rest in
+    (b ∷ xs.0, ap suc xs.1, ap (λ t. tup once (lab "WCon") (tup once (bit b) (tup once t unit))) xs.2)
+
+pub word_number : {n : ℕ} {w : Term} → WordValue n w →
+    (v : ℕ) × (v < power n) × (w ≡ word_of (to_bits n v))
+word_number {n = n} value =
+    let xs = word_bits value in
+    (worth xs.0, subst (λ k. worth xs.0 < power k) xs.1 (worth_small xs.0),
+      xs.2 ∙ ap word_of (is_bits n (worth xs.0) xs.0 xs.1 refl))
+
+pub word_has_shape : {w : Term} → WordValue 32 w →
+    is_shape a_u32 (tup once (lab "U32") (tup once w unit)) ≡ true
+word_has_shape value =
+    let v = word_number value in
+    subst (λ t. is_shape a_u32 (tup once (lab "U32") (tup once t unit)) ≡ true)
+      (sym v.2) (u32_has_shape v.0 v.1)
+
+pub width_amount : (n : ℕ) → amount a_nat (width n) ≡ n
+width_amount zero = refl
+width_amount (suc n) = ap suc (width_amount n)
+
+pub width_has_shape : (n : ℕ) → is_shape a_nat (width n) ≡ true
+width_has_shape zero = refl
+width_has_shape (suc n) = ap (λ b. b && true) (width_has_shape n)

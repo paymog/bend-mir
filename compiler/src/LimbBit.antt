@@ -1,0 +1,101 @@
+from Prim.Native.Nat use ℕ, ◌<◌, ◌+◌, ◌*◌, ◌%◌, ◌/◌
+from Prim.Native.String use String
+from BendMir.Bend use Book, Evaluates, Term, app, bound, done, in_let, lett, lets, many, once, ref, step, substitute
+from BendMir.Base use base
+from BendMir.Calls use and_then, another, called, no_more
+from BendMir.Carry use stable
+from BendMir.Division use div_u32
+from BendMir.Effects use with_base
+from BendMir.Extension use Extends, extended
+from BendMir.LimbBook use body, limbs
+from BendMir.LimbCalls use masked
+from BendMir.LimbCorrect use linked
+from BendMir.LimbOrder use compare
+from BendMir.LimbScale use scale_run
+from BendMir.LimbSub use minus
+from BendMir.LimbValues use arg, copyable, encode, value
+from BendMir.Naturals use couple, coupled, order_term
+from BendMir.Numbers use add_u32, same_number, u32_argument, u32_term, up_u32, zero_u32
+from BendMir.Radix use Canonical, magnitude, scale_add, scale_add_exact
+from BendMir.RadixBorrow use cmp, cmp_exact, compare_cases
+from BendMir.RadixDivide use bit_bounds
+from BendMir.RadixLong use bit, take
+from BendMir.Registers use modulus
+from BendMir.WordTests use basic
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use refl
+
+abbrev pub digit : ℕ × List ℕ → Term
+digit wr = couple (u32_term wr.0) (encode wr.1)
+
+mod _ (user : Book) where
+  abbrev pub shared : Extends (with_base []) (linked user)
+  shared = extended [] (limbs ++ user)
+  abbrev pub core : Extends base (linked user)
+  core = basic (linked user) shared
+
+  pub bind : (f : Term) (r : List ℕ) {x y : Term} → Evaluates (linked user) x (encode r)
+      → Evaluates (linked user) (substitute (bound [ encode r ]) f) y
+      → Evaluates (linked user) (lett many x f) y
+  bind f r h p = and_then (linked user) (under f h)
+      (step _ _ _ (lets many (encode r) f (value (linked user) r) (copyable r)) p)
+    where
+      under : (t : Term) {a b : Term} → Evaluates (linked user) a b → Evaluates (linked user) (lett many a t) (lett many b t)
+      under t (done _) = done _
+      under t (step x z _ one rest) = step _ _ _ (in_let many x z t refl one) (under t rest)
+
+  abbrev Choose : Term → Term → ℕ → List ℕ → List ℕ → String → Type 0
+  Choose t x a r d o = Evaluates (linked user) t (order_term o) → Evaluates (linked user) x (u32_term a) →
+      Evaluates (linked user) (app once (app once (app once (app once (ref "big.take__bit") t) x) (encode r)) (encode d))
+        (digit (take o a r d))
+
+  choose : (x : Term) (a : ℕ) (r d : List ℕ) → a + 1 < 65536 → Canonical r → Canonical d
+      → Choose (app once (app once (ref "big.cmp") (encode r)) (encode d)) x a r d (cmp r d)
+  choose x a r d ha hr hd =
+      let t = app once (app once (ref "big.cmp") (encode r)) (encode d) in
+      rw (cmp_exact r d hr hd) (compare_cases (magnitude r) (magnitude d) (Choose t x a r d)
+        (λ _ o u. called (linked user) "big.take__bit" (body "big.take__bit") refl
+          (another once _ (order_term "LT") _ _ refl refl o (u32_argument (linked user) core once a refl u
+            (arg (linked user) r (done _) (arg (linked user) d (done _) no_more)))) refl refl
+          (done _))
+        (λ _ o u. called (linked user) "big.take__bit" (body "big.take__bit") refl
+          (another once _ (order_term "EQ") _ _ refl refl o (u32_argument (linked user) core once a refl u
+            (arg (linked user) r (done _) (arg (linked user) d (done _) no_more)))) refl refl
+          (coupled (linked user) core (u32_term (a + 1)) (encode (BendMir.RadixBorrow.borrow r d 0)) refl
+            (same_number (linked user) core {m = (a + 1) % modulus} omega
+              (add_u32 (linked user) core once once a 1 refl refl omega omega (done _)
+                (called (linked user) "U32.lit1" _ refl no_more refl refl (done _))))
+            (minus (linked user) shared refl refl refl refl refl r d 0 hr hd omega (done _) (done _) (zero_u32 (linked user) core))))
+        (λ _ o u. called (linked user) "big.take__bit" (body "big.take__bit") refl
+          (another once _ (order_term "GT") _ _ refl refl o (u32_argument (linked user) core once a refl u
+            (arg (linked user) r (done _) (arg (linked user) d (done _) no_more)))) refl refl
+          (coupled (linked user) core (u32_term (a + 1)) (encode (BendMir.RadixBorrow.borrow r d 0)) refl
+            (same_number (linked user) core {m = (a + 1) % modulus} omega
+              (add_u32 (linked user) core once once a 1 refl refl omega omega (done _)
+                (called (linked user) "U32.lit1" _ refl no_more refl refl (done _))))
+            (minus (linked user) shared refl refl refl refl refl r d 0 hr hd omega (done _) (done _) (zero_u32 (linked user) core)))))
+
+  pub run : (w : ℕ) (r d : List ℕ) {x : Term}
+      → w < 65536 → Canonical r → Canonical d → magnitude r < magnitude d
+      → Evaluates (linked user) x (digit (w,r))
+      → Evaluates (linked user) (app many (app once (ref "big.div__bit") x) (encode d)) (digit (bit (w,r) d))
+  run w r d hw hr hd hlt x =
+    let n = scale_add r [] 2 (w / 32768) in
+    let h = bit_bounds w (magnitude r) (magnitude d) hw hlt in
+    let hn = scale_add_exact r [] 2 (w / 32768) hr tt omega omega (omega only h.0) in
+    called (linked user) "big.div__bit" (body "big.div__bit") refl
+      (another once _ (digit (w,r)) _ _ refl (rw (value (linked user) r) refl) x
+        (another many _ (encode d) _ _ refl (value (linked user) d) (done _) no_more))
+      refl (rw (copyable d) refl)
+      (rw (copyable d) (bind _ n
+        (scale_run (linked user) shared refl refl refl r [] 2 (w / 32768) hr tt omega (omega only h.0)
+          (done _) (done _) (called (linked user) "U32.lit2" _ refl no_more refl refl (done _))
+          (div_u32 (linked user) core once once w 32768 refl refl omega omega (done _)
+            (called (linked user) "U32.lit32768" _ refl no_more refl refl (done _))))
+        (rw (stable d (bound [ encode n ]))
+          (choose (app once (app once (ref "U32.and") (app once (ref "U32.shl") (u32_term w))) (ref "U32.lit65535"))
+            ((2 * w) % 65536) n d h.2 hn.0 hd
+            (compare (linked user) shared refl refl n d hn.0 hd (done _) (done _))
+            (masked (linked user) shared refl (2 * w) h.1
+              (same_number (linked user) core {m = (w + w) % modulus} omega
+                (up_u32 (linked user) core once w refl omega (done _))))))))

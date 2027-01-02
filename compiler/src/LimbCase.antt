@@ -1,0 +1,96 @@
+from Prim.Native.Nat use ℕ, zero, suc, ◌-◌
+from Prim.Native.String use String
+from BendMir.Bend use Book, Term, Evaluates, Quantity, many, mat, prj, efq, app, erased, lam, once, ref, rename, substitute, bound, under, done, applies, lab, tup, walk, reaches, get
+from BendMir.Calls use called, another, unused, no_more, argument, and_then, by_step
+from BendMir.Extension use extended
+from BendMir.LimbBook use limbs
+from BendMir.LimbCorrect use linked
+from BendMir.LimbSub use pred
+from BendMir.LimbValues use arg, encode, value
+from BendMir.Radix use Represents
+from BendMir.RadixBorrow use decrement, pred_exact
+from BendMir.Substitution use one_after, substitute_renamed
+from BendMir.Utf8 use book, core
+from BendMir.Words use unit, width
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use some
+from std.Path use refl, subst, ◌∙◌, ◌≡◌
+
+abbrev pub pick : {A : Type 0} → ℕ → A → A → A
+pick zero z _ = z
+pick (suc _) _ s = s
+
+abbrev pub inspect : Term → Term → Term → Term → Term
+inspect a x z s = app once (app once (app once (app erased (ref "big.inspect") a) x) (lam once (rename suc z))) (lam once s)
+
+abbrev pub previous : ℕ → ℕ
+previous n = n - 1
+
+abbrev pub branch : List Term → ℕ → Term → Term → Term
+branch env n z s = pick n (substitute (bound env) z) (substitute (bound (width (previous n) ∷ env)) s)
+
+abbrev pub arms : Quantity → Term → Term → Term
+arms q z s = prj (mat "Zero" (mat "()" z efq) (mat "Succ" (prj (lam q (mat "()" s efq))) efq))
+
+abbrev pub leaf : ℕ → Term → Term → BendMir.Bend.Outcome
+leaf zero z s = walk z [] []
+leaf (suc n) z s = walk s [ width n ] []
+
+reduce : (q : Quantity) (n : ℕ) (z s : Term) → BendMir.Bend.live q ≡ std.Bool.true →
+    walk (arms q z s) [] [ (once,width n) ] ≡ leaf n z s
+reduce _ zero _ _ _ = refl
+reduce once (suc n) z s h = refl
+reduce many (suc n) z s h = rw (BendMir.Words.data_width n) refl
+reduce erased (suc n) z s h = absurd (std.Bool.false≢true h)
+
+mod _ (user : Book) where
+  abbrev pub Cases : String → List Term → Term → Term → Type 0
+  Cases k env z s = (q : Quantity) × (u v : Term) × (get (book user) k ≡ some (arms q u v)) ×
+    (BendMir.Bend.live q ≡ std.Bool.true) × (BendMir.Bend.is_value (book user) (ref k) ≡ std.Bool.true) ×
+    (leaf 0 u v ≡ reaches (branch env 0 z s)) × ((j : ℕ) → leaf (suc j) u v ≡ reaches (substitute (bound (width j ∷ env)) s))
+
+  select_leaf : (n : ℕ) (env : List Term) (u v z s : Term) → (leaf 0 u v ≡ reaches (branch env 0 z s)) →
+      ((j : ℕ) → leaf (suc j) u v ≡ reaches (substitute (bound (width j ∷ env)) s)) → leaf n u v ≡ reaches (branch env n z s)
+  select_leaf zero _ _ _ _ _ p _ = p
+  select_leaf (suc n) _ _ _ _ _ _ r = let h : previous (suc n) ≡ n = omega in rw (h) (r n)
+
+  pub source : (k : String) (env : List Term) (n : ℕ) (z s : Term) {x : Term} → Cases k env z s →
+      Evaluates (book user) x (width n) → Evaluates (book user) (app once (ref k) x) (branch env n z s)
+  source k env n z s (q,u,y,h,l,v,left,right) p = and_then (book user) (argument (book user) once (ref k) v refl p)
+    (by_step (book user) (BendMir.Bend.calls k [ (once,width n) ] (arms q u y) _ h (rw (BendMir.Words.value_width (book user) (core user) n) refl) (reduce q n u y l ∙ select_leaf n env u y z s left right)) (done _))
+
+  abbrev pub selected : List Term → List ℕ → Term → Term → Term
+  selected vals [] z s = substitute (bound vals) z
+  selected vals (a ∷ xs) z s = substitute (bound (encode (decrement (a ∷ xs)) ∷ vals)) s
+
+  pub target : (vals : List Term) (xs : List ℕ) (a : String) (x z s : Term) → BendMir.Radix.Canonical xs →
+      Evaluates (linked user) (substitute (bound vals) x) (encode xs) →
+      Evaluates (linked user) (substitute (bound vals) (inspect (ref a) x z s)) (selected vals xs z s)
+  target vals [] a x z s hx p = let bk = linked user in
+    called bk "big.inspect" _ refl (unused (ref a) _ _ (arg bk [] p (another once _ (lam once (substitute (under (bound vals)) (rename suc z))) _ _ refl refl (done _)
+      (another once _ (lam once (substitute (under (bound vals)) s)) _ _ refl refl (done _) no_more)))) refl refl
+      (by_step bk (applies once once _ (tup once (lab "Unit") unit) refl refl)
+        (rw (one_after (tup once (lab "Unit") unit) vals (rename suc z),substitute_renamed (bound (tup once (lab "Unit") unit ∷ vals)) suc z) (done _)))
+  target vals (d ∷ ds) a x z s hx p = let bk = linked user in let xs = d ∷ ds in
+    called bk "big.inspect" _ refl (unused (ref a) _ _ (arg bk xs p (another once _ (lam once (substitute (under (bound vals)) (rename suc z))) _ _ refl refl (done _)
+      (another once _ (lam once (substitute (under (bound vals)) s)) _ _ refl refl (done _) no_more)))) refl refl
+      (and_then bk (argument bk once (lam once (substitute (under (bound vals)) s)) refl refl
+        (pred bk (extended [] (limbs ++ user)) refl refl refl refl refl xs hx (done _)))
+        (by_step bk (applies once once _ (encode (decrement xs)) (value bk (decrement xs)) refl)
+          (rw (one_after (encode (decrement xs)) vals s) (done _))))
+
+  pub choose : (P : Term → ℕ → Type 0) (vals : List Term) (xs : List ℕ) (n : ℕ) (z s : Term) (a b : ℕ) → Represents xs n
+      → P (substitute (bound vals) z) a
+      → ((ys : List ℕ) → Represents ys (n - 1) → P (substitute (bound (encode ys ∷ vals)) s) b)
+      → P (selected vals xs z s) (pick n a b)
+  choose P vals [] zero z s a b r p q = p
+  choose P vals [] (suc n) z s a b r p q = absurd (omega only r.1)
+  choose P vals (x ∷ xs) zero z s a b r p q = absurd (omega only (r.0.2,r.1))
+  choose P vals (x ∷ xs) (suc n) z s a b r p q = q (decrement (x ∷ xs))
+    (subst (λ m. Represents (decrement (x ∷ xs)) (m - 1)) r.1 (pred_exact (x ∷ xs) r.0))
+
+pub choose_source : (P : Term → ℕ → Type 0) (env : List Term) (n : ℕ) (z s : Term) (a b : ℕ)
+    → P (substitute (bound env) z) a → P (substitute (bound (width (n - 1) ∷ env)) s) b
+    → P (branch env n z s) (pick n a b)
+choose_source P env zero z s a b p q = p
+choose_source P env (suc n) z s a b p q = q

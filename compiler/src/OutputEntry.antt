@@ -1,0 +1,160 @@
+from Prim.Native.Nat use ℕ, suc, ◌<◌
+from Prim.Native.String use String
+from BendMir.Evaluator use find, settled, summary
+from BendMir.Utf8Text use text
+from BendMir.Bend use Book, Term, Evaluates, app, applies, bound, calls, done, erased, get, in_function, is_value, lam, once, ref, step, under, lab, tup, var
+from BendMir.Calls use first, second, another, argument, called, no_more, unused
+from BendMir.Diagnostic use Spells, validate, result, report, complete, die, read, text_of
+from BendMir.Numbers use zero_u32, u32_argument, u32_term
+from BendMir.Registers use modulus
+from BendMir.Utf8 use core
+from BendMir.Words use unit
+from BendMir.Parallel use Closed, ren_closed
+from BendMir.Print use eta, execute
+from BendMir.Semantics use Trace, Implements, end, prepend, finish as done_with
+from BendMir.Utf8 use book
+from BendMir.Utf8Text use Words, bytes
+from BendMir.WriteReply use finish, unwrap
+from BendMir.WriteTrace use token, output_trace, stdout, stderr, raw
+from RattleLinuxInputs.Inputs use Inputs
+from std.Bool use true
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+pub data Mode : Type 0 where
+  line raw_text error_line : Mode
+  diagnostic : Term → ℕ → Mode
+
+abbrev pub operation : Mode → Term
+operation line = ref "IO.print"
+operation raw_text = ref "IO.write"
+operation error_line = ref "IO.print__err"
+
+operation (diagnostic t _) = app once (app erased (ref "IO.die") (ref "Unit")) t
+
+abbrev pub start : Term
+start = finish (execute (ref "main") (ref "io.emit"))
+
+abbrev pub wrap : Term → Term
+wrap f = lam erased (lam once (app once (app erased f (var 1)) (lam once (app once (var 1) (var 0)))))
+
+abbrev pub bind : Term → Term → Term
+bind f g = app once (app once (app erased (app erased (ref "IO.bind") (ref "Unit")) (ref "Unit")) (wrap f)) (lam once (wrap g))
+
+abbrev pub pure : Term
+pure = app once (app erased (ref "IO.pure") (ref "Unit")) token
+
+closed_text : (ks : List String) → Closed (text_of ks)
+closed_text [] s = refl
+closed_text (k ∷ ks) s = rw (closed_text ks s) refl
+
+abbrev then_do : Term → Term → Term
+then_do g k = lam once (execute (app once (lam once (wrap g)) (var 0)) (eta k))
+
+abbrev pub plan : Inputs → Mode → List ℕ → Trace → Trace
+plan input line xs = output_trace input 1 (bytes xs [ 10 ])
+plan input raw_text xs = output_trace input 1 (bytes xs [])
+plan input error_line xs = output_trace input 2 (bytes xs [ 10 ])
+plan input (diagnostic _ n) xs = λ _. report input n xs
+
+mod _ (user : Book) where
+  abbrev pub Value : Term → Term → Type 0
+  Value t v = Closed t × Evaluates (book user) t v
+
+  pub replay : (fuel : ℕ) (t v : Term) → BendMir.Scope.scoped [] t ≡ true →
+      summary (book user) (find (book user) (λ _ _. std.Option.none) fuel t) ≡ some (v,[]) → Value t v
+  replay fuel t v c h = (BendMir.Scope.term_closed t c,(settled (book user) (find (book user) (λ _ _. std.Option.none) fuel t) v [] h tt).0)
+
+  pub letters : (ks : List String) (xs : List ℕ) → Spells user ks xs → Value (text_of ks) (text xs)
+  letters ks xs p = (closed_text ks,read user ks xs p)
+
+  pub check_status : (t k : Term) (n : ℕ) → BendMir.Bend.Evaluates (book user) t (u32_term n) → is_value (book user) k ≡ true
+      → BendMir.Bend.Evaluates (book user) (finish (execute (app once (ref "IO.exit") t) k)) (app once (ref "io.status") (u32_term n))
+  check_status t k n p v =
+      (called (book user) "io.finish" _ refl
+        (another once _ (BendMir.Behaves.exit_term n) _ _ refl refl
+          (called (book user) "IO.exit" _ refl (u32_argument (book user) (core user) once n refl p
+            (unused (ref "Unit") _ _ (another once _ k _ _ refl v (done _) no_more))) refl refl (done _)) no_more) refl refl (done _))
+
+mod _ (user : Book) (input : Inputs) where
+  abbrev pub Valid : Mode → Type 0
+  Valid (diagnostic t n) = (n < modulus) × Value user t (u32_term n)
+  Valid _ = Unit
+
+  pub normal : Implements input (book user) (finish (app once (ref "io.emit") token)) (done_with 0)
+  normal = end _ 0 omega
+      (called (book user) "io.finish" _ refl
+        (another once _ (tup once (lab "Emit") (tup once token unit)) _ _ refl refl
+          (called (book user) "io.emit" _ refl (another once _ token _ _ refl refl (done _) no_more) refl refl (done _)) no_more) refl refl
+        (second (book user) once (lab "Exit") refl (first (book user) once unit refl
+          (called (book user) "io.zero" _ refl no_more refl refl (zero_u32 (book user) (core user))))))
+
+  abbrev pub Run : Term → Trace → Type 1
+  Run f = Implements input (book user) (finish f)
+
+  abbrev pub Ready : Term → (Trace → Trace) → Type 1
+  Ready f a = Closed f × ((k : Term) (s : Trace) → Closed k → is_value (book user) k ≡ true → Run (app once k token) s → Run (execute f k) (a s))
+
+  pub simple : (m : Mode) (t : Term) (xs : List ℕ) → Valid m → Words xs → Value user t (text xs) → Ready (app once (operation m) t) (plan input m xs)
+  simple line t xs _ h p = (λ s. rw (p.0 s) refl, λ k _ _ v next. stdout user input xs k h v p.1 next)
+  simple raw_text t xs _ h p = (λ s. rw (p.0 s) refl, λ k _ _ v next. raw user input xs k h v p.1 next)
+  simple error_line t xs _ h p = (λ s. rw (p.0 s) refl, λ k _ _ v next. stderr user input xs k h v p.1 next)
+  simple (diagnostic x n) t xs (hn,g) h p = (λ s. rw (g.0 s,p.0 s) refl,
+      λ k _ _ v _. complete user input n xs hn h (die user (ref "Unit") (ref "Unit") n xs g.1 p.1 v))
+
+  pub computed : (t : Term) (n : ℕ) → n < modulus → Value user t (u32_term n) → Ready (app once (ref "IO.exit") t) (λ _. result input n)
+  computed t n h p = (λ s. rw (p.0 s) refl, λ k _ _ v _. prepend input (book user)
+      (check_status user t k n p.1 v) (validate user input n h))
+
+  pub returned : Ready pure (λ s. s)
+  returned = (λ _. refl, λ k _ _ v next. prepend input (book user)
+      (argument (book user) once (ref "io.finish") refl refl
+        (called (book user) "IO.pure" _ refl (unused (ref "Unit") _ _ (another once _ token _ _ refl refl (done _)
+          (unused (ref "Unit") _ _ (another once _ k _ _ refl v (done _) no_more)))) refl refl (done _))) next)
+
+  run_wrap : (f k : Term) {a : Trace → Trace} (s : Trace) → Ready f a → Closed k → is_value (book user) k ≡ true → Run (app once k token) s → Run (execute (wrap f) k) (a s)
+  run_wrap f k s (cf, run) ck v next = prepend input (book user)
+      (argument (book user) once (ref "io.finish") refl refl
+        (step _ _ _ (in_function once _ _ _ (applies erased erased _ _ refl refl))
+          (rw (cf (under (bound [ ref "Unit" ]))) (step _ _ _ (applies once once _ _ v refl)
+            (rw (cf (bound [ k ])) (done _))))))
+      (run (eta k) s (λ s. rw (ren_closed suc k ck, ck (under s)) refl) refl
+        (prepend input (book user) (argument (book user) once (ref "io.finish") refl refl (unwrap user k)) next))
+
+  pub sequence : {f g : Term} {a b : Trace → Trace} → Ready f a → Ready g b → Ready (bind f g) (λ s. a (b s))
+  sequence {f} {g} {a} {b} pf pg = (fixed, compose)
+    where
+      fixed : Closed (bind f g)
+      fixed s = rw (pf.0 (under (under s)), pg.0 (under (under (under s)))) refl
+      compose : (k : Term) (s : Trace) → Closed k → is_value (book user) k ≡ true → Run (app once k token) s → Run (execute (bind f g) k) (a (b s))
+      compose k s ck vk next =
+        let gf : Closed (wrap g) = λ s. rw (pg.0 (under (under s))) refl in
+        let ek : Closed (eta k) = λ s. rw (ren_closed suc k ck, ck (under s)) refl in
+        let tk : Closed (then_do g k) = λ s. rw (gf (under (under s)), ek (under s)) refl in
+        let later = run_wrap g (eta k) s pg ek refl
+              (prepend input (book user) (argument (book user) once (ref "io.finish") refl refl (unwrap user k)) next) in
+        let rest : Run (app once (then_do g k) token) (b s) = prepend input (book user)
+              (argument (book user) once (ref "io.finish") refl refl
+                (step _ _ _ (applies once once _ _ refl refl)
+                  (rw (gf (under (bound [ token ])), ek (bound [ token ]))
+                    (step _ _ _ (in_function once _ _ _ (in_function erased _ _ _ (applies once once _ _ refl refl)))
+                      (rw (gf (bound [ token ])) (done _)))))) later in
+        prepend input (book user) (argument (book user) once (ref "io.finish") refl refl
+          (called (book user) "IO.bind" _ refl
+            (unused (ref "Unit") _ _ (unused (ref "Unit") _ _
+              (another once _ (wrap f) _ _ refl refl (done _) (another once _ (lam once (wrap g)) _ _ refl refl (done _)
+                (unused (ref "Unit") _ _ (another once _ k _ _ refl vk (done _) no_more)))))) refl refl
+            (rw (ren_closed suc (lam once (wrap g)) (λ s. std.Path.ap (lam once) (gf (under s))), ren_closed suc k ck, ren_closed suc k ck) (done _))))
+          (run_wrap f (then_do g k) (b s) pf tk refl rest)
+
+  pub run : {f : Term} {a : Trace → Trace} → Ready f a → get (book user) "io.start" ≡ some start
+      → get (book user) "main" ≡ some (wrap f) → Implements input (book user) (ref "io.start") (a (done_with 0))
+  run {f} p entry main = prepend input (book user)
+      (step _ _ _ (calls "io.start" [] start start entry refl refl)
+        (argument (book user) once (ref "io.finish") refl refl
+          (step _ _ _ (calls "main" [ (erased, ref "Unit"), (once, ref "io.emit") ] (wrap f)
+             (execute f (eta (ref "io.emit"))) main refl
+             (rw (p.0 (bound [ ref "io.emit", ref "Unit" ])) refl)) (done _))))
+      (p.1 (eta (ref "io.emit")) (done_with 0) (λ _. refl) refl
+        (prepend input (book user) (argument (book user) once (ref "io.finish") refl refl (unwrap user (ref "io.emit"))) normal))

@@ -1,0 +1,90 @@
+from BendMir.Bend use
+    Argument, Book, Evaluates, Quantity, Step, Term, app, applies, are_values, calls, casts, done, hits, in_argument, in_first, in_left,
+    in_let, in_proof, in_right, is_value, lab, lett, lets, live, meets, min, misses, once, rwt, spine, splits, step, tup, unannotate
+from BendMir.Big use Big, Part, Meets, settled, partial, unfolds, annotated, pairs, applied, let_in, rewrites, least, alive, dead,
+    a_lam, a_prj, a_hit, a_miss, one_more, a_call, spine_joins, in_one, value_of_partial
+from BendMir.Calls use and_then, both, by_step, function, second
+from BendMir.Simulate use settled_value
+from std.Bool use cond, true, false, false≢true
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use refl, sym, subst, ◌≡◌
+
+mod _ (book : Book) where
+  pub lift : (f : Term → Term) → ((x y : Term) → Step book x y → Step book (f x) (f y)) → {x y : Term} →
+      Evaluates book x y → Evaluates book (f x) (f y)
+  lift f g (done _) = done _
+  lift f g (step x y z p e) = step _ _ _ (g x y p) (lift f g e)
+
+  abbrev Ready : Quantity → Term → Type 0
+  Ready q x = cond (live q) (is_value book x) true ≡ true
+
+  args : (f : Term) (xs : List Argument) (z : Argument) → is_value book (spine f xs) ≡ true → Ready z.0 z.1 →
+      are_values book (xs ++ [ z ]) ≡ true
+  args f [] z _ v = rw (v) refl
+  args f (a ∷ xs) z h v = let g = function_value (app a.0 f a.1) xs h in
+    rw ((both (cond (live a.0) (is_value book a.1) true) _ g).0,args (app a.0 f a.1) xs z h v) refl
+    where
+      function_value : (t : Term) (ys : List Argument) → is_value book (spine t ys) ≡ true → is_value book t ≡ true
+      function_value t [] p = p
+      function_value t (y ∷ ys) p = value_of_partial book false t y (both _ _ (function_value (app y.0 t y.1) ys p)).1
+
+  abbrev pub Returns : Term → Term → Type 0
+  Returns t v = Evaluates book t v × (is_value book v ≡ true)
+
+  mutual
+    pub small : {t v : Term} → Big book false t v → Returns t v
+    small (settled x h) = (done _,settled_value book x h)
+    small (partial _ h) = (done _,h)
+    small (unfolds k body r v h p e) = let g = small e in (by_step book (calls k [] body r h refl p) g.0,g.1)
+    small (annotated x t v e) = let g = small e in (by_step book (unannotate x t) g.0,g.1)
+    small (pairs q a b c d x y) = let g = part x in let r = small y in
+      (and_then book (g.1 (λ z. tup q z b) (λ v i j. in_first q i b j v)) (second book q c g.0 r.0),rw (g.0,r.1) refl)
+    small (applied q f x g y v e p m) = let a = small e in let b = part p in let c = meet m a.1 b.0 in
+      (and_then book (function book q x a.0) (and_then book (b.1 (app q g) (λ l i j. in_argument q g i j a.1 l)) c.0),c.1)
+    small (let_in q v f w u p h e) = let a = part p in let b = small e in
+      (and_then book (a.1 (λ x. lett q x f) (λ l i j. in_let q i j f l)) (by_step book (lets q w f a.0 h) b.0),b.1)
+    small (rewrites e p f v it g) = let a = small it in let b = small g in
+      (and_then book (lift (λ x. rwt x p f) (λ i j. in_proof i j p f) a.0) (by_step book (casts p f) b.0),b.1)
+    small (least a b i j x y l r) = let g = small x in let h = small y in
+      (and_then book (lift (λ t. min t b) (λ u v. in_left u b v) g.0) (and_then book (lift (min (lab i)) (λ u v. in_right (lab i) u v refl) h.0)
+        (by_step book (meets i j l r) (done _))),refl)
+
+    part : {q : Quantity} {x y : Term} → Part book false q x y → Ready q y ×
+      ((f : Term → Term) → (live q ≡ true → (a b : Term) → Step book a b → Step book (f a) (f b)) → Evaluates book (f x) (f y))
+    part (dead q x h) = (rw (h) refl,λ _ _. done _)
+    part (alive q x y l e) = let g = small e in (rw (l,g.1) refl,λ f h. lift f (h l) g.0)
+
+    meet : {q : Quantity} {f x v : Term} → Meets book false q f x v → is_value book f ≡ true → Ready q x → Returns (app q f x) v
+    meet (a_lam p q f y v h e) _ r = let g = small e in (by_step book (applies p q f y r h) g.0,g.1)
+    meet (a_prj q r h a b v l e) _ z = let g = small e in (by_step book (splits q r h a b l (rw (l) at z)) g.0,g.1)
+    meet (a_hit q j k h m v l eq e) _ _ = let g = small e in (by_step book (hits q j k h m l eq) g.0,g.1)
+    meet (a_miss q j k h m v l eq e) _ _ = let g = small e in (by_step book (misses q j k h m l eq) g.0,g.1)
+    meet (one_more q f x h) _ r = (done _,rw (r,h) refl)
+    meet (a_call q k xs y body r v h _ eq e) a b = let g = small e in
+      (subst (λ t. Evaluates book t v) (sym (spine_joins (BendMir.Bend.ref k) xs [ (q,y) ]))
+        (by_step book (calls k (xs ++ [ (q,y) ]) body r h (args (BendMir.Bend.ref k) xs (q,y) a b) eq) g.0),g.1)
+
+  abbrev pub Finishes : Term → Type 0
+  Finishes t = (v : Term) × Big book false t v
+
+  pub result : {x : Term} → Finishes x → (v : Term) × Returns x v
+  result h = (h.0,small h.1)
+
+  pub completed : {x v : Term} → Returns x v → Finishes x
+  completed {v = v} p = (v,in_one book false p.0 refl p.1)
+
+  argument : {x y : Term} → Part book false once x y → Big book false x y
+  argument (alive _ _ _ _ p) = p
+  argument (dead _ _ p) = absurd (false≢true (sym p))
+
+  pub strict : {f x v : Term} → Big book false (app once f x) v → Finishes x
+  strict (settled _ p) = absurd (false≢true p)
+  strict (applied _ _ _ _ y _ _ p _) = (y,argument p)
+
+  head : {q : Quantity} {f x v : Term} → Big book false (app q f x) v → Finishes f
+  head (settled _ p) = absurd (false≢true p)
+  head (applied _ _ _ g _ _ p _ _) = (g,p)
+
+  pub function_result : (f : Term) (xs : List Argument) → Finishes (spine f xs) → Finishes f
+  function_result f [] h = h
+  function_result f (x ∷ xs) h = head (function_result (app x.0 f x.1) xs h).1

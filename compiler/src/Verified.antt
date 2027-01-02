@@ -4,12 +4,14 @@ from Prim.Native.Nat use ℕ, ◌*◌
 from Prim.Native.String use String
 from BendMir.Accepted use program_typed
 from BendMir.Array use limit
-from BendMir.Behaves use Runs, does
+from BendMir.Behaves use Did, Runs, RunsFor, does
+from BendMir.Observations use observable, windows_are_correct
+from BendMir.Paths use Safe, safe_is_correct
 from BendMir.Bend use Book, Term, ref
 from BendMir.Blocks use AllRight, code_of, entry_first, exists_in, main_ends, one_ends, routines_right
 from BendMir.Calls use both
 from BendMir.Code use Word, all_usable, closure, jump, nothing
-from BendMir.Correct use is_right
+from BendMir.Correct use no_cut, safe_at
 from BendMir.Emit use
     Routine, all_labels, begin, cases_of, crate_of, fits_machine, is_closed, known_labels, limits,
     main_from, main_of, routines_of, slots_of, transfers_of
@@ -20,6 +22,10 @@ from BendMir.Index use index_of
 from BendMir.Machine use Ends, Heap, Slots, empty, state
 from BendMir.Represents use Rep
 from BendMir.Values use Valued, program_valued
+from RattleContracts.Link use Loads
+from RattleDenotation.Program use Program
+from RattleGuarantees.Guarantee use Claim, IsCorrect, main_call
+from RattleMachine.Machine use Starts, State
 from RattleGuarantees.Crates use link
 from RattleGuarantees.Verified use IsVerified
 from RattleLanguage.Syntax use Function
@@ -30,11 +36,11 @@ from RattleLinuxInputs.Inputs use Inputs, are_possible, linux_loader
 use native.Bool
 from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use List, [], ◌∷◌
-from std.Option use none, none-ne-some, some, some-injective
+from std.Option use Option, none, none-ne-some, some, some-injective
 from std.Path use refl, subst, ◌≡◌
 
 -- What the compiler checked before it gave this function.
-accepted : (book : Book) (routines : List Routine) (capacity : ℕ) (f : Function)
+pub accepted : (book : Book) (routines : List Routine) (capacity : ℕ) (f : Function)
     → main_from book routines capacity ≡ some f
     → (all_usable book ≡ true) × (is_closed routines (index_of routines) ≡ true)
       × (fits_machine (all_labels routines known_labels) routines capacity ≡ true)
@@ -54,6 +60,18 @@ accepted book routines capacity f = by (all_usable book && (is_closed routines (
         let later = both (is_closed routines (index_of routines)) fits_ halves.1 in
         (halves.0, later.0, later.1, some-injective _ _ same_)
 
+abbrev Executions : Book → Term → (ℕ → Option ℕ) → Type 0
+Executions book start depth =
+    (n : ℕ) (input : Inputs) → are_possible input ≡ true → RunsFor input book (depth n) start
+
+abbrev Finish : (capacity : ℕ) (book : Book) (start : Term) (depth : ℕ → Option ℕ)
+    → Executions book start depth → (Inputs → Claim {0, 0}) → Type 0
+Finish capacity book start depth runs claim =
+    (program : Program) (input : Inputs) → are_possible input ≡ true → Loads {0} program
+    → ((n most : ℕ) (state : State) → Starts program (main_call 0) state
+      → Safe (are_possible input ≡ true) (λ p. Did input book (runs n input p)) program most capacity Unit state)
+    → IsCorrect program 0 (claim input)
+
 -- The same, for routines that the proof does not look into.
 of_routines : (book : Book) (routines : List Routine) (main : String) (capacity : ℕ)
     → (fits_machine (all_labels routines known_labels) routines capacity ≡ true)
@@ -67,15 +85,16 @@ of_routines : (book : Book) (routines : List Routine) (main : String) (capacity 
         → ((h : Heap) (w : Word) → Rep (index_of book) (exists_in routines) h w V → Good w h)
         → Ends (code_of book) Good (state (jump (closure 3) [ some 1 ]) f h []))
     → (start : Term)
-    → (runs : (input : Inputs) → are_possible input ≡ true → Runs input book start)
-    → ((input : Inputs) (possible : are_possible input ≡ true)
+    → (depth : ℕ → Option ℕ) (runs : Executions book start depth)
+    → (claim : Inputs → Claim {0, 0}) → Finish capacity book start depth runs claim
+    → ((n : ℕ) (input : Inputs) (possible : are_possible input ≡ true)
         → (V : Value)
           × Ends (code_of book) (λ w h. Rep (index_of book) (exists_in routines) h w V)
             (state (code_of book main 0) (λ _. nothing) empty [])
-          × Valued input book (runs input possible) V)
+          × Valued input book (runs n input possible) V)
     → IsVerified x86_64 limits linux_calls linux_loader
-        [ crate_of (main_of (all_labels routines known_labels) routines capacity) ] 0 (does book start runs)
-of_routines book routines main capacity fits_ first right_ closed turns start runs each =
+        [ crate_of (main_of (all_labels routines known_labels) routines capacity) ] 0 claim
+of_routines book routines main capacity fits_ first right_ closed turns start depth runs claim finish each =
     let labels = all_labels routines known_labels in
     let program = link x86_64 limits linux_calls [ crate_of (main_of labels routines capacity) ] in
     let loads = load_with_inputs program tt refl λ _ _. refl in
@@ -88,25 +107,44 @@ of_routines book routines main capacity fits_ first right_ closed turns start ru
       correct = record {
         starts = loads.starts 0;
         given = λ input it.
-            let one = each input it.is_given in
-            is_right book routines labels main capacity first right_ closed fits_ start turns runs input it.is_given one.0 one.1 one.2
+            finish _ input it.is_given (loads.given 0 input it) λ n.
+            let one = each n input it.is_given in
+            safe_at book routines labels main capacity first right_ closed fits_ start turns (runs n) input it.is_given one.0 one.1 one.2
               (loads.given 0 input it);
       };
     }
 
--- `user` is the program as Bend exports it, and `main` is its IO action. `runs` says, for all arguments and every
--- reply from Linux, what Bend's own evaluation does next.
-pub verified : (user : Book) (main : String) (capacity : ℕ) (f : Function)
+checked : (user : Book) (main : String) (capacity : ℕ) (f : Function)
     → main_from (with_base user) (routines_of (with_base user) main) capacity ≡ some f
-    → (runs : (input : Inputs) → are_possible input ≡ true → Runs input (with_base user) (ref main))
-    → IsVerified x86_64 limits linux_calls linux_loader [ crate_of f ] 0 (does (with_base user) (ref main) runs)
-verified user main capacity f is_compiled runs =
+    → (depth : ℕ → Option ℕ) (runs : Executions (with_base user) (ref main) depth)
+    → (claim : Inputs → Claim {0, 0}) → Finish capacity (with_base user) (ref main) depth runs claim
+    → IsVerified x86_64 limits linux_calls linux_loader [ crate_of f ] 0 claim
+checked user main capacity f is_compiled depth runs claim finish =
     let book = with_base user in
     let routines = routines_of book main in
     let checked = accepted book routines capacity f is_compiled in
-    subst (λ f. IsVerified x86_64 limits linux_calls linux_loader [ crate_of f ] 0 (does book (ref main) runs)) checked.3
+    subst (λ f. IsVerified x86_64 limits linux_calls linux_loader [ crate_of f ] 0 claim) checked.3
       (of_routines book routines main capacity checked.2 (entry_first book main) (routines_right book main) checked.1
-        (λ Good. one_ends book main checked.1 Good) (ref main) runs λ input possible.
-          let it = program_valued input user checked.0 main (runs input possible) in
+        (λ Good. one_ends book main checked.1 Good) (ref main) depth runs claim finish λ n input possible.
+          let it = program_valued input user checked.0 main (runs n input possible) in
           (it.0, main_ends book main checked.1 (λ w h. Rep (index_of book) (exists_in routines) h w it.0) it.0 (λ _. nothing) it.1
             (λ _ _ it. it), it.2))
+
+mod _ (user : Book) (main : String) (capacity : ℕ) (f : Function)
+    (compiled : main_from (with_base user) (routines_of (with_base user) main) capacity ≡ some f) where
+  pub verified : (runs : (input : Inputs) → are_possible input ≡ true → Runs input (with_base user) (ref main))
+      → IsVerified x86_64 limits linux_calls linux_loader [ crate_of f ] 0 (does (with_base user) (ref main) runs)
+  verified runs =
+      let book = with_base user in
+      checked user main capacity f compiled (λ _. none) (λ _. runs) (does book (ref main) runs)
+        λ program input possible loads starts.
+          safe_is_correct (are_possible input ≡ true) (λ p. Did input book (runs input p)) program capacity 0 loads (starts 0)
+            λ h done. no_cut input book (runs input possible) h (done possible)
+
+  pub streaming : (runs : Executions (with_base user) (ref main) some)
+      → IsVerified x86_64 limits linux_calls linux_loader [ crate_of f ] 0 (observable (with_base user) (ref main))
+  streaming runs =
+      let book = with_base user in
+      checked user main capacity f compiled some runs (observable book (ref main))
+        λ program input possible loads starts.
+          windows_are_correct input book (ref main) program capacity 0 possible (λ d. runs d input) starts loads

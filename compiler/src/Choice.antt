@@ -1,0 +1,127 @@
+from Prim.Native.Nat use ℕ, ◌%◌
+from Prim.Native.String use String
+from BendMir.Bend use walk, reaches, Book, Evaluates, Term, app, done, bound, var, substitute, lam, get, is_value, once, ref, same
+from BendMir.Calls use and_then, argument, another, called, no_more
+from BendMir.Effects use with_base
+from BendMir.Extension use extended
+from BendMir.LimbCorrect use linked, Gives
+from BendMir.LimbBook use limbs
+from BendMir.LimbOrder use compare
+from BendMir.Naturals use order_term, cmp_gives
+from BendMir.Numbers use u32_term
+from BendMir.Operators use comparison
+from BendMir.RadixBorrow use cmp_exact, compare_cases
+from BendMir.Registers use modulus
+from BendMir.Words use width, value_width
+from BendMir.Results use order_is
+from BendMir.Utf8 use core
+from BendMir.Evaluator use find, summary, settled
+from std.Bool use cond, true
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use some, none
+from std.Path use ap, refl, subst, ◌≡◌
+
+mod _ (user : Book) where
+  pub compared : (a b : ℕ) {x y : Term} → Gives user x a → Gives user y b
+      → Evaluates (linked user) (app once (app once (ref "big.cmp") x) y) (order_term (comparison a b))
+  compared a b {x} {y} (xs,(h,u),p) (ys,(g,v),q) =
+    subst (λ s. Evaluates (linked user) (app once (app once (ref "big.cmp") x) y) (order_term s))
+      (std.Path.◌∙◌ (cmp_exact xs ys h g) (rw (u,v) refl))
+      (compare (linked user) (extended [] (limbs ++ user)) refl refl xs ys h g p q)
+
+  pub source : (a b : ℕ) {x y : Term} → Evaluates (with_base user) x (width a) → Evaluates (with_base user) y (width b)
+      → Evaluates (with_base user) (app once (app once (ref "Nat.cmp") x) y) (order_term (comparison a b))
+  source a b {x} {y} p q = subst (λ s. Evaluates (with_base user) (app once (app once (ref "Nat.cmp") x) y) (order_term s))
+    (order_is a b) (cmp_gives (with_base user) (core user) once once a b refl refl p q)
+
+abbrev pub value : ℕ → ℕ
+value a = a % modulus
+
+abbrev pub selected : ℕ → ℕ → ℕ → String → ℕ
+selected l e g s = cond (same s "LT") (value l) (cond (same s "EQ") (value e) (value g))
+
+abbrev pub choose : ℕ → ℕ → ℕ → Term → Term
+choose l e g t = app once (app once (app once (app once (ref "big.choose") t) (u32_term (value l))) (u32_term (value e))) (u32_term (value g))
+
+pub data Test : Type 0 where
+  direct : Test
+  predicate : String → List String → Test
+
+abbrev pub name : Test → String
+name direct = "Nat.cmp"
+name (predicate k _) = k
+
+abbrev pub chain : List String → Term → Term
+chain [] t = t
+chain (k ∷ ks) t = app once (ref k) (chain ks t)
+
+abbrev pub heads : Test → List String
+heads direct = []
+heads (predicate _ ks) = ks
+
+abbrev cmp : Term → Term → Term
+cmp x y = app once (app once (ref "Nat.cmp") x) y
+
+mod _ (user : Book) where
+  abbrev bk : Book
+  bk = with_base user
+
+  abbrev pub strict : List String → Type 0
+  strict [] = Unit
+  strict (k ∷ ks) = (is_value bk (ref k) ≡ true) × strict ks
+
+  abbrev pub Body : Test → Type 0
+  Body direct = Unit
+  Body (predicate k ks) = get bk k ≡ some (lam once (lam once (chain ks (cmp (var 1) (var 0)))))
+
+  lift : (ks : List String) (x y : Term) → strict ks → Evaluates bk x y → Evaluates bk (chain ks x) (chain ks y)
+  lift [] x y _ p = p
+  lift (k ∷ ks) x y h p = argument bk once (ref k) h.0 refl (lift ks x y h.1 p)
+
+  sub : (ks : List String) (x y : Term) → substitute (bound [ y,x ]) (chain ks (cmp (var 1) (var 0))) ≡ chain ks (cmp x y)
+  sub [] x y = refl
+  sub (k ∷ ks) x y = ap (app once (ref k)) (sub ks x y)
+
+  dispatch : (ks : List String) (x y : Term) → walk (chain ks (cmp (var 1) (var 0))) [ y,x ] [] ≡ reaches (chain ks (cmp x y))
+  dispatch [] x y = refl
+  dispatch (j ∷ []) x y = refl
+  dispatch (j ∷ k ∷ ks) x y = ap (λ t. reaches (app once (ref j) (app once (ref k) t))) (sub ks x y)
+
+  test : (p : Test) (a b : ℕ) {x y : Term} → Body p → strict (heads p) → Evaluates bk x (width a) → Evaluates bk y (width b) →
+    Evaluates bk (app once (app once (ref (name p)) x) y) (chain (heads p) (order_term (comparison a b)))
+  test direct a b _ _ u v = source user a b u v
+  test (predicate k ks) a b {x} {y} found h u v = called bk k _ found
+    (another once _ (width a) _ _ refl (value_width bk (core user) a) u (another once _ (width b) _ _ refl (value_width bk (core user) b) v no_more)) refl (ap BendMir.Calls.is_reached (dispatch ks (width a) (width b)))
+    (rw (dispatch ks (width a) (width b)) (lift ks _ _ h (source user a b (done _) (done _))))
+
+  abbrev trial : (ks : List String) (s : String) → Term
+  trial ks s = chain ks (order_term s)
+
+  abbrev pub Checks : List String → String → ℕ → Type 0
+  Checks ks s n = summary bk (find bk (λ _ _. none) 2000 (trial ks s)) ≡ some (u32_term (value n),[])
+
+  abbrev pub Known : String → Test → ℕ → ℕ → ℕ → Type 0
+  Known k p l e g = let ks = k ∷ heads p in Body p × strict ks × Checks ks "LT" l × Checks ks "EQ" e × Checks ks "GT" g
+
+  pub original : (k : String) (p : Test) (l e g a b : ℕ) {x y : Term} → Known k p l e g → Evaluates bk x (width a) → Evaluates bk y (width b) →
+    Evaluates bk (app once (ref k) (app once (app once (ref (name p)) x) y)) (u32_term (selected l e g (comparison a b)))
+  original k p l e g a b h u v = let ks = k ∷ heads p in
+    and_then bk (argument bk once (ref k) h.1.0 refl (test p a b h.0 h.1.1 u v))
+      (compare_cases a b (λ s. Evaluates bk (trial ks s) (u32_term (selected l e g s)))
+        (λ _. (settled bk (find bk (λ _ _. none) 2000 (trial ks "LT")) _ [] h.2 tt).0)
+        (λ _. (settled bk (find bk (λ _ _. none) 2000 (trial ks "EQ")) _ [] h.3 tt).0)
+        (λ _. (settled bk (find bk (λ _ _. none) 2000 (trial ks "GT")) _ [] h.4 tt).0))
+
+  pub target : (l e g : ℕ) (a b : ℕ) (t : Term) → Evaluates (linked user) t (order_term (comparison a b))
+      → Evaluates (linked user) (choose l e g t) (u32_term (selected l e g (comparison a b)))
+  target l e g a b t = let rt = linked user in
+    compare_cases a b (λ s. Evaluates rt t (order_term s) → Evaluates rt (choose l e g t) (u32_term (selected l e g s)))
+      (λ _ p. called rt "big.choose" _ refl (another once _ (order_term "LT") _ _ refl refl p
+        (another once _ (u32_term (value l)) _ _ refl refl (done _) (another once _ (u32_term (value e)) _ _ refl refl (done _)
+          (another once _ (u32_term (value g)) _ _ refl refl (done _) no_more)))) refl refl (done _))
+      (λ _ p. called rt "big.choose" _ refl (another once _ (order_term "EQ") _ _ refl refl p
+        (another once _ (u32_term (value l)) _ _ refl refl (done _) (another once _ (u32_term (value e)) _ _ refl refl (done _)
+          (another once _ (u32_term (value g)) _ _ refl refl (done _) no_more)))) refl refl (done _))
+      (λ _ p. called rt "big.choose" _ refl (another once _ (order_term "GT") _ _ refl refl p
+        (another once _ (u32_term (value l)) _ _ refl refl (done _) (another once _ (u32_term (value e)) _ _ refl refl (done _)
+          (another once _ (u32_term (value g)) _ _ refl refl (done _) no_more)))) refl refl (done _))

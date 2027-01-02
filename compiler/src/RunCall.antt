@@ -1,0 +1,93 @@
+from BendMir.Fields use Fields, message
+from Prim.Native.Nat use ℕ
+from BendMir.Allocation use quantum, front, back, front_value, back_value
+from BendMir.Behaves use Reply, reply_term, list_term
+from BendMir.Bend use Book, Term, Evaluates, app, applies, done, erased, in_function, is_value, lam, once, ref, step, var
+from BendMir.Calls use and_then, argument, another, called, no_more, unused
+from BendMir.ExpireRow use box, unbox, queue
+from BendMir.Numbers use u32_argument, u32_term
+from BendMir.Parking use drop, raise, pair
+from BendMir.Print use eta, execute
+from BendMir.QueueOrder use All, items
+from BendMir.Timed use then_do, continue, unwrap
+from BendMir.TimerScan use two
+from BendMir.Utf8 use book, core, list_value
+from BendMir.Words use width, value_width
+from BendMir.WriteReply use finish, boxed
+from std.Bool use true
+from std.List use List
+from std.Path use refl, ◌≡◌
+
+abbrev pub raw : ℕ → Term → Term → Term → Term → Term → Term → List ℕ → Term → Term
+raw n z j a b c d xs next = (app once (app once (app once (app once (app once (app once (app once (app once (app once (ref "io.run__call") (width n)) z) j) a) b) c) d) (list_term xs)) next)
+
+abbrev pub call : ℕ → Term → Fields → Term → Term
+call n z q next = raw n z (u32_term q.code) (u32_term q.a) (u32_term q.b) (u32_term q.c) (u32_term q.d) q.bytes next
+
+abbrev linux : Fields → Term
+linux q = (app once (app once (app once (app once (app once (app once (ref "io.linux") (u32_term q.code)) (u32_term q.a)) (u32_term q.b)) (u32_term q.c)) (u32_term q.d)) (list_term q.bytes))
+
+abbrev pub task : Term → Term → Term
+task next r = box (app once (app once (ref "io.resume__task") next) r)
+
+abbrev later : ℕ → Term → Term → Term
+later n z next = lam once (lam erased (lam once (app once (app erased (app once (app erased (ref "IO.pure") pair)
+    (app once (app once (app once (ref "io.continue__task") (raise 3 (width n))) (raise 3 z)) (task (raise 3 next) (var 2)))) (var 1))
+    (lam once (app once (var 1) (var 0))))))
+
+abbrev pub reply : ℕ → Term → Term → Term → Term
+reply n z next k = app once (ref "io.answer") (eta (then_do (later n z next) k))
+
+abbrev pub state : ℕ → List Term → List Term → Term → Term
+state n f b t = two "Tuple" (width (quantum n)) (queue (items (front n f t)) (items (back n b t)))
+
+mod _ (user : Book) where
+  pub submit : (n : ℕ) (z : Term) (q : Fields) (next k j a b c d : Term)
+      → Evaluates (book user) j (u32_term q.code)
+      → Evaluates (book user) a (u32_term q.a)
+      → Evaluates (book user) b (u32_term q.b)
+      → Evaluates (book user) c (u32_term q.c)
+      → Evaluates (book user) d (u32_term q.d)
+      → is_value (book user) z ≡ true → is_value (book user) next ≡ true
+      → is_value (book user) k ≡ true → Evaluates (book user) (execute (raw n z j a b c d q.bytes next) k) (message q (reply n z next k))
+  submit n z q next k j a b c d ej ea eb ec ed vz v vk = let bk = book user in let base = core user in
+    called bk "io.run__call" _ refl (another once _ (width n) _ _ refl (value_width bk base n) (done _)
+      (another once _ z _ _ refl vz (done _) (u32_argument bk base once q.code refl ej
+        (u32_argument bk base once q.a refl ea
+        (u32_argument bk base once q.b refl eb
+        (u32_argument bk base once q.c refl ec
+        (u32_argument bk base once q.d refl ed
+        (another once _ (list_term q.bytes) _ _ refl (list_value user q.bytes) (done _) (another once _ next _ _ refl v (done _) (unused (ref "Unit") _ _ (another once _ k _ _ refl vk (done _) no_more))))))))))) refl refl
+      (called bk "IO.bind" _ refl (unused (ref "Reply") _ _ (unused pair _ _
+        (another once _ (box (linux q)) _ _ refl refl (done _) (another once _ (later n z next) _ _ refl refl (done _)
+          (unused (ref "Unit") _ _ (another once _ (eta k) _ _ refl refl (done _) no_more)))))) refl refl
+        (and_then bk (unbox user (linux q) (then_do (later n z next) k) refl)
+          (called bk "io.linux" _ refl (u32_argument bk base once q.code refl (done _)
+        (u32_argument bk base once q.a refl (done _)
+        (u32_argument bk base once q.b refl (done _)
+        (u32_argument bk base once q.c refl (done _)
+        (u32_argument bk base once q.d refl (done _)
+        (another once _ (list_term q.bytes) _ _ refl (list_value user q.bytes) (done _) (unused (ref "Unit") _ _ (another once _ _ _ _ refl refl (done _) no_more)))))))) refl refl (done _))))
+
+  pub start : (n : ℕ) (z : Term) (q : Fields) (next k : Term) → is_value (book user) z ≡ true → is_value (book user) next ≡ true
+      → is_value (book user) k ≡ true → Evaluates (book user) (execute (call n z q next) k) (message q (reply n z next k))
+  start n z q next k vz v vk = submit n z q next k (u32_term q.code) (u32_term q.a) (u32_term q.b) (u32_term q.c) (u32_term q.d) (done _) (done _) (done _) (done _) (done _) vz v vk
+
+  pub after : (n : ℕ) (f b : List Term) (next k : Term) (r : Reply) → All user f → All user b → Evaluates (book user)
+      (app once (reply n (queue (items f) (items b)) next k) (reply_term r)) (finish (app once k (state n f b (task next (boxed r)))))
+  after n f b next k r vf vb = let bk = book user in let z = queue (items f) (items b) in let t = task next (boxed r) in
+    let v : is_value bk (boxed r) ≡ true = rw (list_value user r.bytes) refl in
+    let s = state n f b t in let u : is_value bk s ≡ true = rw (value_width bk (core user) (quantum n),front_value user n f t vf,back_value user n b t vb) refl in
+    called bk "io.answer" _ refl (another once _ (eta (then_do (later n z next) k)) _ _ refl refl (done _)
+      (another once _ (reply_term r) _ _ refl (rw (list_value user r.bytes) refl) (done _) no_more)) refl refl
+      (argument bk once (ref "io.finish") refl refl (and_then bk (continue user (later n z next) k (boxed r) v)
+        (step _ _ _ (in_function once _ _ _ (in_function erased _ _ _ (applies once once _ _ v refl)))
+          (rw (drop user 2 (boxed r) (width n),drop user 2 (boxed r) z,drop user 4 (boxed r) next)
+            (step _ _ _ (in_function once _ _ _ (applies erased erased _ _ refl refl))
+              (rw (drop user 1 (ref "Unit") (width n),drop user 1 (ref "Unit") z,drop user 3 (ref "Unit") next,drop user 3 (ref "Unit") (boxed r))
+                (step _ _ _ (applies once once _ _ refl refl)
+                  (rw (drop user 0 (eta (eta k)) (width n),drop user 0 (eta (eta k)) z,drop user 2 (eta (eta k)) next,drop user 2 (eta (eta k)) (boxed r))
+                    (called bk "IO.pure" _ refl (unused pair _ _ (another once _ s _ _ refl u
+                      (BendMir.Allocation.continue user n f b t vf vb refl (done _))
+                      (unused (ref "Unit") _ _ (another once _ (eta (eta (eta k))) _ _ refl refl (done _) no_more)))) refl refl
+                      (and_then bk (unwrap user (eta (eta k)) s u) (and_then bk (unwrap user (eta k) s u) (unwrap user k s u))))))))))))

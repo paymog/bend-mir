@@ -1,0 +1,41 @@
+from Prim.Native.String use String
+from BendMir.Arguments use Signatures, Unary, Binary
+from BendMir.Bend use Book, Term, get, same
+from BendMir.Code use Operator, unary_of, operator_of
+from BendMir.Operators use left, right, a_nat, same_is
+from BendMir.Preservation use Definitions
+from BendMir.Typing use Typed
+from std.Bool use Bool, true, false, cond
+from std.List use [], ◌∷◌
+from std.Option use some, none-ne-some, some-injective
+from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub Signature : String → Term → Type 0
+Signature k t =
+    ((o : Operator) → unary_of k ≡ some o → Unary t (left o)) ×
+    ((o : Operator) → operator_of k ≡ some o → Binary t (left o) (right o)) ×
+    (same k "Nat.divmod" ≡ true → Binary t a_nat a_nat)
+
+abbrev pub Rows : (String → Term → Type 0) → Book → Type 0
+Rows P [] = Unit
+Rows P ((k, t) ∷ xs) = P k t × Rows P xs
+
+pub row : (P : String → Term → Type 0) (types : Book) → Rows P types → (k : String) (t : Term) → get types k ≡ some t → P k t
+row P [] _ k t g = absurd (none-ne-some _ g)
+row P ((j, a) ∷ xs) r k t g = choose (same j k) refl g (row P xs r.1 k t)
+  where
+    choose : (b : Bool) → same j k ≡ b → cond b (some a) (get xs k) ≡ some t →
+        (get xs k ≡ some t → P k t) → P k t
+    choose true eq found _ = subst (P k) (some-injective a t found) (subst (λ i. P i a) (same_is j k eq) r.0)
+    choose false _ found tail = tail found
+
+abbrev pub Declared : Book → Book → String → Term → Type 0
+Declared book types k t = (v : Term) × (get book k ≡ some v) × Typed book types [] v t
+
+pub definitions : (book types : Book) → Rows (Declared book types) types → Definitions book types
+definitions book types rows k v t found g =
+    let d = row (Declared book types) types rows k t g in
+    subst (λ x. Typed book types [] x t) (some-injective _ _ (sym d.1 ∙ found)) d.2
+
+pub recognized : (types : Book) → Rows Signature types → Signatures types
+recognized types = row Signature types

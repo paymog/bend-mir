@@ -1,0 +1,50 @@
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from BendMir.Bend use Book, Evaluates, Term, app, done, get, once, ref
+from BendMir.Calls use another, called, no_more
+from BendMir.Compared use cmp_u32
+from BendMir.Effects use with_base
+from BendMir.Extension use Extends
+from BendMir.LimbBook use body
+from BendMir.LimbValues use arg, encode
+from BendMir.Naturals use order_term
+from BendMir.Numbers use u32_argument, u32_term
+from BendMir.Radix use Canonical, magnitude
+from BendMir.RadixBorrow use cmp, cmp_exact, compare_cases, compare_low
+from BendMir.WordTests use basic
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+mod _ (book : Book) (has : Extends (with_base []) book)
+    (low : get book "big.compare__low" ≡ some (body "big.compare__low"))
+    (found : get book "big.cmp" ≡ some (body "big.cmp")) where
+  abbrev Compare : Term → ℕ → ℕ → String → Type 0
+  Compare t a b o = Evaluates book t (order_term o) →
+    Evaluates book (app once (app once (app once (ref "big.compare__low") t) (u32_term a)) (u32_term b))
+      (order_term (compare_low o a b))
+
+  pub compare : (xs ys : List ℕ) {x y : Term} → Canonical xs → Canonical ys
+      → Evaluates book x (encode xs) → Evaluates book y (encode ys)
+      → Evaluates book (app once (app once (ref "big.cmp") x) y) (order_term (cmp xs ys))
+  compare [] [] _ _ x y = called book "big.cmp" _ found (arg book [] x (arg book [] y no_more)) refl refl (done _)
+  compare [] (b ∷ ys) _ _ x y = called book "big.cmp" _ found (arg book [] x (arg book (b ∷ ys) y no_more)) refl refl (done _)
+  compare (a ∷ xs) [] _ _ x y = called book "big.cmp" _ found (arg book (a ∷ xs) x (arg book [] y no_more)) refl refl (done _)
+  compare (a ∷ xs) (b ∷ ys) (ha, hx, _) (hb, hy, _) x y =
+    let t = app once (app once (ref "big.cmp") (encode xs)) (encode ys) in
+    let finish : Compare t a b (cmp xs ys) = rw (cmp_exact xs ys hx hy)
+          (compare_cases (magnitude xs) (magnitude ys) (Compare t a b)
+            (λ _ it. called book "big.compare__low" _ low
+              (another once _ (order_term "LT") _ _ refl refl it (u32_argument book (basic book has) once a refl (done _)
+                (u32_argument book (basic book has) once b refl (done _) no_more))) refl refl
+              (done _))
+            (λ _ it. called book "big.compare__low" _ low
+              (another once _ (order_term "EQ") _ _ refl refl it (u32_argument book (basic book has) once a refl (done _)
+                (u32_argument book (basic book has) once b refl (done _) no_more))) refl refl
+              (cmp_u32 book (basic book has) once once a b refl refl omega omega (done _) (done _)))
+            (λ _ it. called book "big.compare__low" _ low
+              (another once _ (order_term "GT") _ _ refl refl it (u32_argument book (basic book has) once a refl (done _)
+                (u32_argument book (basic book has) once b refl (done _) no_more))) refl refl
+              (done _))) in
+    called book "big.cmp" _ found (arg book (a ∷ xs) x (arg book (b ∷ ys) y no_more)) refl refl
+      (finish (compare xs ys hx hy (done _) (done _)))

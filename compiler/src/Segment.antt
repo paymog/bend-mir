@@ -1,0 +1,58 @@
+from BendMir.Behaves use Request, Reply, Replies, request_term, reply_term, are_words, is_supported
+from BendMir.Bend use Book, Term, Evaluates, app, once, is_value
+from BendMir.Calls use and_then
+from BendMir.ProcessHistory use History, advance, reply, Tracked
+from BendMir.Semantics use Trace
+from BendMir.Utf8 use book
+from RattleLinuxInputs.Inputs use Inputs
+from RattleDenotation.Platform use Event
+from std.Bool use true, ◌&&◌
+from std.List use List, ◌++◌
+from std.Path use refl, ◌≡◌
+
+pub data Plan : Type 1 where
+  arrive : Term → Type 0 → Plan
+  perform : Request → (Reply → Plan) → Plan
+
+mod _ (user : Book) (input : Inputs) where
+  pub data Segment : Term → Plan → Type 1 where
+    reached : {x y : Term} {p : Type 0} → Evaluates (book user) x y → p → Segment x (arrive y p)
+    issue : (x : Term) (q : Request) (cb : Term) {next : Reply → Plan} →
+      (are_words q && is_supported q.job q) ≡ true → is_value (book user) cb ≡ true → Evaluates (book user) x (request_term q cb) →
+      ((r : Reply) (es : List Event) → Replies input q r es → Segment (app once cb (reply_term r)) (next r)) → Segment x (perform q next)
+
+  pub prefix : {x y : Term} {s : Plan} → Evaluates (book user) x y → Segment y s → Segment x s
+  prefix e (reached g p) = reached (and_then (book user) e g) p
+  prefix e (issue _ q cb ok v g next) = issue _ q cb ok v (and_then (book user) e g) next
+
+  abbrev pub Path : Plan → Type 0
+  Path (arrive _ _) = Unit
+  Path (perform q next) = (r : Reply) × (es : List Event) × Replies input q r es × Path (next r)
+
+  abbrev pub destination : (s : Plan) → Path s → Term
+  destination (arrive y _) _ = y
+  destination (perform _ next) p = destination (next p.0) p.3
+
+  abbrev pub fact : (s : Plan) → Path s → Type 0
+  fact (arrive _ p) _ = p
+  fact (perform _ next) p = fact (next p.0) p.3
+
+  abbrev pub append : (s : Plan) → Path s → List Event → List Event
+  append (arrive _ _) _ tail = tail
+  append (perform _ next) p tail = p.1 ++ append (next p.0) p.3 tail
+
+  pub follow : {x : Term} {s : Plan} → Segment x s → (h : History user input x) (p : Path s) →
+      fact s p × (g : History user input (destination s p)) ×
+      ((tail : List Event) → BendMir.ProcessHistory.events user input g tail ≡ BendMir.ProcessHistory.events user input h (append s p tail))
+  follow (reached e a) h _ = (a,advance h e,λ _. refl)
+  follow (issue _ q cb ok v e next) h (r,es,b,p) = follow (next r es b) (reply q cb r es h ok v e b) p
+
+  abbrev pub bind : Plan → (Term → Trace) → Trace
+  bind (arrive y _) cont = cont y
+  bind (perform q next) cont = BendMir.Semantics.perform input q (λ r. bind (next r) cont)
+
+  pub continue : {x : Term} {s : Plan} → Segment x s → (cont : Term → Trace) →
+      ((p : Path s) → fact s p → Tracked user input (destination s p) (cont (destination s p))) → Tracked user input x (bind s cont)
+  continue (reached e a) cont rest = BendMir.ProcessHistory.prefix user input e (rest tt a)
+  continue (issue _ q cb ok v e next) cont rest = BendMir.ProcessHistory.issue user input _ q cb ok v e
+    (λ r es b. continue (next r es b) cont (λ p. rest (r,es,b,p)))

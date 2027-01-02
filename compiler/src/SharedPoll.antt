@@ -1,0 +1,170 @@
+from BendMir.Fields use fields
+from Prim.Native.Nat use ℕ, ◌<◌
+from BendMir.AlarmMatch use zero
+from BendMir.Behaves use Request, Reply, Replies, at_once, asks_again, fails, gives, takes_nothing, takes, without_call, retries, is_write, poll_one, request_term, reply_term
+from BendMir.Bend use Book, Term, Evaluates, app, applies, done, erased, in_function, is_value, lam, many, once, ref, step, var, ann, lett, lets, unannotate
+from BendMir.Calls use and_then, another, argument, called, in_spine, no_more, unused
+from BendMir.ClockTests use and_bit
+from BendMir.ClockWord use copyable, inside
+from BendMir.Dispatch use shared, check
+from BendMir.ExpireRow use box, unbox
+from BendMir.Numbers use u32_argument, u32_term, zero_u32
+from BendMir.Parking use pair, raise, drop
+from BendMir.Allocation use quantum, front_value, back_value
+from BendMir.Behaves use list_term
+from BendMir.DecodeWord use Octets
+from BendMir.ExpireRow use queue
+from BendMir.Monotonic use read, reply, receive, request
+from BendMir.QueueOrder use All, items
+from BendMir.RunCall use state, task
+from BendMir.Timed use clock, words, due
+from BendMir.TimerScan use time
+from BendMir.UpdateRow use three
+from BendMir.Print use eta, execute
+from BendMir.Registers use modulus
+from BendMir.SharedSleep use wrap
+from BendMir.Timed use then_do, continue
+from BendMir.Utf8 use book, core, literal, list_value
+from BendMir.Words use width, value_width, bit
+from BendMir.WriteReply use boxed, finish
+from RattleLinuxInputs.Inputs use Inputs
+from RattleDenotation.Platform use Event
+from native.Bool use eqb
+from std.Bool use true, false, false≢true, Bool, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use none-ne-some
+from std.Path use refl, ap, sym, ◌∙◌, ◌≡◌
+
+abbrev pub poll : ℕ → ℕ → Request
+poll fd events = record { job = poll_one; a = 0; b = fd; c = events; d = 0; bytes = []; }
+
+abbrev pub waiting : Reply → Bool
+waiting r = eqb r.error 0 && eqb r.value 0
+
+pub valid : (input : Inputs) {q : Request} {r : Reply} {events : List Event} → Replies input q r events → q.job ≡ poll_one → (r.error < modulus) × (r.value < modulus)
+valid input (at_once q r now) w = absurd (none-ne-some r (sym (ap (λ j. without_call input j q) w) ∙ now))
+valid input (asks_again _ _ _ _ _ h _) w = absurd (false≢true (sym (ap retries w) ∙ h))
+valid input (fails _ _ _ _ _ h) _ = (omega,omega)
+valid input (gives _ _ _ _ _ _) _ = (omega,omega)
+valid input (takes_nothing _ _ _ _) _ = (omega,omega)
+valid input (takes _ _ _ _ _ _ write _ _) w = absurd (false≢true (sym (ap is_write w) ∙ write))
+
+abbrev linux : ℕ → ℕ → Term
+linux fd events = (app once (app once (app once (app once (app once (app once (ref "io.linux") (ref "U32.lit23")) (ref "U32.lit0")) (u32_term fd)) (u32_term events)) (ref "U32.lit0")) (BendMir.Behaves.list_term []))
+
+abbrev result : Term → Term → Term → Term → Term → Term
+result d n z r cb = (app once (app once (app once (app once (app once (ref "io.poll__result") d) n) z) r) cb)
+
+abbrev test : Term → Term
+test r = app once (app once (ref "Bool.and") (app once (ref "io.is__zero") (app once (ref "io.error__of") r)))
+    (app once (ref "io.is__zero") (app once (ref "io.value__in") r))
+
+abbrev later : ℕ → Term → Term → Term
+later n z cb = lam many (lam erased (lam once (app once (app erased (ann (lett once (test (var 2))
+    (result (var 0) (raise 4 (width n)) (raise 4 z) (var 3) (raise 4 cb))) (app erased (ref "IO") pair)) (var 1))
+    (lam once (app once (var 1) (var 0))))))
+
+abbrev pub paused : ℕ → Term → Term → Term → Term
+paused n z cb k = app once (ref "io.answer") (eta (then_do (later n z cb) (eta k)))
+
+abbrev pub decide : Bool → ℕ → Term → Reply → Term → Term → Term
+decide d n z r cb k = execute (result (bit d) (width n) z (boxed r) cb) (wrap 4 k)
+
+mod _ (user : Book) where
+  pub start : (n : ℕ) (z : Term) (q : Request) (cb k : Term) → is_value (book user) z ≡ true → is_value (book user) cb ≡ true → is_value (book user) k ≡ true
+      → q.job ≡ poll_one → Evaluates (book user) (execute (shared n z (fields q) cb) k) (request_term (poll q.b q.c) (paused n z cb k))
+  start n z q cb k vz v vk job = let bk = book user in let base = core user in
+    called bk "io.shared__call" _ refl (another once _ (bit false) _ _ refl refl
+      (std.Path.subst (λ j. Evaluates bk (BendMir.Dispatch.test (fields q) "U32.lit11") (bit (eqb (BendMir.Behaves.number_of j) 11))) job (check user (fields q) "U32.lit11" 11 omega refl))
+      (another once _ (bit true) _ _ refl refl
+        (std.Path.subst (λ j. Evaluates bk (BendMir.Dispatch.test (fields q) "U32.lit23") (bit (eqb (BendMir.Behaves.number_of j) 23))) job (check user (fields q) "U32.lit23" 23 omega refl))
+        (another once _ (width n) _ _ refl (value_width bk base n) (done _)
+          (another once _ z _ _ refl vz (done _) (u32_argument bk base many (BendMir.Behaves.number_of q.job) refl (done _)
+        (u32_argument bk base once q.a refl (done _)
+        (u32_argument bk base once q.b refl (done _)
+        (u32_argument bk base once q.c refl (done _)
+        (u32_argument bk base once q.d refl (done _)
+        (another once _ (BendMir.Behaves.list_term q.bytes) _ _ refl (list_value user q.bytes) (done _) (another once _ cb _ _ refl v (done _) (unused (ref "Unit") _ _ (another once _ k _ _ refl vk (done _) no_more))))))))))))) refl refl
+      (called bk "io.poll__task" _ refl (another once _ (width n) _ _ refl (value_width bk base n) (done _)
+        (another once _ z _ _ refl vz (done _) (u32_argument bk base once q.b refl (done _) (u32_argument bk base once q.c refl (done _)
+          (another once _ cb _ _ refl v (done _) (unused (ref "Unit") _ _ (another once _ (eta k) _ _ refl refl (done _) no_more))))))) refl refl
+        (called bk "IO.bind" _ refl (unused (ref "Reply") _ _ (unused pair _ _
+          (another once _ (box (linux q.b q.c)) _ _ refl refl (done _) (another once _ (later n z cb) _ _ refl refl (done _)
+            (unused (ref "Unit") _ _ (another once _ (eta (eta k)) _ _ refl refl (done _) no_more)))))) refl refl
+          (and_then bk (unbox user (linux q.b q.c) (then_do (later n z cb) (eta k)) refl)
+            (called bk "io.linux" _ refl (u32_argument bk base once 23 refl (literal user "U32.lit23" 23 refl)
+              (u32_argument bk base once 0 refl (zero_u32 bk base) (u32_argument bk base once q.b refl (done _)
+                (u32_argument bk base once q.c refl (done _) (u32_argument bk base once 0 refl (zero_u32 bk base)
+                  (another once _ (BendMir.Behaves.list_term []) _ _ refl refl (done _)
+                    (unused (ref "Unit") _ _ (another once _ _ _ _ refl refl (done _) no_more)))))))) refl refl (done _)))))
+
+  pub after : (n : ℕ) (z cb k : Term) (r : Reply) → r.error < modulus → r.value < modulus → Evaluates (book user)
+      (app once (paused n z cb k) (reply_term r)) (finish (decide (waiting r) n z r cb k))
+  after n z cb k r e m = let bk = book user in let x = boxed r in let b = bit (waiting r) in let t = wrap 3 k in
+    let h : is_value bk x ≡ true = rw (list_value user r.bytes) refl in
+    let body = result (var 0) (raise 1 (width n)) (raise 1 z) (raise 1 x) (raise 1 cb) in
+    called bk "io.answer" _ refl (another once _ (eta (then_do (later n z cb) (eta k))) _ _ refl refl (done _)
+      (another once _ (reply_term r) _ _ refl (rw (list_value user r.bytes) refl) (done _) no_more)) refl refl
+      (argument bk once (ref "io.finish") refl refl (and_then bk (continue user (later n z cb) (eta k) x h)
+        (step _ _ _ (in_function once _ _ _ (in_function erased _ _ _ (applies many once _ _ h (rw (copyable r.bytes) refl))))
+          (rw (drop user 3 x (width n),drop user 3 x z,drop user 3 x cb)
+            (step _ _ _ (in_function once _ _ _ (applies erased erased _ _ refl refl))
+              (rw (drop user 2 (ref "Unit") (width n),drop user 2 (ref "Unit") z,drop user 2 (ref "Unit") cb,drop user 2 (ref "Unit") x,drop user 1 (ref "Unit") x)
+                (step _ _ _ (applies once once _ _ refl refl)
+                  (rw (drop user 1 t (width n),drop user 1 t z,drop user 1 t cb,drop user 1 t x,drop user 0 t x)
+                    (in_spine bk [ (erased,ref "Unit"), (once,wrap 4 k) ]
+                      (step _ _ _ (unannotate _ _) (and_then bk (inside user once body
+                        (and_bit user (eqb r.error 0) (eqb r.value 0)
+                          (zero user r.error e (called bk "io.error__of" _ refl (another once _ x _ _ refl h (done _) no_more) refl refl (done _)))
+                          (zero user r.value m (called bk "io.value__in" _ refl (another once _ x _ _ refl h (done _) no_more) refl refl (done _)))) refl)
+                        (step _ _ _ (lets once b body refl refl) (rw (drop user 0 b (width n),drop user 0 b z,drop user 0 b cb,drop user 0 b x) (done _))))))))))))))
+
+abbrev pub park : Term → Term → Term → Term → Term
+park z r cb end = app once (app once (app once (ref "io.park__task") z) (three "Polled" end r cb)) end
+
+abbrev sleep : Term → Term → Term → Term
+sleep z r cb = lam once (lam erased (lam once (app once (app erased (ann (lett many (app many (app many (ref "io.deadline") (ref "U32.lit1")) (var 2))
+    (park (raise 4 z) (raise 4 r) (raise 4 cb) (var 0))) (app erased (ref "IO") pair)) (var 1)) (lam once (app once (var 1) (var 0))))))
+
+abbrev pub again : Term → Reply → Term → Term → Term
+again z r cb k = reply (eta (then_do (sleep z (boxed r) cb) (wrap 4 k)))
+
+mod _ (user : Book) where
+  pub ready : (n : ℕ) (f b : List Term) (r : Reply) (cb k : Term) → All user f → All user b → is_value (book user) cb ≡ true
+      → Evaluates (book user) (decide false n (queue (items f) (items b)) r cb k) (app once (wrap 5 k) (state n f b (task cb (boxed r))))
+  ready n f b r cb k vf vb v = let bk = book user in let z = queue (items f) (items b) in let t = task cb (boxed r) in let s = state n f b t in
+    let h : is_value bk s ≡ true = rw (value_width bk (core user) (quantum n),front_value user n f t vf,back_value user n b t vb) refl in
+    called bk "io.poll__result" _ refl (another once _ (bit false) _ _ refl refl (done _)
+      (another once _ (width n) _ _ refl (value_width bk (core user) n) (done _)
+        (another once _ z _ _ refl (rw (vf,vb) refl) (done _) (another once _ (boxed r) _ _ refl (rw (list_value user r.bytes) refl) (done _)
+          (another once _ cb _ _ refl v (done _) (unused (ref "Unit") _ _ (another once _ (wrap 4 k) _ _ refl refl (done _) no_more))))))) refl refl
+      (called bk "IO.pure" _ refl (unused pair _ _ (another once _ s _ _ refl h (BendMir.Allocation.continue user n f b t vf vb refl (done _))
+        (unused (ref "Unit") _ _ (another once _ (wrap 5 k) _ _ refl refl (done _) no_more)))) refl refl (done _))
+
+  pub sample : (n : ℕ) (z : Term) (r : Reply) (cb k : Term) → is_value (book user) z ≡ true → is_value (book user) cb ≡ true
+      → Evaluates (book user) (decide true n z r cb k) (request_term read (again z r cb k))
+  sample n z r cb k vz v = let bk = book user in let f = sleep z (boxed r) cb in
+    called bk "io.poll__result" _ refl (another once _ (bit true) _ _ refl refl (done _)
+      (another once _ (width n) _ _ refl (value_width bk (core user) n) (done _)
+        (another once _ z _ _ refl vz (done _) (another once _ (boxed r) _ _ refl (rw (list_value user r.bytes) refl) (done _)
+          (another once _ cb _ _ refl v (done _) (unused (ref "Unit") _ _ (another once _ (wrap 4 k) _ _ refl refl (done _) no_more))))))) refl refl
+      (called bk "IO.bind" _ refl (unused words _ _ (unused pair _ _ (another once _ (box clock) _ _ refl refl (done _)
+        (another once _ f _ _ refl refl (done _) (unused (ref "Unit") _ _ (another once _ (wrap 5 k) _ _ refl refl (done _) no_more)))))) refl refl
+        (and_then bk (unbox user clock (then_do f (wrap 4 k)) refl) (request user _ refl)))
+
+  pub idle : (z : Term) (r : Reply) (cb k : Term) (now : Reply) → Octets now.bytes → Evaluates (book user)
+      (app once (again z r cb k) (reply_term now)) (finish (execute (park z (boxed r) cb (time (due 0 1 now.bytes))) (wrap 7 k)))
+  idle z r cb k now oct = let bk = book user in let x = list_term now.bytes in let end = time (due 0 1 now.bytes) in let t = wrap 6 k in
+    let y = boxed r in let body = park (raise 1 z) (raise 1 y) (raise 1 cb) (var 0) in
+    and_then bk (receive user _ now) (argument bk once (ref "io.finish") refl refl (and_then bk (continue user (sleep z y cb) (wrap 4 k) x (list_value user now.bytes))
+      (step _ _ _ (in_function once _ _ _ (in_function erased _ _ _ (applies once once _ _ (list_value user now.bytes) refl)))
+        (rw (drop user 3 x z,drop user 3 x y,drop user 3 x cb)
+          (step _ _ _ (in_function once _ _ _ (applies erased erased _ _ refl refl))
+            (rw (drop user 2 (ref "Unit") z,drop user 2 (ref "Unit") y,drop user 2 (ref "Unit") cb,drop user 1 (ref "Unit") x)
+              (step _ _ _ (applies once once _ _ refl refl)
+                (rw (drop user 1 t z,drop user 1 t y,drop user 1 t cb,drop user 0 t x)
+                  (in_spine bk [ (erased,ref "Unit"), (once,wrap 7 k) ]
+                    (step _ _ _ (unannotate _ _) (and_then bk (inside user many body
+                      (and_then bk (in_spine bk [ (many,x) ] (argument bk many (ref "io.deadline") refl refl (literal user "U32.lit1" 1 refl)))
+                        (BendMir.Deadline.compute user 1 now.bytes omega oct)) refl)
+                      (step _ _ _ (lets many end body refl refl) (rw (drop user 0 end z,drop user 0 end y,drop user 0 end cb) (done _))))))))))))))

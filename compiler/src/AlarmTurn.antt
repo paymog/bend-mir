@@ -1,0 +1,132 @@
+from Prim.Native.Nat use ℕ
+from BendMir.AlarmMatch use small, zero
+from BendMir.Behaves use Reply, list_term, reply_term, request_term
+from BendMir.Bend use Book, Term, Evaluates, app, applies, done, erased, in_function, is_value, lam, many, once, ref, step, var
+from BendMir.Calls use and_then, argument, another, called, in_spine, no_more, unused
+from BendMir.DecodeWord use Octets
+from BendMir.DriverTurn use active, drive, callback
+from BendMir.Earliest use tick
+from BendMir.ExpireRow use box, unbox
+from BendMir.Monotonic use read, reply, receive, request
+from BendMir.Parking use raise, drop
+from BendMir.Print use eta, execute
+from BendMir.Repark use timer
+from BendMir.TimeLeft use nanos_at, wait, measured
+from BendMir.Timed use unwrap, clock, then_do, continue, words
+from BendMir.TimerScan use Alarm, time, two
+from BendMir.Utf8 use book, core, list_value
+from BendMir.Words use width, value_width, bit
+from BendMir.WriteReply use finish
+from BendMir.Mailboxes use Cell, rows, table, total, good
+from BendMir.Close use list, valid_list
+from BendMir.TimerScan use Task, timer as alarm
+from BendMir.TimerQueue use queue
+from BendMir.Ownership use Valid, fire_selected, Released
+from BendMir.Capacity use peers
+from BendMir.Expired use keep
+from BendMir.QueueOrder use All, next_value
+from BendMir.UpdateRow use slice, boxes_value
+from BendMir.Segment use Plan, perform, Segment, prefix, issue
+from BendMir.Behaves use Replies
+from RattleLinuxInputs.Inputs use Inputs
+from RattleDenotation.Platform use Event
+from native.List use length
+from native.Bool use eqb
+from std.Bool use true, false, Bool
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use refl, ◌≡◌
+
+abbrev pub due : Alarm → List ℕ → Bool
+due a xs = eqb (wait (tick a) (nanos_at xs)) 0
+
+abbrev test : Alarm → Term → Term
+test a xs = app once (ref "io.is__zero") (app many (app many (ref "io.time__left") (time a)) xs)
+
+abbrev check : Alarm → Term → Term → Term → Term
+check a q rows t = app once (app many (app once (app once (app once (ref "io.check__alarm") t) rows) (width a.id)) (time a)) q
+
+abbrev later : Alarm → Term → Term → Term
+later a q rows = lam once (box (app once (app many (app once (app once (app once (ref "io.check__alarm")
+    (test a (var 0))) (raise 1 rows)) (raise 1 (width a.id))) (time a)) (raise 1 q)))
+
+abbrev pub paused : Alarm → Term → Term → Term → Term
+paused a q rows k = reply (eta (then_do (later a q rows) (eta (callback k))))
+
+abbrev pub checked : Alarm → Term → Term → Term → Bool → Term
+checked a q rows k b = finish (execute (check a q rows (bit b)) (eta (eta (eta (eta (callback k))))))
+
+mod _ (user : Book) where
+  pub start : (a : Alarm) (n : ℕ) (q rows k : Term) → is_value (book user) q ≡ true → is_value (book user) rows ≡ true → is_value (book user) k ≡ true
+      → Evaluates (book user) (finish (execute (app once (ref "io.drive") (active n (timer a) q rows)) k)) (request_term read (paused a q rows k))
+  start a n q rows k vq vr vk = let bk = book user in let v = value_width bk (core user) a.id in
+    called bk "io.finish" _ refl (another once _ (request_term read (paused a q rows k)) _ _ refl refl
+      (and_then bk (drive user n (timer a) q rows k (rw (v) refl) vq vr vk)
+        (called bk "io.one__task" _ refl (another once _ (two "Alarm" (width a.id) (time a)) _ _ refl (rw (v) refl)
+          (called bk "io.observe" _ refl (another once _ (timer a) _ _ refl (rw (v) refl) (done _) no_more) refl refl (done _))
+          (another once _ (width n) _ _ refl (value_width bk (core user) n) (done _)
+            (another once _ q _ _ refl vq (done _) (another once _ rows _ _ refl vr (done _)
+              (unused (ref "Unit") _ _ (another once _ (eta (callback k)) _ _ refl refl (done _) no_more)))))) refl refl
+          (called bk "IO.bind" _ refl (unused words _ _ (unused (ref "DriverSlice") _ _
+            (another once _ (box clock) _ _ refl refl (done _) (another once _ (later a q rows) _ _ refl refl (done _)
+              (unused (ref "Unit") _ _ (another once _ (eta (eta (callback k))) _ _ refl refl (done _) no_more)))))) refl refl
+            (and_then bk (unbox user clock (then_do (later a q rows) (eta (callback k))) refl) (request user _ refl))))) no_more) refl refl (done _)
+
+  pub after : (a : Alarm) (q rows k : Term) (r : Reply) → Octets r.bytes → Evaluates (book user)
+      (app once (paused a q rows k) (reply_term r)) (checked a q rows k (due a r.bytes))
+  after a q rows k r oct = let bk = book user in let xs = list_term r.bytes in let t = eta (eta (eta (callback k))) in
+    and_then bk (receive user _ r) (argument bk once (ref "io.finish") refl refl
+      (and_then bk (continue user (later a q rows) (eta (callback k)) xs (list_value user r.bytes))
+        (step _ _ _ (in_function once _ _ _ (in_function erased _ _ _ (applies once once _ _ (list_value user r.bytes) refl)))
+          (rw (drop user 2 xs q,drop user 2 xs rows,drop user 2 xs (width a.id))
+            (step _ _ _ (in_function once _ _ _ (applies erased erased _ _ refl refl))
+              (rw (drop user 1 (ref "Unit") q,drop user 1 (ref "Unit") rows,drop user 1 (ref "Unit") (width a.id),drop user 1 (ref "Unit") xs)
+                (step _ _ _ (applies once once _ _ refl refl)
+                  (rw (drop user 0 t q,drop user 0 t rows,drop user 0 t (width a.id),drop user 0 t xs)
+                    (in_spine bk [ (once,rows), (once,width a.id), (many,time a), (once,q), (erased,ref "Unit"), (once,eta t) ]
+                      (argument bk once (ref "io.check__alarm") refl refl
+                        (zero user _ (small (tick a) (nanos_at r.bytes)) (measured user a.hi a.lo a.ns r.bytes a.high a.low a.normalized oct))))))))))))
+
+  pub cells : (xs : List (Cell user)) → is_value (book user) (table user xs) ≡ true
+  cells xs = boxes_value user (length (rows user xs)) (rows user xs) (total user xs) (good user xs)
+
+  pub value : (xs : List (Cell user)) (f b : List Term) → All user f → All user b → is_value (book user) (slice f b (table user xs)) ≡ true
+  value xs f b vf vb = rw (next_value user f b vf vb,cells xs) refl
+
+  pub restart : (k s : Term) → is_value (book user) s ≡ true → Evaluates (book user)
+      (app once (eta (eta (eta (eta (callback k))))) s) (execute (app once (ref "io.drive") s) (eta (eta (eta k))))
+  restart k s v = let bk = book user in
+    and_then bk (unwrap user (eta (eta (eta (callback k)))) s v) (and_then bk (unwrap user (eta (eta (callback k))) s v)
+      (and_then bk (unwrap user (eta (callback k)) s v) (BendMir.DriverTurn.resume user k s v)))
+
+  abbrev pub next : List (Cell user) → List (Task user) → List (Task user) → Term → Term
+  next xs f b k = finish (execute (app once (ref "io.drive") (slice (list user f) (list user b) (table user xs))) (eta (eta (eta k))))
+
+  abbrev pub Change : Alarm → List (Cell user) → List (Task user) → List (Cell user) → List (Task user) → Type 0
+  Change a before b after z = (xs ys : List (Cell user)) × (x y : Cell user) × (before ≡ xs ++ (x ∷ ys)) × (after ≡ xs ++ (y ∷ ys)) ×
+    (a.id ≡ length (rows user xs)) × (peers user y.ok ≡ keep user a (peers user x.ok)) × Released user b z × (y.capacity ≡ x.capacity) × (y.accept ≡ x.accept)
+
+  pub fire : (a : Alarm) (xs : List (Cell user)) (f b : List (Task user)) (k : Term) → Valid user xs (alarm a ∷ f) b
+      → (ys : List (Cell user)) × (z : List (Task user)) × Valid user ys f z ×
+        Evaluates (book user) (checked a (queue user f b) (table user xs) k true) (next ys f z k) × Change a xs b ys z
+  fire a xs f b k h = let bk = book user in
+    let p = fire_selected user a f b (eta (eta (eta (eta (callback k))))) xs h refl in
+    let ys = p.0 ++ (p.3 ∷ p.1) in let s = slice (list user f) (list user p.4) (table user ys) in
+    (ys,p.4,p.9,argument bk once (ref "io.finish") refl refl (and_then bk p.12
+      (restart k s (value ys (list user f) (list user p.4) (valid_list user f) (valid_list user p.4)))),(p.0,p.1,p.2,p.3,p.5,refl,p.6,p.10,p.11,p.7,p.8))
+
+  pub timed : (input : Inputs) (a : Alarm) (n : ℕ) (xs : List (Cell user)) (f b : List (Task user)) (k : Term) (model : Reply → Plan)
+      → (h : Valid user xs (alarm a ∷ f) b) → is_value (book user) k ≡ true
+      → ((r : Reply) (events : List Event) → Replies input read r events → due a r.bytes ≡ true →
+          let g = fire a xs f b k h in Valid user g.0 f g.1 → Segment user input (next g.0 f g.1 k) (model r))
+      → ((r : Reply) (events : List Event) → Replies input read r events → due a r.bytes ≡ false →
+          Segment user input (checked a (queue user f b) (table user xs) k false) (model r))
+      → Segment user input (finish (execute (app once (ref "io.drive") (active n (timer a) (queue user f b) (table user xs))) k))
+          (perform read model)
+  timed input a n xs f b k model h v expired early = let q = queue user f b in let t = table user xs in
+    issue _ read (paused a q t k) refl refl (start a n q t k (rw (BendMir.TimerScan.values user f,BendMir.TimerScan.values user b) refl) (cells xs) v)
+      (λ r events p. prefix user input (after a q t k r (BendMir.Monotonic.octets input p refl)) (branch r events p (due a r.bytes) refl))
+    where
+      branch : (r : Reply) (events : List Event) → Replies input read r events → (d : Bool) → due a r.bytes ≡ d →
+          Segment user input (checked a (queue user f b) (table user xs) k d) (model r)
+      branch r events p false eq = early r events p eq
+      branch r events p true eq = let g = fire a xs f b k h in prefix user input g.3 (expired r events p eq g.2)

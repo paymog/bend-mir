@@ -1,0 +1,321 @@
+-- Parallel reduction on the exact terms used by the compiler.
+from Prim.Native.Nat use suc, zero, ℕ
+from Prim.Native.String use String
+from BendMir.Bend use
+    Book, Term, Quantity, all, ann, app, bound, efq, enu, eql, field, get, lab, lam, lett, mat, meet,
+    min, prj, raise, ref, rename, rfl, rwt, sig, substitute, tup, typ, under, var
+from BendMir.Substitution use rename_substituted, substitute_renamed, substitute_twice, substitute_var
+from std.List use List, [], ◌∷◌
+from std.Option use some, some-injective
+from std.Path use ap, fun_ext, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub inst : Term → Term → Term
+inst body value = substitute (bound [ value ]) body
+
+abbrev pub Closed : Term → Type 0
+Closed t = (s : ℕ → Term) → substitute s t ≡ t
+
+pub sub_inst : (s : ℕ → Term) (f x : Term) → substitute s (inst f x) ≡ inst (substitute (under s) f) (substitute s x)
+sub_inst s f x = substitute_twice s (bound [ x ]) f
+    ∙ ap (λ p. substitute p f) (fun_ext by)
+    ∙ sym (substitute_twice (bound [ substitute s x ]) (under s) f)
+  where
+    by : (i : ℕ) → substitute s (bound [ x ] i) ≡ substitute (bound [ substitute s x ]) (under s i)
+    by zero = refl
+    by (suc i) = sym (substitute_renamed (bound [ substitute s x ]) suc (s i) ∙ substitute_var (s i))
+
+pub ren_inst : (r : ℕ → ℕ) (f x : Term) → rename r (inst f x) ≡ inst (rename (raise r) f) (rename r x)
+ren_inst r f x = rename_substituted r (bound [ x ]) f
+    ∙ ap (λ p. substitute p f) (fun_ext by)
+    ∙ sym (substitute_renamed (bound [ rename r x ]) (raise r) f)
+  where
+    by : (i : ℕ) → rename r (bound [ x ] i) ≡ bound [ rename r x ] (raise r i)
+    by zero = refl
+    by (suc _) = refl
+
+pub ren_closed : (r : ℕ → ℕ) (t : Term) → Closed t → rename r t ≡ t
+ren_closed r t closed = sym (substitute_var (rename r t)) ∙ substitute_renamed var r t ∙ closed _
+
+mod _ (book : Book) where
+  pub data Par : Term → Term → Type 0 where
+    p_var : (i : ℕ) → Par (var i) (var i)
+    p_ref : (k : String) → Par (ref k) (ref k)
+    p_ann : {x x' : Term} {t t' : Term} → Par x x' → Par t t' → Par (ann x t) (ann x' t')
+    p_lam : (q : Quantity) {f f' : Term} → Par f f' → Par (lam q f) (lam q f')
+    p_app : (q : Quantity) {f f' : Term} {x x' : Term} → Par f f' → Par x x' → Par (app q f x) (app q f' x')
+    p_tup : (q : Quantity) {a a' : Term} {b b' : Term} → Par a a' → Par b b' → Par (tup q a b) (tup q a' b')
+    p_prj : {h h' : Term} → Par h h' → Par (prj h) (prj h')
+    p_lab : (k : String) → Par (lab k) (lab k)
+    p_mat : (k : String) {h h' : Term} {m m' : Term} → Par h h' → Par m m' → Par (mat k h m) (mat k h' m')
+    p_efq : Par efq efq
+    p_lett : (q : Quantity) {v v' : Term} {f f' : Term} → Par v v' → Par f f' → Par (lett q v f) (lett q v' f')
+    p_typ : {x x' : Term} → Par x x' → Par (typ x) (typ x')
+    p_min : {a a' : Term} {b b' : Term} → Par a a' → Par b b' → Par (min a b) (min a' b')
+    p_all : (q : Quantity) {a a' : Term} {b b' : Term} → Par a a' → Par b b' → Par (all q a b) (all q a' b')
+    p_sig : (q : Quantity) {a a' : Term} {b b' : Term} → Par a a' → Par b b' → Par (sig q a b) (sig q a' b')
+    p_enu : (ks : List String) → Par (enu ks) (enu ks)
+    p_eql : {a a' : Term} {b b' : Term} {t t' : Term} → Par a a' → Par b b' → Par t t' → Par (eql a b t) (eql a' b' t')
+    p_rfl : Par rfl rfl
+    p_rwt : {e e' : Term} {p p' : Term} {f f' : Term} → Par e e' → Par p p' → Par f f' → Par (rwt e p f) (rwt e' p' f')
+    delta : (k : String) (v : Term) → get book k ≡ some v → Closed v → Par (ref k) v
+    erase_ann : {x y : Term} (t : Term) → Par x y → Par (ann x t) y
+    inline : (q : Quantity) {v w f g : Term} → Par v w → Par f g → Par (lett q v f) (inst g w)
+    beta : (p q : Quantity) {f g x y : Term} → Par f g → Par x y → Par (app q (lam p f) x) (inst g y)
+    split : (q r : Quantity) {h i a c b d : Term} → Par h i → Par a c → Par b d
+        → Par (app q (prj h) (tup r a b)) (app q (app (field r q) i c) d)
+    hit : (q : Quantity) (j k : String) (m : Term) {h i : Term} → j ≡ k → Par h i → Par (app q (mat k h m) (lab j)) i
+    miss : (q : Quantity) (j k : String) (h : Term) {m n : Term} → ¬ (j ≡ k) → Par m n
+        → Par (app q (mat k h m) (lab j)) (app q n (lab j))
+    cast : (p : Term) {f g : Term} → Par f g → Par (rwt rfl p f) g
+    least : (i j : String) → Par (min (lab i) (lab j)) (lab (meet i j))
+
+  pub parallel : (t : Term) → Par t t
+  parallel (var i) = p_var i
+  parallel (ref k) = p_ref k
+  parallel (ann x t) = p_ann (parallel x) (parallel t)
+  parallel (lam q f) = p_lam q (parallel f)
+  parallel (app q f x) = p_app q (parallel f) (parallel x)
+  parallel (tup q a b) = p_tup q (parallel a) (parallel b)
+  parallel (prj h) = p_prj (parallel h)
+  parallel (lab k) = p_lab k
+  parallel (mat k h m) = p_mat k (parallel h) (parallel m)
+  parallel efq = p_efq
+  parallel (lett q v f) = p_lett q (parallel v) (parallel f)
+  parallel (typ x) = p_typ (parallel x)
+  parallel (min a b) = p_min (parallel a) (parallel b)
+  parallel (all q a b) = p_all q (parallel a) (parallel b)
+  parallel (sig q a b) = p_sig q (parallel a) (parallel b)
+  parallel (enu ks) = p_enu ks
+  parallel (eql a b t) = p_eql (parallel a) (parallel b) (parallel t)
+  parallel rfl = p_rfl
+  parallel (rwt e p f) = p_rwt (parallel e) (parallel p) (parallel f)
+
+  pub ren : {a b : Term} (r : ℕ → ℕ) → Par a b → Par (rename r a) (rename r b)
+  ren r (p_var i) = p_var (r i)
+  ren r (p_ref k) = p_ref k
+  ren r (p_ann px pt) = p_ann (ren r px) (ren r pt)
+  ren r (p_lam q pf) = p_lam q (ren (raise r) pf)
+  ren r (p_app q pf px) = p_app q (ren r pf) (ren r px)
+  ren r (p_tup q pa pb) = p_tup q (ren r pa) (ren r pb)
+  ren r (p_prj ph) = p_prj (ren r ph)
+  ren r (p_lab k) = p_lab k
+  ren r (p_mat k ph pm) = p_mat k (ren r ph) (ren r pm)
+  ren r p_efq = p_efq
+  ren r (p_lett q pv pf) = p_lett q (ren r pv) (ren (raise r) pf)
+  ren r (p_typ px) = p_typ (ren r px)
+  ren r (p_min pa pb) = p_min (ren r pa) (ren r pb)
+  ren r (p_all q pa pb) = p_all q (ren r pa) (ren (raise r) pb)
+  ren r (p_sig q pa pb) = p_sig q (ren r pa) (ren (raise r) pb)
+  ren r (p_enu ks) = p_enu ks
+  ren r (p_eql pa pb pt) = p_eql (ren r pa) (ren r pb) (ren r pt)
+  ren r p_rfl = p_rfl
+  ren r (p_rwt pe pp pf) = p_rwt (ren r pe) (ren (raise (raise r)) pp) (ren r pf)
+  ren r (delta k v found closed) = rw (ren_closed r v closed) (delta k v found closed)
+  ren r (erase_ann t x) = erase_ann _ (ren r x)
+  ren r (inline q {w = w} {g = g} v f) = rw (ren_inst r g w) (inline q (ren r v) (ren (raise r) f))
+  ren r (beta p q {g = g} {y = y} f x) = rw (ren_inst r g y) (beta p q (ren (raise r) f) (ren r x))
+  ren r (split q s h a b) = split q s (ren r h) (ren r a) (ren r b)
+  ren r (hit q j k m eq h) = hit q j k _ eq (ren r h)
+  ren r (miss q i j h ne m) = miss q i j _ ne (ren r m)
+  ren r (cast p f) = cast _ (ren r f)
+  ren r (least i j) = least i j
+
+  lift : {s t : ℕ → Term} → ((i : ℕ) → Par (s i) (t i)) → (i : ℕ) → Par (under s i) (under t i)
+  lift h zero = p_var 0
+  lift h (suc i) = ren suc (h i)
+
+  pub sub : {a b : Term} (s t : ℕ → Term) → Par a b → ((i : ℕ) → Par (s i) (t i))
+      → Par (substitute s a) (substitute t b)
+  sub s t (p_var i) h = h i
+  sub s t (p_ref k) h = p_ref k
+  sub s t (p_ann px pt) h = p_ann (sub s t px h) (sub s t pt h)
+  sub s t (p_lam q pf) h = p_lam q (sub (under s) (under t) pf (lift h))
+  sub s t (p_app q pf px) h = p_app q (sub s t pf h) (sub s t px h)
+  sub s t (p_tup q pa pb) h = p_tup q (sub s t pa h) (sub s t pb h)
+  sub s t (p_prj ph) h = p_prj (sub s t ph h)
+  sub s t (p_lab k) h = p_lab k
+  sub s t (p_mat k ph pm) h = p_mat k (sub s t ph h) (sub s t pm h)
+  sub s t p_efq h = p_efq
+  sub s t (p_lett q pv pf) h = p_lett q (sub s t pv h) (sub (under s) (under t) pf (lift h))
+  sub s t (p_typ px) h = p_typ (sub s t px h)
+  sub s t (p_min pa pb) h = p_min (sub s t pa h) (sub s t pb h)
+  sub s t (p_all q pa pb) h = p_all q (sub s t pa h) (sub (under s) (under t) pb (lift h))
+  sub s t (p_sig q pa pb) h = p_sig q (sub s t pa h) (sub (under s) (under t) pb (lift h))
+  sub s t (p_enu ks) h = p_enu ks
+  sub s t (p_eql pa pb pt) h = p_eql (sub s t pa h) (sub s t pb h) (sub s t pt h)
+  sub s t p_rfl h = p_rfl
+  sub s t (p_rwt pe pp pf) h = p_rwt (sub s t pe h) (sub (under (under s)) (under (under t)) pp (lift (lift h))) (sub s t pf h)
+  sub s t (delta k v found closed) h = rw (closed t) (delta k v found closed)
+  sub s t (erase_ann a x) h = erase_ann _ (sub s t x h)
+  sub s t (inline q {w = w} {g = g} v f) h = rw (sub_inst t g w) (inline q (sub s t v h) (sub (under s) (under t) f (lift h)))
+  sub s t (beta p q {g = g} {y = y} f x) h = rw (sub_inst t g y) (beta p q (sub (under s) (under t) f (lift h)) (sub s t x h))
+  sub s t (split q r g a b) h = split q r (sub s t g h) (sub s t a h) (sub s t b h)
+  sub s t (hit q j k m eq g) h = hit q j k _ eq (sub s t g h)
+  sub s t (miss q i j a ne m) h = miss q i j _ ne (sub s t m h)
+  sub s t (cast p f) h = cast _ (sub s t f h)
+  sub s t (least i j) h = least i j
+
+  pub instantiate : {f g x y : Term} → Par f g → Par x y → Par (inst f x) (inst g y)
+  instantiate {x = x} {y = y} a b = sub (bound [ x ]) (bound [ y ]) a by
+    where
+      by : (i : ℕ) → Par (bound [ x ] i) (bound [ y ] i)
+      by zero = b
+      by (suc i) = p_var i
+
+  pub diamond : {a b c : Term} → Par a b → Par a c → (d : Term) × Par b d × Par c d
+  diamond (p_var i) (p_var _) = (_, p_var i, p_var i)
+  diamond (p_ref k) (p_ref _) = (_, p_ref k, p_ref k)
+  diamond (p_ann x1 t1) (p_ann x2 t2) =
+      let x = diamond x1 x2 in let t = diamond t1 t2 in
+      (_, p_ann x.1 t.1, p_ann x.2 t.2)
+  diamond (p_lam q f1) (p_lam _ f2) =
+      let f = diamond f1 f2 in
+      (_, p_lam q f.1, p_lam q f.2)
+  diamond (p_app q f1 x1) (p_app _ f2 x2) =
+      let f = diamond f1 f2 in let x = diamond x1 x2 in
+      (_, p_app q f.1 x.1, p_app q f.2 x.2)
+  diamond (p_tup q a1 b1) (p_tup _ a2 b2) =
+      let a = diamond a1 a2 in let b = diamond b1 b2 in
+      (_, p_tup q a.1 b.1, p_tup q a.2 b.2)
+  diamond (p_prj h1) (p_prj h2) =
+      let h = diamond h1 h2 in
+      (_, p_prj h.1, p_prj h.2)
+  diamond (p_lab k) (p_lab _) = (_, p_lab k, p_lab k)
+  diamond (p_mat k h1 m1) (p_mat _ h2 m2) =
+      let h = diamond h1 h2 in let m = diamond m1 m2 in
+      (_, p_mat k h.1 m.1, p_mat k h.2 m.2)
+  diamond p_efq p_efq = (_, p_efq, p_efq)
+  diamond (p_lett q v1 f1) (p_lett _ v2 f2) =
+      let v = diamond v1 v2 in let f = diamond f1 f2 in
+      (_, p_lett q v.1 f.1, p_lett q v.2 f.2)
+  diamond (p_typ x1) (p_typ x2) =
+      let x = diamond x1 x2 in
+      (_, p_typ x.1, p_typ x.2)
+  diamond (p_min a1 b1) (p_min a2 b2) =
+      let a = diamond a1 a2 in let b = diamond b1 b2 in
+      (_, p_min a.1 b.1, p_min a.2 b.2)
+  diamond (p_all q a1 b1) (p_all _ a2 b2) =
+      let a = diamond a1 a2 in let b = diamond b1 b2 in
+      (_, p_all q a.1 b.1, p_all q a.2 b.2)
+  diamond (p_sig q a1 b1) (p_sig _ a2 b2) =
+      let a = diamond a1 a2 in let b = diamond b1 b2 in
+      (_, p_sig q a.1 b.1, p_sig q a.2 b.2)
+  diamond (p_enu ks) (p_enu _) = (_, p_enu ks, p_enu ks)
+  diamond (p_eql a1 b1 t1) (p_eql a2 b2 t2) =
+      let a = diamond a1 a2 in let b = diamond b1 b2 in let t = diamond t1 t2 in
+      (_, p_eql a.1 b.1 t.1, p_eql a.2 b.2 t.2)
+  diamond p_rfl p_rfl = (_, p_rfl, p_rfl)
+  diamond (p_rwt e1 p1 f1) (p_rwt e2 p2 f2) =
+      let e = diamond e1 e2 in let p = diamond p1 p2 in let f = diamond f1 f2 in
+      (_, p_rwt e.1 p.1 f.1, p_rwt e.2 p.2 f.2)
+  diamond (p_ref k) (delta _ x g c) = (x, delta k x g c, parallel x)
+  diamond (delta k x g c) (p_ref _) = (x, parallel x, delta k x g c)
+  diamond (delta k x g c) (delta _ y f _) = (y, subst (Par x) (some-injective _ _ (sym g ∙ f)) (parallel x), parallel y)
+  diamond (p_ann x1 _) (erase_ann _ x2) =
+      let x = diamond x1 x2 in
+      (_, erase_ann _ x.1, x.2)
+  diamond (erase_ann _ x1) (p_ann x2 _) =
+      let x = diamond x1 x2 in
+      (_, x.1, erase_ann _ x.2)
+  diamond (erase_ann _ x1) (erase_ann _ x2) =
+      let x = diamond x1 x2 in
+      (_, x.1, x.2)
+  diamond (p_lett q v1 f1) (inline _ v2 f2) =
+      let v = diamond v1 v2 in let f = diamond f1 f2 in
+      (_, inline q v.1 f.1, instantiate f.2 v.2)
+  diamond (inline _ v1 f1) (p_lett q v2 f2) =
+      let v = diamond v1 v2 in let f = diamond f1 f2 in
+      (_, instantiate f.1 v.1, inline q v.2 f.2)
+  diamond (inline q v1 f1) (inline _ v2 f2) =
+      let v = diamond v1 v2 in let f = diamond f1 f2 in
+      (_, instantiate f.1 v.1, instantiate f.2 v.2)
+  diamond (p_app q (p_lam p f1) x1) (beta _ _ f2 x2) =
+      let f = diamond f1 f2 in let x = diamond x1 x2 in
+      (_, beta p q f.1 x.1, instantiate f.2 x.2)
+  diamond (beta _ _ f1 x1) (p_app q (p_lam p f2) x2) =
+      let f = diamond f1 f2 in let x = diamond x1 x2 in
+      (_, instantiate f.1 x.1, beta p q f.2 x.2)
+  diamond (beta p q f1 x1) (beta _ _ f2 x2) =
+      let f = diamond f1 f2 in let x = diamond x1 x2 in
+      (_, instantiate f.1 x.1, instantiate f.2 x.2)
+  diamond (p_app q (p_prj h1) (p_tup r a1 b1)) (split _ _ h2 a2 b2) =
+      let h = diamond h1 h2 in let a = diamond a1 a2 in let b = diamond b1 b2 in
+      (_, split q r h.1 a.1 b.1, p_app q (p_app (field r q) h.2 a.2) b.2)
+  diamond (split _ _ h1 a1 b1) (p_app q (p_prj h2) (p_tup r a2 b2)) =
+      let h = diamond h1 h2 in let a = diamond a1 a2 in let b = diamond b1 b2 in
+      (_, p_app q (p_app (field r q) h.1 a.1) b.1, split q r h.2 a.2 b.2)
+  diamond (split q r h1 a1 b1) (split _ _ h2 a2 b2) =
+      let h = diamond h1 h2 in let a = diamond a1 a2 in let b = diamond b1 b2 in
+      (_, p_app q (p_app (field r q) h.1 a.1) b.1, p_app q (p_app (field r q) h.2 a.2) b.2)
+  diamond (p_app q (p_mat k h1 _) (p_lab j)) (hit _ _ _ _ eq h2) =
+      let h = diamond h1 h2 in
+      (_, hit q j k _ eq h.1, h.2)
+  diamond (hit _ _ _ _ eq h1) (p_app q (p_mat k h2 _) (p_lab j)) =
+      let h = diamond h1 h2 in
+      (_, h.1, hit q j k _ eq h.2)
+  diamond (hit q j k _ _ h1) (hit _ _ _ _ _ h2) =
+      let h = diamond h1 h2 in
+      (_, h.1, h.2)
+  diamond (p_app q (p_mat k _ m1) (p_lab j)) (miss _ _ _ _ ne m2) =
+      let m = diamond m1 m2 in
+      (_, miss q j k _ ne m.1, p_app q m.2 (p_lab j))
+  diamond (miss _ _ _ _ ne m1) (p_app q (p_mat k _ m2) (p_lab j)) =
+      let m = diamond m1 m2 in
+      (_, p_app q m.1 (p_lab j), miss q j k _ ne m.2)
+  diamond (miss q j k _ _ m1) (miss _ _ _ _ _ m2) =
+      let m = diamond m1 m2 in
+      (_, p_app q m.1 (p_lab j), p_app q m.2 (p_lab j))
+  diamond (hit _ _ k _ eq _) (miss _ _ _ _ ne _) = absurd (ne eq)
+  diamond (miss _ _ k _ ne _) (hit _ _ _ _ eq _) = absurd (ne eq)
+  diamond (p_rwt p_rfl _ f1) (cast _ f2) =
+      let f = diamond f1 f2 in
+      (_, cast _ f.1, f.2)
+  diamond (cast _ f1) (p_rwt p_rfl _ f2) =
+      let f = diamond f1 f2 in
+      (_, f.1, cast _ f.2)
+  diamond (cast _ f1) (cast _ f2) =
+      let f = diamond f1 f2 in
+      (_, f.1, f.2)
+  diamond (p_min (p_lab i) (p_lab j)) (least _ _) = (_, least i j, p_lab (meet i j))
+  diamond (least i j) (p_min (p_lab _) (p_lab _)) = (_, p_lab (meet i j), least i j)
+  diamond (least i j) (least _ _) = (_, p_lab (meet i j), p_lab (meet i j))
+
+  pub data Pars : Term → Term → Type 0 where
+    stay : (a : Term) → Pars a a
+    advance : {a b c : Term} → Par a b → Pars b c → Pars a c
+
+  abbrev pub Conv : Term → Term → Type 0
+  Conv a b = (c : Term) × Pars a c × Pars b c
+
+  pub trans : {a b c : Term} → Pars a b → Pars b c → Pars a c
+  trans (stay _) q = q
+  trans (advance p ps) q = advance p (trans ps q)
+
+  pub across : (f : Term → Term) → ((a b : Term) → Par a b → Par (f a) (f b))
+      → {a b : Term} → Pars a b → Pars (f a) (f b)
+  across f map (stay a) = stay (f a)
+  across f map (advance p ps) = advance (map _ _ p) (across f map ps)
+
+  strip : {a b c : Term} → Par a b → Pars a c → (d : Term) × Pars b d × Par c d
+  strip p (stay _) = (_, stay _, p)
+  strip p (advance q qs) =
+      let pair = diamond p q in
+      let joined = strip pair.2 qs in
+      (_, advance pair.1 joined.1, joined.2)
+
+  pub confluent : {a b c : Term} → Pars a b → Pars a c → Conv b c
+  confluent (stay _) q = (_, q, stay _)
+  confluent (advance p ps) q =
+      let pair = strip p q in
+      let joined = confluent ps pair.1 in
+      (_, joined.1, advance pair.2 joined.2)
+
+  pub convert : {a b c : Term} → Conv a b → Conv b c → Conv a c
+  convert (_, p, q) (_, r, s) =
+      let joined = confluent q r in
+      (_, trans p joined.1, trans s joined.2)
+
+  pub substitute_conv : (s : ℕ → Term) {a b : Term} → Conv a b → Conv (substitute s a) (substitute s b)
+  substitute_conv s (_, p, q) =
+      (_, across (substitute s) (λ _ _ e. sub s s e λ i. parallel (s i)) p,
+          across (substitute s) (λ _ _ e. sub s s e λ i. parallel (s i)) q)

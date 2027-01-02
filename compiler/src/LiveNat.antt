@@ -1,0 +1,46 @@
+from Prim.Native.Nat use ℕ, ◌<◌
+from Prim.Native.String use String
+from BendMir.Bend use Quantity, accepts, live, Book, Term, Evaluates, app, once, ref, lam, get, bound, same, walk, reaches, substitute
+from BendMir.Calls use called, another, no_more
+from BendMir.LimbBook use limbs
+from BendMir.LimbCorrect use linked
+from BendMir.LimbProgram use Output, output, Open, source, target, evaluate, run_target, argument
+from BendMir.Numbers use u32_term
+from BendMir.Registers use modulus
+from BendMir.Utf8 use book
+from std.Bool use cond, true
+from std.List use [], ◌∷◌, ◌++◌
+from std.Option use some
+from std.Path use refl, ap, ◌≡◌
+
+abbrev pub Plan : Type 0
+Plan = ℕ → Output
+
+abbrev pub Leaf : Term → ℕ → Type 0
+Leaf t n = walk t [ u32_term n ] [] ≡ reaches (substitute (bound [ u32_term n ]) t)
+
+abbrev pub Valid : Book → Plan → Type 0
+Valid src e = (n : ℕ) → n < modulus → Open src [ u32_term n ] (e n) ×
+    (source (e n) ≡ source (e 0)) × (target (e n) ≡ target (e 0)) × Leaf (source (e 0)) n × Leaf (target (e 0)) n
+
+abbrev pub replace : Quantity → String → Plan → Book → Book
+replace _ _ _ [] = []
+replace q k e ((j,t) ∷ rest) = (j,cond (same k j) (lam q (target (e 0))) t) ∷ replace q k e rest
+
+pub data Witness : Book → Quantity → String → Plan → Type 0 where
+  original : (user : Book) (q : Quantity) (k : String) (e : Plan) → live q ≡ true → Valid user e → get (book user) k ≡ some (lam q (source (e 0))) → Witness user q k e
+  compiled : (user src : Book) (q : Quantity) (k : String) (e : Plan) → live q ≡ true → Valid src e → get (linked user) k ≡ some (lam q (target (e 0))) → Witness (limbs ++ user) q k e
+
+accept : (q : Quantity) (n : ℕ) → accepts q q (u32_term n) ≡ true
+accept BendMir.Bend.erased n = refl
+accept once n = refl
+accept BendMir.Bend.many n = refl
+
+pub run : {user : Book} {q : Quantity} {k : String} {e : Plan} → Witness user q k e → (x : Term) (n : ℕ) → n < modulus → Evaluates (book user) x (u32_term n)
+    → (output (e n) < modulus) × Evaluates (book user) (app q (ref k) x) (u32_term (output (e n)))
+run (original user q k e l h found) x n small path = let v = h n small in
+  (BendMir.LimbProgram.small (e n),called (book user) k _ found (another q x (u32_term n) _ _ l refl path no_more) refl
+    (rw (accept q n) (ap BendMir.Calls.is_reached v.3)) (rw (accept q n,v.3,← v.1) (evaluate user [ u32_term n ] (e n) v.0)))
+run (compiled user src q k e l h found) x n small path = let v = h n small in
+  (BendMir.LimbProgram.small (e n),called (linked user) k _ found (another q x (u32_term n) _ _ l refl path no_more) refl
+    (rw (accept q n) (ap BendMir.Calls.is_reached v.4)) (rw (accept q n,v.4,← v.2) (run_target user src [ u32_term n ] [ u32_term n ] (argument user n) (e n) v.0)))

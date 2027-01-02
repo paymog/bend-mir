@@ -1,0 +1,54 @@
+from Prim.Native.Nat use ℕ
+from BendMir.AlarmTurn use Change, fire, due, next
+from BendMir.Bend use Book, Term, done
+from BendMir.Close use repr
+from BendMir.Drain use extend
+from BendMir.IdleScan use Slot, first
+from BendMir.IdleTurn use scanned, queue_of, back, wait_for, delay, choose, turn
+from BendMir.Mailboxes use Cell
+from BendMir.Monotonic use read
+from BendMir.Ownership use Released, unchanged, resumed
+from BendMir.Prefix use At, resume
+from BendMir.Reachable use Reach, invariant, expire, push, defer, scan, scan_front
+from BendMir.Segment use perform
+from BendMir.Segment use prefix, arrive, reached
+from BendMir.Arrival use Turn, choose_all, delay_all
+from BendMir.TimerScan use Task, Alarm, timer
+from RattleLinuxInputs.Inputs use Inputs
+from std.List use List, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use refl
+
+mod _ (user : Book) where
+  release : (xs : List (Cell user)) (f b : List (Task user)) {z : List (Task user)} → Released user b z → Reach user xs f b → Reach user xs f z
+  release xs f b unchanged h = h
+  release xs f b (resumed t) h = push xs f b (BendMir.Reachable.work (BendMir.RequestTurn.fresh (BendMir.ExpireRow.box t) refl)) tt h
+
+  fired : (xs ys : List (Cell user)) (f b z : List (Task user)) (a : Alarm) → Change user a xs b ys z → Reach user xs (timer a ∷ f) b → Reach user ys f z
+  fired xs ys f b z a g h = release ys f b g.8 (rw (g.5) (expire g.0 g.1 g.2 g.3 f b a g.6 g.7 (g.9,g.10) (rw (← g.4) h)))
+
+  early : (xs : List (Cell user)) (f b : List (Slot user)) (a : Alarm) (d : Option BendMir.Stamp.Deadline)
+      → Reach user xs (timer a ∷ queue_of user f) (queue_of user b) → Reach user xs (scanned user f) (timer a ∷ back user d b)
+  early xs f b a none h = defer xs (scanned user f) (queue_of user b) a (scan_front xs (BendMir.IdleScan.timer a ∷ f) (queue_of user b) h)
+  early xs f b a (some _) h = defer xs (scanned user f) (scanned user b) a (scan xs (BendMir.IdleScan.timer a ∷ f) b h)
+
+  abbrev pub Transition : (input : Inputs) (source : Term) (xs : List (Cell user)) (a : Alarm) (f b : List (Slot user)) (n : ℕ) (k : Term)
+      (h : At user source xs (timer a ∷ queue_of user f) (queue_of user b) n k) → Type 1
+  Transition input source xs a f b n k h =
+      let g = fire user a xs (queue_of user f) (queue_of user b) k (invariant user h.0) in
+      let t = next user g.0 (queue_of user f) g.1 k in let z = timer a ∷ back user (first user f (BendMir.Stamp.encode a)) b in
+      let y = next user xs (scanned user f) z k in
+      let expired = arrive t (At user t g.0 (queue_of user f) g.1 63 (resume k)) in
+      let parked = arrive y (At user y xs (scanned user f) z 63 (resume k)) in
+      Turn user input source (perform read (λ r. choose (due a r.bytes) expired (delay (wait_for user (first user f (BendMir.Stamp.encode a)) b) parked)))
+
+  pub alarm : (input : Inputs) (source : Term) (xs : List (Cell user)) (a : Alarm) (f b : List (Slot user)) (n : ℕ) (k : Term)
+      (h : At user source xs (timer a ∷ queue_of user f) (queue_of user b) n k) → Transition input source xs a f b n k h
+  alarm input source xs a f b n k h = let v = invariant user h.0 in
+    let g = fire user a xs (queue_of user f) (queue_of user b) k v in
+    ((λ r. choose_all user (due a r.bytes) _ _ (λ ok. (g.0,queue_of user f,g.1,63,resume k,ok))
+      (delay_all user (wait_for user (first user f (BendMir.Stamp.encode a)) b) _ (λ ok. (xs,scanned user f,timer a ∷ back user (first user f (BendMir.Stamp.encode a)) b,63,resume k,ok)))),
+    prefix user input h.3 (rw (repr user (queue_of user f),repr user (queue_of user b))
+      (turn user input xs a n f b k _ _ h.1 v
+        (λ _. reached (done _) (fired xs g.0 (queue_of user f) (queue_of user b) g.1 a g.4 h.0,refl,extend user k h.2,done _))
+        (λ _. reached (done _) (early xs f b a (first user f (BendMir.Stamp.encode a)) h.0,refl,extend user k h.2,done _)))))

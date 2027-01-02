@@ -1,0 +1,170 @@
+from BendMir.HandleCall use Call, put, close, try_get, try_put
+from BendMir.CommonBook use common
+from BendMir.Utf8 use book
+from std.List use List, [], ◌∷◌, ◌++◌
+from BendMir.FirstMail use Event, opened, forked, returned_task, enqueue
+from BendMir.WriteTrace use token
+from Prim.Native.Nat use ℕ, zero, suc, ◌-◌, ◌+◌
+from Prim.Native.String use String
+from BendMir.Bend use Book, Term, app, erased, once, ref, var, rename, get, substitute
+from BendMir.EqualTerms use equal, number
+from BendMir.Numbers use u32_term
+from BendMir.Parallel use Pars, Conv
+from BendMir.Print use execute
+from BendMir.Reduces use ClosedBook
+from BendMir.TokenHistory use reconstruct
+from BendMir.TypeCheck use take, convert_at
+from BendMir.WeakHead use whnf
+from std.Option use Option, none, some
+from native.List use length
+from std.Path use ap, ◌∙◌, refl, ◌≡◌, subst
+
+abbrev pub call : String → Term → Term → Term
+call name a x = app once (app erased (ref name) a) x
+
+abbrev pub resume : Term → Term
+resume k = app once (rename suc k) (var 0)
+
+abbrev lift : List Term → List Term
+lift [] = []
+lift (t ∷ q) = rename suc t ∷ lift q
+
+abbrev run : Term → Term
+run t = execute t (ref "io.emit")
+
+abbrev remaining : ℕ → ℕ
+remaining zero = 63
+remaining (suc n) = n
+
+mod _ (original : Book) where
+  pub data Path : List Event → ℕ → List Term → Type 0 where
+    begin : Path [] 63 [ run (ref "main") ]
+    allocate : {es : List Event} {n : ℕ} {u : Term} {q : List Term} (a : Term) (cap : ℕ) (x k : Term) →
+      Path es n (u ∷ q) → get original "Chan.new" ≡ none → Pars original u (execute (call "Chan.new" a x) k) →
+      Conv original x (u32_term cap) → Path (opened a cap ∷ es) (remaining n) (enqueue n (resume k) (lift q))
+    spawn : {es : List Event} {n : ℕ} {u : Term} {q : List Term} (a child k : Term) →
+      Path es n (u ∷ q) → get original "IO.spawn" ≡ none → Pars original u (execute (call "IO.spawn" a child) k) →
+      Path (forked ∷ es) (remaining n) (enqueue n (app once k token) (q ++ [ run child ]))
+    finish : {es : List Event} {n : ℕ} {u : Term} {q : List Term} (x : Term) → Path es n (u ∷ q) →
+      get original "io.emit" ≡ none → Pars original u (app once (ref "io.emit") x) → Path (returned_task ∷ es) 63 q
+
+  abbrev Position : List Event → Type 0
+  Position es = (n : ℕ) × (q : List Term) × Path es n q
+
+  mod _ (c : ClosedBook original) (n : ℕ) where
+    abbrev hidden : (name : String) (o : Option Term) → get original name ≡ o → Option (get original name ≡ none)
+    hidden name none h = some h
+    hidden name (some _) _ = none
+
+    abbrev step : {es : List Event} {m : ℕ} {u : Term} {q : List Term} → Path es m (u ∷ q) → (e : Event) →
+      (v : Term) → Pars original u v → Option (Position (e ∷ es))
+    step {es} {m} {u} {q} h (opened a cap) (app once (app erased (app once f x) b) k) p =
+      take (hidden "Chan.new" (get original "Chan.new") refl) λ g.
+      take (equal (app once (app erased (app once f x) b) k) (execute (call "Chan.new" a x) k)) λ eq.
+      take (convert_at original c n x (u32_term cap)) λ cv.
+      some (_,_,allocate a cap x k h g (subst (Pars original u) eq p) cv)
+    step {es} {m} {u} {q} h forked (app once (app erased (app once (app erased f a) x) b) k) p =
+      take (hidden "IO.spawn" (get original "IO.spawn") refl) λ g.
+      take (equal (app once (app erased (app once (app erased f a) x) b) k) (execute (call "IO.spawn" a x) k)) λ eq.
+      some (_,_,spawn a x k h g (subst (Pars original u) eq p))
+    step {es} {m} {u} {q} h returned_task (app once f x) p =
+      take (hidden "io.emit" (get original "io.emit") refl) λ g.
+      take (equal (app once f x) (app once (ref "io.emit") x)) λ eq.
+      some (_,_,finish x h g (subst (Pars original u) eq p))
+    step _ _ _ _ = none
+
+    abbrev move : {es : List Event} (e : Event) → Position es → Option (Position (e ∷ es))
+    move e (_,[],_) = none
+    move e (_,u ∷ q,h) = let p = whnf original c n u in step h e p.0 p.1
+
+    abbrev pub replay : (es : List Event) → Option (Position es)
+    replay [] = some (_,_,begin)
+    replay (e ∷ es) = take (replay es) (move e)
+
+    abbrev pub active : (es : List Event) → Option ((u : Term) × (m : ℕ) × (q : List Term) × Path es m (u ∷ q))
+    active es = elim (replay es) [
+      | some (m,u ∷ q,h) ↦ some (u,m,q,h)
+      | _ ↦ none
+    ]
+
+abbrev pub op : {user : Book} {tag : String} {a cb x z : Term} → Call user tag a cb x z → String × List Term
+op (put _ item _ _ _) = ("Chan.send",[ item ])
+op (BendMir.HandleCall.get _ _ _) = ("Chan.recv",[])
+op close = ("Chan.close",[])
+op (try_put _ item ms _ _ _) = ("Chan.try__send",[ item,u32_term ms ])
+op (try_get _ ms _ _ ) = ("Chan.try__recv",[ u32_term ms ])
+
+abbrev apply : Term → List Term → Term
+apply f [] = f
+apply f (x ∷ xs) = apply (app once f x) xs
+
+mod _ (original user : Book) (s : ℕ → Term) where
+  abbrev shared : Book
+  shared = common original (book user)
+
+  pub data Arguments : List Term → List Term → Type 0 where
+    empty : Arguments [] []
+    more : {x y : Term} {xs ys : List Term} → Conv shared (substitute s x) y → Arguments xs ys → Arguments (x ∷ xs) (y ∷ ys)
+
+  abbrev pub Request : Term → Term → String → List Term → Term → Type 0
+  Request u a name vals t = (args : List Term) × (k : Term) × (get original name ≡ none) ×
+    Pars original u (execute (apply (call name a t) args) k) × Arguments args vals
+
+  mod _ (c : ClosedBook original) (n : ℕ) where
+    abbrev compare : (xs ys : List Term) → Option (Arguments xs ys)
+    compare [] [] = some empty
+    compare (x ∷ xs) (y ∷ ys) = take (convert_at shared (λ j v h. c j v (BendMir.CommonBook.source original (book user) j v h)) n (substitute s x) y) λ e.
+      take (compare xs ys) λ r. some (more e r)
+    compare _ _ = none
+
+    abbrev pub request : (u a : Term) (name : String) (vals : List Term) → Option ((t : Term) × Request u a name vals t)
+    request u a name vals = let p = whnf original c n u in view (get original name) refl p.0 p.1
+      where
+        match_args : (t : Term) (args : List Term) (k v : Term) → get original name ≡ none → Pars original u v → Option ((t : Term) × Request u a name vals t)
+        match_args t args k v h path = take (equal v (execute (apply (call name a t) args) k)) λ e.
+          take (compare args vals) λ r. some (t,(args,k,h,subst (Pars original u) e path,r))
+        view : (o : Option Term) → get original name ≡ o → (v : Term) → Pars original u v → Option ((t : Term) × Request u a name vals t)
+        view none h (app once (app erased (app once (app once (app once f t) x) y) b) k) p = match_args t [ x,y ] k _ h p
+        view none h (app once (app erased (app once (app once f t) x) b) k) p = match_args t [ x ] k _ h p
+        view none h (app once (app erased (app once f t) b) k) p = match_args t [] k _ h p
+        view _ _ _ _ = none
+
+mod _ (user full original types : Book) where
+  abbrev pub Evidence : BendMir.FirstMail.First user full original types → Type 0
+  Evidence p = let st = p.0 in let tags = p.2.0 in let env = reconstruct full tags in
+    let hit = p.2.1.2 in let cmd = op hit.5 in
+    (u t : Term) × ((q : List Term) × Path original st.10.0 st.4 (u ∷ q) × (length q ≡ length st.7 + length st.8)) × Request original user env.1 u hit.1 cmd.0 cmd.1 t ×
+    (h : BendMir.CheckHandle.Site original types user env.0 st.1 env.1 t hit.1 hit.2 hit.0) × (h.1 ≡ p.1)
+
+  abbrev pub verify : ClosedBook original → ClosedBook (book user) → ℕ → (p : BendMir.FirstMail.First user full original types) → Option (Evidence p)
+  verify c safe n p = let st = p.0 in let tags = p.2.0 in let env = reconstruct full tags in let hit = p.2.1.2 in let cmd = op hit.5 in
+    take (active original c n st.10.0) λ r.
+    take (number r.1 st.4) λ turns. take (number (length r.2) (length st.7 + length st.8)) λ peers.
+    take (request original user env.1 c n r.0 hit.1 cmd.0 cmd.1) λ q.
+    take (BendMir.CheckHandle.site original types user env.0 st.1 env.1 c safe n q.0 hit.1 hit.2 hit.0) λ h.
+    take (number h.1 p.1) λ same. some (r.0,q.0,(r.2,subst (λ m. Path original st.10.0 m (r.0 ∷ r.2)) turns r.3,peers),q.1,h,same)
+
+  mod _ (c : ClosedBook original) (safe : ClosedBook (book user)) (n : ℕ) where
+    abbrev pub traced : Option (BendMir.FirstMail.First user full original types) → std.Bool.Bool
+    traced none = std.Bool.false
+    traced (some p) = BendMir.Declarations.passed (verify c safe n p)
+
+    pub source_site : (o : Option (BendMir.FirstMail.First user full original types)) (i : ℕ)
+      (h : BendMir.FirstMail.index user full original types o ≡ some i) → traced o ≡ std.Bool.true →
+      Evidence (BendMir.FirstMail.certify user full original types o i h).0
+    source_site none i h _ = absurd (std.Option.none-ne-some _ h)
+    source_site (some p) i h ok = rw (BendMir.FirstMail.certified user full original types p i h) (BendMir.Declarations.extract (verify c safe n p) ok)
+
+  abbrev pub slot : BendMir.FirstMail.First user full original types → ℕ → Term
+  slot p i = var (length (BendMir.Origins.layout user p.0.0) - suc i)
+
+  pub linked : (rt : BendMir.Source.Runtime (book user)) (eq : rt.full ≡ full)
+    (p : BendMir.FirstMail.First user full original types) (e : Evidence p)
+    (out : BendMir.FirstMail.Outcome user full original types rt eq p) →
+    Pars original e.1 (slot p out.1)
+  linked rt eq p e out =
+    let same : out.6.1 ≡ p.1 = BendMir.TokenExchange.same_slot original out.6.2 (BendMir.Parallel.stay _)
+      (_,BendMir.Parallel.stay _,BendMir.Parallel.stay _) in
+    let index : p.1 ≡ length (BendMir.Origins.layout user p.0.0) - suc out.1 = omega only (same,out.7,out.6.8) in
+    subst (Pars original e.1) (ap var (e.5 ∙ index))
+      (BendMir.Weaken.steps (common original (book user)) original (BendMir.CommonBook.source original (book user)) e.4.2)

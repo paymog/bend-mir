@@ -4,17 +4,10 @@
 Compiles `main`, or a program whose exit status is the low byte of a call. AnTT checks the machine code, unless an option names one of
 the optimizers in Rattle's `verified`, whose own proofs nobody has checked here.
 """
-import pathlib, re, struct, subprocess, sys
-
-import book
+import hashlib, os, pathlib, re, struct, subprocess, sys, tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CAPACITY = 2**29  # in words of 8 bytes
-
-
-# The foreign definitions that `Effects.antt` has a body for, by the end of the name and the type.
-CLOCKS = {"mono.raw": "io.monotonic", "wall.raw": "io.wall"}
-CLOCK = "(IO -(Pair -U32 -(Pair -U32 -U32)))"
 
 
 def terms_in(file):
@@ -27,77 +20,112 @@ def base_terms():
     return terms_in("Base.antt")
 
 
-def reachable(text, entry):
-    found, foreign, ours = book.bodies(text), book.opaque(text), base_terms() | terms_in("Effects.antt")
-    if entry == "main" and not re.search(r"(?m)^main : \(IO ", text):
-        raise SystemExit("`main` isn't an IO program, so name a function to call")
-    terms, waiting = {}, [entry]
-    while waiting:
-        name = waiting.pop()
-        if name in terms:
+# The local namespace in Bend 2.0.40 is relative to the entry file's real directory.
+CLOCK_FILES = {
+    "time.bend": "d355b7547b0cdd467a3ad0b79909413d3dd20d60f0e30881fd39afe1964a69c5",
+    "effs/time.c": "61ae7d815984cacc340fddcaaad5b7c46ee3ae31c220c346ab937f251abdbc22",
+    "effs/time.js": "c720fa2df363bed4f5f72ceb1f0d76a8bf07507a04cc9c2ac2dd38edccf16c29",
+}
+
+
+def local_clocks(source, export):
+    root = pathlib.Path(source).resolve().parent
+    names = re.findall(r"(?m)^opaque (\S+)_3a_(?:mono|wall)\.raw :", export.read_text(encoding="utf8"))
+    for name in sorted(set(names)):
+        path = re.sub(r"__|_(2d|2e|2f)_", lambda m: chr(int(m[1], 16)) if m[1] else "_", name)
+        if not re.fullmatch(r"(?:\.\./)*(?:[A-Za-z_][A-Za-z0-9_-]*/)*time", path):
             continue
-        clock = CLOCKS.get(name.rpartition("_3a_")[2])
-        if name in foreign and clock and foreign[name] == CLOCK:
-            terms[name] = f'(ref "{clock}")'
-            continue
-        if name in ours:
-            if name in found and name not in foreign and book.body(found, name) != ours[name]:
-                raise SystemExit(f"{name} differs from the definition that the proofs use")
-            continue
-        if name in foreign:
-            raise SystemExit(f"{name} is foreign code, which this compiler doesn't have")
-        if name not in found:
-            raise SystemExit(f"no definition of {name}")
-        terms[name] = book.body(found, name)
-        waiting += re.findall(r'\(ref "([^"]+)"\)', terms[name])
+        folder = (root / path).parent
+        if all((folder / file).is_file() and hashlib.sha256((folder / file).read_bytes()).hexdigest() == digest
+               for file, digest in CLOCK_FILES.items()):
+            yield name + "_3a_"
+
+
+def checked_book(export, adapters=None, link=False, source=None):
+    env = dict(os.environ, LEAN_PATH=str(ROOT / "build/kernel"), BENDTT_EXPORT=str(export))
+    env.pop("BENDTT_ADAPTERS", None)
+    env.pop("BENDTT_LINK", None)
+    if link:
+        env["BENDTT_LINK"] = env["LEAN_PATH"]
+        env["BENDTT_CLOCKS"] = "\t".join(local_clocks(source, export)) if source else ""
+    if adapters is not None:
+        env["BENDTT_ADAPTERS"] = str(adapters)
+    subprocess.run(["lean", str(ROOT / "kernel/Export.lean")], env=env, check=True)
+    with open(str(export) + ".checked", encoding="utf8") as rows:
+        return {k: (opaque == "true", kind, body) for k, opaque, kind, body in
+                (line.rstrip("\n").split("\t") for line in rows)}
+
+
+def library_names(source):
+    definitions = re.findall(r"(?m)^def (\w+)\(", (ROOT / "bend" / source).read_text(encoding="utf8"))
+    names = {name.replace("_", "__") for name in definitions}
+    text = (ROOT / "build/kernel" / source).with_suffix(".bendtt").read_text(encoding="utf8")
+    return "\t".join(k for k in re.findall(r"(?m)^(?:opaque )?(\S+) :", text)
+                     if re.split(r"\.|_7e_", k)[0] in names)
+
+
+def reachable(export, call, source=None):
+    ours = base_terms() | terms_in("Effects.antt")
+    manifest = ["\t".join(call), library_names("effects.bend"), library_names("f32.bend")]
+    pathlib.Path(str(export) + ".link").write_text("\n".join(manifest), encoding="utf8")
+    found = checked_book(export, link=True, source=source)
+    terms = {}
+    for name, (_, _, body) in found.items():
+        if name not in ours:
+            terms[name] = body
+        elif body != ours[name]:
+            raise SystemExit(f"{name} differs from the definition that the proofs use")
     return terms
 
 
-def start_term(entry, numbers):
-    """The program: `main`, or a call whose `U32` is the exit status."""
-    if entry is None:
-        return '(app once (ref "io.finish") (app once (app erased (ref "main") (lab "()")) (ref "io.emit")))'
-    call = f'(ref "{entry}")'
-    for number in numbers:
-        call = f"(app once {call} (u32_term {number}))"
-    return f'(tup once (lab "Exit") (tup once {call} (lab "()")))'
-
-
-def module(terms, entry, numbers, only_mir):
-    terms = {"io.start": start_term(entry, numbers)} | terms
+def module(terms, projection, only_mir):
     entries = "".join(f'("{name}", {term}) ∷\n    ' for name, term in terms.items())
-    return f"""from Prim.Native.Nat use ℕ
+    return f"""from BendMir.LimbProgram use Output, divide, entry, left_by, literal, minus, modulo, more, narrow, output, preserve, program, right_by, times, total, twice_nat, word
+from BendMir.LimbBook use limbs
+from BendMir.Behaves use exit_term
+from BendMir.Callback use op
+from BendMir.Scope use closed
+from Prim.Native.Nat use ℕ
 from RattleLanguage.Syntax use Function
 from RattleMini.Source use Source
+from RattleLinuxInputs.Inputs use Inputs, are_possible
+from BendMir.Source use Source as Execution
+from std.Bool use true
 from BendMir.Bend use
-    Book, all, ann, app, efq, enu, eql, erased, lab, lam, lett, many, mat, min, once, prj, ref, rfl,
+    Book, Evaluates, all, ann, app, efq, enu, eql, erased, get, lab, lam, lett, many, mat, min, once, prj, ref, rfl,
     rwt, sig, tup, typ, var
 from BendMir.Effects use with_base
 from BendMir.Emit use crate_of, main_from, main_of, routines_of, source_of
 from BendMir.Mir use paged, payload
-from BendMir.Numbers use u32_term
-from std.List use List, [], ◌∷◌
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use none, some
 from std.Path use refl, ◌≡◌
 
-abbrev user : Book
+abbrev pub user : Book
 user =
     {entries}[]
 
-abbrev book : Book
+abbrev pub book : Book
 book = with_base user
+
+{projection}
+abbrev pub compiled_book : Book
+compiled_book = with_base compiled_user
 
 {MIR if only_mir else MACHINE_CODE}"""
 
 
 # `is_compiled` has AnTT check that the compiler accepts the program.
-MACHINE_CODE = f"""abbrev main : Function
-main = elim (main_from book (routines_of book "io.start") {CAPACITY}) [
+MACHINE_CODE = f"""abbrev pub capacity : ℕ
+capacity = {CAPACITY}
+
+abbrev pub main : Function
+main = elim (main_from compiled_book (routines_of compiled_book "io.start") capacity) [
   | some f ↦ f
   | none ↦ main_of [] [] 0
 ]
 
-is_compiled : main_from book (routines_of book "io.start") {CAPACITY} ≡ some main
+pub is_compiled : main_from compiled_book (routines_of compiled_book "io.start") capacity ≡ some main
 is_compiled = refl
 
 abbrev pub value : Source
@@ -106,7 +134,7 @@ value = source_of main
 
 # No numbers if the compiler refuses the program.
 MIR = f"""abbrev pub mir : List ℕ
-mir = elim (main_from book (routines_of book "io.start") {CAPACITY}) [
+mir = elim (main_from compiled_book (routines_of compiled_book "io.start") {CAPACITY}) [
   | some f ↦ paged (payload (crate_of f))
   | none ↦ []
 ]
@@ -132,27 +160,30 @@ def checksum(data):
 
 
 def container(*command, **options):
-    return subprocess.run(["docker", "exec", *command], check=True, **options)
+    return subprocess.run(["docker", "exec", "-e", "ANTT_PROCESS_MEMORY", "-e", "ANTT_LARGE_STACK", *command], check=True, **options)
 
 
 def main():
     sys.set_int_max_str_digits(0)
     options = [word for word in sys.argv[1:] if word in ("--baseline", "--default", "-O3")]
     source, output, *call = [word for word in sys.argv[1:] if word not in options]
-    entry, numbers = (call[0], call[1:]) if call else (None, [])
-    if any(int(number) not in range(2**32) for number in numbers):
+    if any(int(number) not in range(2**32) for number in call[1:]):
         raise SystemExit("an argument does not fit U32")
-    export = ROOT / "build/program.bendtt"
-    subprocess.run(["bend", source, "-o", str(export)], check=True)
-    export = export.read_text(encoding="utf8")
-    text = module(reachable(export, entry or "main"), entry, numbers, bool(options))
-    (ROOT / "build/program.antt").write_text(text, encoding="utf8")
-    assemble = ["bend-mir", "bash", "/work/tools/assemble.sh", "/work/build/program.antt"]
-    if not options:
-        container(*assemble, f"/work/{output}")
-        return
-    container(*assemble, "/work/build/program.numbers", "mir")
-    listing = (ROOT / "build/program.numbers").read_text()
+    with tempfile.TemporaryDirectory(dir=ROOT / "build") as temp:
+        work = pathlib.Path(temp)
+        mounted = pathlib.Path("/work") / work.relative_to(ROOT)
+        export = work / "program.bendtt"
+        subprocess.run(["bend", source, "-o", str(export)], check=True)
+        terms = reachable(export, call, source)
+        projection = export.with_suffix(".bendtt.projection").read_text(encoding="utf8")
+        (work / "program.antt").write_text(module(terms, projection, bool(options)), encoding="utf8")
+        assemble = ["bend-mir", "bash", "/work/tools/assemble.sh", str(mounted / "program.antt")]
+        if not options:
+            container(*assemble, str(mounted / "program"))
+            (work / "program").replace(ROOT / output)
+            return
+        container(*assemble, str(mounted / "program.numbers"), "mir")
+        listing = (work / "program.numbers").read_text()
     no_hints = b"\0" + checksum(b"\0")
     rope = b"\1" + struct.pack("<Q", len(no_hints)) + no_hints + bytes(8)
     pages = [int(number) for number in re.findall(r"\d+", listing)]

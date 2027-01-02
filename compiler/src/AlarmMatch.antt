@@ -1,0 +1,59 @@
+from Prim.Native.Nat use ℕ, min, ◌<◌, ◌-◌, ◌/◌, ◌+◌
+from BendMir.Behaves use list_term
+from BendMir.Bend use Book, Evaluates, Term, app, done, many, once, ref
+from BendMir.Calls use another, called, no_more
+from BendMir.ClockTests use eq, and_bit
+from BendMir.ClockWord use stamp
+from BendMir.Deadline use instant
+from BendMir.Extension use extended
+from BendMir.Numbers use u32_term, u32_argument
+from BendMir.Registers use modulus
+from BendMir.TimeLeft use remaining, wait
+from BendMir.Utf8 use book, core, list_value, literal
+from BendMir.WordTests use eq_u32
+from BendMir.Words use width, bit, value_width
+from native.Bool use ltb, ltb-eq-true_iff, ltb-eq-false_iff, eqb, eqb-eq-true_iff, eqb-eq-false_iff
+from std.Bool use Bool, true, false, cond, ◌&&◌
+from std.List use []
+from std.Path use refl, ◌≡◌
+
+pub agrees : (a b : ℕ) → (eqb (wait a b) 0 && eqb (wait b a) 0) ≡ eqb a b
+agrees a b = by (ltb b a) (ltb a b) refl refl
+  where
+    by : (x y : Bool) → ltb b a ≡ x → ltb a b ≡ y →
+        (eqb (cond x (min ((a - b) / 1000000 + 1) 2147483647) 0) 0 && eqb (cond y (min ((b - a) / 1000000 + 1) 2147483647) 0) 0) ≡ eqb a b
+    by true _ x _ = rw ((eqb-eq-false_iff (min ((a - b) / 1000000 + 1) 2147483647) 0).1 omega,
+        (eqb-eq-false_iff a b).1 (omega only ((ltb-eq-true_iff b a).0 x))) refl
+    by false true _ y = rw ((eqb-eq-false_iff (min ((b - a) / 1000000 + 1) 2147483647) 0).1 omega,
+        (eqb-eq-false_iff a b).1 (omega only ((ltb-eq-true_iff a b).0 y))) refl
+    by false false x y = rw ((eqb-eq-true_iff a b).1 (omega only ((ltb-eq-false_iff b a).0 x, (ltb-eq-false_iff a b).0 y))) refl
+
+pub small : (a b : ℕ) → wait a b < modulus
+small a b = by (ltb b a)
+  where
+    by : (x : Bool) → cond x (min ((a - b) / 1000000 + 1) 2147483647) 0 < modulus
+    by true = omega
+    by false = omega
+
+abbrev pub test : ℕ → ℕ → Term → Term → Term
+test a b x y = app many (app many (app once (app once (ref "io.same__alarm") (width a)) (width b)) x) y
+
+mod _ (user : Book) where
+  pub zero : (n : ℕ) {x : Term} → n < modulus → Evaluates (book user) x (u32_term n)
+      → Evaluates (book user) (app once (ref "io.is__zero") x) (bit (eqb n 0))
+  zero n h x = called (book user) "io.is__zero" _ refl (u32_argument (book user) (core user) once n refl x no_more) refl refl
+      (eq_u32 (book user) (extended [] user) n 0 h omega (done _) (literal user "U32.lit0" 0 refl))
+
+  pub same : (a b hi lo ns i j k : ℕ) → hi < modulus → lo < modulus → ns < 1000000000 → i < modulus → j < modulus → k < 1000000000
+      → Evaluates (book user) (test a b (list_term (stamp hi lo ns)) (list_term (stamp i j k)))
+          (bit (eqb a b && eqb (instant hi lo ns) (instant i j k)))
+  same a b hi lo ns i j k h l n u v w =
+    let x = instant hi lo ns in let y = instant i j k in
+    called (book user) "io.same__alarm" _ refl (another once _ (width a) _ _ refl (value_width (book user) (core user) a) (done _)
+      (another once _ (width b) _ _ refl (value_width (book user) (core user) b) (done _)
+        (another many _ (list_term (stamp hi lo ns)) _ _ refl (list_value user (stamp hi lo ns)) (done _)
+          (another many _ (list_term (stamp i j k)) _ _ refl (list_value user (stamp i j k)) (done _) no_more)))) refl refl
+      (rw (std.Path.sym (agrees x y)) (and_bit user (eqb a b) (eqb (wait x y) 0 && eqb (wait y x) 0) (eq user a b)
+        (and_bit user (eqb (wait x y) 0) (eqb (wait y x) 0)
+          (zero (wait x y) (small x y) (remaining user hi lo ns i j k h l n u v w))
+          (zero (wait y x) (small y x) (remaining user i j k hi lo ns u v w h l n)))))

@@ -1,0 +1,85 @@
+from Prim.Native.Nat use zero, suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from BendMir.Naturals use quotient_is
+from BendMir.Radix use Canonical, Represents, limb, limb_exact, magnitude
+from native.Bool use ltb, ltb-eq-true_iff, ltb-eq-false_iff
+from native.Nat use div-lt_iff_lt-mul, div-zero, mod-zero, mod-lt, div-add-mod'
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, sym, ◌≡◌
+
+pub digit_bounds : (a r d : ℕ) → a < 65536 → r < d → d < 65536
+    → (65536 * r < 4294967296) × (a + 65536 * r < 4294967296)
+      × ((a + 65536 * r) / d < 65536) × ((a + 65536 * r) % d < d)
+digit_bounds a r d ha hr hd =
+    let pos : 0 < d = omega in
+    (omega, omega, (div-lt_iff_lt-mul {x = a + 65536 * r} {y = 65536} pos).1 omega, mod-lt _ pos)
+
+abbrev pub digit_step : List ℕ × ℕ → ℕ → ℕ → List ℕ × ℕ
+digit_step qr a d =
+    let v = a + 65536 * qr.1 in (limb (v / d) qr.0, v % d)
+
+abbrev pub digit_div : List ℕ → ℕ → List ℕ × ℕ
+digit_div [] d = ([], 0)
+digit_div (a ∷ xs) d = digit_step (digit_div xs d) a d
+
+pub digit_div_exact : (x : List ℕ) (d : ℕ) → Canonical x → 0 < d → d < 65536
+    → Canonical (digit_div x d).0 × ((digit_div x d).1 < d)
+      × (magnitude (digit_div x d).0 * d + (digit_div x d).1 ≡ magnitude x)
+digit_div_exact [] d _ hp _ = (tt, hp, omega)
+digit_div_exact (a ∷ xs) d (ha, hx, _) hp hd =
+    let qr = digit_div xs d in
+    let tail = digit_div_exact xs d hx hp hd in
+    let bounds = digit_bounds a qr.1 d ha tail.1 hd in
+    let v = a + 65536 * qr.1 in
+    let q = limb_exact (v / d) qr.0 bounds.2 tail.0 in
+    let prod = ap (λ n. n * d) q.1 in
+    (q.0, bounds.3, omega only (prod, tail.2, div-add-mod' v d))
+
+abbrev pub small_divmod : List ℕ → ℕ → List ℕ × List ℕ
+small_divmod x zero = ([], x)
+small_divmod x (suc d) =
+    let qr = digit_div x (suc d) in (qr.0, limb qr.1 [])
+
+pub small_divmod_exact : (x : List ℕ) (d : ℕ) → Canonical x → d < 65536
+    → Represents (small_divmod x d).0 (magnitude x / d)
+      × Represents (small_divmod x d).1 (magnitude x % d)
+small_divmod_exact x zero hx _ = ((tt, sym (div-zero (magnitude x))), (hx, sym (mod-zero (magnitude x))))
+small_divmod_exact x (suc d) hx hd =
+    let qr = digit_div x (suc d) in
+    let h = digit_div_exact x (suc d) hx omega hd in
+    let eq = quotient_is (magnitude x) (suc d) (magnitude qr.0) qr.1 h.2 h.1 in
+    let r = limb_exact qr.1 [] (omega only (hd, h.1)) tt in
+    ((h.0, eq.0), (r.0, omega only (r.1, eq.1)))
+
+abbrev pub div_bit : ℕ → ℕ → ℕ → ℕ × ℕ
+div_bit w r d =
+    let next = 2 * r + w / 32768 in
+    let shifted = (2 * w) % 65536 in
+    cond (ltb next d) (shifted, next) (shifted + 1, next - d)
+
+pub bit_bounds : (w r d : ℕ) → w < 65536 → r < d
+    → (w / 32768 ≤ 1) × (2 * w < 4294967296) × ((2 * w) % 65536 + 1 < 65536)
+      × (2 * r + w / 32768 < 2 * d)
+bit_bounds w r d hw hr = omega
+
+-- The low bit of the shifted word receives the next quotient bit.
+pub div_bit_exact : (w r d : ℕ) → w < 65536 → r < d
+    → ((div_bit w r d).0 < 65536) × ((div_bit w r d).1 < d)
+      × (b : ℕ) × (b ≤ 1)
+      × ((div_bit w r d).0 + 65536 * ((div_bit w r d).1 + d * b) ≡ 2 * (w + 65536 * r) + b)
+div_bit_exact w r d hw hr = by (ltb next d) refl
+  where
+    next : ℕ
+    next = 2 * r + w / 32768
+    shifted : ℕ
+    shifted = (2 * w) % 65536
+    out : Bool → ℕ × ℕ
+    out test = cond test (shifted, next) (shifted + 1, next - d)
+    by : (test : Bool) → ltb next d ≡ test
+        → ((out test).0 < 65536) × ((out test).1 < d) × (b : ℕ) × (b ≤ 1)
+          × ((out test).0 + 65536 * ((out test).1 + d * b) ≡ 2 * (w + 65536 * r) + b)
+    by true e = (omega, (ltb-eq-true_iff next d).0 e, 0, omega, omega)
+    by false e =
+        let ge = (ltb-eq-false_iff next d).0 e in
+        let bounds = bit_bounds w r d hw hr in
+        (bounds.2, omega only (ge, bounds.3), 1, omega, omega only ge)

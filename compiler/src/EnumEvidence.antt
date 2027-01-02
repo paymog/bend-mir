@@ -1,0 +1,53 @@
+from Prim.Native.Nat use suc, zero, ℕ
+from Prim.Native.String use String
+from BendMir.Bend use Term, rename, same
+from BendMir.Operators use same_is
+from BendMir.Typing use Local, Member, here, pop, there, top
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use refl, subst, ◌≡◌
+
+abbrev pub member : (k : String) (ks : List String) → Option (Member k ks)
+member k [] = none
+member k (j ∷ js) = by (same j k) refl (member k js)
+  where
+    by : (b : Bool) → same j k ≡ b → Option (Member k js) → Option (Member k (j ∷ js))
+    by true eq _ = some (subst (λ x. Member x (j ∷ js)) (same_is j k eq) (here j js))
+    by false _ none = none
+    by false _ (some m) = some (there j m)
+
+abbrev pub subset : (ks js : List String) → Option ((j : String) → Member j ks → Member j js)
+subset [] js = some (λ _ m. elim m [ ])
+subset (k ∷ ks) js = elim (member k js) [
+    none ↦ none
+    | some head ↦ elim (subset ks js) [ none ↦ none | some tail ↦ some (extend head tail) ] ]
+  where
+    extend : Member k js → ((j : String) → Member j ks → Member j js) →
+        (j : String) → Member j (k ∷ ks) → Member j js
+    extend head tail _ (here _ _) = head
+    extend head tail j (there _ m) = tail j m
+
+abbrev pub erase : (k : String) (ks : List String) → List String
+erase k [] = []
+erase k (j ∷ js) = let rest = erase k js in cond (same j k) rest (j ∷ rest)
+
+abbrev pub remaining : (k : String) (ks : List String) (j : String) → ¬ (j ≡ k) → Member j ks → Member j (erase k ks)
+remaining k [] j ne m = elim m [ ]
+remaining k (h ∷ ks) _ ne (here _ _) = by (same h k) refl
+  where
+    by : (b : Bool) → same h k ≡ b → Member h (cond b (erase k ks) (h ∷ erase k ks))
+    by true eq = absurd (ne (same_is h k eq))
+    by false _ = here h _
+remaining k (h ∷ ks) j ne (there _ m) = by (same h k) (remaining k ks j ne m)
+  where
+    by : (b : Bool) → Member j (erase k ks) → Member j (cond b (erase k ks) (h ∷ erase k ks))
+    by true rest = rest
+    by false rest = there h rest
+
+abbrev pub local_type : (ctx : List Term) (i : ℕ) → Option ((a : Term) × Local ctx i a)
+local_type [] i = none
+local_type (a ∷ ctx) zero = some (rename suc a, top a ctx)
+local_type (a ∷ ctx) (suc i) = elim (local_type ctx i) [
+    none ↦ none
+    | some v ↦ some (rename suc v.0, pop a v.1) ]

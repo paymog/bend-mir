@@ -1,0 +1,129 @@
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌≤◌
+from BendMir.Behaves use Reply, Replies
+from BendMir.Calls use both
+from BendMir.Diagnostic use result, report
+from BendMir.Drain use Tree, leaf, branch, exits, fails, send, nap, cost, fifo, model
+from BendMir.Print use output
+from BendMir.Semantics use finish
+from RattleDenotation.Platform use Event
+from RattleLinuxInputs.Inputs use Inputs
+from native.Bool use eqb
+from std.Bool use Bool, true, false, cond, ◌&&◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use refl, ◌≡◌
+
+pub data State : Type 0 where
+  loop : List Tree → State
+  active : ℕ → Tree → List Tree → State
+
+abbrev pub resume : ℕ → Tree → List Tree → State
+resume zero x q = loop (q ++ [ x ])
+resume (suc n) x q = active (suc n) x q
+
+abbrev pub awake : Tree → Bool
+awake (nap _ _) = false
+awake (branch x y) = awake x && awake y
+awake (send _ _ x y) = awake x && awake y
+awake _ = true
+
+abbrev pub ready : List Tree → Type 0
+ready [] = Unit
+ready (x ∷ xs) = (awake x ≡ true) × ready xs
+
+pub append : (q : List Tree) (x : Tree) → ready q → awake x ≡ true → ready (q ++ [ x ])
+append [] x _ v = (v,tt)
+append (y ∷ q) x h v = (h.0,append q x h.1 v)
+
+abbrev pub weight : List Tree → ℕ
+weight [] = 0
+weight (x ∷ q) = cost x + weight q
+
+pub push : (q : List Tree) (x : Tree) → weight (q ++ [ x ]) ≡ weight q + cost x
+push [] x = omega
+push (y ∷ q) x = rw (push q x) omega
+
+abbrev work : State → ℕ
+work (loop q) = weight q
+work (active _ x q) = cost x + weight q
+
+abbrev queued : State → List Tree
+queued (loop q) = q
+queued (active _ x q) = x ∷ q
+
+abbrev slice : State → ℕ
+slice (loop _) = 63
+slice (active zero _ _) = 0
+slice (active (suc n) _ _) = n
+
+abbrev pub batch : ℕ → List Tree → State
+batch _ [] = loop []
+batch n (x ∷ q) = active (suc n) x q
+
+mod _ (input : Inputs) (status : ℕ) where
+  pub data Run : State → List Event → Type 0 where
+    done : finish 0 status [] → Run (loop []) []
+    pop : (x : Tree) (q : List Tree) (es : List Event) → Run (active 64 x q) es → Run (loop (x ∷ q)) es
+    emit : (n : ℕ) (q : List Tree) (es : List Event) → Run (loop q) es → Run (active (suc n) leaf q) es
+    spawn : (n : ℕ) (c p : Tree) (q : List Tree) (es : List Event) →
+      Run (resume n p (q ++ [ c ])) es → Run (active (suc n) (branch c p) q) es
+    write : (n fd : ℕ) (xs : List ℕ) (x y : Tree) (q : List Tree) (r : Reply) (first rest : List Event) →
+      Replies input (output fd xs) r first → Run (resume n (cond (eqb r.error 0) x y) q) rest →
+      Run (active (suc n) (send fd xs x y) q) (first ++ rest)
+    exit : (n code : ℕ) (q : List Tree) (es : List Event) → result input code status es → Run (active (suc n) (exits code) q) es
+    halt : (n code : ℕ) (xs : List ℕ) (q : List Tree) (es : List Event) → report input code xs status es → Run (active (suc n) (fails code xs) q) es
+
+  abbrev F : ℕ → State → List Event → Type 0
+  F fuel s = fifo input 0 fuel (queued s) (slice s) status
+
+  less : (v : Bool) (x y : Tree) → cost (cond v x y) ≤ cost x + cost y
+  less true x y = omega
+  less false x y = omega
+
+  sound : {s : State} {es : List Event} → Run s es → (fuel : ℕ) → work s ≤ fuel → F fuel s es
+  sound (done h) zero _ = h
+  sound (done h) (suc _) _ = h
+  sound (pop x q es p) d h = sound p d h
+  sound (emit _ _ _ _) zero h = absurd (omega only h)
+  sound (emit n q es p) (suc d) h = sound p d (omega only h)
+  sound (spawn _ _ _ _ _ _) zero h = absurd (omega only h)
+  sound (spawn zero c p q es h) (suc d) w = rw (← std.List.append_assoc q [ c ] [ p ]) (sound h d (omega only (w,push q c,push (q ++ [ c ]) p)))
+  sound (spawn (suc n) c p q es h) (suc d) w = sound h d (omega only (w,push q c))
+  sound (write _ _ _ _ _ _ _ _ _ _ _) zero h = absurd (omega only h)
+  sound (write zero fd xs x y q r a b ok h) (suc d) w = (r,a,b,ok,refl,
+    sound h d (omega only (w,push q (cond (eqb r.error 0) x y),less (eqb r.error 0) x y)))
+  sound (write (suc _) fd xs x y q r a b ok h) (suc d) w = (r,a,b,ok,refl,
+    sound h d (omega only (w,less (eqb r.error 0) x y)))
+  sound (exit _ _ _ _ _) zero h = absurd (omega only h)
+  sound (exit _ _ _ _ p) (suc _) _ = p
+  sound (halt _ _ _ _ _ _) zero h = absurd (omega only h)
+  sound (halt _ _ _ _ _ p) (suc _) _ = p
+
+  next : (q : List Tree) (es : List Event) → Run (batch 63 q) es → Run (loop q) es
+  next [] _ p = p
+  next (x ∷ q) es p = pop x q es p
+
+  choose : (d : Bool) (x y : Tree) → awake x && awake y ≡ true → awake (cond d x y) ≡ true
+  choose true x y h = (both _ _ h).0
+  choose false x y h = (both _ _ h).1
+
+  complete : (fuel n : ℕ) (q : List Tree) (es : List Event) → ready q → fifo input 0 fuel q n status es → Run (batch n q) es
+  complete zero n [] es _ h = rw (h.1) (done (h.0,refl))
+  complete zero n (_ ∷ _) es _ h = absurd h
+  complete (suc _) n [] es _ h = rw (h.1) (done (h.0,refl))
+  complete (suc d) n (leaf ∷ q) es h p = emit n q es (next q es (complete d 63 q es h.1 p))
+  complete (suc d) zero (branch c p ∷ q) es h e = let a = both (awake c) (awake p) h.0 in
+    spawn 0 c p q es (next ((q ++ [ c ]) ++ [ p ]) es (complete d 63 ((q ++ [ c ]) ++ [ p ]) es
+      (append (q ++ [ c ]) p (append q c h.1 a.0) a.1) (rw (std.List.append_assoc q [ c ] [ p ]) e)))
+  complete (suc d) (suc n) (branch c p ∷ q) es h e = let a = both (awake c) (awake p) h.0 in
+    spawn (suc n) c p q es (complete d n (p ∷ (q ++ [ c ])) es (a.1,append q c h.1 a.0) e)
+  complete (suc d) zero (send fd xs x y ∷ q) es h (r,a,b,ok,e,p) = let t = cond (eqb r.error 0) x y in
+    rw (e) (write 0 fd xs x y q r a b ok (next (q ++ [ t ]) b (complete d 63 (q ++ [ t ]) b (append q t h.1 (choose (eqb r.error 0) x y h.0)) p)))
+  complete (suc d) (suc n) (send fd xs x y ∷ q) es h (r,a,b,ok,e,p) = let t = cond (eqb r.error 0) x y in
+    rw (e) (write (suc n) fd xs x y q r a b ok (complete d n (t ∷ q) b (choose (eqb r.error 0) x y h.0,h.1) p))
+  complete (suc _) n (nap _ _ ∷ _) es h _ = absurd (std.Bool.false≢true h.0)
+  complete (suc _) n (exits code ∷ q) es _ h = exit n code q es h
+  complete (suc _) n (fails code xs ∷ q) es _ h = halt n code xs q es h
+
+  pub equivalent : (tree : Tree) → awake tree ≡ true → (es : List Event) →
+    (Run (loop [ tree ]) es → model input tree status es) × (model input tree status es → Run (loop [ tree ]) es)
+  equivalent tree h es = (λ p. sound p (cost tree) omega,λ p. pop tree [] es (complete (cost tree) 63 [ tree ] es (h,tt) p))

@@ -1,0 +1,477 @@
+-- Charge the actual register program, including the return through the IO dispatcher.
+from BendMir.Correct use loaded_inputs, main_tree
+from BendMir.Paths use Startup, Fine, Good, Safe, after_steps, at_start, initial, most_marks, room
+from RattleLinuxHost.Loading {0} use load_with_inputs
+from RattleDenotation.Program use Program
+from RattleGuarantees.Crates use link
+from RattleGuarantees.Guarantee use main_call
+from RattleGuarantees.Verified use with_statics
+from RattleLanguage.Syntax use AbortKind
+from RattleLanguage.Target use x86_64
+from RattleLinux.SystemCalls use linux_calls
+from RattleMachine.Machine use Starts, State, Steps, aborted, halted
+from std.Logic use inl, inr, ◌⊎◌
+from RattleLanguage.Syntax use Function
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌-◌, ◌*◌, ◌≤◌, ◌%◌, ◌/◌
+from Prim.Native.String use String
+from BendMir.Acts use ActsWith, ActsCaseWith, Later, byte_of, part_of
+from BendMir.Blocks use entry_first, routines_right
+from BendMir.Calls use both
+from BendMir.Entry use low, sizes
+from BendMir.Behaves use unit
+from BendMir.Bend use Book, lab, once, ref, tup, lam, app, var
+from BendMir.Effects use with_base
+from BendMir.Code use Code, Ranges
+from BendMir.Emit use Routine, limits, crate_of, all_labels, begin, cases_of, driver, second_space, with_room, first_space, fits_machine, is_closed, known_labels, least_growth,
+    main_from, main_of, needs, program_body, routines_of, slots_of, stack_floor, transfers_of, usual_growth
+from BendMir.Index use Index, index_of
+from BendMir.Inputs use HasInputs
+from BendMir.Loop use enters, leaving
+from BendMir.Lowered use Does
+from BendMir.Machine use Frame, Heap, frame
+from BendMir.Moves use Map
+from BendMir.Numbers use u32_term
+from BendMir.Registers use Cases, Low, Memory, Reg, Regs, ask, block, byte, calculate, divide, done, fetch, equal, transfer, value, x,
+    holds, input_byte, input_size, inside, leave, on, others, overflow, reg, select, set, stack, top, under,
+    when, word, write, wrong, are_low, is_low, kind, limit, result, sum, change, computed, modulus, put, worth
+from BendMir.Start use begins
+from BendMir.Table use arm_of
+from BendMir.World use Sound, Stack, World
+from RattleDenotation.Expressions use Locals
+from RattleDenotation.Platform use Event
+from RattleLanguage.Types use Declarations
+from RattleLinuxInputs.Inputs use Inputs, input_statics, are_possible
+from RattleMemory.Memory use Block
+use native.Bool
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or, length
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use subst⁻¹, refl, ◌≡◌
+
+-- Before collection the heap limit stays fixed. Reserve enough for the next block and its call.
+pub headroom : (capacity heap_words stack_words : ℕ) (r : Regs) (c : Code) (saved : List ℕ)
+    → capacity ≤ kind
+    → r top ≤ first_space capacity + heap_words
+    → first_space capacity + usual_growth ≤ r limit
+    → capacity ≤ r stack + stack_words
+    → heap_words + needs c ≤ usual_growth
+    → stack_floor capacity + stack_words + suc (length saved) ≤ capacity
+    → (ltb (r limit) (result r (sum (reg top) (word (needs c)))) ≡ false)
+      × (holds r (under (reg stack) (word (stack_floor capacity + suc (length saved)))) ≡ false)
+headroom capacity heap_words stack_words r c saved small used available depth heap_ok stack_ok =
+    ((native.Bool.ltb-eq-false_iff _ _).1 (omega only (used, available, heap_ok, small)),
+     (native.Bool.ltb-eq-false_iff _ _).1 (omega only (depth, stack_ok)))
+
+-- Count the sentinel and each saved return address, not just the live slots.
+abbrev pub stack_words : List Frame → ℕ
+stack_words [] = 1
+stack_words (frame _ saved _ _ ∷ rest) = suc (length saved) + stack_words rest
+
+mod _ (labels : List String) (capacity transfers : ℕ) (entries : Index (ℕ × ℕ))
+    (exists : String → ℕ → Bool) (arms : ℕ → Low) (ψ : Map) (m : Memory) where
+  pub stack_usage : (frames : List Frame) (p : ℕ) → Stack labels capacity transfers entries exists arms ψ frames p m
+      → (p + stack_words frames ≡ capacity) × (stack_words frames ≤ 1 + length frames * suc least_growth)
+  stack_usage [] p it = (let end_ = it.1 in omega only end_, omega)
+  stack_usage (frame d saved rest slots ∷ more) p it =
+      let later = stack_usage more (p + suc (length saved)) it.3 in
+      let exact = later.0 in let bound = later.1 in let small = it.1 in
+      (omega only exact, omega only (bound, small))
+
+  -- Even at the smallest accepted capacity, fifteen maximum-size frames fit.
+  pub first_limit : (h : Heap) (frames : List Frame) (r : Regs) (c : Code) (scope : Ranges) (next : ℕ)
+      → World labels capacity transfers entries exists arms ψ h frames r m
+      → Sound labels capacity transfers entries exists arms c scope next
+      → 16777216 ≤ capacity → capacity ≤ kind
+      → length frames ≤ 14
+      → r top ≤ first_space capacity + 3932160
+      → first_space capacity + usual_growth ≤ r limit
+      → (saved : List ℕ) → length saved ≤ least_growth
+      → (ltb (r limit) (result r (sum (reg top) (word (needs c)))) ≡ false)
+        × (holds r (under (reg stack) (word (stack_floor capacity + suc (length saved)))) ≡ false)
+  first_limit h frames r c scope next world sound large small depth used available saved few =
+      let usage = stack_usage frames (r stack) world.frames_there in
+      let exact = usage.0 in let cost = usage.1 in let heap = sound.takes_few in
+      headroom capacity 3932160 (stack_words frames) r c saved small used available (omega only exact)
+        (omega only heap) (omega only (large, depth, cost, few))
+
+-- The probe treats overflow as a failed proof obligation, not as a legal exit.
+mod _ (ceiling floor : ℕ) where
+  abbrev charge : Reg → Low → Low
+  charge top rest = when (under (word ceiling) (reg top)) wrong done rest
+  charge stack rest = when (under (reg stack) (word floor)) wrong done rest
+  charge _ rest = rest
+
+  abbrev mutual
+    probe : Low → Low
+    probe done = done
+    probe overflow = wrong
+    probe wrong = wrong
+    probe (set d e rest) = set d e (charge d (probe rest))
+    probe (fetch d a rest) = fetch d a (charge d (probe rest))
+    probe (write a v rest) = write a v (probe rest)
+    probe (when t hit miss rest) = when t (probe hit) (probe miss) (probe rest)
+    probe (inside first rest) = inside (probe first) (probe rest)
+    probe (calculate o d a b rest) = calculate o d a b (charge d (probe rest))
+    probe (divide d e a b rest) = divide d e a b (charge d (charge e (probe rest)))
+    probe (select a cases rest) = select a (probe_cases cases) (probe rest)
+    probe (leave a) = leave a
+    probe (ask q d a b c at n rest) = ask q d a b c at n (charge d (probe rest))
+    probe (input_size d part rest) = input_size d part (charge d (probe rest))
+    probe (input_byte d part index rest) = input_byte d part index (charge d (probe rest))
+    probe (byte d at rest) = byte d at (charge d (probe rest))
+
+    probe_cases : Cases → Cases
+    probe_cases (others c) = others (probe c)
+    probe_cases (on k c more) = on k (probe c) (probe_cases more)
+
+  mod _ (capacity : ℕ) (input : Inputs) (Whole : ℕ → List Event → Type 0) (most : ℕ) where
+    abbrev Run : Low → List Event → Regs → Memory → Later → Type 0
+    Run = ActsWith capacity input Whole most ⊥
+    abbrev Pick : Cases → ℕ → List Event → Regs → Memory → Later → Type 0
+    Pick = ActsCaseWith capacity input Whole most ⊥
+
+    unguard : (b : Bool) {X : Type 0} → cond b ⊥ X → X
+    unguard true never = absurd never
+    unguard false it = it
+
+    paid : (d : Reg) (rest : Low) (h : List Event) (r : Regs) (m : Memory) (Q : Later)
+        → Run (charge d rest) h r m Q → Run rest h r m Q
+    paid top rest h r m Q = unguard (ltb ceiling (r top))
+    paid stack rest h r m Q = unguard (ltb (r stack) floor)
+    paid _ rest h r m Q = λ it. it
+
+    branch : (b : Bool) {X Y V W : Type 0} → (X → V) → (Y → W) → cond b X Y → cond b V W
+    branch true first _ it = first it
+    branch false _ second it = second it
+
+    mutual
+      erase : (c : Low) (h : List Event) (r : Regs) (m : Memory) (P Q : Later)
+          → ((h : List Event) (r : Regs) (m : Memory) → P h r m → Q h r m)
+          → Run (probe c) h r m P → Run c h r m Q
+      erase done h r m P Q next it = next h r m it
+      erase overflow h r m P Q next never = absurd never
+      erase wrong h r m P Q next never = absurd never
+      erase (set d e rest) h r m P Q next it = erase rest h _ m P Q next (paid d _ h _ m P it)
+      erase (fetch d a rest) h r m P Q next (ok, it) = (ok, erase rest h _ m P Q next (paid d _ h _ m P it))
+      erase (write a v rest) h r m P Q next (ok, it) = (ok, erase rest h r _ P Q next it)
+      erase (when t hit miss rest) h r m P Q next it =
+          branch (holds r t)
+            (erase hit h r m (λ h r m. Run (probe rest) h r m P) (λ h r m. Run rest h r m Q) (λ h r m. erase rest h r m P Q next))
+            (erase miss h r m (λ h r m. Run (probe rest) h r m P) (λ h r m. Run rest h r m Q) (λ h r m. erase rest h r m P Q next)) it
+      erase (inside first rest) h r m P Q next it =
+          erase first h r m (λ h r m. Run (probe rest) h r m P) (λ h r m. Run rest h r m Q) (λ h r m. erase rest h r m P Q next) it
+      erase (calculate o d a b rest) h r m P Q next it = erase rest h _ m P Q next (paid d _ h _ m P it)
+      erase (divide d e a b rest) h r m P Q next (ok, it) =
+          (ok, erase rest h _ m P Q next (paid e _ h _ m P (paid d _ h _ m P it)))
+      erase (select a cases rest) h r m P Q next it =
+          erase_cases cases (r a) h r m (λ h r m. Run (probe rest) h r m P) (λ h r m. Run rest h r m Q)
+            (λ h r m. erase rest h r m P Q next) it
+      erase (leave a) h r m P Q next it = it
+      erase (ask q d a b c at n rest) h r m P Q next (ok, open_, later) =
+          (ok, open_, λ received result m' gives bytes filled few.
+            let after = later received result m' gives bytes filled few in
+            (after.0, erase rest _ _ m' P Q next (paid d _ _ _ m' P after.1)))
+      erase (input_size d part rest) h r m P Q next (ok, it) = (ok, erase rest h _ m P Q next (paid d _ h _ m P it))
+      erase (input_byte d part i rest) h r m P Q next (ok, small, it) =
+          (ok, small, erase rest h _ m P Q next (paid d _ h _ m P it))
+      erase (byte d at rest) h r m P Q next (ok, it) = (ok, erase rest h _ m P Q next (paid d _ h _ m P it))
+
+      erase_cases : (cases : Cases) (n : ℕ) (h : List Event) (r : Regs) (m : Memory) (P Q : Later)
+          → ((h : List Event) (r : Regs) (m : Memory) → P h r m → Q h r m)
+          → Pick (probe_cases cases) n h r m P → Pick cases n h r m Q
+      erase_cases (others c) n h r m P Q next it = erase c h r m P Q next it
+      erase_cases (on k c more) n h r m P Q next it =
+          branch (eqb n k) (erase c h r m P Q next) (erase_cases more n h r m P Q next) it
+
+    mod _ (cases : Cases) where
+      abbrev Checked : ℕ → Later
+      Checked zero _ _ _ = ⊥
+      Checked (suc n) h r m = Run (probe (arm_of cases (r block))) h r m (Checked n)
+
+      abbrev pub Budget : ℕ → Type 0
+      Budget n = Run (probe (begin capacity)) [] (λ _. 0) (λ _. 0) (Checked n)
+
+      pub sufficient : (n : ℕ) → Budget n → (Q : Later)
+          → ((h : List Event) (r : Regs) (m : Memory) → Run (arm_of cases (r block)) h r m Q → Q h r m)
+          → Run (begin capacity) [] (λ _. 0) (λ _. 0) Q
+      sufficient n it Q enter = erase (begin capacity) [] _ _ (Checked n) Q (loop n) it
+        where
+          loop : (n : ℕ) (h : List Event) (r : Regs) (m : Memory) → Checked n h r m → Q h r m
+          loop zero _ _ _ never = absurd never
+          loop (suc n) h r m it = enter h r m (erase (arm_of cases (r block)) h r m (Checked n) Q (loop n) it)
+
+      pub runs_body : (n : ℕ) → Budget n → (declarations : Declarations) (transfers slots : ℕ)
+          (statics : List Block) (known : HasInputs statics input) (l : Locals)
+          → is_low transfers slots (begin capacity) ≡ true
+          → are_low transfers slots cases ≡ true
+          → capacity ≤ kind
+          → Does declarations transfers slots capacity input Whole most statics ⊥
+              (program_body transfers slots capacity (begin capacity) cases) l
+              (leaving declarations transfers slots capacity input Whole most statics ⊥ known cases) initial []
+      runs_body n it declarations transfers slots statics known l low arms small =
+          begins declarations transfers slots capacity input Whole most statics ⊥ known cases (begin capacity) l low small
+            λ address placed. sufficient n it _
+              (enters declarations transfers slots capacity input Whole most statics ⊥ known cases address placed arms)
+
+    pub compiled_io : (book : Book) (main : String) (n : ℕ)
+        → let routines = routines_of book main in let labels = all_labels routines known_labels in
+          let cases = cases_of labels routines capacity in
+          is_closed routines (index_of routines) ≡ true → fits_machine labels routines capacity ≡ true
+          → Budget cases n
+          → (declarations : Declarations) (statics : List Block) (known : HasInputs statics input) (l : Locals)
+          → Does declarations (transfers_of routines) (slots_of routines) capacity input Whole most statics ⊥
+              (main_of labels routines capacity).body l
+              (leaving declarations (transfers_of routines) (slots_of routines) capacity input Whole most statics ⊥ known cases)
+              initial []
+    compiled_io book main n closed fits_ it declarations statics known l =
+        let routines = routines_of book main in let labels = all_labels routines known_labels in
+        let cases = cases_of labels routines capacity in
+        let codes = low book routines labels main capacity (entry_first book main) (routines_right book main) closed fits_ in
+        let size = sizes book routines labels main capacity (entry_first book main) (routines_right book main) closed fits_ in
+        runs_body cases n it declarations (transfers_of routines)
+          (slots_of routines) statics known l codes.0 codes.1 size.1
+
+  -- Decide the budget on deterministic paths. A Linux request needs a proof for every reply instead.
+  mod _ (capacity : ℕ) (input : Inputs) (status : ℕ) where
+    abbrev Continue : Type 0
+    Continue = Regs → Memory → Bool
+
+    abbrev mutual
+      test : Low → Regs → Memory → Continue → Bool
+      test done r m = λ k. k r m
+      test overflow _ _ = λ _. false
+      test wrong _ _ = λ _. false
+      test (set d e rest) r m = test rest (put d (result r e) r) m
+      test (fetch d a rest) r m = λ k. ltb (r a) capacity && test rest (put d (m (r a)) r) m k
+      test (write a v rest) r m = λ k. ltb (r a) capacity && test rest r (change m (r a) (worth r v)) k
+      test (when t hit miss rest) r m = λ k.
+          cond (holds r t) (test hit r m λ r m. test rest r m k) (test miss r m λ r m. test rest r m k)
+      test (inside first rest) r m = λ k. test first r m λ r m. test rest r m k
+      test (calculate o d a b rest) r m = test rest (put d (kind + computed o (r a % modulus) (r b % modulus)) r) m
+      test (divide d e a b rest) r m = λ k.
+          ltb 0 (r b) && test rest (put e (r a % r b) (put d (r a / r b) r)) m k
+      test (select a cases rest) r m = λ k. pick cases (r a) r m λ r m. test rest r m k
+      test (leave a) r _ = λ _. eqb (r a % 256) status
+      test (ask _ _ _ _ _ _ _ _) _ _ = λ _. false
+      test (input_size d part rest) r m = λ k.
+          ltb (r part) 2 && test rest (put d (length (part_of input (r part))) r) m k
+      test (input_byte d part i rest) r m = λ k.
+          let bytes = part_of input (r part) in
+          ltb (r part) 2 && (ltb (r i) (length bytes) && test rest (put d (get_or bytes (r i) 0) r) m k)
+      test (byte d at rest) r m = λ k. ltb (r at) (8 * capacity) && test rest (put d (byte_of m (r at)) r) m k
+
+      pick : Cases → ℕ → Regs → Memory → Continue → Bool
+      pick (others c) _ r m k = test c r m k
+      pick (on key c more) n r m k = cond (eqb n key) (test c r m k) (pick more n r m k)
+
+    mod _ (cases : Cases) where
+      abbrev turns : ℕ → Continue
+      turns zero _ _ = false
+      turns (suc n) r m = test (probe (arm_of cases (r block))) r m (turns n)
+
+      abbrev pub within : ℕ → Bool
+      within n = test (probe (begin capacity)) (λ _. 0) (λ _. 0) (turns n)
+
+    abbrev Exit : ℕ → List Event → Type 0
+    Exit = Good Unit (λ _ code h. (code ≡ status) × (h ≡ []))
+
+    choose : (b : Bool) {x y : Bool} {X Y : Type 0}
+        → (x ≡ true → X) → (y ≡ true → Y) → cond b x y ≡ true → cond b X Y
+    choose true first _ it = first it
+    choose false _ second it = second it
+
+    mod _ (most : ℕ) where
+      abbrev Accept : Continue → Later → Type 0
+      Accept k Q = (r : Regs) (m : Memory) → k r m ≡ true → Q [] r m
+
+      mutual
+        sound : (c : Low) (k : Continue) (Q : Later) → Accept k Q
+            → Accept (λ r m. test c r m k) (λ h r m. ActsWith capacity input Exit most ⊥ c h r m Q)
+        sound done k Q next r m it = next r m it
+        sound overflow k Q next r m never = absurd (false≢true never)
+        sound wrong k Q next r m never = absurd (false≢true never)
+        sound (set d e rest) k Q next r m it = sound rest k Q next _ m it
+        sound (fetch d a rest) k Q next r m it =
+            let ok = both (ltb (r a) capacity) _ it in
+            ((native.Bool.ltb-eq-true_iff _ _).0 ok.0, sound rest k Q next _ m ok.1)
+        sound (write a v rest) k Q next r m it =
+            let ok = both (ltb (r a) capacity) _ it in
+            ((native.Bool.ltb-eq-true_iff _ _).0 ok.0, sound rest k Q next r _ ok.1)
+        sound (when t hit miss rest) k Q next r m it =
+            choose (holds r t)
+              (sound hit _ _ (sound rest k Q next) r m)
+              (sound miss _ _ (sound rest k Q next) r m) it
+        sound (inside first rest) k Q next r m it = sound first _ _ (sound rest k Q next) r m it
+        sound (calculate o d a b rest) k Q next r m it = sound rest k Q next _ m it
+        sound (divide d e a b rest) k Q next r m it =
+            let ok = both (ltb 0 (r b)) _ it in
+            ((native.Bool.ltb-eq-true_iff _ _).0 ok.0, sound rest k Q next _ m ok.1)
+        sound (select a cases rest) k Q next r m it = sound_pick cases (r a) _ _ (sound rest k Q next) r m it
+        sound (leave a) k Q next r m it = λ _. ((native.Bool.eqb-eq-true_iff _ _).0 it, refl)
+        sound (ask _ _ _ _ _ _ _ _) k Q next r m never = absurd (false≢true never)
+        sound (input_size d part rest) k Q next r m it =
+            let ok = both (ltb (r part) 2) _ it in
+            ((native.Bool.ltb-eq-true_iff _ _).0 ok.0, sound rest k Q next _ m ok.1)
+        sound (input_byte d part i rest) k Q next r m it =
+            let ok = both (ltb (r part) 2) _ it in
+            let index = both (ltb (r i) (length (part_of input (r part)))) _ ok.1 in
+            ((native.Bool.ltb-eq-true_iff _ _).0 ok.0, (native.Bool.ltb-eq-true_iff _ _).0 index.0,
+              sound rest k Q next _ m index.1)
+        sound (byte d at rest) k Q next r m it =
+            let ok = both (ltb (r at) (8 * capacity)) _ it in
+            ((native.Bool.ltb-eq-true_iff _ _).0 ok.0, sound rest k Q next _ m ok.1)
+
+        sound_pick : (cases : Cases) (n : ℕ) (k : Continue) (Q : Later) → Accept k Q
+            → Accept (λ r m. pick cases n r m k) (λ h r m. ActsCaseWith capacity input Exit most ⊥ cases n h r m Q)
+        sound_pick (others c) n k Q next r m it = sound c k Q next r m it
+        sound_pick (on key c more) n k Q next r m it =
+            choose (eqb n key) (sound c k Q next r m) (sound_pick more n k Q next r m) it
+
+      mod _ (cases : Cases) where
+        paid_turns : (n : ℕ) → Accept (turns cases n) (Checked capacity input Exit most cases n)
+        paid_turns zero r m never = absurd (false≢true never)
+        paid_turns (suc n) r m it =
+            sound (probe (arm_of cases (r block))) _ _ (paid_turns n) r m it
+
+        pub certified : (n : ℕ) → within cases n ≡ true → Budget capacity input Exit most cases n
+        certified n = sound (probe (begin capacity)) (turns cases n) (Checked capacity input Exit most cases n)
+            (paid_turns n) (λ _. 0) (λ _. 0)
+
+      pub compiled_body : (book : Book) (main : String) (n : ℕ)
+          → let routines = routines_of book main in let labels = all_labels routines known_labels in
+            let cases = cases_of labels routines capacity in
+            is_closed routines (index_of routines) ≡ true → fits_machine labels routines capacity ≡ true
+            → within cases n ≡ true
+            → (declarations : Declarations) (statics : List Block) (known : HasInputs statics input) (l : Locals)
+            → Does declarations (transfers_of routines) (slots_of routines) capacity input Exit most statics ⊥
+                (main_of labels routines capacity).body l
+                (leaving declarations (transfers_of routines) (slots_of routines) capacity input Exit most statics ⊥ known cases)
+                initial []
+      compiled_body book main n closed fits_ it declarations statics known l =
+          let routines = routines_of book main in let labels = all_labels routines known_labels in
+          compiled_io capacity input Exit most book main n closed fits_
+            (certified (cases_of labels routines capacity) n it) declarations statics known l
+
+-- Force a non-tail call with a saved label and allocate the Exit cell on return.
+abbrev example : Book
+example = with_base [ ("start", tup once (lab "Exit") (tup once (app once (ref "id") (u32_term 37)) unit)),
+                      ("id", lam once (var 0)) ]
+
+abbrev routines : List Routine
+routines = routines_of example "start"
+abbrev labels : List String
+labels = all_labels routines known_labels
+abbrev capacity : ℕ
+capacity = 16777216
+
+pub accepted : main_from example routines capacity ≡ some (main_of labels routines capacity)
+accepted = refl
+
+pub enough : (input : Inputs) (most : ℕ) → Budget (first_space capacity + 2) (capacity - 3) capacity input
+    (Good Unit (λ _ status events. (status ≡ 37) × (events ≡ []))) most (cases_of labels routines capacity) 4
+enough input most = certified (first_space capacity + 2) (capacity - 3) capacity input 37 most
+    (cases_of labels routines capacity) 4 refl
+
+pub too_short : (input : Inputs) → within (first_space capacity + 2) (capacity - 3) capacity input 37
+    (cases_of labels routines capacity) 3 ≡ false
+too_short input = refl
+
+pub less_heap : (input : Inputs) (most : ℕ) → ¬ (Budget (first_space capacity + 1) (capacity - 3) capacity input
+    (λ _ _. Unit) most (cases_of labels routines capacity) 4)
+less_heap input most it = it.1.1.1.1.1.1.1
+
+pub less_stack : (input : Inputs) (most : ℕ) → ¬ (Budget (first_space capacity + 2) (capacity - 2) capacity input
+    (λ _ _. Unit) most (cases_of labels routines capacity) 4)
+less_stack input most it = it.1
+
+pub example_body : (declarations : Declarations) (input : Inputs) (most : ℕ) (statics : List Block)
+    (known : HasInputs statics input) (l : Locals)
+    → let transfers = transfers_of routines in let slots = slots_of routines in
+      let cases = cases_of labels routines capacity in
+      let Whole = Good Unit (λ _ status events. (status ≡ 37) × (events ≡ [])) in
+      Does declarations transfers slots capacity input Whole most statics ⊥ (main_of labels routines capacity).body l
+        (leaving declarations transfers slots capacity input Whole most statics ⊥ known cases) initial []
+example_body declarations input most statics known l =
+    compiled_body (first_space capacity + 2) (capacity - 3) capacity input 37 most example "start" 4
+      refl refl refl declarations statics known l
+
+-- Carry a live pair through the driver's real save, scan and restore blocks.
+abbrev moving : Cases
+moving = driver known_labels 6 capacity (
+    on 9 (set (transfer 0) (value (reg top)) (
+      write top (word (kind + 37)) (set top (sum (reg top) (word 1)) (
+        write top (word 0) (set top (sum (reg top) (word 1)) (
+          set limit (value (reg top)) (with_room 2 1 10 wrong))))))) (
+    on 10 (when (equal (reg (transfer 0)) (word (second_space capacity)))
+      (fetch x (transfer 0) (leave x)) wrong done) (others wrong)))
+
+pub moved_pair : (input : Inputs) (most : ℕ) → Budget (second_space capacity + 2) (capacity - 8) capacity input
+    (Good Unit (λ _ status events. (status ≡ 37) × (events ≡ []))) most moving 16
+moved_pair input most = certified (second_space capacity + 2) (capacity - 8) capacity input 37 most moving 16 refl
+
+pub short_copy : (input : Inputs) → within (second_space capacity + 1) (capacity - 8) capacity input 37 moving 16 ≡ false
+short_copy input = refl
+
+pub short_save : (input : Inputs) → within (second_space capacity + 2) (capacity - 7) capacity input 37 moving 16 ≡ false
+short_save input = refl
+
+-- A budgeted run can abort only while reserving the frame or mapping the array.
+mod _ (book : Book) (main : String) (capacity : ℕ) (input : Inputs) where
+  abbrev built : List Routine
+  built = routines_of book main
+  abbrev names_ : List String
+  names_ = all_labels built known_labels
+  abbrev body_ : Function
+  body_ = main_of names_ built capacity
+  abbrev pub loaded : Program
+  loaded = with_statics (input_statics input) (link x86_64 limits linux_calls [ crate_of body_ ])
+
+  mod _ (Possible : Type 0) (Each : Possible → ℕ → List Event → Type 0)
+      (ceiling floor turns : ℕ)
+      (closed : is_closed built (index_of built) ≡ true)
+      (fits_ : fits_machine names_ built capacity ≡ true)
+      (budget : (most : ℕ) → Budget ceiling floor capacity input (Good Possible Each) most (cases_of names_ built capacity) turns)
+      (possible : are_possible input ≡ true)
+      (can_end : (status : ℕ) × (later : List Event) × Good Possible Each status later) where
+    budget_safe : (most : ℕ) (state : State) → Starts loaded (main_call 0) state → Safe Possible Each loaded most capacity ⊥ state
+    budget_safe most state starts =
+        let program = link x86_64 limits linux_calls [ crate_of body_ ] in
+        let loads = load_with_inputs program tt refl λ _ _. refl in
+        let input_ok = loads.given 0 input (record { is_given = possible; starts = (state, starts) }) in
+        at_start Possible Each loaded ⊥ refl refl capacity 0 input_ok can_end (λ most placement statics e.
+          let there = loaded_inputs body_ input possible placement statics e in
+          subst⁻¹ (Fine capacity (Good Possible Each) most statics ⊥ initial [])
+            (main_tree (input_statics input) capacity input (Good Possible Each) most statics there
+              (cases_of names_ built capacity) (transfers_of built) (slots_of built) body_.body)
+            (room [] _ (compiled_io ceiling floor capacity input (Good Possible Each) most book main turns closed fits_
+              (budget most) loaded.declarations statics there (get_elem? [])))) most state starts
+
+    pub only_startup : (start : State) (reason : AbortKind) (trace : List Event) → Starts loaded (main_call 0) start
+        → Steps loaded start (halted (aborted reason) trace) → Startup capacity reason trace
+    only_startup start reason trace starts steps =
+        let most = most_marks Possible Each loaded steps in
+        let proper = after_steps Possible Each loaded most capacity ⊥ steps (omega) (budget_safe most start starts) (λ _ _ never. absurd never) in
+        finish (proper.exhaustion reason trace refl)
+      where
+        finish : Startup capacity reason trace ⊎ ⊥ → Startup capacity reason trace
+        finish (inl it) = it
+        finish (inr never) = absurd never
+
+  pub checked_run : (ceiling floor status n : ℕ)
+      → is_closed built (index_of built) ≡ true → fits_machine names_ built capacity ≡ true
+      → within ceiling floor capacity input status (cases_of names_ built capacity) n ≡ true
+      → are_possible input ≡ true
+      → (start : State) (reason : AbortKind) (trace : List Event) → Starts loaded (main_call 0) start
+      → Steps loaded start (halted (aborted reason) trace) → Startup capacity reason trace
+  checked_run ceiling floor status n closed fits_ it possible =
+      only_startup Unit (λ _ code h. (code ≡ status) × (h ≡ [])) ceiling floor n closed fits_
+        (λ most. certified ceiling floor capacity input status most (cases_of names_ built capacity) n it)
+        possible (status, [], λ _. (refl,refl))
+
+pub example_exhaustion : (input : Inputs) → are_possible input ≡ true
+    → let program = loaded example "start" capacity input in
+      (start : State) (reason : AbortKind) (trace : List Event) → Starts program (main_call 0) start
+      → Steps program start (halted (aborted reason) trace) → Startup capacity reason trace
+example_exhaustion input = checked_run example "start" capacity input (first_space capacity + 2) (capacity - 3) 37 4 refl refl refl

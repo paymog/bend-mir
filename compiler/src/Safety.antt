@@ -1,0 +1,60 @@
+from BendMir.Bend use
+    Book, Evaluates, Step, Term, applies, calls, casts, done, hits, in_argument, in_first, in_function,
+    in_left, in_let, in_proof, in_right, in_second, is_value, lets, lett, meets, min, misses, rwt, splits, step, unannotate
+from BendMir.NatForm use NatBase, nat_form
+from BendMir.WordForm use WordBase, word_form
+from BendMir.Arguments use Has, Signatures, arguments, domain
+from BendMir.Big use all_fit, step_fits
+from BendMir.Generation use gen_app, gen_pair
+from BendMir.Operators use Shape, a_nat, a_u32
+from BendMir.Preservation use Definitions, preserved
+from BendMir.Recognize use is_shape
+from BendMir.Reduces use ClosedBook, reduces
+from BendMir.Typing use Typed, bind, minimum, rewrite, widen
+from std.Bool use true
+from std.List use []
+from std.Path use refl, ◌≡◌
+
+mod _ (book types : Book) where
+  bound_value : {q : BendMir.Bend.Quantity} {x f a : Term} → Typed book types [] (lett q x f) a → Has book types x
+  bound_value (bind _ _ h _) = (_, h)
+  bound_value (widen h _) = bound_value h
+
+  proof : {e p f a : Term} → Typed book types [] (rwt e p f) a → Has book types e
+  proof (rewrite _ h _ _) = (_, h)
+  proof (widen h _) = proof h
+
+  sides : {x y a : Term} → Typed book types [] (min x y) a → Has book types x × Has book types y
+  sides (minimum h g) = ((_, h), (_, g))
+  sides (widen h _) = sides h
+
+  mod _ (closed : ClosedBook book) (defs : Definitions book types) (sigs : Signatures types)
+        (nat : NatBase book) (words : WordBase book) where
+    shapes : (s : Shape) (x : Term) → is_value book x ≡ true → Typed book types [] x (domain s) → is_shape s x ≡ true
+    shapes a_nat = nat_form book types closed defs nat
+    shapes a_u32 = word_form book types closed defs words
+
+    pub safe_step : {x y : Term} (p : Step book x y) → Has book types x → step_fits p ≡ true
+    safe_step (unannotate _ _) _ = refl
+    safe_step (in_function _ _ _ _ p) h = safe_step p (_, (gen_app book types h.1).2.0)
+    safe_step (in_argument _ _ _ _ _ _ p) h = safe_step p (_, (gen_app book types h.1).2.1)
+    safe_step (calls k xs _ _ _ values _) h = arguments book types sigs shapes k xs h values
+    safe_step (in_first _ _ _ _ _ p) h = safe_step p (_, (gen_pair book types h.1).2.0)
+    safe_step (in_second _ _ _ _ _ p) h = safe_step p (_, (gen_pair book types h.1).2.1)
+    safe_step (applies _ _ _ _ _ _) _ = refl
+    safe_step (splits _ _ _ _ _ _ _) _ = refl
+    safe_step (hits _ _ _ _ _ _ _) _ = refl
+    safe_step (misses _ _ _ _ _ _ _) _ = refl
+    safe_step (in_let _ _ _ _ _ p) h = safe_step p (bound_value h.1)
+    safe_step (lets _ _ _ _ _) _ = refl
+    safe_step (in_proof _ _ _ _ p) h = safe_step p (proof h.1)
+    safe_step (casts _ _) _ = refl
+    safe_step (in_left _ _ _ p) h = safe_step p (sides h.1).0
+    safe_step (in_right _ _ _ _ p) h = safe_step p (sides h.1).1
+    safe_step (meets _ _ _ _) _ = refl
+
+    pub safe_run : {x y a : Term} (run : Evaluates book x y) → Typed book types [] x a → all_fit run ≡ true
+    safe_run (done _) h = refl
+    safe_run (step _ _ _ p rest) h =
+        let next = preserved book types defs h (reduces book closed p) in
+        rw (safe_step p (_, h), safe_run rest next) refl

@@ -1,0 +1,77 @@
+from Prim.Native.Nat use ℕ, ◌<◌
+from BendMir.Allocation use quantum, assignment
+from BendMir.DriverTurn use Return, returned
+from BendMir.Bend use Book, Term, Evaluates, get, is_value, once, ref
+from BendMir.Calls use and_then, argument
+from BendMir.Capacity use count_peers, no_peers
+from BendMir.Close use repr
+from BendMir.Drain use Emit, main, start, extend, outcome
+from BendMir.RequestTurn use Selected, selected, action, active_task, live, observed
+from BendMir.ExpireRow use box
+from BendMir.Expiry use one
+from BendMir.Fork use fork, task
+from BendMir.Mailboxes use Cell, rows, new, Preserved
+from BendMir.Numbers use u32_term
+from BendMir.Ownership use front, back, runnable
+from BendMir.Print use eta
+from BendMir.Reachable use Reach, invariant, entry, pop, push, run, flip_back, create, mailbox, size, Waiting, stopped
+from BendMir.Registers use modulus
+from BendMir.Schedule use state, schedule, complete, split, rotate
+from BendMir.Semantics use Implements, prepend
+from BendMir.TimerQueue use order
+from BendMir.TimerScan use Task, two
+from BendMir.Utf8 use book
+from BendMir.WriteReply use unwrap
+from RattleLinuxInputs.Inputs use Inputs
+from native.List use length
+from std.Bool use Bool, true
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+abbrev pub resume : Term → Term
+resume k = eta (eta (eta k))
+
+mod _ (user : Book) where
+  abbrev pub At : Term → List (Cell user) → List (Task user) → List (Task user) → ℕ → Term → Type 0
+  At source xs f b n k = Reach user xs f b × (is_value (book user) k ≡ true) × Emit user k ×
+      Evaluates (book user) source (state user xs f b n k)
+
+  pub begin : get (book user) "io.start" ≡ some start → At (ref "io.start") [] [ runnable user main ] [] 63 (eta (ref "io.emit"))
+  begin e = (entry,refl,unwrap user (ref "io.emit"),(schedule user e).1)
+
+mod _ (user : Book) (source : Term) where
+  pub reverse : (xs : List (Cell user)) (b : List (Task user)) (n : ℕ) (k : Term) → At user source xs [] b n k → At user source xs (order user [] b) [] n k
+  reverse xs b n k h = (flip_back xs b h.0,h.1,h.2,rw (← (rotate user xs b n k (invariant user h.0)).1) h.3)
+
+  pub end : (input : Inputs) (xs : List (Cell user)) (n : ℕ) (k : Term) → At user source xs [] [] n k →
+      Waiting user xs × Implements input (book user) source (outcome input (size user xs))
+  end input xs n k h = let g = stopped user input xs n k h.0 h.1 h.2 in (g.0,prepend input (book user) h.3 g.1)
+
+  mod _ (xs : List (Cell user)) (f b : List (Task user)) (n : ℕ) (w : Selected user) (k : Term)
+      (h : At user source xs (selected user w ∷ f) b n k) where
+    removed : Reach user xs f b
+    removed = pop xs f b (selected user w) (BendMir.Reachable.ordinary user w) h.0
+
+    pub finish : (r : Return) → Evaluates (book user) (action user w) (returned r) → At user source xs f b 63 (resume k)
+    finish r e = (removed,refl,extend user k h.2,and_then (book user) h.3 (complete user xs f b n w k (invariant user removed) h.1 r e).1)
+
+    pub spawn : (c p : Term) → is_value (book user) c ≡ true → is_value (book user) p ≡ true
+        → Evaluates (book user) (action user w) (fork c p)
+        → let t = box (task p) in At user source xs (front user n f t) (back user n (runnable user (task c) ∷ b) t) (quantum n) (resume k)
+    spawn c p vc vp e = (run xs f (runnable user (task c) ∷ b) n (box (task p)) (push xs f b (BendMir.Reachable.work (BendMir.RequestTurn.fresh (box (task c)) refl)) tt removed),refl,
+      extend user k h.2,and_then (book user) h.3 (split user xs f b n w k c p (invariant user removed) h.1 vc vp e).1)
+
+    pub allocate : (accept : Term → Bool) (cap : ℕ) (small : cap < modulus) (cb : Term) → is_value (book user) cb ≡ true
+        → Evaluates (book user) (action user w) (one "io.mail" (two "Allocate" (u32_term cap) cb))
+        → let t = assignment cb (length (rows user xs)) in At user source (xs ++ [ new user accept cap small ]) (front user n f t) (back user n b t) (quantum n) (resume k)
+    allocate accept cap small cb vc e = let y = new user accept cap small in let t = assignment cb (length (rows user xs)) in
+      (run (xs ++ [ y ]) f b n t (create xs f b y (no_peers user _ (count_peers user y.ok)) removed),refl,extend user k h.2,
+        and_then (book user) h.3 (argument (book user) once (ref "io.finish") refl refl (rw (repr user f,repr user b)
+          (BendMir.Ownership.create user xs accept cap small f b n (active_task user w) k cb (invariant user removed) (live user w) h.1 vc (observed user w e)).1)))
+
+  pub mail : (xs ys : List (Cell user)) (x : Cell user) (f b : List (Task user)) (n : ℕ) (w : Selected user) (k : Term)
+      (h : At user source (xs ++ (x ∷ ys)) (selected user w ∷ f) b n k) (p : Preserved user xs ys x f b n (active_task user w) k (live user w) h.1)
+      → (a z : List (Task user)) × At user source (xs ++ (p.0 ∷ ys)) a z p.3 (resume k)
+  mail xs ys x f b n w k h p = let g = mailbox user xs ys x f b n w k h.1 h.0 p in
+    (g.0,g.1,(g.2,refl,extend user k h.2,and_then (book user) h.3 g.3))

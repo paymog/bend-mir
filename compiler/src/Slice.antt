@@ -1,0 +1,51 @@
+from Prim.Native.Nat use ℕ
+from BendMir.Bend use Book, Term, app, once, ref, tup, Evaluates, is_value
+from BendMir.Calls use and_then, argument
+from BendMir.DriverTurn use callback, resume, stop
+from BendMir.EqualTerms use equal
+from BendMir.Evaluator use when
+from BendMir.Expiry use one
+from BendMir.Focus use search
+from BendMir.Print use execute, eta
+from BendMir.TypeCheck use take
+from BendMir.UpdateRow use running
+from BendMir.Utf8 use book
+from BendMir.WriteReply use finish
+from std.List use [], ◌∷◌
+from std.Option use Option, some, none
+from std.Bool use true
+from std.Path use refl, ◌≡◌, subst
+
+abbrev pub drive : Term → Term → Term
+drive s k = execute (app once (ref "io.drive") s) k
+
+abbrev pub state : ℕ → Term → Term → Term
+state n w boxes = running n [ one "RunTask" w ] [] boxes
+
+abbrev pub action : Term → Term
+action w = execute w (eta stop)
+
+abbrev field : Term → Term
+field (tup _ _ (tup _ x _)) = x
+field t = t
+
+abbrev worker : Term → Term
+worker (tup _ _ (tup _ _ (tup _ entry _))) = field (field (field entry))
+worker t = t
+
+mod _ (user : Book) (n : ℕ) (boxes k : Term) where
+  abbrev Hit : Term → Type 0
+  Hit t = (w : Term) × (is_value (book user) (state n w boxes) ≡ true) × (t ≡ app once (eta (callback k)) (state n w boxes))
+
+  abbrev inspect : (t : Term) → Option (Hit t)
+  inspect (app once f s) = let w = worker s in let x = state n w boxes in
+    take (equal (app once f s) (app once (eta (callback k)) x)) λ e. when (is_value (book user) x) λ v. some (w,v,e)
+  inspect _ = none
+
+  abbrev pub Next : Term → Type 0
+  Next t = (w : Term) × Evaluates (book user) (finish t) (finish (drive (state n w boxes) (BendMir.Prefix.resume k)))
+
+  abbrev pub find : ℕ → (t : Term) → Option (Next t)
+  find fuel t = take (search (book user) Hit inspect fuel t) λ r.
+    let p = subst (Evaluates (book user) t) r.2.2 r.1 in
+    some (r.2.0,argument (book user) once (ref "io.finish") refl refl (and_then (book user) p (resume user k _ r.2.1)))

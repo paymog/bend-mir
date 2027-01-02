@@ -1,0 +1,72 @@
+from Prim.Native.Nat use ℕ
+from BendMir.AlarmTurn use cells
+from BendMir.Arguments use head
+from BendMir.Bend use Book, Term, Argument, Evaluates, spine, app, erased, once, ref
+from BendMir.Callback use op
+from BendMir.Calls use and_then, argument, in_spine
+from BendMir.Close use list, valid_list
+from BendMir.DriverTurn use drive, callback
+from BendMir.ExpireRow use queue
+from BendMir.Extension use run
+from BendMir.Generation use gen_app, gen_ref
+from BendMir.Mailboxes use Cell, table
+from BendMir.Prefix use At
+from BendMir.Preservation use preserved
+from BendMir.Print use eta
+from BendMir.QueueOrder use items
+from BendMir.Reduces use evaluation
+from BendMir.RequestTurn use Selected, action, active_task, live, selected, view
+from BendMir.Source use Runtime, action_signature, Source, pause, exit, ask
+from BendMir.Subtyping use fits_all
+from BendMir.TimerScan use Task
+from BendMir.Typing use Typed, widen
+from BendMir.Utf8 use book
+from BendMir.Words use width
+from std.List use [], List, ◌∷◌
+from std.Path use refl, subst
+from BendMir.SmallStep use Returns, function_result, strict, result
+from BendMir.Big use in_one
+from BendMir.Determined use suffix
+from BendMir.Behaves use request_term, exit_term
+from RattleLinuxInputs.Inputs use Inputs
+from std.Option use Option
+
+mod _ (user : Book) where
+  pub boundary : (input : Inputs) {d : Option ℕ} {t : Term} → Source input (book user) d t → (v : Term) × Returns (book user) t v
+  boundary input (pause _ v _ e h) = (v,(e,h))
+  boundary input (exit _ n _ e) = (exit_term n,(e,refl))
+  boundary input (ask _ q cb _ v e _) = (request_term q cb,(e,rw (BendMir.Utf8.list_value user q.bytes,v) refl))
+
+mod _ (user : Book) (source : Term) (xs : List (Cell user)) (f b : List (Task user)) (n : ℕ) (w : Selected user) (k : Term) where
+  abbrev args : List Argument
+  args = [ (once,width n), (once,queue (items (list user f)) (items (list user b))), (once,table user xs), (erased,ref "Unit"), (once,eta (callback k)) ]
+
+  abbrev head0 : Term
+  head0 = app once (ref "io.one__task") (app once (ref "io.action") (action user w))
+
+  expose : At user source xs (selected user w ∷ f) b n k → Evaluates (book user) source (app once (ref "io.finish") (spine head0 args))
+  expose h = let bk = book user in
+    let q = queue (items (list user f)) (items (list user b)) in let rows = table user xs in
+    and_then bk h.3 (argument bk once (ref "io.finish") refl refl
+      (and_then bk (drive user n (active_task user w) q rows k (live user w) (rw (valid_list user f,valid_list user b) refl) (cells user xs) h.1)
+        (in_spine bk args (argument bk once (ref "io.one__task") refl refl (view user w)))))
+
+  pub returned : (input : Inputs) {d : Option ℕ} → At user source xs (selected user w ∷ f) b n k → Source input (book user) d source →
+      (x : Term) × Returns (book user) (action user w) x
+  returned input h run0 = let p = boundary user input run0 in
+    let done = in_one (book user) std.Bool.false (suffix (book user) (expose h) p.1.0 p.1.1) refl p.1.1 in
+    let task = function_result (book user) head0 args (strict (book user) done) in
+    result (book user) (strict (book user) (strict (book user) task.1).1)
+
+mod _ (user : Book) (rt : Runtime (book user)) where
+  pub active : (source : Term) (xs : List (Cell user)) (f b : List (Task user)) (n : ℕ) (w : Selected user) (k : Term) →
+      At user source xs (selected user w ∷ f) b n k → Typed rt.full rt.types [] source op → Typed rt.full rt.types [] (action user w) op
+  active source xs f b n w k h typed = let path = expose user source xs f b n w k h in
+    let t = preserved rt.full rt.types rt.definitions typed (evaluation rt.full rt.closed (run (book user) rt.full rt.includes path).0) in
+    let ty = gen_app rt.full rt.types t in
+    let task = head rt.full rt.types (head0 user source xs f b n w k) (args user source xs f b n w k) (ty.0,ty.2.1) in
+    let v = gen_app rt.full rt.types (gen_app rt.full rt.types task.1).2.1 in
+    let fn = gen_ref rt.full rt.types v.2.0 in
+    let fit = fits_all rt.full (subst (λ x. BendMir.Typing.Fits rt.full (BendMir.Bend.substitute fn.1 x) (BendMir.Bend.all once v.0 v.1))
+      (action_signature rt.types rt.driver fn.0 fn.2) fn.3) in
+    widen v.2.1 fit.1

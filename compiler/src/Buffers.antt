@@ -1,11 +1,11 @@
 -- A run of bytes in the array: how Linux reads it, and how Linux fills it.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
-from BendMir.Acts use Filled, byte_of, bytes_from
+from BendMir.Acts use Filled, Updated, byte_of, bytes_from, first_of, header_bytes, header_zero, zero_at
 from BendMir.Array use Holds, array_block, get_last, set_last, within
 use BendMir.Calls
-from BendMir.Behaves use are_octets
-from BendMir.Registers use Memory, size
+from BendMir.Behaves use are_octets, packet, socket_status, zeros
+from BendMir.Registers use Memory, recv_udp, size, socket_error
 from RattleLanguage.Bytes use Bytes, digits, from_list, from_offset, in_range, overwrite, range
 from RattleLanguage.Layout.Scalars use is_byte
 from RattleLanguage.Options use all
@@ -17,9 +17,9 @@ from RattleMachine.World use sent_numbers
 use native.Bool
 from native.Nat use div-div-eq-div-mul, pow-succ'
 from native.Bool use eqb, leb, ltb
-from native.List use get_or, length
+from native.List use get_or, get_or-append, get_or-append_right, get_or-take, length, length-append, length-take_of_le, take
 from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌, ◌||◌
-from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.List use List, [], append-nil, map, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
@@ -234,6 +234,102 @@ filled_small m at n bytes few i = by (is_apart at n i)
         ⊎ (cond b (m i) (packed 8 λ j. new_byte m at bytes (8 * i + j)) < size)
     by true = inl refl
     by false = inr (packed_low (λ j. new_byte m at bytes (8 * i + j)) λ j _. new_small m at bytes few _)
+
+-- ---- Socket replies with a length, a padded field and an optional payload
+
+indexed_byte : (m : Memory) (at n j : ℕ) → j < n → byte_of m (at + j) ≡ get_or (bytes_from m at n) j 0
+indexed_byte m at zero j less = absurd (omega only less)
+indexed_byte m at (suc n) zero less = ap (byte_of m) omega
+indexed_byte m at (suc n) (suc j) less =
+    ap (byte_of m) (let same : at + suc j ≡ suc at + j = omega in same)
+    ∙ indexed_byte m (suc at) n j (omega only less)
+
+octets_of : (bytes : List ℕ) → Few bytes → are_octets bytes ≡ true
+octets_of [] few = refl
+octets_of (b ∷ bs) few = rw ((native.Bool.ltb-eq-true_iff b 256).1 (few 0 omega))
+    (octets_of bs λ i less. few (suc i) (omega only less))
+
+same_byte : (m m' : Memory) (k : ℕ) → m' (k / 8) ≡ m (k / 8) → byte_of m' k ≡ byte_of m k
+same_byte m m' k same = ap (λ w. w / 256 ^ (k % 8) % 256) same
+
+pub packet_update : (at n : ℕ) (m d f : Memory) (received : List (List ℕ)) (socklen : List ℕ)
+    → 136 ≤ n → at ≡ 0 → take 136 (bytes_from m at n) ≡ header_bytes
+    → Filled m d (at + 136) (n - 136) (first_of received)
+    → Few (get_or received 1 []) → length (get_or received 1 []) ≤ 128
+    → Filled (filled d (at + 8) 128 (get_or received 1 [])) f at 4 socklen
+    → Updated recv_udp m f at n received
+packet_update at n m d f received socklen large base initial body few fits_ last =
+    (kept, (octets_of (packet received) (λ j less. rw (← each j less) omega), each))
+  where
+    addr : List ℕ
+    addr = get_or received 1 []
+    padded : List ℕ
+    padded = take 128 (addr ++ zeros 128)
+    width : length padded ≡ 128
+    width = length-take_of_le 128 (addr ++ zeros 128) (rw (length-append addr (zeros 128)) omega)
+    a : Memory
+    a = filled d (at + 8) 128 addr
+    stored : Filled d a (at + 8) 128 addr
+    stored = filled_well d (at + 8) 128 addr omega few fits_
+    kept : (i : ℕ) → (n ≡ 0) ⊎ ((8 * i + 8 ≤ at) ⊎ (at + n ≤ 8 * i)) → f i ≡ m i
+    kept i (inl none_) = absurd (omega only (none_, large))
+    kept i (inr (inl before)) = absurd (omega only (base, before))
+    kept i (inr (inr after)) =
+        last.0 i (inr (inr (omega only (after, large))))
+        ∙ stored.0 i (inr (inr (omega only (after, large))))
+        ∙ body.0 i (inr (inr (omega only (after, large))))
+    padding : (j : ℕ) → j < 128 → length addr ≤ j → byte_of a (at + 8 + j) ≡ 0
+    padding j less beyond =
+        let k = at + 8 + j in
+        let off : is_in_run (at + 8) (length addr) k ≡ false =
+              rw ((native.Bool.leb-eq-true_iff (at + 8) k).1 omega,
+                (native.Bool.ltb-eq-false_iff k (at + 8 + length addr)).1 (omega only beyond)) refl in
+        let same : k ≡ at + (8 + j) = omega in
+        filled_byte d (at + 8) 128 addr few fits_ k ∙
+          (rw off (same_byte m d k (body.0 (k / 8) (inr (inl (omega only (base, less)))))
+            ∙ ap (byte_of m) same ∙ indexed_byte m at n (8 + j) (omega only (less, large))
+            ∙ sym (get_or-take 136 (bytes_from m at n) (8 + j) 0 (omega only less))
+            ∙ ap (λ bs. get_or bs (8 + j) 0) initial ∙ header_zero j less))
+    address : (j : ℕ) → j < 128 → (b : Bool) → ltb j (length addr) ≡ b
+        → byte_of a (at + 8 + j) ≡ get_or (addr ++ zeros 128) j 0
+    address j less true is =
+        let in_ = (native.Bool.ltb-eq-true_iff j (length addr)).0 is in
+        stored.1 j in_ ∙ sym (get_or-append addr (zeros 128) 0 j in_)
+    address j less false is =
+        let out = (native.Bool.ltb-eq-false_iff j (length addr)).0 is in
+        padding j less (omega only out) ∙ sym (get_or-append_right addr (zeros 128) 0 j (omega only out)
+          ∙ zero_at 128 (j - length addr))
+    part : (j : ℕ) → j < length (packet received) → (b : Bool) → ltb j 128 ≡ b
+        → byte_of a (at + 8 + j) ≡ get_or (packet received) j 0
+    part j less true is =
+        let low = (native.Bool.ltb-eq-true_iff j 128).0 is in
+        address j low (ltb j (length addr)) refl
+          ∙ sym (get_or-append padded (first_of received) 0 j (omega only (low, width))
+            ∙ get_or-take 128 (addr ++ zeros 128) j 0 low)
+    part j less false is =
+        let high = (native.Bool.ltb-eq-false_iff j 128).0 is in
+        let total = length-append padded (first_of received) in
+        let k = at + 8 + j in
+        let same : k ≡ at + 136 + (j - length padded) = omega only (high, width) in
+        same_byte d a k (stored.0 (k / 8) (inr (inr (omega only (base, high)))))
+          ∙ ap (byte_of d) same
+          ∙ body.1 (j - length padded) (omega only (high, less, total, width))
+          ∙ sym (get_or-append_right padded (first_of received) 0 j (omega only (high, width)))
+    each : (j : ℕ) → j < length (packet received) → byte_of f (at + 8 + j) ≡ get_or (packet received) j 0
+    each j less = same_byte a f (at + 8 + j) (last.0 _ (inr (inr (omega only base))))
+        ∙ part j less (ltb j 128) refl
+
+pub status_update : (at n : ℕ) (m f : Memory) (received : List (List ℕ)) (socklen : List ℕ)
+    → n ≡ 136 → at ≡ 0 → take 136 (bytes_from m at n) ≡ header_bytes
+    → Few (first_of received) → length (first_of received) ≤ 128
+    → Filled (filled m (at + 8) 128 (first_of received)) f at 4 socklen
+    → Updated socket_error m f at n received
+status_update at n m f received socklen exact base initial few fits_ last =
+    let empty : Filled m m (at + 136) (n - 136) [] = (λ _ _. refl, λ j less. absurd (omega only less)) in
+    let it = packet_update at n m m f [ [], first_of received ] socklen
+          (omega only exact) base initial empty few fits_ last in
+    let same : packet [ [], first_of received ] ≡ socket_status received = append-nil (socket_status received) in
+    (it.0, rw (← same) it.1)
 
 -- ---- What Linux writes
 

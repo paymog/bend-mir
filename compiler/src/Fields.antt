@@ -1,0 +1,23 @@
+from Prim.Native.Nat use ℕ, ◌<◌
+from BendMir.Behaves use Request, number_of, few_jobs, list_term
+from BendMir.Bend use Term, tup, once, lab
+from BendMir.Numbers use u32_term
+from BendMir.Registers use modulus
+from BendMir.Words use unit
+from std.List use List
+
+pub record Fields : Type 0 where
+  pub code : ℕ
+  pub small : code < modulus
+  pub a : ℕ
+  pub b : ℕ
+  pub c : ℕ
+  pub d : ℕ
+  pub bytes : List ℕ
+
+abbrev pub fields : Request → Fields
+fields q = record { code = number_of q.job; small = omega only (few_jobs q.job); a = q.a; b = q.b; c = q.c; d = q.d; bytes = q.bytes; }
+
+abbrev pub message : Fields → Term → Term
+message q k = tup once (lab "io.linux") (tup once (u32_term q.code) (tup once (u32_term q.a) (tup once (u32_term q.b) (tup once (u32_term q.c)
+  (tup once (u32_term q.d) (tup once (list_term q.bytes) (tup once k unit)))))))

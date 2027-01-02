@@ -1,0 +1,108 @@
+from Prim.Native.Nat use ℕ, suc, zero, ◌<◌, ◌+◌, ◌*◌, ◌/◌
+from BendMir.Behaves use list_term
+from BendMir.Bend use Book, Evaluates, Term, app, bound, done, in_let, lab, lets, lett, many, once, ref, step, substitute, tup, under
+from BendMir.Calls use another, called, no_more, first, second, and_then
+from BendMir.DecodeWord use Octets, read, word, offset, unpack, raw_word, skip_words, widen, octet_read, bounded, little, little_octets, decode
+from BendMir.Utf8Text use Words
+from BendMir.Division use div_u32
+from BendMir.Naturals use add_gives, mul_gives
+from BendMir.Numbers use to_nat_u32, u32_term
+from BendMir.Print use closed_list
+from BendMir.Parallel use Closed, ren_closed
+from BendMir.Utf8 use book, core, list_value, literal
+from BendMir.Registers use modulus
+from BendMir.Words use value_width, width, unit
+from native.List use drop
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+abbrev pub at_word : List ℕ → ℕ → ℕ
+at_word xs n = read (drop n xs) 4
+
+abbrev pub high : List ℕ → ℕ
+high xs = at_word xs 4 * 65536 * 65536
+
+abbrev pub milliseconds : List ℕ → ℕ
+milliseconds xs = (high xs + at_word xs 0) * 1000 + at_word xs 8 / 1000000
+
+abbrev pub raw : List ℕ → ℕ → ℕ
+raw xs n = unpack (drop n xs) 4
+
+abbrev pub raw_ms : List ℕ → ℕ
+raw_ms xs = (raw xs 4 * 65536 * 65536 + raw xs 0) * 1000 + raw xs 8 / 1000000
+
+pub same_ms : (xs : List ℕ) → Octets xs → raw_ms xs ≡ milliseconds xs
+same_ms xs h = rw (octet_read (drop 4 xs) 4 (offset xs 4 h),octet_read xs 4 h,octet_read (drop 8 xs) 4 (offset xs 8 h)) refl
+
+abbrev pub pair : Term → Term → Term
+pair x y = tup once (lab "Tuple") (tup once x (tup once y unit))
+
+pub closed : (n : ℕ) → Closed (width n)
+closed zero _ = refl
+closed (suc n) s = rw (closed n s) refl
+
+pub copyable : (xs : List ℕ) → BendMir.Bend.is_data (list_term xs) ≡ std.Bool.true
+copyable [] = refl
+copyable (x ∷ xs) = rw (copyable xs) refl
+
+abbrev pub stamp : ℕ → ℕ → ℕ → List ℕ
+stamp hi lo ns = little lo (little hi (little ns [ 0, 0, 0, 0 ]))
+
+pub valid : (hi lo ns : ℕ) → Octets (stamp hi lo ns)
+valid hi lo ns = little_octets lo (little hi (little ns [ 0, 0, 0, 0 ]))
+    (little_octets hi (little ns [ 0, 0, 0, 0 ]) (little_octets ns [ 0, 0, 0, 0 ] (omega,(omega,(omega,(omega,tt))))))
+
+pub exact : (hi lo ns : ℕ) → hi < modulus → lo < modulus → ns < modulus
+    → milliseconds (stamp hi lo ns) ≡ (hi * modulus + lo) * 1000 + ns / 1000000
+exact hi lo ns h l n = rw (decode lo (little hi (little ns [ 0, 0, 0, 0 ])) l,
+    decode hi (little ns [ 0, 0, 0, 0 ]) h, decode ns [ 0, 0, 0, 0 ] n) omega
+
+mod _ (user : Book) where
+  tuple : (a b : Term) {x y : Term} → BendMir.Bend.is_value (book user) a ≡ std.Bool.true
+      → Evaluates (book user) x a → Evaluates (book user) y b → Evaluates (book user) (pair x y) (pair a b)
+  tuple a b v p q = second (book user) once (lab "Tuple") refl (and_then (book user) (first (book user) once _ refl p)
+      (second (book user) once a v (first (book user) once unit refl q)))
+
+  pub times : (xs : List ℕ) → Octets xs → Evaluates (book user) (app many (ref "io.times") (list_term xs))
+      (pair (u32_term (at_word xs 4)) (pair (u32_term (at_word xs 0)) (u32_term (at_word xs 8))))
+  times xs h = called (book user) "io.times" _ refl (another many _ (list_term xs) _ _ refl (list_value user xs) (done _) no_more) refl (rw (copyable xs) refl)
+      (rw (copyable xs) (tuple (u32_term (at_word xs 4)) _ refl (word user xs 4 h) (tuple (u32_term (at_word xs 0)) _ refl (word user xs 0 h) (word user xs 8 h))))
+
+  pub inside : (q : BendMir.Bend.Quantity) (body : Term) {x y : Term} → Evaluates (book user) x y → BendMir.Bend.live q ≡ std.Bool.true → Evaluates (book user) (lett q x body) (lett q y body)
+  inside q body (done _) _ = done _
+  inside q body (step x z _ h rest) l = step _ _ _ (in_let q x z body l h) (inside q body rest l)
+
+  pub binding : (body : Term) (a : ℕ) {x y : Term} → Evaluates (book user) x (width a)
+      → Evaluates (book user) (substitute (bound [ width a ]) body) y → Evaluates (book user) (lett once x body) y
+  binding body a h next = and_then (book user) (inside once body h refl)
+      (step _ _ _ (lets once (width a) body (value_width (book user) (core user) a) refl) next)
+
+  scale : (a b : ℕ) {x y : Term} → b < modulus → Evaluates (book user) x (width a) → Evaluates (book user) y (u32_term b)
+      → Evaluates (book user) (app many (app once (ref "io.times__number") x) y) (width (a * b))
+  scale a b h x y = called (book user) "io.times__number" _ refl
+      (another once _ (width a) _ _ refl (value_width (book user) (core user) a) x
+        (another many _ (u32_term b) _ _ refl refl y no_more)) refl refl
+      (mul_gives (book user) (core user) once many a b refl refl (done _) (to_nat_u32 (book user) (core user) once b refl h (done _)))
+
+  pub raw_millis : (xs : List ℕ) → Words xs → Evaluates (book user) (app many (ref "io.milliseconds") (list_term xs)) (width (raw_ms xs))
+  raw_millis xs h = called (book user) "io.milliseconds" _ refl (another many _ (list_term xs) _ _ refl (list_value user xs) (done _) no_more) refl (rw (copyable xs) refl)
+      (rw (copyable xs) (binding _ (raw xs 0) (to_nat_u32 (book user) (core user) once (raw xs 0) refl (bounded _ 4 (skip_words xs 0 h)) (raw_word user xs 0 h))
+        (rw (ren_closed suc (list_term xs) (closed_list xs), ren_closed suc (list_term xs) (closed_list xs), closed_list xs (bound [ width (raw xs 0) ]), closed_list xs (under (bound [ width (raw xs 0) ])))
+          (binding _ (raw xs 4 * 65536 * 65536) (scale (raw xs 4 * 65536) 65536 omega
+            (scale (raw xs 4) 65536 omega (to_nat_u32 (book user) (core user) once (raw xs 4) refl (bounded _ 4 (skip_words xs 4 h)) (raw_word user xs 4 h))
+              (literal user "U32.lit65536" 65536 refl)) (literal user "U32.lit65536" 65536 refl))
+            (rw (ren_closed suc (width (raw xs 0)) (closed (raw xs 0)), closed_list xs (bound [ width (raw xs 4 * 65536 * 65536) ]), closed (raw xs 0) (bound [ width (raw xs 4 * 65536 * 65536) ]))
+              (add_gives (book user) (core user) once once ((raw xs 4 * 65536 * 65536 + raw xs 0) * 1000) (raw xs 8 / 1000000) refl refl
+                (scale (raw xs 4 * 65536 * 65536 + raw xs 0) 1000 omega (add_gives (book user) (core user) once once (raw xs 4 * 65536 * 65536) (raw xs 0) refl refl (done _) (done _))
+                  (literal user "U32.lit1000" 1000 refl))
+                (to_nat_u32 (book user) (core user) once (raw xs 8 / 1000000) refl (omega only (bounded (drop 8 xs) 4 (skip_words xs 8 h)))
+                  (div_u32 (book user) (core user) once once (raw xs 8) 1000000 refl refl (bounded _ 4 (skip_words xs 8 h)) omega
+                    (raw_word user xs 8 h) (literal user "U32.lit1000000" 1000000 refl)))))))))
+
+  pub millis : (xs : List ℕ) → Octets xs → Evaluates (book user) (app many (ref "io.milliseconds") (list_term xs)) (width (milliseconds xs))
+  millis xs h = rw (← same_ms xs h) (raw_millis xs (widen xs h))
+
+  pub timestamp : (hi lo ns : ℕ) → hi < modulus → lo < modulus → ns < modulus
+      → Evaluates (book user) (app many (ref "io.milliseconds") (list_term (stamp hi lo ns)))
+          (width ((hi * modulus + lo) * 1000 + ns / 1000000))
+  timestamp hi lo ns h l n = rw (std.Path.sym (exact hi lo ns h l n)) (millis (stamp hi lo ns) (valid hi lo ns))

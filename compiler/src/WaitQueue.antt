@@ -1,0 +1,99 @@
+from Prim.Native.Nat use ℕ, suc
+from Prim.Native.String use String
+from BendMir.Allocation use append
+from BendMir.Bend use Book, Evaluates, Term, app, done, erased, is_value, lab, lets, once, ref, step
+from BendMir.Calls use another, called, and_then, first, second, no_more
+from BendMir.ClockWord use inside
+from BendMir.ExpireRow use buffered, changed, listening, queue
+from BendMir.Expiry use End, Waiter, forever, until, stamp, pending, entry, rows, copy, value, values
+from BendMir.Numbers use u32_term
+from BendMir.QueueOrder use items
+from BendMir.TimerScan use two, cancel
+from BendMir.Utf8 use book, core, push
+from BendMir.Words use width, value_width, data_width, unit
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use refl, ◌≡◌
+
+abbrev pub queued : ℕ → End → Term → Term
+queued _ forever b = b
+queued id (until a) b = push (two "Timer" (width id) (stamp (until a))) b
+
+mod _ (user : Book) where
+  abbrev entries : Bool → List (Waiter user) → List Term
+  entries _ [] = []
+  entries send (x ∷ xs) = entry user send x ∷ entries send xs
+
+  repr : (send : Bool) (xs : List (Waiter user)) → items (entries send xs) ≡ rows user send xs
+  repr _ [] = refl
+  repr send (x ∷ xs) = rw (repr send xs) refl
+
+  pub insert : (name : String) (send : Bool) (xs : List (Waiter user)) (w : Waiter user) → Evaluates (book user)
+      (app once (app once (app erased (app erased (ref "List.append") (lab "Q1")) (ref name)) (rows user send xs)) (rows user send [ w ]))
+      (rows user send (xs ++ [ w ]))
+  insert name send xs w = rw (← repr send xs, ← repr send [ w ], ← repr send (xs ++ [ w ]), mapped xs)
+      (append user name (entries send xs) (entries send [ w ]) (rw (repr send xs) (values user send xs)) (values user send [ w ]))
+    where
+      mapped : (ys : List (Waiter user)) → entries send (ys ++ [ w ]) ≡ entries send ys ++ entries send [ w ]
+      mapped [] = refl
+      mapped (x ∷ ys) = rw (mapped ys) refl
+
+  mod _ (f b : Term) (vf : is_value (book user) f ≡ true) (vb : is_value (book user) b ≡ true) where
+    pub wait : (id : ℕ) (e : End) → Evaluates (book user)
+        (app once (app once (app once (ref "io.wait__queue") (queue f b)) (width id)) (stamp e)) (queue f (queued id e b))
+    wait id forever = let bk = book user in let h = value_width bk (core user) id in
+      called bk "io.wait__queue" _ refl (another once _ (queue f b) _ _ refl (rw (vf,vb) refl) (done _)
+        (another once _ (width id) _ _ refl h (done _) (another once _ (stamp forever) _ _ refl refl (done _) no_more))) refl refl
+        (done _)
+    wait id (until a) = let bk = book user in let h = value_width bk (core user) id in
+      called bk "io.wait__queue" _ refl (another once _ (queue f b) _ _ refl (rw (vf,vb) refl) (done _)
+        (another once _ (width id) _ _ refl h (done _) (another once _ (stamp (until a)) _ _ refl refl (done _) no_more))) refl refl
+        (called bk "io.enqueue" _ refl (another once _ (queue f b) _ _ refl (rw (vf,vb) refl) (done _) (another once _ (two "Timer" (width id) (stamp (until a))) _ _ refl (rw (h) refl) (done _) no_more)) refl refl (done _))
+
+    install : (row : Term) (n : ℕ) (w : Waiter user) → is_value (book user) row ≡ true
+        → Evaluates (book user) (changed row (width (suc n))
+            (app once (app once (app once (ref "io.wait__queue") (queue f b)) (width w.id)) (stamp w.end_at)))
+            (changed row (width (suc n)) (queue f (queued w.id w.end_at b)))
+    install row n w v = let bk = book user in
+      second bk once (lab "Changed") refl (second bk once row v (second bk once (width (suc n)) (value_width bk (core user) (suc n))
+        (second bk once (width 63) refl (first bk once unit refl (wait w.id w.end_at)))))
+
+    pub receiver : (w : Waiter user) (room waits n : ℕ) (xs : List (Waiter user))
+        → Evaluates (book user) (app once (app once (app once (app once (app once (app once (ref "io.block__receiver") (pending user w)) (u32_term room)) (rows user false xs)) (width waits)) (width n)) (queue f b))
+            (changed (listening user room (xs ++ [ w ])) (width (suc waits)) (queue f (queued w.id w.end_at b)))
+    receiver w room waits n xs = let bk = book user in
+      let more = rows user false (xs ++ [ w ]) in let good = values user false (xs ++ [ w ]) in
+      called bk "io.block__receiver" _ refl
+        (another once _ (pending user w) _ _ refl (value user false w) (done _)
+          (another once _ (u32_term room) _ _ refl refl (done _)
+          (another once _ (rows user false xs) _ _ refl (values user false xs) (done _)
+          (another once _ (width waits) _ _ refl (value_width bk (core user) waits) (done _)
+          (another once _ (width n) _ _ refl (value_width bk (core user) n) (done _)
+          (another once _ (queue f b) _ _ refl (rw (vf,vb) refl) (done _) no_more))))))
+        (rw (data_width w.id,copy user w.end_at) refl) (rw (data_width w.id,copy user w.end_at) refl)
+        (rw (data_width w.id,copy user w.end_at)
+          (and_then bk (inside user once _ (insert "DriverWaiter" false xs w) refl)
+            (step _ _ _ (lets once more _ good refl)
+              (rw (cancel user more (width waits), cancel user more f, cancel user more b, cancel user more (width w.id), cancel user more (stamp w.end_at))
+                (install (listening user room (xs ++ [ w ])) waits w (rw (good) refl))))))
+
+    pub sender : (w : Waiter user) (room waits n : ℕ) (xs : List (Waiter user)) (data0 : Term) → is_value (book user) data0 ≡ true
+        → Evaluates (book user) (app once (app once (app once (app once (app once (app once (app once (app once (ref "io.block__sender") (pending user w)) (u32_term room)) data0) (rows user true xs)) w.item) (width waits)) (width n)) (queue f b))
+            (changed (buffered user room data0 (xs ++ [ w ])) (width (suc waits)) (queue f (queued w.id w.end_at b)))
+    sender w room waits n xs data0 vd = let bk = book user in
+      let more = rows user true (xs ++ [ w ]) in let good = values user true (xs ++ [ w ]) in
+      called bk "io.block__sender" _ refl
+        (another once _ (pending user w) _ _ refl (value user false w) (done _)
+          (another once _ (u32_term room) _ _ refl refl (done _)
+          (another once _ data0 _ _ refl vd (done _)
+          (another once _ (rows user true xs) _ _ refl (values user true xs) (done _)
+          (another once _ w.item _ _ refl w.payload (done _)
+          (another once _ (width waits) _ _ refl (value_width bk (core user) waits) (done _)
+          (another once _ (width n) _ _ refl (value_width bk (core user) n) (done _)
+          (another once _ (queue f b) _ _ refl (rw (vf,vb) refl) (done _) no_more))))))))
+        (rw (data_width w.id,copy user w.end_at) refl) (rw (data_width w.id,copy user w.end_at) refl)
+        (rw (data_width w.id,copy user w.end_at)
+          (and_then bk (inside user once _ (insert "DriverSend" true xs w) refl)
+            (step _ _ _ (lets once more _ good refl)
+              (rw (cancel user more (width waits), cancel user more f, cancel user more b, cancel user more (width w.id), cancel user more (stamp w.end_at), cancel user more data0)
+                (install (buffered user room data0 (xs ++ [ w ])) waits w (rw (vd,good) refl))))))

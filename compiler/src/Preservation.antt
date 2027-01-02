@@ -1,0 +1,155 @@
+from Prim.Native.Nat use suc, zero, ℕ
+from Prim.Native.String use String
+from BendMir.Bend use Book, Quantity, Term, all, app, bound, enu, eql, field, get, lab, lam, meet, prj, rfl, same, substitute, tup, under
+from BendMir.Parallel use
+    Conv, Par, Pars, across, advance, beta, cast, convert, delta, erase_ann, hit, inline, inst, instantiate, least, miss,
+    p_all, p_ann, p_app, p_efq, p_enu, p_eql, p_lab, p_lam, p_lett, p_mat, p_min, p_prj, p_ref, p_rfl, p_rwt,
+    p_sig, p_tup, p_typ, p_var, parallel, ren, split, stay, substitute_conv
+from BendMir.Typing use
+    Fits, Local, Member, Typed, annotation, apply, bind, branch, by_conv, empty, enumeration, equality, function, label, level,
+    map_fit, minimum, motive, pack, pair, pair_type, pi_type, project, reference, reflexive, rewrite, through, typed_inst,
+    typed_sub, variable, widen
+from BendMir.Subtyping use fits_all, fits_eql, fits_sig, fits_enu
+from BendMir.Generation use self, gen_lambda, gen_pair, gen_label, gen_project, gen_match, gen_refl
+from BendMir.Formers use conv_sig, pars_eql
+from BendMir.Substitution use substitute_renamed, substitute_twice, substitute_var
+from std.Bool use Bool, cond, true, false
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ap, fun_ext, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub split_inst : (r : Quantity) (p x y : Term) →
+    inst (substitute (under (bound [ x ])) (substitute (pack r) p)) y ≡ inst p (tup r x y)
+split_inst r p x y = ap (λ t. inst t y) (substitute_twice (under (bound [ x ])) (pack r) p)
+    ∙ substitute_twice (bound [ y ]) (λ i. substitute (under (bound [ x ])) (pack r i)) p
+    ∙ ap (λ s. substitute s p) (fun_ext by)
+  where
+    by : (i : ℕ) → substitute (bound [ y ]) (substitute (under (bound [ x ])) (pack r i)) ≡ bound [ tup r x y ] i
+    by zero = ap (λ a. tup r a y) (substitute_renamed (bound [ y ]) suc x ∙ substitute_var x)
+    by (suc i) = refl
+
+pick : (b : Bool) (i j : String) → Member i [ "Q0", "Q1", "Q2" ] → Member j [ "Q0", "Q1", "Q2" ]
+    → Member (cond b i j) [ "Q0", "Q1", "Q2" ]
+pick true i j x y = x
+pick false i j x y = y
+
+combine : (i j : String) → Member i [ "Q0", "Q1", "Q2" ] → Member j [ "Q0", "Q1", "Q2" ]
+    → Member (meet i j) [ "Q0", "Q1", "Q2" ]
+combine i j x y = pick (same i "Q2") j _ y (pick (same j "Q2") i _ x (pick (same i "Q0") i _ x (pick (same j "Q0") j i y x)))
+
+abbrev pub Definitions : Book → Book → Type 0
+Definitions book types = (k : String) (v t : Term) → get book k ≡ some v → get types k ≡ some t → Typed book types [] v t
+
+mod _ (book : Book) where
+  pub reverse : {a b : Term} → Conv book a b → Conv book b a
+  reverse (u, p, q) = (u, q, p)
+
+  pub reduces_to : {a b : Term} → Par book a b → Conv book a b
+  reduces_to p = (_, advance p (stay _), stay _)
+
+  pub back : (b : Term) {x y : Term} → Par book x y → Fits book (inst b y) (inst b x)
+  back b h = by_conv (reverse (reduces_to (instantiate book (parallel book b) h)))
+
+  motive_step : {e d p q a : Term} → Par book e d → Par book p q → Par book (motive p a e) (motive q a d)
+  motive_step {a = a} ed pq = instantiate book (instantiate book pq (ren book suc ed)) (parallel book a)
+
+  across_motive : (p : Term) {a b : Term} → Conv book a b → Conv book (motive p a rfl) (motive p b rfl)
+  across_motive p (t, l, r) =
+      let f = inst p rfl in
+      (inst f t, across book (inst f) (λ _ _ h. instantiate book (parallel book f) h) l,
+                 across book (inst f) (λ _ _ h. instantiate book (parallel book f) h) r)
+
+  abbrev first : Term → Term
+  first (eql a b t) = a
+  first t = t
+
+  abbrev second : Term → Term
+  second (eql a b t) = b
+  second t = t
+
+  endpoints : {a b t x y u : Term} → Conv book (eql a b t) (eql x y u) → Conv book a b → Conv book x y
+  endpoints {a = a} {b = b} {t = t} {x = x} {y = y} {u = u} (v, p, q) eq =
+      let l = pars_eql book {a = a} {b = b} {t = t} p refl in
+      let r = pars_eql book {a = x} {b = y} {t = u} q refl in
+      let e = sym l.3 ∙ r.3 in
+      convert book (r.0, r.4, subst (Pars book a) (ap first e) l.4)
+        (convert book eq (r.1, subst (Pars book b) (ap second e) l.5, r.5))
+
+  mod _ (types : Book) where
+    pub in_labels : {c : List Term} {j : String} {a : Term} {ks : List String} → Typed book types c (lab j) a → Fits book a (enu ks) → Member j ks
+    in_labels {j = j} h w = let v = gen_label book types h in fits_enu book (through v.2 w) j v.1
+
+    beta_type : {c : List Term} {p q : Quantity} {f x a b : Term} →
+        Typed book types c (lam p f) (all q a b) → Typed book types c x a → Typed book types c (inst f x) (inst b x)
+    beta_type {x = x} h v =
+        let l = gen_lambda book types h in
+        let f = fits_all book l.4 in
+        widen (typed_inst book types l.3 (widen v f.1)) (map_fit book (bound [ x ]) f.2)
+
+    split_type : {c : List Term} {q r : Quantity} {h x y a b : Term} →
+        Typed book types c (prj h) (all q a b) → Typed book types c (tup r x y) a →
+        Typed book types c (app q (app (field r q) h x) y) (inst b (tup r x y))
+    split_type {c = c} {q = q} {r = r} {h = h} {x = x} {y = y} f v =
+        let w = gen_project book types f in
+        let parts = fits_all book w.6 in
+        let t = gen_pair book types v in
+        let pair_fit = conv_sig book (fits_sig book (through t.3 parts.1)) in
+        let body = subst (λ i. Typed book types c h (all (field r i) w.2 (all i w.3 (substitute (pack r) w.4)))) parts.0
+            (subst (λ j. Typed book types c h (all (field j w.0) w.2 (all w.0 w.3 (substitute (pack j) w.4)))) (sym pair_fit.0) w.5) in
+        let first_arg = apply (field r q) body (widen t.2.0 (by_conv pair_fit.1)) in
+        let result = apply q first_arg (widen t.2.1 (by_conv (substitute_conv book (bound [ x ]) pair_fit.2))) in
+        widen (subst (Typed book types c (app q (app (field r q) h x) y)) (split_inst r w.4 x y) result)
+          (map_fit book (bound [ tup r x y ]) parts.2)
+
+    mod _ (defs : Definitions book types) where
+      pub preserve : {c : List Term} {x a y : Term} → Typed book types c x a → Par book x y → Typed book types c y a
+      preserve (variable l) (p_var _) = variable l
+      preserve (reference k a s g) (p_ref _) = reference k a s g
+      preserve {c = c} (reference k a s g) (delta _ v found closed) =
+          subst (λ t. Typed book types c t (substitute s a)) (closed s) (typed_sub book types (defs k v a found g) c s impossible)
+        where
+          impossible : (i : ℕ) (u : Term) → Local [] i u → Typed book types c (s i) (substitute s u)
+          impossible _ _ l = elim l [ ]
+      preserve (annotation t) (p_ann h u) = widen (annotation (widen (preserve t h) (by_conv (reduces_to u)))) (by_conv (reverse (reduces_to u)))
+      preserve (annotation t) (erase_ann _ h) = preserve t h
+      preserve (bind q f v g) (p_lett _ x h) = bind q _ (preserve v x) (preserve g (instantiate book h x))
+      preserve (bind q f v g) (inline _ x h) = preserve g (instantiate book h x)
+      preserve (level _) (p_typ _) = level _
+      preserve (minimum x y) (p_min a b) = minimum (preserve x a) (preserve y b)
+      preserve (minimum x y) (least i j) = label _ _ (combine i j (in_labels x (self book types _)) (in_labels y (self book types _)))
+      preserve (pi_type q _ _) (p_all _ _ _) = pi_type q _ _
+      preserve (function p q h) (p_lam _ f) = function p q (preserve h f)
+      preserve (apply q {b = b} f v) (p_app _ g x) = widen (apply q (preserve f g) (preserve v x)) (back b x)
+      preserve (apply q {b = b} f v) (beta p _ g x) = widen (beta_type (preserve f (p_lam p g)) (preserve v x)) (back b x)
+      preserve (apply q {b = b} f v) (split _ r h a d) =
+          widen (split_type (preserve f (p_prj h)) (preserve v (p_tup r a d))) (back b (p_tup r a d))
+      preserve {c = c} (apply q {b = b} f v) (hit _ j k m {i = i} eq h) =
+          let w = gen_match book types (preserve f (p_mat k h (parallel book m))) in
+          subst (λ l. Typed book types c i (inst b (lab l))) (sym eq)
+            (widen w.4.1 (map_fit book (bound [ lab k ]) (fits_all book w.5).2))
+      preserve {c = c} (apply q {b = b} f v) (miss _ j k h {n = n} ne m) =
+          let w = gen_match book types (preserve f (p_mat k (parallel book h) m)) in
+          let a = fits_all book w.5 in
+          let next = subst (λ i. Typed book types c n (all i (enu w.2) w.3)) a.0 w.4.2 in
+          widen (apply q next (label j w.2 (w.4.0 j ne (in_labels v a.1)))) (map_fit book (bound [ lab j ]) a.2)
+      preserve (pair_type q _ _ g) (p_sig _ _ _) = pair_type q _ _ g
+      preserve (pair q {b = b} h g) (p_tup _ x y) = pair q (preserve h x) (widen (preserve g y) (by_conv (reduces_to (instantiate book (parallel book b) x))))
+      preserve (project q r p h) (p_prj g) = project q r p (preserve h g)
+      preserve (enumeration ks) (p_enu _) = enumeration ks
+      preserve (label j ks x) (p_lab _) = label j ks x
+      preserve (branch q j ks js p keep h m) (p_mat _ x y) = branch q j ks js p keep (preserve h x) (preserve m y)
+      preserve (empty q p) p_efq = empty q p
+      preserve (equality _ _ _) (p_eql _ _ _) = equality _ _ _
+      preserve (reflexive t h) p_rfl = reflexive t h
+      preserve (rewrite {a = a} {b = b} p h w g) (p_rwt e m f) =
+          rewrite _ (preserve h e) (through (by_conv (reverse (reduces_to (motive_step {a = b} e m)))) w)
+            (widen (preserve g f) (by_conv (reduces_to (motive_step {a = a} p_rfl m))))
+      preserve (rewrite p h w g) (cast _ f) =
+          let v = gen_refl book types h in
+          let eq = endpoints (fits_eql book v.4) v.3 in
+          widen (preserve g f) (through (by_conv (across_motive p eq)) w)
+      preserve (widen h w) p = widen (preserve h p) w
+
+      pub preserved : {c : List Term} {x a y : Term} → Typed book types c x a → Pars book x y → Typed book types c y a
+      preserved h (stay _) = h
+      preserved h (advance p rest) = preserved (preserve h p) rest

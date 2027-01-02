@@ -1,0 +1,101 @@
+from BendMir.Fields use fields
+from Prim.Native.Nat use ℕ, ◌<◌
+from BendMir.AlarmTurn use cells
+from BendMir.Allocation use quantum
+from BendMir.Behaves use Request, Reply, Replies, poll_one, request_term
+from BendMir.Bend use Book, Term, Evaluates, app, done, is_value, once, ref
+from BendMir.Calls use and_then, argument, another, called, no_more
+from BendMir.Close use list, valid_list
+from BendMir.Dispatch use shared_queue, share
+from BendMir.DriverTurn use active, callback
+from BendMir.ExpireRow use queue
+from BendMir.IdleScan use Slot, first, poll as polling
+from BendMir.IdleTurn use choose, back, counts, delay, queue_of, scanned, slot, wait_for
+from BendMir.Mailboxes use Cell, table
+from BendMir.Monotonic use read, octets
+from BendMir.Ownership use Valid, front, back as later
+from BendMir.Print use eta, execute
+from BendMir.QueueOrder use items
+from BendMir.Registers use modulus
+from BendMir.Repark use callback as prepared
+from BendMir.RequestTurn use Selected, action, active_task, launch, next, saved, scheduled
+from BendMir.RunCall use task
+from BendMir.Segment use Plan, perform, Segment, prefix, issue
+from BendMir.SharedPoll use poll, waiting, valid, paused, after, start, sample, decide, again, idle, ready
+from BendMir.SharedSleep use wrap, strip
+from BendMir.SleepTurn use park
+from BendMir.Timed use due
+from BendMir.TimerScan use Alarm, Task
+from BendMir.Utf8 use book, list_value
+from BendMir.WriteReply use finish, boxed
+from RattleLinuxInputs.Inputs use Inputs
+from RattleDenotation.Platform use Event
+from native.Bool use ltb-eq-true_iff
+from std.Bool use true, false, Bool
+from std.List use List, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
+
+mod _ (user : Book) (input : Inputs) (xs : List (Cell user)) (f b : List (Slot user)) (k : Term) where
+  abbrev rows : Term
+  rows = table user xs
+  abbrev base : Term
+  base = prepared rows (eta (callback k))
+  abbrev u : List (Task user)
+  u = queue_of user f
+  abbrev z : List (Task user)
+  z = queue_of user b
+  abbrev q0 : Term
+  q0 = queue (items (list user u)) (items (list user z))
+
+  mod _ (cb : Term) (v : is_value (book user) cb ≡ true) where
+    abbrev held : Alarm → Reply → Task user
+    held a r = slot user (polling a (boxed r) (saved cb) (rw (list_value user r.bytes) refl) (rw (v) refl))
+
+    owns : (d : Option BendMir.Stamp.Deadline) (a : Alarm) (r : Reply) → Valid user xs u z → Valid user xs (scanned user f) (held a r ∷ back user d b)
+    owns none a r h = (h.0,λ p. omega only (h.1 p,counts user f p))
+    owns (some _) a r h = (h.0,λ p. omega only (h.1 p,counts user f p,counts user b p))
+
+    mod _ (n : ℕ) (q : Request) (h : Valid user xs u z) (success : Reply → Plan) (retry : Reply → Reply → Plan) where
+      abbrev rest : Reply → Reply → Plan
+      rest r now = let a = due 0 1 now.bytes in delay (wait_for user (first user f (BendMir.Stamp.encode a)) b) (retry r now)
+
+      abbrev pub model : Reply → Plan
+      model r = choose (waiting r) (perform read (rest r)) (success r)
+
+      abbrev pub Returns : Type 1
+      Returns = (r : Reply) (events : List Event) → Replies input (poll q.b q.c) r events → waiting r ≡ false →
+          let t = task (saved cb) (boxed r) in let i = front user n u t in let j = later user n z t in
+          Valid user xs i j → Segment user input (next user xs (quantum n) i j k) (success r)
+
+      abbrev pub Parks : Type 1
+      Parks = (r : Reply) (events : List Event) → Replies input (poll q.b q.c) r events → waiting r ≡ true →
+          (now : Reply) (ev : List Event) → Replies input read now ev → let a = due 0 1 now.bytes in
+          let out = held a r ∷ back user (first user f (BendMir.Stamp.encode a)) b in Valid user xs (scanned user f) out →
+            Segment user input (next user xs 63 (scanned user f) out k) (retry r now)
+
+      branch : Returns → Parks → (r : Reply) (events : List Event) → Replies input (poll q.b q.c) r events → (d : Bool) → waiting r ≡ d
+          → Segment user input (finish (decide d n q0 r (saved cb) (wrap 2 base))) (choose d (perform read (rest r)) (success r))
+      branch returns _ r events p false eq = let bk = book user in let g = scheduled user xs u z k n cb (wrap 7 base) r h (strip user 7 base) in
+        prefix user input (argument bk once (ref "io.finish") refl refl (and_then bk
+          (ready user n (list user u) (list user z) r (saved cb) (wrap 2 base) (valid_list user u) (valid_list user z) (rw (v) refl)) g.1)) (returns r events p eq g.0)
+      branch _ parks r events p true eq = let bk = book user in let c = again q0 r (saved cb) (wrap 2 base) in
+        issue _ read c refl refl (called bk "io.finish" _ refl (another once _ (request_term read c) _ _ refl refl
+          (sample user n q0 r (saved cb) (wrap 2 base) (rw (valid_list user u,valid_list user z) refl) (rw (v) refl)) no_more) refl refl (done _))
+          (λ now ev g. let a = due 0 1 now.bytes in prefix user input (idle user q0 r (saved cb) (wrap 2 base) now (octets input g refl))
+            (park user input xs f b k (BendMir.Stamp.encode a) (held a r) 8 (retry r now) (rw (list_value user r.bytes,v) refl)
+              (owns (first user f (BendMir.Stamp.encode a)) a r h) (parks r events p eq now ev g)))
+
+      pub turn : (w : Selected user) → is_value (book user) k ≡ true
+          → Evaluates (book user) (action user w) (request_term q cb) → shared_queue (list user u) (list user z) ≡ true
+          → q.job ≡ poll_one → q.b < modulus → q.c < modulus → Returns → Parks
+          → Segment user input (finish (execute (app once (ref "io.drive") (active n (active_task user w) q0 rows)) k))
+              (perform (poll q.b q.c) model)
+      turn w vk e busy job fd events returns parks = let bk = book user in let c = paused n q0 (saved cb) (wrap 2 base) in
+        issue _ (poll q.b q.c) c (rw ((ltb-eq-true_iff q.b modulus).1 fd,(ltb-eq-true_iff q.c modulus).1 events) refl) refl
+          (called bk "io.finish" _ refl (another once _ (request_term (poll q.b q.c) c) _ _ refl refl
+            (and_then bk (launch user n w (list user u) (list user z) rows k (fields q) cb v (valid_list user u) (valid_list user z) (cells user xs) vk e)
+              (rw (share (list user u) (list user z) n (fields q) (saved cb) busy)
+                (start user n q0 q (saved cb) (wrap 2 base) (rw (valid_list user u,valid_list user z) refl) (rw (v) refl) refl job))) no_more) refl refl (done _))
+          (λ r ev p. let bounds = valid input p refl in prefix user input (after user n q0 (saved cb) (wrap 2 base) r bounds.0 bounds.1)
+            (branch returns parks r ev p (waiting r) refl))

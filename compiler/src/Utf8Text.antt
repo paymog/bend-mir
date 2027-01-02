@@ -1,0 +1,107 @@
+from Prim.Native.Nat use ℕ, ◌<◌
+from BendMir.Behaves use list_term, octets
+from BendMir.Bend use Book, Evaluates, Term, app, done, erased, is_value, lab, many, once, ref, tup
+from BendMir.Calls use another, first, second, called, no_more, unused
+from BendMir.Numbers use u32_argument, u32_term
+from BendMir.Registers use modulus
+from BendMir.Utf8 use book, core, encode, less, letter, list_value, literal, test
+from BendMir.Words use bit, unit
+from native.Bool use ltb, ltb-eq-true_iff
+from native.Nat use mod-eq_of_lt
+from RattleLanguage.Options use all
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+abbrev pub clean : ℕ → ℕ
+clean a = cond (ltb a 55296) a (cond (ltb a 57344) 65533 (cond (ltb a 1114112) a 65533))
+
+pub valid : (a : ℕ) → clean a < 1114112
+valid a = by (ltb a 55296) (ltb a 57344) (ltb a 1114112) refl refl
+  where
+    by : (x y z : Bool) → ltb a 55296 ≡ x → ltb a 1114112 ≡ z
+        → cond x a (cond y 65533 (cond z a 65533)) < 1114112
+    by true _ _ h _ = omega only ((ltb-eq-true_iff a 55296).0 h)
+    by false true _ _ _ = omega
+    by false false true _ h = (ltb-eq-true_iff a 1114112).0 h
+    by false false false _ _ = omega
+
+abbrev pub text : List ℕ → Term
+text [] = tup once (lab "SNil") unit
+text (a ∷ xs) = tup once (lab "SCon") (tup once (tup once (lab "Chr") (tup once (u32_term a) unit)) (tup once (text xs) unit))
+
+abbrev pub bytes : List ℕ → List ℕ → List ℕ
+bytes [] tail = tail
+bytes (a ∷ xs) tail = encode (clean a) (bytes xs tail)
+
+abbrev pub Words : List ℕ → Type 0
+Words [] = Unit
+Words (a ∷ xs) = (a < modulus) × Words xs
+
+abbrev pick : Term → Term → Term → Term
+pick t x y = app once (app once (app once (app erased (ref "Bool.pick") (ref "U32")) t) x) y
+
+mod _ (user : Book) where
+  pub value : (xs : List ℕ) → is_value (book user) (text xs) ≡ true
+  value [] = refl
+  value (a ∷ xs) = rw (value xs) refl
+
+  choose : (b : Bool) (a c : ℕ) {t x y : Term} → Evaluates (book user) t (bit b)
+      → Evaluates (book user) x (u32_term a) → Evaluates (book user) y (u32_term c)
+      → Evaluates (book user) (pick t x y) (u32_term (cond b a c))
+  choose true a c t x y = called (book user) "Bool.pick" _ refl
+      (unused (ref "U32") _ _ (another once _ (bit true) _ _ refl refl t
+        (u32_argument (book user) (core user) once a refl x (u32_argument (book user) (core user) once c refl y no_more))))
+      refl refl (done _)
+  choose false a c t x y = called (book user) "Bool.pick" _ refl
+      (unused (ref "U32") _ _ (another once _ (bit false) _ _ refl refl t
+        (u32_argument (book user) (core user) once a refl x (u32_argument (book user) (core user) once c refl y no_more))))
+      refl refl (done _)
+
+  above : (a : ℕ) (b : Bool) → a < modulus → Evaluates (book user) (less a "U32.lit55296") (bit b)
+      → Evaluates (book user) (app many (app once (ref "io.above") (less a "U32.lit55296")) (u32_term a))
+         (u32_term (cond b a (cond (ltb a 57344) 65533 (cond (ltb a 1114112) a 65533))))
+  above a true ha h = called (book user) "io.above" _ refl
+      (another once _ (bit true) _ _ refl refl h (u32_argument (book user) (core user) many a refl (done _) no_more)) refl refl (done _)
+  above a false ha h = called (book user) "io.above" _ refl
+      (another once _ (bit false) _ _ refl refl h (u32_argument (book user) (core user) many a refl (done _) no_more)) refl refl
+      (choose (ltb a 57344) 65533 (cond (ltb a 1114112) a 65533) (test user a 57344 "U32.lit57344" ha omega refl)
+        (literal user "U32.lit65533" 65533 refl)
+        (choose (ltb a 1114112) a 65533 (test user a 1114112 "U32.lit1114112" ha omega refl) (done _)
+          (literal user "U32.lit65533" 65533 refl)))
+
+  pub utf8 : (xs tail : List ℕ) {a b : Term} → Words xs
+      → Evaluates (book user) a (text xs) → Evaluates (book user) b (list_term tail)
+      → Evaluates (book user) (app once (app once (ref "io.utf8") a) b) (list_term (bytes xs tail))
+  utf8 [] tail _ a b = called (book user) "io.utf8" _ refl
+      (another once _ (text []) _ _ refl refl a (another once _ (list_term tail) _ _ refl (list_value user tail) b no_more)) refl refl (done _)
+  utf8 (x ∷ xs) tail (h, hx) a b = called (book user) "io.utf8" _ refl
+      (another once _ (text (x ∷ xs)) _ _ refl (value (x ∷ xs)) a
+        (another once _ (list_term tail) _ _ refl (list_value user tail) b no_more)) refl refl
+      (letter user (clean x) (bytes xs tail) (valid x)
+        (above x (ltb x 55296) h (test user x 55296 "U32.lit55296" h omega refl))
+        (utf8 xs tail hx (done _) (done _)))
+
+  pub line : Evaluates (book user) (ref "io.line") (list_term [ 10 ])
+  line = called (book user) "io.line" _ refl no_more refl refl
+      (second (book user) once (lab "Con") refl (first (book user) once _ refl (literal user "U32.lit10" 10 refl)))
+
+abbrev pub Valid : List ℕ → Type 0
+Valid xs = (all (λ n. ltb n modulus) xs ≡ true) × (octets xs ≡ xs)
+
+pub add : (x : ℕ) (xs : List ℕ) → x < 256 → Valid xs → Valid (x ∷ xs)
+add x xs h (v, e) = (rw ((ltb-eq-true_iff x modulus).1 (omega only h)) v, rw (mod-eq_of_lt h, e) refl)
+
+pub bounded : (a : ℕ) (xs : List ℕ) → a < 1114112 → Valid xs → Valid (encode a xs)
+bounded a xs h ok = by (ltb a 128) (ltb a 2048) (ltb a 65536) refl refl refl
+  where
+    by : (p q r : Bool) → ltb a 128 ≡ p → ltb a 2048 ≡ q → ltb a 65536 ≡ r
+        → Valid (cond p (a ∷ xs) (cond q (BendMir.Utf8.short a xs) (cond r (BendMir.Utf8.medium a xs) (BendMir.Utf8.long a xs))))
+    by true _ _ e _ _ = add a xs (omega only ((ltb-eq-true_iff a 128).0 e)) ok
+    by false true _ _ e _ = add _ _ (omega only ((ltb-eq-true_iff a 2048).0 e)) (add _ _ omega ok)
+    by false false true _ _ e = add _ _ (omega only ((ltb-eq-true_iff a 65536).0 e)) (add _ _ omega (add _ _ omega ok))
+    by false false false _ _ _ = add _ _ (omega only h) (add _ _ omega (add _ _ omega (add _ _ omega ok)))
+
+pub valid_bytes : (xs tail : List ℕ) → Valid tail → Valid (bytes xs tail)
+valid_bytes [] tail h = h
+valid_bytes (x ∷ xs) tail h = bounded (clean x) (bytes xs tail) (valid x) (valid_bytes xs tail h)

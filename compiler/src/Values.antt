@@ -2,7 +2,7 @@
 
 from Prim.Native.Nat use ℕ
 from Prim.Native.String use String
-from BendMir.Behaves use Reply, Replies, Request, Runs, asks, exit_term, exits, list_term, number_of, reply_term,
+from BendMir.Behaves use Reply, Replies, Request, RunsFor, asks, exit_term, exits, paused, list_term, number_of, reply_term,
     request_term, unit
 from BendMir.Bend use Book, Evaluates, Term, is_value, once, ref, tup
 from BendMir.Big use all_fit
@@ -17,6 +17,7 @@ from RattleDenotation.Platform use Event
 from RattleLinuxInputs.Inputs use Inputs
 from std.Bool use true
 from std.List use List, [], ◌∷◌
+from std.Option use Option
 from std.Path use ap, refl, ◌∙◌, ◌≡◌
 
 abbrev pub list_value : List ℕ → Value
@@ -42,7 +43,7 @@ mod _ (book : Book) where
   list_is_value [] = refl
   list_is_value (n ∷ rest) = rw (number_is_value n, list_is_value rest) refl
 
-  reply_is_value : (r : Reply) → is_value book (reply_term r) ≡ true
+  pub reply_is_value : (r : Reply) → is_value book (reply_term r) ≡ true
   reply_is_value r = rw (number_is_value r.error, number_is_value r.value, list_is_value r.bytes) refl
 
   exit_is_value : (n : ℕ) → is_value book (exit_term n) ≡ true
@@ -107,7 +108,8 @@ mod _ (book : Book) where
 
 mod _ (input : Inputs) (book : Book) where
   -- A value that the program reaches, and what comes after it.
-  abbrev pub Valued : {t : Term} → Runs input book t → Value → Type 0
+  abbrev pub Valued : {d : Option ℕ} {t : Term} → RunsFor input book d t → Value → Type 0
+  Valued (paused _ _ _ _ _ _) V = Unit
   Valued (exits _ n _ _ _) V = V ≡ exit_value n
   Valued (asks _ q _ _ _ _ _ each) V =
       (K : Value) × (V ≡ request_value q K)
@@ -122,9 +124,11 @@ mod _ (input : Inputs) (user : Book) (all : all_usable (with_base user) ≡ true
       → is_value (with_base user) v ≡ true
       → (V : Value) × Is V × Same (with_base user) V v
 
-  valued_from : {t : Term} (runs : Runs input (with_base user) t) (Is : Value → Type 0)
+  valued_from : {d : Option ℕ} {t : Term} (runs : RunsFor input (with_base user) d t) (Is : Value → Type 0)
       → Evaluation t Is
       → (V : Value) × Is V × Valued input (with_base user) runs V
+  valued_from (paused _ v _ it fit value) Is gives =
+      let own = gives v it fit value in (own.0, own.1, tt)
   valued_from (exits _ n _ it fit) Is gives =
       let own = gives (exit_term n) it fit (exit_is_value (with_base user) n) in
       (own.0, own.1, same_exit (with_base user) n own.0 own.2)
@@ -137,7 +141,7 @@ mod _ (input : Inputs) (user : Book) (all : all_usable (with_base user) ≡ true
           gives_one user all parts.0 (reply_value r) next (reply_term r) it fit value is parts.2
             (reply_is_value book r) (reply_same book r)))
 
-  pub program_valued : (main : String) (runs : Runs input (with_base user) (ref main))
+  pub program_valued : {d : Option ℕ} (main : String) (runs : RunsFor input (with_base user) d (ref main))
       → (V : Value) × Gives (with_base user) (ref main) bare V × Valued input (with_base user) runs V
   program_valued main runs =
       valued_from runs (Gives (with_base user) (ref main) bare) λ v it fit value.

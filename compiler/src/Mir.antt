@@ -101,6 +101,15 @@ call_names = [
   ("clock_gettime", [ 99, 108, 111, 99, 107, 95, 103, 101, 116, 116, 105, 109, 101 ]),
   ("openat", [ 111, 112, 101, 110, 97, 116 ]),
   ("read", [ 114, 101, 97, 100 ]),
+  ("socket", [ 115, 111, 99, 107, 101, 116 ]),
+  ("bind", [ 98, 105, 110, 100 ]),
+  ("connect", [ 99, 111, 110, 110, 101, 99, 116 ]),
+  ("listen", [ 108, 105, 115, 116, 101, 110 ]),
+  ("accept4_no_address", [ 97, 99, 99, 101, 112, 116, 52, 95, 110, 111, 95, 97, 100, 100, 114, 101, 115, 115 ]),
+  ("setsockopt_reuseaddr", [ 115, 101, 116, 115, 111, 99, 107, 111, 112, 116, 95, 114, 101, 117, 115, 101, 97, 100, 100, 114 ]),
+  ("sendto", [ 115, 101, 110, 100, 116, 111 ]),
+  ("getrandom", [ 103, 101, 116, 114, 97, 110, 100, 111, 109 ]),
+  ("clock_nanosleep", [ 99, 108, 111, 99, 107, 95, 110, 97, 110, 111, 115, 108, 101, 101, 112 ]),
   ("pread64", [ 112, 114, 101, 97, 100, 54, 52 ]),
   ("pwrite64", [ 112, 119, 114, 105, 116, 101, 54, 52 ]),
   ("fstat", [ 102, 115, 116, 97, 116 ]),
@@ -206,6 +215,10 @@ together (x ∷ rest) = x + 18446744073709551616 * together rest
 abbrev pages : (count : ℕ) → List ℕ → List ℕ
 pages zero _ = []
 pages (suc count) words = together (take 64 words) ∷ pages count (drop 64 words)
+
+-- Include the word count because a machine-code piece can end in zeros.
+abbrev pub packed_words : List ℕ → List ℕ
+packed_words words = length words ∷ pages (suc (length words / 64)) words
 
 -- The same bytes, 512 to a number, which AnTT prints with far less memory. A 1 marks the end.
 abbrev pub paged : List ℕ → List ℕ

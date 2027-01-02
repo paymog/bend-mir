@@ -1,0 +1,18 @@
+from Prim.Native.Nat use ℕ
+from BendMir.Bend use Book, Term, var
+from BendMir.Opaque use chan
+from BendMir.Origins use Kind, channel
+from BendMir.Sites use Match
+from BendMir.TokenWorld use World, bind, empty, extend
+from native.List use length
+from std.List use List, [], ◌∷◌, ◌++◌
+
+mod _ (full : Book) where
+  pub data Tagged : List Kind → Type 0 where
+    start : Tagged []
+    create : (xs : List Kind) (a arms : Term) (cap : ℕ) (m : Match full a arms) → Tagged xs → Tagged (xs ++ [ channel cap m.0 ])
+
+  abbrev pub reconstruct : {xs : List Kind} → Tagged xs → (ctx : List Term) × (s : ℕ → Term) × World full ctx xs s
+  reconstruct start = ([],var,empty full)
+  reconstruct (create xs a arms cap m q) = let p = reconstruct q in
+    (chan a ∷ p.0,bind p.1 (length xs),extend full p.0 xs p.1 p.2 a cap arms m)

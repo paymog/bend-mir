@@ -1,0 +1,70 @@
+from Prim.Native.Nat use ℕ
+from BendMir.Behaves use list_term
+from BendMir.Bend use Book, Evaluates, Term, app, done, is_value, once, ref
+from BendMir.Calls use another, called, and_then, no_more, unused
+from BendMir.ExpireRow use box, queue, unbox
+from BendMir.Expiry use End, one, nothing, valid
+from BendMir.Immediate use change, resume
+from BendMir.Print use eta, execute
+from BendMir.QueueOrder use All, items
+from BendMir.Utf8 use book, core, push
+from BendMir.Wake use deliver, waiter
+from BendMir.Words use width, value_width
+from std.Bool use true
+from std.List use []
+from std.Path use refl, ◌≡◌
+
+abbrev pub answer : Term → Term → Term
+answer w result = box (app once (app once (ref "io.answer__mail") w) result)
+
+abbrev pub recv : Term → Term → ℕ → ℕ → Term → Term
+recv row w waits n q = app once (app once (app once (app once (app once (ref "io.recv__row") row) w) (width waits)) (width n)) q
+
+abbrev pub send : Term → Term → Term → ℕ → ℕ → Term → Term
+send row item w waits n q = app once (app once (app once (app once (app once (app once (ref "io.deliver__row") row) item) w) (width waits)) (width n)) q
+
+mod _ (user : Book) where
+  pub immediate : (k result cont : Term) → is_value (book user) k ≡ true → is_value (book user) result ≡ true → is_value (book user) cont ≡ true
+      → Evaluates (book user) (execute (box (answer (one "Immediate" k) result)) cont) (execute (deliver k result) (eta (eta (eta cont))))
+  immediate k result cont h v vk = let bk = book user in
+    and_then bk (unbox user (answer (one "Immediate" k) result) cont vk) (and_then bk (unbox user _ (eta cont) refl)
+      (called bk "io.answer__mail" _ refl (another once _ (one "Immediate" k) _ _ refl (rw (h) refl) (done _)
+        (another once _ result _ _ refl v (done _) (unused (ref "Unit") _ _ (another once _ (eta (eta cont)) _ _ refl refl (done _) no_more)))) refl refl (done _)))
+
+  pub pending : (id : ℕ) (e : End) (k result cont : Term) → is_value (book user) k ≡ true → is_value (book user) result ≡ true → is_value (book user) cont ≡ true
+      → Evaluates (book user) (execute (box (answer (waiter id e k) result)) cont) (execute (deliver k result) (eta (eta (eta cont))))
+  pending id e k result cont h v vk = let bk = book user in
+    and_then bk (unbox user (answer (waiter id e k) result) cont vk) (and_then bk (unbox user _ (eta cont) refl)
+      (called bk "io.answer__mail" _ refl (another once _ (waiter id e k) _ _ refl (rw (value_width bk (core user) id,valid user e,h) refl) (done _)
+        (another once _ result _ _ refl v (done _) (unused (ref "Unit") _ _ (another once _ (eta (eta cont)) _ _ refl refl (done _) no_more)))) refl refl (done _)))
+
+  mod _ (f b : std.List.List Term) (vf : All user f) (vb : All user b) where
+    pub empty : (w : Term) (waits n : ℕ) → is_value (book user) w ≡ true
+        → Evaluates (book user) (recv (one "ClosedRow" (list_term [])) w waits n (queue (items f) (items b)))
+            (change (one "ClosedRow" (list_term [])) waits n f b (answer w nothing))
+    empty w waits n h = let bk = book user in
+      called bk "io.recv__row" _ refl (another once _ (one "ClosedRow" (list_term [])) _ _ refl refl (done _)
+        (another once _ w _ _ refl h (done _) (another once _ (width waits) _ _ refl (value_width bk (core user) waits) (done _)
+          (another once _ (width n) _ _ refl (value_width bk (core user) n) (done _)
+            (another once _ (queue (items f) (items b)) _ _ refl (rw (vf,vb) refl) (done _) no_more))))) refl refl
+        (resume user f b vf vb (one "ClosedRow" (list_term [])) waits n (answer w nothing) refl refl (done _) (done _) (done _))
+
+    pub drain : (w : Term) (waits n : ℕ) (item rest : Term) → is_value (book user) item ≡ true → is_value (book user) rest ≡ true → is_value (book user) w ≡ true
+        → Evaluates (book user) (recv (one "ClosedRow" (push item rest)) w waits n (queue (items f) (items b)))
+            (change (one "ClosedRow" rest) waits n f b (answer w (one "Some" item)))
+    drain w waits n item rest vi vr h = let bk = book user in
+      called bk "io.recv__row" _ refl (another once _ (one "ClosedRow" (push item rest)) _ _ refl (rw (vi,vr) refl) (done _)
+        (another once _ w _ _ refl h (done _) (another once _ (width waits) _ _ refl (value_width bk (core user) waits) (done _)
+          (another once _ (width n) _ _ refl (value_width bk (core user) n) (done _)
+            (another once _ (queue (items f) (items b)) _ _ refl (rw (vf,vb) refl) (done _) no_more))))) refl refl
+        (resume user f b vf vb (one "ClosedRow" rest) waits n (answer w (one "Some" item)) (rw (vr) refl) refl (done _) (done _) (done _))
+
+    pub reject : (w : Term) (waits n : ℕ) (item rest : Term) → is_value (book user) item ≡ true → is_value (book user) rest ≡ true → is_value (book user) w ≡ true
+        → Evaluates (book user) (send (one "ClosedRow" rest) item w waits n (queue (items f) (items b)))
+            (change (one "ClosedRow" rest) waits n f b (answer w (one "Some" item)))
+    reject w waits n item rest vi vr h = let bk = book user in
+      called bk "io.deliver__row" _ refl (another once _ (one "ClosedRow" rest) _ _ refl (rw (vr) refl) (done _)
+        (another once _ item _ _ refl vi (done _) (another once _ w _ _ refl h (done _) (another once _ (width waits) _ _ refl (value_width bk (core user) waits) (done _)
+          (another once _ (width n) _ _ refl (value_width bk (core user) n) (done _)
+            (another once _ (queue (items f) (items b)) _ _ refl (rw (vf,vb) refl) (done _) no_more)))))) refl refl
+        (resume user f b vf vb (one "ClosedRow" rest) waits n (answer w (one "Some" item)) (rw (vr) refl) refl (done _) (done _) (done _))

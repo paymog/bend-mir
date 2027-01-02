@@ -1,0 +1,49 @@
+from Prim.Native.Nat use ℕ
+from BendMir.Behaves use Reply, Replies, gives, request_term, reply_term, is_supported, sleeps, are_words
+from BendMir.Bend use Book, Term, Evaluates, app, is_value, once, done
+from BendMir.Calls use and_then, another, called, no_more
+from BendMir.ClockWord use stamp
+from BendMir.DecodeWord use bounded, skip_words
+from BendMir.Monotonic use read, octets
+from BendMir.ProcessHistory use History, reply
+from BendMir.Replay use Execution, permitted
+from BendMir.SharedSleep use paused, expired, after, action, wrap
+from BendMir.Stamp use request as raw_sleep
+from BendMir.TimeLeft use raw_ns, nanos_at
+from BendMir.Utf8 use book, list_value
+from BendMir.Utf8Text use Words
+from RattleDenotation.Platform use Event
+from RattleLinuxInputs.Inputs use Inputs
+from native.Bool use ltb-eq-false_iff
+from std.Bool use true
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌, subst
+
+-- Every execution covers this allowed clock reply, even if a real clock never returns it.
+abbrev maximum : List ℕ
+maximum = stamp 4294967295 4294967295 4294967295
+
+abbrev latest : Reply
+latest = record { error = 0; value = 0; bytes = maximum; }
+
+permits : (input : Inputs) → (es : List Event) × Replies input read latest es
+permits input = (_,gives read 0 [ maximum ] refl refl refl)
+
+past : (xs : List ℕ) → Words xs → expired xs maximum ≡ true
+past xs h = rw ((ltb-eq-false_iff (nanos_at maximum) (raw_ns xs)).1
+  (omega only (bounded xs 4 h,bounded _ 4 (skip_words xs 4 h),bounded _ 4 (skip_words xs 8 h)))) refl
+
+pub supported : (user : Book) (input : Inputs) (source : Term) (xs : List ℕ) (z cb k : Term) →
+    Words xs → is_value (book user) z ≡ true → is_value (book user) cb ≡ true →
+    History user input source → Execution user input →
+    Evaluates (book user) source (request_term read (paused xs z cb k)) → is_supported sleeps (raw_sleep xs) ≡ true
+supported user input source xs z cb k h vz vc hist run0 e = let bk = book user in
+  let clock = permits input in let c = paused xs z cb k in let request = raw_sleep xs in
+  let next = BendMir.RunCall.reply 0 z cb (wrap 5 k) in
+  let t = app once c (reply_term latest) in
+  let path = subst (λ d. Evaluates bk t (BendMir.WriteReply.finish (action d xs z cb k))) (past xs h)
+    (after user xs z cb k latest vz vc h (octets input clock.1 refl)) in
+  let sent : Evaluates bk t (request_term request next) = and_then bk path
+    (called bk "io.finish" _ refl (another once _ (request_term request next) _ _ refl (rw (list_value user xs) refl) (done _) no_more) refl refl (done _)) in
+  let bounds : are_words request ≡ true = BendMir.ActionRequest.bounded xs h in
+  permitted user input request next (reply read c latest clock.0 hist refl refl e clock.1) run0 bounds refl sent

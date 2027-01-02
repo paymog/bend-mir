@@ -1,0 +1,121 @@
+-- Omitted type definitions may be restored for typing without changing a run.
+from Prim.Native.String use String
+from BendMir.Bend use
+    Argument, Book, Evaluates, Step, Term, all, ann, app, applies, are_values, calls, casts, done, efq,
+    enu, eql, get, hits, in_argument, in_first, in_function, in_left, in_let, in_proof, in_right, in_second,
+    is_partial_call, is_value, lab, lam, lett, lets, live, mat, meets, min, misses, prj, ref, rfl,
+    rwt, sig, splits, step, tup, typ, unannotate, var, waits
+from BendMir.Base use base
+from BendMir.Effects use effects, with_base
+from BendMir.Big use all_fit, step_fits
+from BendMir.Calls use both
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use Option, none, some, none-ne-some
+from std.Path use refl, ◌≡◌
+
+abbrev pub Extends : Book → Book → Type 0
+Extends small full = (k : String) (v : Term) → get small k ≡ some v → get full k ≡ some v
+
+and : {a b : Bool} → a ≡ true → b ≡ true → a && b ≡ true
+and p q = rw (p, q) refl
+
+gate : (l a b : Bool) → (a ≡ true → b ≡ true) → cond l a true ≡ true → cond l b true ≡ true
+gate true _ _ f h = f h
+gate false _ _ _ _ = refl
+
+mod _ (small full : Book) (more : Extends small full) where
+  wait : (k : String) (xs : List Argument) → waits small (get small k) xs ≡ true → waits full (get full k) xs ≡ true
+  wait k xs h = go (get small k) refl h
+    where
+      go : (o : Option Term) → get small k ≡ o → waits small o xs ≡ true → waits full (get full k) xs ≡ true
+      go none _ bad = absurd (false≢true bad)
+      go (some v) g a = rw (more k v g) a
+
+  mutual
+    pub value : (x : Term) → is_value small x ≡ true → is_value full x ≡ true
+    value (var i) it = it
+    value (ref k) it = wait k [] it
+    value (ann x t) it = it
+    value (lam q f) it = it
+    value (app q f x) it = and (gate (live q) _ _ (value x) (both _ _ it).0) (partial f [ (q, x) ] (both _ _ it).1)
+    value (tup q a b) it = and (gate (live q) _ _ (value a) (both _ _ it).0) (value b (both _ _ it).1)
+    value (prj h) it = it
+    value (lab k) it = it
+    value (mat k h m) it = it
+    value efq it = it
+    value (lett q v f) it = it
+    value (typ x) it = it
+    value (min a b) it = it
+    value (all q a b) it = it
+    value (sig q a b) it = it
+    value (enu ks) it = it
+    value (eql a b t) it = it
+    value rfl it = it
+    value (rwt e p f) it = it
+
+    partial : (x : Term) (xs : List Argument) → is_partial_call small x xs ≡ true → is_partial_call full x xs ≡ true
+    partial (var i) xs it = it
+    partial (ref k) xs it = wait k xs it
+    partial (ann x t) xs it = it
+    partial (lam q f) xs it = it
+    partial (app q f x) xs it = and (gate (live q) _ _ (value x) (both _ _ it).0) (partial f ((q, x) ∷ xs) (both _ _ it).1)
+    partial (tup q a b) xs it = it
+    partial (prj h) xs it = it
+    partial (lab k) xs it = it
+    partial (mat k h m) xs it = it
+    partial efq xs it = it
+    partial (lett q v f) xs it = it
+    partial (typ x) xs it = it
+    partial (min a b) xs it = it
+    partial (all q a b) xs it = it
+    partial (sig q a b) xs it = it
+    partial (enu ks) xs it = it
+    partial (eql a b t) xs it = it
+    partial rfl xs it = it
+    partial (rwt e p f) xs it = it
+
+  values : (xs : List Argument) → are_values small xs ≡ true → are_values full xs ≡ true
+  values [] _ = refl
+  values ((q, x) ∷ xs) h = and (gate (live q) _ _ (value x) (both _ _ h).0) (values xs (both _ _ h).1)
+
+  lift : {x y : Term} (p : Step small x y) → (q : Step full x y) × (step_fits p ≡ step_fits q)
+  lift (unannotate x t) = (unannotate x t, refl)
+  lift (in_function q f g x p) = let r = lift p in (in_function q f g x r.0, r.1)
+  lift (in_argument q f x y v l p) = let r = lift p in (in_argument q f x y (value f v) l r.0, r.1)
+  lift (calls k xs body y g v h) = (calls k xs body y (more k body g) (values xs v) h, refl)
+  lift (in_first q a b c l p) = let r = lift p in (in_first q a b c l r.0, r.1)
+  lift (in_second q a b c v p) = let r = lift p in (in_second q a b c (gate (live q) _ _ (value a) v) r.0, r.1)
+  lift (applies p q f x v l) = (applies p q f x (gate (live q) _ _ (value x) v) l, refl)
+  lift (splits q r h a b l v) = (splits q r h a b l (value (tup r a b) v), refl)
+  lift (hits q j k h m l e) = (hits q j k h m l e, refl)
+  lift (misses q j k h m l e) = (misses q j k h m l e, refl)
+  lift (in_let q v w f l p) = let r = lift p in (in_let q v w f l r.0, r.1)
+  lift (lets q v f h a) = (lets q v f (gate (live q) _ _ (value v) h) a, refl)
+  lift (in_proof e d m f p) = let r = lift p in (in_proof e d m f r.0, r.1)
+  lift (casts p f) = (casts p f, refl)
+  lift (in_left a b c p) = let r = lift p in (in_left a b c r.0, r.1)
+  lift (in_right a b c v p) = let r = lift p in (in_right a b c (value a v) r.0, r.1)
+  lift (meets i j h g) = (meets i j h g, refl)
+
+  pub run : {x y : Term} (p : Evaluates small x y) → (q : Evaluates full x y) × (all_fit p ≡ all_fit q)
+  run (done x) = (done x, refl)
+  run (step x y z p ps) =
+      let a = lift p in let b = run ps in
+      (step x y z a.0 b.0, rw (a.1, b.1) refl)
+
+under : (front a b : Book) → Extends a b → Extends (front ++ a) (front ++ b)
+under [] a b more k v g = more k v g
+under ((name, body) ∷ rest) a b more k v found =
+    (elim (BendMir.Bend.same name k) as (λ l. cond l (some body) (get (rest ++ a) k) ≡ some v →
+        cond l (some body) (get (rest ++ b) k) ≡ some v) [
+      | true ↦ λ eq. eq
+      | false ↦ under rest a b more k v
+    ]) found
+
+pub extended : (user extra : Book) → Extends (with_base user) (with_base (user ++ extra))
+extended user extra = under base (effects ++ user) (effects ++ (user ++ extra)) (under effects user (user ++ extra) (append user))
+  where
+    append : (xs : Book) → Extends xs (xs ++ extra)
+    append [] k v bad = absurd (none-ne-some _ bad)
+    append (x ∷ xs) k v g = under [ x ] xs (xs ++ extra) (append xs) k v g

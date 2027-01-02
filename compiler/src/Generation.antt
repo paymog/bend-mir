@@ -1,0 +1,68 @@
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from BendMir.Bend use Book, Quantity, Term, all, app, enu, eql, field, get, lab, lam, mat, prj, ref, rfl, sig, substitute, tup
+from BendMir.Parallel use Conv, inst, stay
+from BendMir.Typing use Fits, Member, Typed, apply, branch, by_conv, function, label, pack, pair, project, reference, reflexive, through, widen
+from std.List use List, ◌∷◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+mod _ (book types : Book) where
+  pub self : (a : Term) → Fits book a a
+  self a = by_conv (a, stay a, stay a)
+
+  pub gen_lambda : {ctx : List Term} {p : Quantity} {f : Term} {ty : Term} → Typed book types ctx (lam p f) ty
+      → (q : Quantity) × (a : Term) × (b : Term) ×
+          Typed book types (a ∷ ctx) f b × Fits book (all q a b) ty
+  gen_lambda (function p q h) = (q, _, _, h, self _)
+  gen_lambda (widen h w) =
+      let v = gen_lambda h in (v.0, v.1, v.2, v.3, through v.4 w)
+
+  pub gen_project : {ctx : List Term} {h : Term} {ty : Term} → Typed book types ctx (prj h) ty
+      → (q : Quantity) × (r : Quantity) × (a : Term) × (b : Term) × (p : Term) ×
+          Typed book types ctx h (all (field r q) a (all q b (substitute (pack r) p))) × Fits book (all q (sig r a b) p) ty
+  gen_project (project q r p h) = (q, r, _, _, p, h, self _)
+  gen_project (widen h w) =
+      let v = gen_project h in (v.0, v.1, v.2, v.3, v.4, v.5, through v.6 w)
+
+  pub gen_pair : {ctx : List Term} {q : Quantity} {x y : Term} {ty : Term} → Typed book types ctx (tup q x y) ty
+      → (a : Term) × (b : Term) ×
+          (Typed book types ctx x a × Typed book types ctx y (inst b x)) × Fits book (sig q a b) ty
+  gen_pair (pair q x y) = (_, _, (x, y), self _)
+  gen_pair (widen h w) =
+      let v = gen_pair h in (v.0, v.1, v.2, through v.3 w)
+
+  pub gen_label : {ctx : List Term} {j : String} {ty : Term} → Typed book types ctx (lab j) ty
+      → (ks : List String) ×
+          Member j ks × Fits book (enu ks) ty
+  gen_label (label j ks h) = (ks, h, self _)
+  gen_label (widen h w) =
+      let v = gen_label h in (v.0, v.1, through v.2 w)
+
+  pub gen_match : {ctx : List Term} {j : String} {h m : Term} {ty : Term} → Typed book types ctx (mat j h m) ty
+      → (q : Quantity) × (ks : List String) × (js : List String) × (p : Term) ×
+          (((i : String) → ¬ (i ≡ j) → Member i ks → Member i js) × Typed book types ctx h (inst p (lab j)) × Typed book types ctx m (all q (enu js) p)) × Fits book (all q (enu ks) p) ty
+  gen_match (branch q j ks js p keep h m) = (q, ks, js, p, (keep, h, m), self _)
+  gen_match (widen h w) =
+      let v = gen_match h in (v.0, v.1, v.2, v.3, v.4, through v.5 w)
+
+  pub gen_refl : {ctx : List Term}  {ty : Term} → Typed book types ctx (rfl) ty
+      → (a : Term) × (b : Term) × (t : Term) ×
+          Conv book a b × Fits book (eql a b t) ty
+  gen_refl (reflexive t eq) = (_, _, t, eq, self _)
+  gen_refl (widen h w) =
+      let v = gen_refl h in (v.0, v.1, v.2, v.3, through v.4 w)
+
+  pub gen_ref : {ctx : List Term} {k : String} {ty : Term} → Typed book types ctx (ref k) ty
+      → (a : Term) × (s : ℕ → Term) ×
+          get types k ≡ some a × Fits book (substitute s a) ty
+  gen_ref (reference k a s found) = (a, s, found, self _)
+  gen_ref (widen h w) =
+      let v = gen_ref h in (v.0, v.1, v.2, through v.3 w)
+
+  pub gen_app : {ctx : List Term} {q : Quantity} {f x : Term} {ty : Term} → Typed book types ctx (app q f x) ty
+      → (a : Term) × (b : Term) ×
+          (Typed book types ctx f (all q a b) × Typed book types ctx x a) × Fits book (inst b x) ty
+  gen_app (apply q f x) = (_, _, (f, x), self _)
+  gen_app (widen h w) =
+      let v = gen_app h in (v.0, v.1, v.2, through v.3 w)

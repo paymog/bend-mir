@@ -1,0 +1,62 @@
+from Prim.Native.Nat use ℕ, suc
+from BendMir.Bend use Book, Evaluates, Term, app, done, is_value, once, ref
+from BendMir.Calls use another, called, no_more, and_then, argument, unused, function
+from BendMir.Diagnostic use die, read, complete, report
+from BendMir.Expiry use nothing
+from BendMir.Print use eta, execute
+from BendMir.QueueOrder use All
+from BendMir.Semantics use Implements, finish as status, prepend
+from BendMir.UpdateRow use boxes, boxes_value, three
+from BendMir.Utf8 use book, core, literal
+from BendMir.Words use width, value_width
+from BendMir.WriteReply use finish, unwrap
+from BendMir.WriteTrace use token
+from RattleLinuxInputs.Inputs use Inputs
+from std.Bool use true
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+abbrev pub message : List ℕ
+message = [ 98, 101, 110, 100, 58, 32, 100, 101, 97, 100, 108, 111, 99, 107, 58, 32, 101, 118, 101, 114, 121, 32, 99, 111, 109, 112, 117, 116, 97, 116, 105, 111, 110, 32, 119, 97, 105, 116, 115, 32, 111, 110, 32, 97, 32, 99, 104, 97, 110, 110, 101, 108 ]
+
+abbrev pub idle : ℕ → ℕ → List Term → ℕ → Term
+idle slice count xs n = three "DriverSlice" (width slice) nothing (boxes count xs n)
+
+abbrev pub drive : Term → Term → Term
+drive x k = execute (app once (ref "io.drive") x) k
+
+mod _ (user : Book) (cont : Term) (vc : is_value (book user) cont ≡ true) where
+  pub stopped : (slice count : ℕ) (xs : List Term) (n : ℕ) → All user xs
+      → Evaluates (book user) (drive (idle slice count xs n) cont)
+          (execute (app once (ref "io.finish__tasks") (boxes count xs n)) (eta cont))
+  stopped slice count xs n h =
+    let bk = book user in let s = idle slice count xs n in
+    let v : is_value bk s ≡ true = rw (value_width bk (core user) slice, boxes_value user count xs n h) refl in
+    and_then bk (function bk once cont (function bk BendMir.Bend.erased (ref "Unit")
+      (called bk "io.drive" _ refl (another once _ s _ _ refl v (done _) no_more) refl refl (done _))))
+      (called bk "io.drive__step" _ refl (another once _ s _ _ refl v (done _)
+        (another once _ (ref "io.drive") _ _ refl refl (done _)
+          (unused (ref "Unit") _ _ (another once _ cont _ _ refl vc (done _) no_more)))) refl refl (done _))
+
+  pub done_tasks : (input : Inputs) (slice count : ℕ) (xs : List Term) → All user xs
+      → Evaluates (book user) (app once cont token) (app once (ref "io.emit") token)
+      → Implements input (book user) (finish (drive (idle slice count xs 0) cont)) (status 0)
+  done_tasks input slice count xs h p =
+    let bk = book user in let k = eta cont in
+    prepend input bk (argument bk once (ref "io.finish") refl refl (and_then bk (stopped slice count xs 0 h)
+      (called bk "io.finish__tasks" _ refl (another once _ (boxes count xs 0) _ _ refl (boxes_value user count xs 0 h) (done _)
+        (unused (ref "Unit") _ _ (another once _ k _ _ refl refl (done _) no_more))) refl refl
+        (called bk "IO.pure" _ refl (unused (ref "Unit") _ _ (another once _ token _ _ refl refl (done _)
+          (unused (ref "Unit") _ _ (another once _ (eta k) _ _ refl refl (done _) no_more)))) refl refl
+          (and_then bk (unwrap user k) (and_then bk (unwrap user cont) p)))))) (BendMir.OutputEntry.normal user input)
+
+  pub deadlock : (input : Inputs) (slice count : ℕ) (xs : List Term) (n : ℕ) → All user xs
+      → Implements input (book user) (finish (drive (idle slice count xs (suc n)) cont)) (report input 1 message)
+  deadlock input slice count xs n h =
+    let bk = book user in let k = eta cont in
+    complete user input 1 message omega (omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,tt))))))))))))))))))))))))))))))))))))))))))))))))))))
+      (and_then bk (stopped slice count xs (suc n) h)
+        (called bk "io.finish__tasks" _ refl (another once _ (boxes count xs (suc n)) _ _ refl (boxes_value user count xs (suc n) h) (done _)
+          (unused (ref "Unit") _ _ (another once _ k _ _ refl refl (done _) no_more))) refl refl
+          (die user (ref "Unit") (ref "Unit") 1 message (literal user "U32.lit1" 1 refl)
+            (read user [ "U32.lit98", "U32.lit101", "U32.lit110", "U32.lit100", "U32.lit58", "U32.lit32", "U32.lit100", "U32.lit101", "U32.lit97", "U32.lit100", "U32.lit108", "U32.lit111", "U32.lit99", "U32.lit107", "U32.lit58", "U32.lit32", "U32.lit101", "U32.lit118", "U32.lit101", "U32.lit114", "U32.lit121", "U32.lit32", "U32.lit99", "U32.lit111", "U32.lit109", "U32.lit112", "U32.lit117", "U32.lit116", "U32.lit97", "U32.lit116", "U32.lit105", "U32.lit111", "U32.lit110", "U32.lit32", "U32.lit119", "U32.lit97", "U32.lit105", "U32.lit116", "U32.lit115", "U32.lit32", "U32.lit111", "U32.lit110", "U32.lit32", "U32.lit97", "U32.lit32", "U32.lit99", "U32.lit104", "U32.lit97", "U32.lit110", "U32.lit110", "U32.lit101", "U32.lit108" ] message (refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,tt))))))))))))))))))))))))))))))))))))))))))))))))))))) refl)))

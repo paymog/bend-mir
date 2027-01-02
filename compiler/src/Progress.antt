@@ -1,0 +1,145 @@
+from Prim.Native.Nat use ℕ, suc, zero
+from BendMir.ActionMove use Outcome, finished, spawned, exited, failed, submitted, posted
+from BendMir.ActionRoute use identified, run, check, defer
+from BendMir.Arrival use Ready, Turn
+from BendMir.Behaves use Request, Reply, Replies, request_term, reply_term, are_words, is_supported
+from BendMir.Bend use Term, Book, Evaluates, app, once, is_value, done
+from BendMir.Calls use and_then
+from BendMir.Advance use Within, shorter, different, count
+from BendMir.Schedule use state
+from BendMir.Replay use Execution, current
+from BendMir.ProcessHistory use advance, History
+from BendMir.Events use Returned, Delivery, callback
+from BendMir.IdleScan use Slot
+from BendMir.IdleTurn use queue_of
+from BendMir.MailMove use Command, Effect, Updated, Status, wrong, accepted, missing, found, created, send, take, close, wait
+from BendMir.Mailboxes use Cell
+from BendMir.Monotonic use read
+from BendMir.ParkHistory use Resume, isolated, shared
+from BendMir.Prefix use At, resume
+from BendMir.RequestTurn use Selected, selected
+from BendMir.Segment use Plan, perform
+from BendMir.Semantics use Trace, Implements
+from BendMir.Slots use Selection, idle, worker, timer, sleeping
+from BendMir.Source use Runtime
+from BendMir.TimerScan use Task
+from BendMir.Utf8 use book
+from RattleDenotation.Platform use Event
+from RattleLinuxInputs.Inputs use Inputs
+from std.Bool use true, ◌&&◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use refl, ◌≡◌
+
+mod _ (user : Book) (input : Inputs) where
+  pub data Boundary (source : Term) : Type 1 where
+    terminal : (s : Trace) → BendMir.Shutdown.Tail user input source s → Implements input (book user) source s → Boundary source
+    exchange : (q : Request) (cb : Term) → (are_words q && is_supported q.job q) ≡ true → is_value (book user) cb ≡ true →
+        Evaluates (book user) source (request_term q cb) →
+        ((r : Reply) (es : List Event) → Replies input q r es → Ready user (app once cb (reply_term r))) → Boundary source
+    multiple : (q : Request) (next : Reply → Plan) → Turn user input source (perform q next) → Boundary source
+
+  pub data Tick (source k : Term) : Type 1 where
+    visible : Boundary source → Tick source k
+    silent : (xs : List (Cell user)) (f b : List (Task user)) (n : ℕ) → At user source xs f b n (resume k) → Tick source k
+
+  mod _ (source k : Term) (hist : History user input source) where
+    restored : {c : Term} {r : Reply} {es : List Event} {xs : List (Cell user)} {f b : List (Task user)} {m : ℕ} →
+        Returned user input source k hist c r es xs f b m → Ready user (app once c (reply_term r))
+    restored {xs = xs} {f = f} {b = b} {m = m} p = (xs,f,b,m,resume k,(p.3.0,p.3.1,p.3.2,p.0))
+
+    regular : (xs : List (Cell user)) (f b : List (Task user)) (n : ℕ) (q : Request) (cb : Term) →
+        (are_words q && is_supported q.job q) ≡ true → Delivery user input source f b n k xs q cb → Tick source k
+    regular xs f b n q cb ok d = visible (exchange q (callback user f b n k xs (BendMir.Fields.fields q) cb) ok refl d.0
+      (λ r es p. restored (d.1 hist r es p)))
+
+    mod _ (f b : List (Task user)) (n : ℕ) (w : Selected user) where
+      mod _ (xs ys : List (Cell user)) (row : Cell user) (h : At user source (xs ++ (row ∷ ys)) (selected user w ∷ f) b n k) where
+        updated : Updated user source f b n w k xs ys row h → Tick source k
+        updated p = silent (xs ++ (p.0.0 ∷ ys)) p.1 p.2 p.0.3 p.3
+
+        effect : (c : Command user) → Effect user source f b n w k xs ys row h c → Tick source k
+        effect (send _ _ _ _) p = updated p
+        effect (take _ _) p = updated p
+        effect (close _ _) p = updated p
+        effect (wait _ _ _ zero _ _ _) p = updated p
+        effect (wait put x cb (suc ms) _ _ _) p = let a = p.1 input in
+          visible (exchange read _ refl refl a.0 (λ r es ok. restored (a.1 hist r es ok)))
+
+      status : (xs ys : List (Cell user)) (row : Cell user) (h : At user source (xs ++ (row ∷ ys)) (selected user w ∷ f) b n k)
+          (c : Command user) → Status user source f b n w k xs ys row h c → Tick source k
+      status xs ys row h c (accepted _ p) = effect xs ys row h c p
+      status xs ys row h c (wrong _ g p) = effect _ _ _ g c p
+
+      mail : {xs : List (Cell user)} {x : Term} → BendMir.MailMove.Result user source f b n w k xs x → Tick source k
+      mail (missing c i _ p) = visible (terminal _ (BendMir.Shutdown.start (BendMir.Shutdown.absent c) (p input)) (p input))
+      mail (found c xs ys row _ h p) = status xs ys row h c p
+      mail (created cap cb small g) = silent _ _ _ _ (g BendMir.Forget.any)
+
+    mod _ (rt : Runtime (book user)) (xs : List (Cell user)) (n : ℕ) where
+      mod _ (u z : List (Slot user)) (w : Selected user) where
+        route : {x : Term} → BendMir.ActionRoute.Result user rt input source xs u z n w k x → Tick source k
+        route (identified q cb ok _ (run allowed d)) = regular xs (queue_of user u) (queue_of user z) n q cb (rw (ok,allowed) refl) d
+        route (identified q cb _ _ (check _ _ p)) = visible (multiple _ _ p.1)
+        route (identified q cb _ _ (defer _ _ _ _ _ p)) = visible (multiple _ _ p)
+
+        action : {x : Term} → Outcome user rt input source xs u z n w k x → Tick source k
+        action (finished _ h) = silent _ _ _ 63 h
+        action (spawned _ _ _ _ h) = silent _ _ _ _ h
+        action (exited code _ p) = visible (terminal _ (BendMir.Shutdown.start (BendMir.Shutdown.status code) p) p)
+        action (failed code text _ _ p) = visible (terminal _ (BendMir.Shutdown.start (BendMir.Shutdown.diagnostic code text) p) p)
+        action (submitted p) = route p
+        action (posted _ _ p) = mail (queue_of user u) (queue_of user z) n w p
+
+      sleeper : (a : BendMir.Stamp.Deadline) (cb : Term) (v : is_value (book user) cb ≡ true) {u z : List (Slot user)} →
+          Resume user input xs k cb v source a n u z → Tick source k
+      sleeper a cb v (isolated p) = regular xs [] [] n (BendMir.Stamp.sleep a) cb
+        (rw (BendMir.ActionRequest.bounded (BendMir.Stamp.bytes a) a.words,a.valid_size) refl) p
+      sleeper a cb v (shared _ _ _ p) = visible (multiple _ _ p)
+
+      pub tick : {f b : List (Task user)} → Selection user rt input source xs n k f b → Tick source k
+      tick (idle _ p) = visible (terminal _ (BendMir.Shutdown.start (BendMir.Shutdown.empty (BendMir.Reachable.size user xs)) p) p)
+      tick (worker w u z _ _ _ _ p) = action u z w p
+      tick (timer _ _ _ _ p) = visible (multiple _ _ p)
+      tick (sleeping a cb v _ _ _ p) = sleeper a cb v p
+
+      pub one : (f b : List (Task user)) → BendMir.Slots.Next user rt input source xs n k f b → Tick source k
+      one [] b p = tick {f = BendMir.TimerQueue.reverse user b} {b = []} p
+      one (x ∷ f) b p = tick {f = x ∷ f} {b = b} p
+
+  pub prepend : {x y : Term} → Evaluates (book user) x y → Boundary y → Boundary x
+  prepend e (terminal s a p) = terminal s (BendMir.Shutdown.earlier e a) (BendMir.Semantics.prepend input (book user) e p)
+  prepend e (exchange q cb ok v p rest) = exchange q cb ok v (and_then (book user) e p) rest
+  prepend e (multiple q next p) = multiple q next (p.0,BendMir.Segment.prefix user input e p.1)
+
+  mod _ (rt : Runtime (book user)) (run0 : Execution user input) where
+    abbrev Visit : ℕ → Type 1
+    Visit d = (xs : List (Cell user)) (f b : List (Task user)) (n : ℕ) (k : Term) →
+      let t = state user xs f b n k in History user input t → At user t xs f b n k →
+      (v : Term) → is_value (book user) v ≡ true → Within (book user) d t v → Boundary t
+
+    mod _ (xs : List (Cell user)) (f b : List (Task user)) (n : ℕ) (k : Term) where
+      abbrev t : Term
+      t = state user xs f b n k
+
+      inspect : History user input t → At user t xs f b n k → Tick t k
+      inspect hist h = one t k hist rt xs n f b (BendMir.Slots.coverage user rt input run0 t xs n k hist f b h)
+
+      first : (v : Term) → is_value (book user) v ≡ true → Within (book user) 0 t v → Tick t k → Boundary t
+      first _ _ _ (visible p) = p
+      first v val e (silent ys u z m h) = absurd (BendMir.Advance.empty (book user) h.3 (different user xs ys f b u z n m k) e val)
+
+      again : (d : ℕ) → Visit d → History user input t → (v : Term) → is_value (book user) v ≡ true →
+          Within (book user) (suc d) t v → Tick t k → Boundary t
+      again _ _ _ _ _ _ (visible p) = p
+      again d go hist v val e (silent ys u z m h) = prepend h.3
+        (go ys u z m (resume k) (advance hist h.3) (h.0,h.1,h.2,done _) v val
+          (shorter (book user) h.3 (different user xs ys f b u z n m k) e val))
+
+    visit : (d : ℕ) → Visit d
+    visit zero = λ xs f b n k hist h v val e. first xs f b n k v val e (inspect xs f b n k hist h)
+    visit (suc d) = λ xs f b n k hist h v val e. again xs f b n k d (visit d) hist v val e (inspect xs f b n k hist h)
+
+    pub progress : {x : Term} → History user input x → Ready user x → Boundary x
+    progress hist (xs,f,b,n,k,h) = let g = advance hist h.3 in
+      let p = BendMir.Worker.boundary user input (current user input g run0).2 in
+      prepend h.3 (visit (count (book user) p.1.0) xs f b n k g (h.0,h.1,h.2,done _) p.0 p.1.1 (p.1.0,omega))

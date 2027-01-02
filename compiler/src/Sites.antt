@@ -1,0 +1,127 @@
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from BendMir.Bend use Book, Term, Argument, get, Evaluates, is_value, all, ann, app, efq, enu, eql, erased, lab, lam, lett, mat, min, once, prj, ref, rfl, rwt, same, sig, tup, typ, var
+from BendMir.EqualTerms use equal
+from BendMir.EnumEvidence use member
+from BendMir.Typing use Member
+from BendMir.Calls use argument, and_then, function
+from BendMir.Print use execute
+from BendMir.Evaluator use when
+from BendMir.Parallel use Closed, Conv, trans, across, parallel, p_sig
+from BendMir.Reduces use ClosedBook
+from BendMir.Scope use scoped, term_closed
+from BendMir.Tags use Selects, here, skip, pack, take as arm, encode, decode
+from BendMir.TypeCheck use convert_at, take
+from BendMir.WeakHead use whnf
+from std.Bool use Bool, true, false, cond, ◌||◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use Option, some, none
+from std.Path use refl, ◌≡◌
+
+abbrev pub field : String → Term
+field tag = app once (ref "DriverPayload.arms") (lab tag)
+
+abbrev pub entry : Term → Term
+entry a = sig once a (enu [ "()" ])
+
+abbrev union : List String → Term
+union labels = sig once (enu labels) (app once (ref "DriverPayload.arms") (var 0))
+
+abbrev pub Listed : Book → String → Type 0
+Listed book tag = (labels : List String) × (get book "DriverPayload" ≡ some (union labels)) × Member tag labels
+
+abbrev listed : (book : Book) (tag : String) (v : Option Term) → get book "DriverPayload" ≡ v → Option (Listed book tag)
+listed book tag (some (sig once (enu labels) body)) h = take (equal body (app once (ref "DriverPayload.arms") (var 0))) λ e.
+  take (member tag labels) λ m. some (labels,rw (← e) h,m)
+listed _ _ _ _ = none
+
+abbrev pub Match : Book → Term → Term → Type 0
+Match book a arms = (tag : String) × Closed a × Selects tag a arms × Listed book tag × Conv book (field tag) (entry a)
+
+mod _ (book : Book) (c : ClosedBook book) (n : ℕ) where
+  abbrev compatible : (t a : Term) → Option (Conv book t (entry a))
+  compatible (sig once b rest) a = take (equal rest (enu [ "()" ])) λ e. take (convert_at book c n b a) λ v.
+    some (entry v.0,rw (e) (across book entry (λ _ _ p. p_sig once p (parallel book _)) v.1),
+      across book entry (λ _ _ p. p_sig once p (parallel book _)) v.2)
+  compatible _ _ = none
+
+  abbrev check_field : (tag : String) (a : Term) → Option (Conv book (field tag) (entry a))
+  check_field tag a = let f = whnf book c n (field tag) in
+    take (compatible f.0 a) λ v. some (v.0,trans book f.1 v.1,v.2)
+
+  abbrev pub decoder : (a arms : Term) → Option (Match book a arms)
+  decoder a (mat k h m) = elim (equal h (arm a)) [
+    | some e ↦ when (scoped [] a) λ s. take (check_field k a) λ g. take (listed book k (get book "DriverPayload") refl) λ l.
+        some (k,term_closed a s,rw (e) (here m),l,g)
+    | none ↦ take (decoder a m) λ g. apart g.0 g.1 g.2 g.3 g.4 (same g.0 k) refl
+    ]
+    where
+      apart : (tag : String) → Closed a → Selects tag a m → Listed book tag → Conv book (field tag) (entry a) → (b : Bool) → same tag k ≡ b → Option (Match book a (mat k h m))
+      apart tag v p l f false ne = some (tag,v,skip k h m ne p,l,f)
+      apart _ _ _ _ _ true _ = none
+  decoder _ _ = none
+
+mod _ (book : Book) where
+  abbrev pub Valid : Bool → List Argument → Type 0
+  Valid true ((erased,a) ∷ (once,f) ∷ (once,prj arms) ∷ _) = (m : Match book a arms) × (f ≡ pack m.0)
+  Valid false ((erased,a) ∷ (once,prj arms) ∷ _) = Match book a arms
+  Valid _ _ = ⊥
+
+mod _ (book : Book) (c : ClosedBook book) (n : ℕ) where
+  abbrev pub adapter : (send : Bool) (args : List Argument) → Option (Valid book send args)
+  adapter true ((erased,a) ∷ (once,f) ∷ (once,prj arms) ∷ _) = take (decoder book c n a arms) λ m.
+    take (equal f (pack m.0)) λ e. some (m,e)
+  adapter false ((erased,a) ∷ (once,prj arms) ∷ _) = decoder book c n a arms
+  adapter _ _ = none
+
+abbrev pub Site : Type 0
+Site = Bool × List Argument
+
+abbrev at_ref : String → List Argument → List Site
+at_ref k args = cond (same k "io.mail__send" || same k "io.mail__try__send") [ (true,args) ]
+  (cond (same k "io.mail__recv" || same k "io.mail__try__recv") [ (false,args) ] [])
+
+abbrev pub sites : Term → List Argument → List Site
+sites (var _) _ = []
+sites (ref k) args = at_ref k args
+sites (app q f x) args = sites f ((q,x) ∷ args) ++ sites x []
+sites (ann x t) _ = sites x [] ++ sites t []
+sites (tup _ x t) _ = sites x [] ++ sites t []
+sites (mat _ x t) _ = sites x [] ++ sites t []
+sites (lett _ x t) _ = sites x [] ++ sites t []
+sites (min x t) _ = sites x [] ++ sites t []
+sites (all _ x t) _ = sites x [] ++ sites t []
+sites (sig _ x t) _ = sites x [] ++ sites t []
+sites (lam _ f) _ = sites f []
+sites (prj f) _ = sites f []
+sites (typ f) _ = sites f []
+sites (eql x y t) _ = sites x [] ++ sites y [] ++ sites t []
+sites (rwt x y t) _ = sites x [] ++ sites y [] ++ sites t []
+sites (lab _) _ = []
+sites (enu _) _ = []
+sites efq _ = []
+sites rfl _ = []
+
+mod _ (book : Book) where
+  abbrev pub All : List Site → Type 0
+  All [] = Unit
+  All (s ∷ ss) = Valid book s.0 s.1 × All ss
+
+  abbrev pub Safe : String → Term → Type 0
+  Safe _ t = All (sites t [])
+
+  mod _ (c : ClosedBook book) (n : ℕ) where
+    abbrev check : (ss : List Site) → Option (All ss)
+    check [] = some tt
+    check (s ∷ ss) = take (adapter book c n s.0 s.1) λ p. take (check ss) λ rest. some (p,rest)
+
+    abbrev pub evidence : (user : Book) → Option (BendMir.Signatures.Rows Safe user)
+    evidence = BendMir.Declarations.rows Safe (λ _ t. check (sites t []))
+
+pub roundtrip : (user types : Book) (a arms f x k : Term) (rest : List Argument)
+    → Valid types true ((erased,a) ∷ (once,f) ∷ (once,prj arms) ∷ rest)
+    → is_value (BendMir.Utf8.book user) x ≡ true → is_value (BendMir.Utf8.book user) k ≡ true
+    → Evaluates (BendMir.Utf8.book user) (execute (app once (prj arms) (app once f x)) k) (app once k x)
+roundtrip user types a arms f x k rest p v h = let bk = BendMir.Utf8.book user in let m = p.0 in
+  and_then bk (function bk once k (function bk erased (ref "Unit") (argument bk once (prj arms) refl refl
+    (rw (p.1) (encode user m.0 x v).0)))) (decode user m.0 a arms x k m.2 m.1 v h)

@@ -1,0 +1,67 @@
+-- A core program that asks for another write after every reply, including errors.
+from Prim.Native.Nat use ℕ, suc, zero, ◌<◌, ◌≤◌, ◌-◌
+from BendMir.Behaves use Replies, Reply, Request, RunsFor, asks, asks_again, at_once, fails, gives, paused,
+    reply_term, request_term, takes, takes_nothing, without_call, writes
+from BendMir.Bend use Book, Term, app, applies, calls, lam, once, ref
+from BendMir.Effects use with_base
+from BendMir.Emit use crate_of, limits, main_from, main_of, routines_of
+from BendMir.Evaluator use Goes, goes, stays
+from BendMir.Observations use observable
+from BendMir.Values use reply_is_value
+from BendMir.Verified use streaming
+from RattleDenotation.Platform use Event
+from RattleGuarantees.Verified use IsVerified
+from RattleLanguage.Syntax use Function
+from RattleLanguage.Target use x86_64
+from RattleLinux.SystemCalls use linux_calls
+from RattleLinuxInputs.Inputs use Inputs, linux_loader
+from native.List use length
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, none-ne-some, some
+from std.Path use refl, subst, ◌≡◌
+
+abbrev write : Request
+write = record { job = writes; a = 1; b = 0; c = 0; d = 0; bytes = [ 65 ] }
+
+abbrev next : Term
+next = lam once (ref "again")
+
+abbrev user : Book
+user = [ ("again", request_term write next) ]
+
+abbrev book : Book
+book = with_base user
+
+first : Goes book (ref "again") (request_term write next)
+first = goes book (calls "again" [] (request_term write next) (request_term write next) refl refl refl) refl (stays book _)
+
+more : (r : Reply) → Goes book (app once next (reply_term r)) (request_term write next)
+more r = goes book (applies once once (ref "again") (reply_term r) (reply_is_value book r) refl) refl first
+
+mod _ (input : Inputs) where
+  visible : {q : Request} {r : Reply} {events : List Event} → q ≡ write → Replies input q r events → 0 < length events
+  visible is (at_once _ r never) =
+      absurd (none-ne-some r (subst (λ q. without_call input q.job q ≡ some r) is never))
+  visible _ (asks_again _ _ _ _ _ _ _) = omega
+  visible _ (fails _ _ _ _ _ _) = omega
+  visible _ (gives _ _ _ _ _ _) = omega
+  visible _ (takes_nothing _ _ _ _) = omega
+  visible _ (takes _ _ _ _ _ _ _ _ _) = omega
+
+  window : (fuel d : ℕ) → d ≤ fuel → (t : Term) → Goes book t (request_term write next) → RunsFor input book (some d) t
+  window zero d small t it = paused t _ (let is : d ≡ 0 = omega only small in rw is refl) it.0 it.1 refl
+  window (suc fuel) d small t it = asks t write next refl refl it.0 it.1 λ r events reply.
+      let progress = visible refl reply in
+      window fuel (d - length events) (omega only (progress, small)) _ (more r)
+
+abbrev result : Option Function
+result = main_from book (routines_of book "again") 536870912
+
+abbrev compiled : Function
+compiled = elim result [ some f ↦ f | none ↦ main_of [] [] 0 ]
+
+accepted : result ≡ some compiled
+accepted = refl
+
+pub stream_is_verified : IsVerified x86_64 limits linux_calls linux_loader [ crate_of compiled ] 0 (observable book (ref "again"))
+stream_is_verified = streaming user "again" 536870912 compiled accepted λ d input _. window input d d (omega) _ first

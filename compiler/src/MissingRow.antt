@@ -1,0 +1,71 @@
+from Prim.Native.Nat use ℕ, ◌≤◌, ◌<◌, suc, zero
+from BendMir.Bend use Book, Term, Evaluates, app, once, ref, is_value, done
+from BendMir.Behaves use request_term
+from BendMir.Calls use and_then, argument, called, another, no_more
+from BendMir.Diagnostic use report
+from BendMir.Mail use captured, handle, deliver_lookup, receive_lookup, close_lookup
+from BendMir.Monotonic use reply, read, request, receive, octets
+from BendMir.Parking use raise
+from BendMir.Print use execute, eta
+from BendMir.QueueOrder use All, items
+from BendMir.Registers use modulus
+from BendMir.Select use message, choose, lookup, ready, sampled, pending, upon, suspend
+from BendMir.Semantics use Implements, prepend, perform, invoke
+from BendMir.Timed use then_do, continue
+from BendMir.TimerScan use two
+from BendMir.UpdateRow use invalid, invalid_index, boxes, three, at_row
+from BendMir.Utf8 use book, core
+from BendMir.Words use width, value_width
+from BendMir.WriteReply use finish
+from RattleLinuxInputs.Inputs use Inputs
+from native.List use length
+from std.Bool use true
+from std.List use List, []
+from std.Path use refl, ◌≡◌
+
+abbrev pub error : Inputs → BendMir.Semantics.Trace
+error input = report input 1 invalid
+
+abbrev pub timed_error : Inputs → ℕ → BendMir.Semantics.Trace
+timed_error input zero = error input
+timed_error input (suc _) = perform input read (λ _. error input)
+
+mod _ (user : Book) (input : Inputs) (rows : List Term) (id count waits n : ℕ) (q k : Term)
+    (bound : length rows ≤ id) (full : All user rows) (vq : is_value (book user) q ≡ true) (vk : is_value (book user) k ≡ true) where
+  abbrev start : Term → Term
+  start msg = execute (handle (boxes count rows waits) msg n q) k
+
+  abbrev pub Invalid : Term → Type 1
+  Invalid msg = Implements input (book user) (finish (start msg)) (error input)
+
+  fail : {t f cb : Term} → Evaluates (book user) t (execute (at_row rows id [] count f) cb) →
+      is_value (book user) f ≡ true → is_value (book user) cb ≡ true → Implements input (book user) (finish t) (error input)
+  fail path vf v = prepend input (book user) (argument (book user) once (ref "io.finish") refl refl path)
+    (invalid_index user input rows id count _ _ bound full vf v)
+
+  pub send : (x cb : Term) → is_value (book user) x ≡ true → is_value (book user) cb ≡ true → Invalid (three "Deliver" (width id) x cb)
+  send x cb v u = fail (deliver_lookup user rows id count waits n q k full vq vk cb x v u) refl refl
+
+  pub take : (cb : Term) → is_value (book user) cb ≡ true → Invalid (two "Receive" (width id) cb)
+  take cb v = fail (receive_lookup user rows id count waits n q k full vq vk cb v) refl refl
+
+  pub close : (cb : Term) → is_value (book user) cb ≡ true → Invalid (two "Shut" (width id) cb)
+  close cb v = fail (close_lookup user rows id count waits n q k full vq vk cb v) refl refl
+
+  commit : (item w : Term) → is_value (book user) w ≡ true →
+      Implements input (book user) (finish (app once (eta (then_do (choose (items rows) id count item waits n q) k)) w)) (error input)
+  commit item w h = let f = choose (items rows) id count item waits n q in
+    fail (and_then (book user) (continue user f k w h) (lookup user rows id count waits n q (eta (eta k)) item w refl h)) refl refl
+
+  pub timed : (item cb : Term) (ms : ℕ) → ms < modulus → is_value (book user) item ≡ true → is_value (book user) cb ≡ true →
+      Implements input (book user) (finish (start (message id item ms cb))) (timed_error input ms)
+  timed item cb zero _ v u = let bk = book user in
+    prepend input bk (argument bk once (ref "io.finish") refl refl (ready user rows id count waits n q k item cb full vq vk v u))
+      (commit item (BendMir.Expiry.one "Immediate" (captured (raise 3 (captured (raise 3 cb))))) refl)
+  timed item cb (suc ms) small v u = let bk = book user in let next = upon user rows id count item waits n q cb k (suc ms) in
+    invoke _ read (reply next) refl refl
+      (called bk "io.finish" _ refl (another once _ (request_term read (reply next)) _ _ refl refl
+        (and_then bk (suspend user rows id count item waits n q cb k (suc ms) omega small full v vq u vk) (request user next refl)) no_more) refl refl (done _))
+      (λ r es p. prepend input bk (and_then bk (receive user next r) (argument bk once (ref "io.finish") refl refl
+        (sampled user rows id count waits n q k item cb (suc ms) r.bytes (octets input p refl) small)))
+        (commit item (pending user id (suc ms) r.bytes cb) (rw (value_width bk (core user) id) refl)))

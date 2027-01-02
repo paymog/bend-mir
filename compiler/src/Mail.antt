@@ -1,0 +1,176 @@
+from Prim.Native.Nat use ℕ, suc
+from BendMir.Answer use recv, send
+from BendMir.Bend use bound, erased, in_function, Book, Evaluates, Term, app, applies, done, is_value, lam, once, ref, rename, step, var
+from BendMir.Calls use another, called, and_then, no_more, unused
+from BendMir.ClockWord use closed
+from BendMir.DriverTurn use active, drive, callback as loop, resume
+from BendMir.ExpireRow use box
+from BendMir.Expiry use forever, one
+from BendMir.Parking use drop, raise, twice
+from BendMir.Print use eta, execute
+from BendMir.QueueOrder use All, cons, next_value
+from BendMir.TimerScan use cancel, two
+from BendMir.UpdateRow use Change, both, boxes, boxes_value, replace, running, three, update
+from BendMir.Utf8 use book, core
+from BendMir.Wake use waiter
+from BendMir.Words use width, value_width, data_width
+from native.List use length
+from std.Bool use true
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use refl, ◌≡◌
+
+abbrev pub captured : Term → Term
+captured cb = lam once (lam erased (lam once (app once (app erased (app once cb (var 2)) (var 1)) (lam once (app once (var 1) (var 0))))))
+
+abbrev pub callback : Term → Term
+callback cb = captured (app once (ref "io.untimed") (captured cb))
+
+abbrev raw : ℕ → Term → Term
+raw id cb = waiter id forever (callback cb)
+
+abbrev pub untimed : ℕ → Term → Term
+untimed id cb = raw id (raise 6 cb)
+
+mod _ (user : Book) where
+  pub unwrap : (cb item k : Term) → is_value (book user) item ≡ true → is_value (book user) k ≡ true
+      → Evaluates (book user) (execute (app once (captured (raise 3 cb)) item) k) (execute (app once cb item) (eta k))
+  unwrap cb item k v h = step _ _ _ (in_function once _ _ _ (in_function erased _ _ _ (applies once once _ _ v refl)))
+      (rw (drop user 2 item cb) (step _ _ _ (in_function once _ _ _ (applies erased erased _ _ refl refl))
+        (rw (drop user 1 (ref "Unit") cb,drop user 1 (ref "Unit") item) (step _ _ _ (applies once once _ _ h refl)
+          (rw (drop user 0 k cb,drop user 0 k item) (done _))))))
+
+  pub answered : (cb item k : Term) → is_value (book user) item ≡ true → is_value (book user) k ≡ true
+      → Evaluates (book user) (execute (BendMir.Wake.deliver (callback (raise 6 cb)) item) k)
+          (execute (app once cb item) (eta (eta (eta k))))
+  answered cb item k v h = let bk = book user in let a = two "Answered" (BendMir.Words.bit std.Bool.false) item in
+    let va : is_value bk a ≡ true = rw (v) refl in
+    step _ _ _ (in_function once _ _ _ (in_function erased _ _ _ (applies once once _ _ va refl)))
+      (rw (drop user 5 a cb) (step _ _ _ (in_function once _ _ _ (applies erased erased _ _ refl refl))
+        (rw (drop user 4 (ref "Unit") cb,drop user 1 (ref "Unit") item) (step _ _ _ (applies once once _ _ h refl)
+          (rw (drop user 3 k cb,drop user 0 k item)
+            (called bk "io.untimed" _ refl (another once _ (captured (raise 3 cb)) _ _ refl refl (done _)
+              (another once _ a _ _ refl va (done _) (unused (ref "Unit") _ _ (another once _ (eta k) _ _ refl refl (done _) no_more)))) refl refl
+              (unwrap cb item (eta (eta k)) v refl)))))))
+
+abbrev pub handle : Term → Term → ℕ → Term → Term
+handle state mail n q = app once (app once (app once (app once (ref "io.handle__mail") state) mail) (width n)) q
+
+abbrev pub shut : Term → Term → ℕ → ℕ → Term → Term
+shut row closed_k waits n q = app once (app once (app once (app once (app once (ref "io.close__row") row) closed_k) (width waits)) (width n)) q
+
+mod _ (user : Book) (rows : List Term) (id count waits n : ℕ) (q k : Term)
+    (full : All user rows) (vq : is_value (book user) q ≡ true) (vk : is_value (book user) k ≡ true) where
+  abbrev Lookup : Term → Term → Type 0
+  Lookup msg f = Evaluates (book user) (execute (handle (boxes count rows waits) msg n q) k)
+    (execute (BendMir.UpdateRow.at_row rows id [] count f) (eta k))
+
+  abbrev pub deliver_fn : Term → Term → Term
+  deliver_fn cb item = lam once (app once (app once (app once (app once (app once (app once (ref "io.deliver__row") (var 0)) (rename suc item)) (raw id (raise 7 cb))) (rename suc (width waits))) (rename suc (width n))) (rename suc q))
+
+  pub deliver_lookup : (cb : Term) (item : Term) → is_value (book user) item ≡ true → is_value (book user) cb ≡ true → Lookup (three "Deliver" (width id) item cb) (deliver_fn cb item)
+  deliver_lookup cb item vi h = let bk = book user in
+    called bk "io.handle__mail" _ refl (another once _ (boxes count rows waits) _ _ refl (boxes_value user count rows waits full) (done _)
+      (another once _ (three "Deliver" (width id) item cb) _ _ refl (rw (value_width bk (core user) id,vi,h) refl) (done _)
+        (another once _ (width n) _ _ refl (value_width bk (core user) n) (done _) (another once _ q _ _ refl vq (done _)
+          (unused (ref "Unit") _ _ (another once _ k _ _ refl vk (done _) no_more))))))
+      (rw (data_width count,data_width waits,data_width id) refl) (rw (data_width count,data_width waits,data_width id) refl)
+      (rw (data_width count,data_width waits,data_width id, BendMir.Parallel.ren_closed suc (width id) (closed id)) (done _))
+
+  abbrev pub receive_fn : Term → Term
+  receive_fn cb = lam once (app once (app once (app once (app once (app once (ref "io.recv__row") (var 0)) (raw id (raise 7 cb))) (rename suc (width waits))) (rename suc (width n))) (rename suc q))
+
+  pub receive_lookup : (cb : Term) → is_value (book user) cb ≡ true → Lookup (two "Receive" (width id) cb) (receive_fn cb)
+  receive_lookup cb h = let bk = book user in
+    called bk "io.handle__mail" _ refl (another once _ (boxes count rows waits) _ _ refl (boxes_value user count rows waits full) (done _)
+      (another once _ (two "Receive" (width id) cb) _ _ refl (rw (value_width bk (core user) id,h) refl) (done _)
+        (another once _ (width n) _ _ refl (value_width bk (core user) n) (done _) (another once _ q _ _ refl vq (done _)
+          (unused (ref "Unit") _ _ (another once _ k _ _ refl vk (done _) no_more))))))
+      (rw (data_width count,data_width waits,data_width id) refl) (rw (data_width count,data_width waits,data_width id) refl)
+      (rw (data_width count,data_width waits,data_width id, BendMir.Parallel.ren_closed suc (width id) (closed id)) (done _))
+
+  abbrev pub close_fn : Term → Term
+  close_fn cb = lam once (app once (app once (app once (app once (app once (ref "io.close__row") (var 0)) (box (rename suc cb))) (rename suc (width waits))) (rename suc (width n))) (rename suc q))
+
+  pub close_lookup : (cb : Term) → is_value (book user) cb ≡ true → Lookup (two "Shut" (width id) cb) (close_fn cb)
+  close_lookup cb h = let bk = book user in
+    called bk "io.handle__mail" _ refl (another once _ (boxes count rows waits) _ _ refl (boxes_value user count rows waits full) (done _)
+      (another once _ (two "Shut" (width id) cb) _ _ refl (rw (value_width bk (core user) id,h) refl) (done _)
+        (another once _ (width n) _ _ refl (value_width bk (core user) n) (done _) (another once _ q _ _ refl vq (done _)
+          (unused (ref "Unit") _ _ (another once _ k _ _ refl vk (done _) no_more))))))
+      (rw (data_width count,data_width waits) refl) (rw (data_width count,data_width waits) refl)
+      (rw (data_width count,data_width waits) (done _))
+
+mod _ (user : Book) (xs ys : List Term) (old : Term) (count waits n : ℕ) (q k : Term) (r : Change user)
+    (l : All user xs) (g : All user ys) (v : is_value (book user) old ≡ true) (vq : is_value (book user) q ≡ true) (vk : is_value (book user) k ≡ true) where
+  abbrev id : ℕ
+  id = length xs
+
+  abbrev state : Term
+  state = boxes count (xs ++ (old ∷ ys)) waits
+
+  abbrev fresh : Term
+  fresh = running r.remaining r.f r.b (boxes count (xs ++ (r.row ∷ ys)) r.waits)
+
+  abbrev pub Handles : Term → Type 0
+  Handles mail = Evaluates (book user) (execute (handle state mail n q) k) (app once k fresh)
+
+  pub route : (f : Term) → is_value (book user) f ≡ true → Evaluates (book user) (app once f old) (update user r)
+      → Evaluates (book user) (execute (BendMir.UpdateRow.at_row (xs ++ (old ∷ ys)) id [] count f) (eta k)) (app once k fresh)
+  route f vf p = let bk = book user in
+    let h = both user xs (r.row ∷ ys) l (cons user r.row ys r.vr g) in
+    and_then bk (replace user r xs old ys count f (eta k) (both user xs (old ∷ ys) l (cons user old ys v g)) vf refl p)
+      (step _ _ _ (applies once once _ _ (rw (value_width bk (core user) r.remaining,next_value user r.f r.b r.vf r.vb,
+        boxes_value user count (xs ++ (r.row ∷ ys)) r.waits h) refl) refl) (rw (cancel user fresh k) (done _)))
+
+  pub deliver : (cb : Term) (item : Term) → is_value (book user) item ≡ true → is_value (book user) cb ≡ true
+      → Evaluates (book user) (send old item (untimed id cb) waits n q) (update user r) → Handles (three "Deliver" (width id) item cb)
+  deliver cb item vi h p = let bk = book user in
+    let full = both user xs (old ∷ ys) l (cons user old ys v g) in
+    and_then bk (deliver_lookup user (xs ++ (old ∷ ys)) id count waits n q k full vq vk cb item vi h)
+      (route _ refl
+        (step _ _ _ (applies once once _ _ v refl) (rw (cancel user old q,cancel user old (width n),cancel user old (width waits),cancel user old item,
+          closed id (bound [ old ]),
+          drop user 6 old cb) p)))
+
+  pub receive : (cb : Term) → is_value (book user) cb ≡ true
+      → Evaluates (book user) (recv old (untimed id cb) waits n q) (update user r) → Handles (two "Receive" (width id) cb)
+  receive cb h p = let bk = book user in
+    let full = both user xs (old ∷ ys) l (cons user old ys v g) in
+    and_then bk (receive_lookup user (xs ++ (old ∷ ys)) id count waits n q k full vq vk cb h)
+      (route _ refl
+        (step _ _ _ (applies once once _ _ v refl) (rw (cancel user old q,cancel user old (width n),cancel user old (width waits),
+          closed id (bound [ old ]),
+          drop user 6 old cb) p)))
+
+  pub close : (cb : Term) → is_value (book user) cb ≡ true
+      → Evaluates (book user) (shut old (box cb) waits n q) (update user r) → Handles (two "Shut" (width id) cb)
+  close cb h p = let bk = book user in
+    let full = both user xs (old ∷ ys) l (cons user old ys v g) in
+    and_then bk (close_lookup user (xs ++ (old ∷ ys)) id count waits n q k full vq vk cb h)
+      (route _ refl
+        (step _ _ _ (applies once once _ _ v refl) (rw (cancel user old q,cancel user old (width n),cancel user old (width waits),
+          twice user old cb) p)))
+
+mod _ (user : Book) where
+  pub dispatch : (n : ℕ) (w mail q rows k : Term) → is_value (book user) w ≡ true → is_value (book user) mail ≡ true
+      → is_value (book user) q ≡ true → is_value (book user) rows ≡ true → is_value (book user) k ≡ true
+      → BendMir.DriverTurn.Observed user w (one "io.mail" mail)
+      → Evaluates (book user) (execute (app once (ref "io.drive") (active n w q rows)) k)
+          (execute (handle rows mail n q) (eta (eta (loop k))))
+  dispatch n w mail q rows k v h vq vr vk p = let bk = book user in
+    and_then bk (drive user n w q rows k v vq vr vk)
+      (called bk "io.one__task" _ refl (another once _ (one "Mailing" mail) _ _ refl (rw (h) refl) (and_then bk p
+        (called bk "io.action" _ refl (another once _ (one "io.mail" mail) _ _ refl (rw (h) refl) (done _) no_more) refl refl (done _)))
+        (another once _ (width n) _ _ refl (value_width bk (core user) n) (done _)
+          (another once _ q _ _ refl vq (done _) (another once _ rows _ _ refl vr (done _)
+            (unused (ref "Unit") _ _ (another once _ (eta (loop k)) _ _ refl refl (done _) no_more)))))) refl refl (done _))
+
+  pub turn : (n : ℕ) (w mail q rows k s : Term) → is_value (book user) w ≡ true → is_value (book user) mail ≡ true
+      → is_value (book user) q ≡ true → is_value (book user) rows ≡ true → is_value (book user) k ≡ true → is_value (book user) s ≡ true
+      → BendMir.DriverTurn.Observed user w (one "io.mail" mail)
+      → Evaluates (book user) (execute (handle rows mail n q) (eta (eta (loop k)))) (app once (eta (eta (loop k))) s)
+      → Evaluates (book user) (execute (app once (ref "io.drive") (active n w q rows)) k)
+          (execute (app once (ref "io.drive") s) (eta (eta (eta k))))
+  turn n w mail q rows k s v h vq vr vk vs p e = let bk = book user in
+    and_then bk (dispatch n w mail q rows k v h vq vr vk p) (and_then bk e
+      (step _ _ _ (applies once once _ _ vs refl) (rw (cancel user s (eta (loop k))) (resume user k s vs))))

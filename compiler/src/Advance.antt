@@ -1,0 +1,69 @@
+from Prim.Native.Nat use ℕ, suc, ◌≤◌
+from BendMir.Bend use Book, Term, Evaluates, is_value, done, step, rename, raise, var, ref, ann, lam, app, tup, prj, lab, mat, efq, lett, typ, min, all, sig, enu, eql, rfl, rwt
+from BendMir.Determined use unique, excludes
+from BendMir.Mailboxes use Cell
+from BendMir.Prefix use resume
+from BendMir.Print use eta
+from BendMir.Schedule use state
+from BendMir.TimerScan use Task
+from std.Bool use true
+from std.List use List
+from std.Path use refl, ◌≡◌, ap, subst
+
+abbrev depth : Term → ℕ
+depth (lam _ t) = suc (depth t)
+depth (app _ f _) = depth f
+depth _ = 0
+
+rename_depth : (t : Term) (s : ℕ → ℕ) → depth (rename s t) ≡ depth t
+rename_depth (lam q t) s = ap suc (rename_depth t (raise s))
+rename_depth (app q f x) s = rename_depth f s
+rename_depth (var _) _ = refl
+rename_depth (ref _) _ = refl
+rename_depth (ann _ _) _ = refl
+rename_depth (tup _ _ _) _ = refl
+rename_depth (prj _) _ = refl
+rename_depth (lab _) _ = refl
+rename_depth (mat _ _ _) _ = refl
+rename_depth efq _ = refl
+rename_depth (lett _ _ _) _ = refl
+rename_depth (typ _) _ = refl
+rename_depth (min _ _) _ = refl
+rename_depth (all _ _ _) _ = refl
+rename_depth (sig _ _ _) _ = refl
+rename_depth (enu _) _ = refl
+rename_depth (eql _ _ _) _ = refl
+rename_depth rfl _ = refl
+rename_depth (rwt _ _ _) _ = refl
+
+abbrev mark : Term → ℕ
+mark (app _ _ (app _ _ k)) = depth k
+mark _ = 0
+
+pub different : (user : Book) (xs ys : List (Cell user)) (f b u z : List (Task user)) (n m : ℕ) (k : Term) →
+    state user xs f b n k ≡ state user ys u z m (resume k) → ⊥
+different user xs ys f b u z n m k e = let h : depth k ≡ depth (resume k) = ap mark e in
+  let g : depth (resume k) ≡ suc (suc (suc (depth k))) = rw (rename_depth (eta (eta k)) suc,rename_depth (eta k) suc,rename_depth k suc) refl in
+  omega only (h,g)
+
+mod _ (book : Book) where
+  abbrev pub count : {x y : Term} → Evaluates book x y → ℕ
+  count (done _) = 0
+  count (step _ _ _ _ p) = suc (count p)
+
+  abbrev pub Within : ℕ → Term → Term → Type 0
+  Within n x y = (e : Evaluates book x y) × (count e ≤ n)
+
+  cancel : {x y z : Term} {n : ℕ} → Evaluates book x y → Within n x z → is_value book z ≡ true → Within n y z
+  cancel (done _) p _ = p
+  cancel (step _ _ _ a _) (done _,_) v = absurd (excludes book a v)
+  cancel {z = z} {n = n} (step _ _ _ a e) (step _ _ _ b g,h) v = cancel e (subst (λ t. Within n t z) (unique book b a) (g,omega only h)) v
+
+  pub shorter : {x y z : Term} {n : ℕ} → Evaluates book x y → (x ≡ y → ⊥) → Within (suc n) x z → is_value book z ≡ true → Within n y z
+  shorter (done _) bad _ _ = absurd (bad refl)
+  shorter (step _ _ _ a _) _ (done _,_) v = absurd (excludes book a v)
+  shorter {z = z} {n = n} (step _ _ _ a e) _ (step _ _ _ b g,h) v = cancel e (subst (λ t. Within n t z) (unique book b a) (g,omega only h)) v
+
+  pub empty : {x y z : Term} → Evaluates book x y → (x ≡ y → ⊥) → Within 0 x z → is_value book z ≡ true → ⊥
+  empty e bad (done _,_) v = bad (BendMir.Determined.terminal book e v)
+  empty _ _ (step _ _ _ _ _,h) _ = omega only h

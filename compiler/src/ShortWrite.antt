@@ -1,0 +1,65 @@
+from Prim.Native.Nat use suc
+from BendMir.Behaves use Reply, exit_term, list_term, reply_term, request_term
+from BendMir.Bend use Book, Evaluates, Term, app, applies, done, erased, in_function, is_value, lam, once, ref, rename, step, var
+from BendMir.Calls use another, called, no_more, unused
+from BendMir.Diagnostic use lost, short, short_write, status, stderr
+from BendMir.Numbers use u32_argument, zero_u32
+from BendMir.Print use eta, execute
+from BendMir.Semantics use Implements, end, invoke
+from BendMir.Utf8 use book, core, list_value, literal
+from BendMir.Utf8Text use bytes
+from BendMir.WriteReply use boxed, finish, quit
+from RattleLinuxInputs.Inputs use Inputs
+from std.Bool use true
+from std.List use [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+abbrev fallback : Term
+fallback = (lam erased (lam once (app once (app erased (app once (app once (app once (app once (app once (app once (ref "io.linux") (ref "U32.lit0")) (ref "U32.lit2")) (ref "U32.lit0")) (ref "U32.lit0")) (ref "U32.lit0")) (ref "io.short__write")) (var 1)) (lam once (app once (var 1) (var 0))))))
+
+abbrev ignore : Term → Term
+ignore k = lam once (execute (app once (lam once quit) (var 0)) (eta (rename suc (eta k))))
+
+abbrev pub callback : Term → Term
+callback k = app once (ref "io.answer") (eta (ignore k))
+
+mod _ (user : Book) where
+  submit : (k : Term) → is_value (book user) k ≡ true → Evaluates (book user) (execute (ref "io.lost") k)
+      (request_term (stderr (bytes short [ 10 ])) (callback k))
+  submit k v = let bk = book user in let base = core user in
+    called bk "io.lost" _ refl (unused (ref "Unit") _ _ (another once _ k _ _ refl v (done _) no_more)) refl refl
+      (called bk "IO.bind" _ refl (unused (ref "Reply") _ _ (unused (ref "Unit") _ _ (another once _ fallback _ _ refl refl (done _)
+        (another once _ (lam once quit) _ _ refl refl (done _) (unused (ref "Unit") _ _ (another once _ (eta k) _ _ refl refl (done _) no_more)))))) refl refl
+        (step _ _ _ (in_function once _ _ _ (applies erased erased _ _ refl refl))
+          (step _ _ _ (applies once once _ _ refl refl)
+            (called bk "io.linux" _ refl
+              (u32_argument bk base once 0 refl (zero_u32 bk base)
+              (u32_argument bk base once 2 refl (literal user "U32.lit2" 2 refl)
+              (u32_argument bk base once 0 refl (zero_u32 bk base)
+              (u32_argument bk base once 0 refl (zero_u32 bk base)
+              (u32_argument bk base once 0 refl (zero_u32 bk base)
+              (another once _ (list_term (bytes short [ 10 ])) _ _ refl refl (short_write user)
+                (unused (ref "Unit") _ _ (another once _ (eta (ignore k)) _ _ refl refl (done _) no_more)))))))) refl refl (done _)))))
+
+  pub stop : (k : Term) (r : Reply) → Evaluates (book user) (app once (callback k) (reply_term r)) (exit_term 1)
+  stop k r = let bk = book user in
+    let v : is_value bk (boxed r) ≡ true = rw (list_value user r.bytes) refl in
+    called bk "io.answer" _ refl (another once _ (eta (ignore k)) _ _ refl refl (done _)
+      (another once _ (reply_term r) _ _ refl (rw (list_value user r.bytes) refl) (done _) no_more)) refl refl
+      (called bk "io.finish" _ refl (another once _ (exit_term 1) _ _ refl refl
+        (step _ _ _ (applies once once _ _ v refl)
+          (step _ _ _ (applies once once _ _ v refl)
+            (step _ _ _ (in_function once _ _ _ (in_function erased _ _ _ (applies once once _ _ v refl)))
+              (step _ _ _ (in_function once _ _ _ (applies erased erased _ _ refl refl))
+                (step _ _ _ (applies once once _ _ refl refl)
+                  (called bk "IO.exit" _ refl (u32_argument bk (core user) once 1 refl (literal user "U32.lit1" 1 refl)
+                    (unused (ref "Unit") _ _ (another once _ _ _ _ refl refl (done _) no_more))) refl refl (done _))))))) no_more) refl refl (status user 1 omega))
+
+  pub forward : (k : Term) → is_value (book user) k ≡ true → Evaluates (book user) (finish (execute (ref "io.lost") k)) (request_term (stderr (bytes short [ 10 ])) (callback k))
+  forward k v = (called (book user) "io.finish" _ refl (another once _ (request_term (stderr (bytes short [ 10 ])) (callback k)) _ _ refl refl
+        (submit k v) no_more) refl refl (done _))
+
+  pub failure : (input : Inputs) (k : Term) → is_value (book user) k ≡ true
+      → Implements input (book user) (finish (execute (ref "io.lost") k)) (lost input)
+  failure input k v = invoke _ (stderr (bytes short [ 10 ])) (callback k) refl refl
+      (forward k v) (λ r _ _. end _ 1 omega (stop k r))

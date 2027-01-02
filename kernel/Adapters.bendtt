@@ -1,0 +1,68 @@
+IO : ∀-x0 : *(.Q1) -> *(.Q1) =
+  λ-x0 => ∀-x1 : *(.Q1) -> ∀x2 : ∀x2 : x0 -> (IO.OP -Unit) -> (IO.OP -Unit)
+
+IO.OP.arms : ∀-x0 : *(.Q1) -> ∀x1 : <Emit, Halt, Exit, io.linux, io.fork, io.done, io.mail> -> *(.Q1) =
+  λ-x0 => λ{.Emit: Σx1 : x0 -> <()>; λ{.Halt: Σx1 : U32 -> Σx2 : String -> <()>; λ{.Exit: Σx1 : U32 -> <()>; λ{.io.linux: Σj : U32 -> Σa : U32 -> Σb : U32 -> Σc : U32 -> Σd : U32 -> Σbytes : (List -.Q2 -U32) -> Σnext : ∀reply : io.Raw -> (IO.OP -x0) -> <()>; λ{.io.fork: Σchild : ∀u : Unit -> (IO.OP -x0) -> Σparent : ∀u : Unit -> (IO.OP -x0) -> <()>; λ{.io.done: <()>; λ{.io.mail: Σmail : DriverMail -> <()>; λ{}}}}}}}}
+
+IO.OP : ∀-x0 : *(.Q1) -> *(.Q1) =
+  λ-x0 => Σx1 : <Emit, Halt, Exit, io.linux, io.fork, io.done, io.mail> -> (IO.OP.arms -x0 x1)
+
+io.Raw : *(.Q2) =
+  Σerr : U32 -> Σvalue : U32 -> (List -.Q2 -U32)
+
+io.emit : ∀value : Unit -> (IO.OP -Unit) =
+  λvalue => (.Emit, (value, ()))
+
+io.tell : ∀bytes : (List -.Q2 -U32) -> ∀k : ∀r : io.Raw -> (IO.OP -Unit) -> (IO.OP -Unit) =
+  λbytes => λk => (.io.linux, (zero, (second, (zero, (zero, (zero, (bytes, (k, ()))))))))
+
+io.exit : ∀valid : Bool -> ∀code : U32 -> (IO.OP -Unit) =
+  λ{(,): λ{.True: λu => λcode => (.Exit, (code, ())); λ{.False: λu => λcode => (io.tell refusal λr => (.Exit, (first, ()))); λ{}}}}
+
+io.status : ∀code : U32 -> (IO.OP -Unit) =
+  λ+code => (io.exit (U32.is__lt code statuses) code)
+
+io.reported : ∀ok : Bool -> ∀code : U32 -> (IO.OP -Unit) =
+  λ{(,): λ{.True: λu => λcode => (io.status code); λ{.False: λu => λcode => (io.tell short__write λr => (.Exit, (first, ()))); λ{}}}}
+
+io.ack : ∀code : U32 -> ∀reply : io.Raw -> (IO.OP -Unit) =
+  λcode => λ{(,): λerr => λrest => (io.reported (U32.is__eq err zero) code)}
+
+io.finish : ∀op : (IO.OP -Unit) -> (IO.OP -Unit) =
+  λ{(,): λ{.Emit: λv => (.Exit, (zero, ())); λ{.Exit: λ{(,): λcode => λu => (io.status code)}; λ{.Halt: λ{(,): λcode => λ{(,): λmsg => λu => (io.tell (utf8 msg line) λreply => (io.ack code reply))}}; λtag => λfields => (tag, fields)}}}}
+
+io.answer : ∀k : ∀r : Reply -> (IO.OP -Unit) -> ∀raw : io.Raw -> (IO.OP -Unit) =
+  λk => λ{(,): λerr => λ{(,): λvalue => λbytes => (io.finish (k (.Reply, (err, (value, (bytes, ()))))))}}
+
+linux : ∀x0 : U32 -> ∀x1 : U32 -> ∀x2 : U32 -> ∀x3 : U32 -> ∀x4 : U32 -> ∀x5 : (List -.Q2 -U32) -> (IO -Reply) =
+  λj => λa => λb => λc => λd => λbytes => λ-R => λk => (.io.linux, (j, (a, (b, (c, (d, (bytes, ((io.answer k), ()))))))))
+
+io.spawn : ∀-A : *(.Q1) -> ∀act : (IO -A) -> (IO -Unit) =
+  λ-A => λact => λ-R => λk => (.io.fork, (λu => (act -Unit λv => (.io.done, ())), (λu => (k (.Unit, ())), ())))
+
+io.task : ∀resume : ∀u : Unit -> (IO.OP -Unit) -> (IO -Unit) =
+  λresume => λ-R => λk => (resume (.Unit, ()))
+
+io.continue : ∀resume : ∀r : io.Raw -> (IO.OP -Unit) -> ∀reply : Reply -> (IO -Unit) =
+  λresume => λ{(,): λ{.Reply: λ{(,): λerr => λ{(,): λvalue => λ{(,): λbytes => λu => λ-R => λk => (resume (err, (value, bytes)))}}}; λ{}}}
+
+action : ∀op : (IO.OP -Unit) -> DriverAction =
+  λ{(,): λ{.io.mail: λ{(,): λmail => λu => (.Mailing, (mail, ()))}; λ{.Emit: λv => (.Finished, ()); λ{.io.done: λu => (.Finished, ()); λ{.Exit: λ{(,): λs => λu => (.Exiting, (s, ()))}; λ{.Halt: λ{(,): λs => λ{(,): λmsg => λu => (.Failed, (s, (msg, ())))}}; λ{.io.fork: λ{(,): λchild => λ{(,): λparent => λu => (.Forked, ((io.task child), ((io.task parent), ())))}}; λ{.io.linux: λ{(,): λj => λ{(,): λa => λ{(,): λb => λ{(,): λc => λ{(,): λd => λ{(,): λbytes => λ{(,): λnext => λu => (.Requesting, (j, (a, (b, (c, (d, (bytes, ((.ResumeTask, ((io.continue next), ())), ()))))))))}}}}}}}; λ{}}}}}}}}}
+
+view : ∀act : (IO -Unit) -> DriverAction =
+  λact => (action (act -Unit λv => (.io.done, ())))
+
+io.allocate : ∀-A : *(.Q1) -> ∀room : U32 -> (IO -Nat) =
+  λ-A => λroom => λ-R => λk => (.io.mail, ((.Allocate, (room, (λid => λ-S => λu => (k id), ()))), ()))
+
+io.shut : ∀-A : *(.Q1) -> ∀id : Nat -> (IO -Unit) =
+  λ-A => λid => λ-R => λk => (.io.mail, ((.Shut, (id, (λ-S => λu => (k (.Unit, ())), ()))), ()))
+
+mail__put : ∀id : Nat -> ∀v : DriverPayload -> (IO -(Maybe -.Q1 -DriverPayload)) =
+  λid => λv => λ-R => λk => (.io.mail, ((.Deliver, (id, (v, (λr => λ-S => λu => (k r), ())))), ()))
+
+mail__get : ∀id : Nat -> (IO -(Maybe -.Q1 -DriverPayload)) =
+  λid => λ-R => λk => (.io.mail, ((.Receive, (id, (λr => λ-S => λu => (k r), ()))), ()))
+
+mail__timed : ∀id : Nat -> ∀value : (Maybe -.Q1 -DriverPayload) -> ∀ms : U32 -> (IO -DriverAnswer) =
+  λid => λvalue => λms => λ-R => λk => (.io.mail, ((.Timed, (id, (value, (ms, (λr => λ-S => λu => (k r), ()))))), ()))

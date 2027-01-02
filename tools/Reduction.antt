@@ -1,0 +1,131 @@
+-- The public reductions reachable from RattleMini.Program.piece, excluding proofs.
+use Rattle.assembler.specs.Encoding as Encoding
+use Rattle.base.specs.Item as Item
+use Rattle.object.specs.Code as ObjectCode
+use RattleCallTable.Abi.Sysno as Sysno
+use RattleCallTable.Base.Bits as Bits
+use RattleCallTable.Linux.External.Checks as Checks
+use RattleCallTable.Linux.External.Rows as Rows
+use RattleCallTable.Linux.External.Signature as Signature
+use RattleCallTable.Std.BitVec as BitVec
+use RattleMini.Arithmetic as Arithmetic
+use RattleMini.Arithmetic.Terms as Terms
+use RattleMini.Chunks as Chunks
+use RattleMini.Code as Code
+use RattleMini.Commands as Commands
+use RattleMini.Control as Control
+use RattleMini.Data as Data
+use RattleMini.Layouts as Layouts
+use RattleMini.Linker as Linker
+use RattleMini.Linker.Directory as Directory
+use RattleMini.Linker.Header as Header
+use RattleMini.Linker.Quick as Quick
+use RattleMini.Linker.Slots as Slots
+use RattleMini.Objects as Objects
+use RattleMini.Operands as Operands
+use RattleMini.Program as Program
+use RattleMini.Runtime as Runtime
+use RattleMini.Runtime.Drafts as Drafts
+use RattleMini.Settled as Settled
+use RattleMini.Simple as Simple
+use RattleMini.Statements.Atomics as Atomics
+use RattleMini.Statements.Calls as Calls
+use RattleMini.Statements.Floats as Floats
+use RattleMini.Statements.Scalars as Scalars
+use RattleMini.Statements.Vectors as Vectors
+use RattleMini.Streams as Streams
+use RattleMini.X64 as X64
+use native.List as List
+
+pub unfolding backend = (
+  Encoding.based, Encoding.bits, Encoding.constant, Encoding.direct, Encoding.encode,
+  Encoding.equal_wide, Encoding.float, Encoding.head, Encoding.immediate, Encoding.indirect,
+  Encoding.lea_wide, Encoding.load, Encoding.locked, Encoding.memory, Encoding.move_wide,
+  Encoding.opcode_bytes, Encoding.relative_opcode, Encoding.rex_prefix, Encoding.shift_by,
+  Encoding.sign_extension, Encoding.sized, Encoding.ucomis, Encoding.zero_extension,
+  Item.child_id,
+  ObjectCode.is_close, ObjectCode.little_endian, ObjectCode.overwrite,
+  Sysno.number, Sysno.numbers,
+  Bits.field, Bits.slice, Bits.zext,
+  Checks.eventCount, Checks.flagsBut, Checks.fraction, Checks.itimerspec, Checks.outTime,
+  Checks.outTimes, Checks.outUsage, Checks.position, Checks.processNumber, Checks.randomFlags,
+  Checks.relative, Checks.sleepTime, Checks.timespec, Checks.twice,
+  Rows.Signature-external, Rows.Signature-find, Rows.changes, Rows.descriptors, Rows.deviceIoctls,
+  Rows.events, Rows.fcntls, Rows.fileIoctls, Rows.fileLocks, Rows.hangs, Rows.identity,
+  Rows.interfaces, Rows.keys, Rows.limits, Rows.memory, Rows.messageQueues, Rows.mounts,
+  Rows.namespaces, Rows.options, Rows.prctls, Rows.queries, Rows.quotas, Rows.recvFlagBits,
+  Rows.recvFlags, Rows.recvTruncFlags, Rows.scheduling, Rows.sendFlags, Rows.signals,
+  Rows.socketOptions, Rows.sockets, Rows.storage, Rows.systemV, Rows.terminalIoctls, Rows.timers,
+  Rows.transfers, Rows.upTo, Rows.usage, Rows.waits,
+  Signature.Param-accepts, Signature.Result-cutErrors, Signature.Result-prompt, Signature.accepts,
+  Signature.dirFd, Signature.fd, Signature.ifCloexec, Signature.lateFd, Signature.locking,
+  Signature.lockingAlone, Signature.lockless, Signature.making, Signature.mayGrowFile,
+  Signature.onFds, Signature.opening, Signature.prompts, Signature.raising, Signature.socketFd,
+  Signature.socklen,
+  BitVec.ofNat, BitVec.setWidth, BitVec.toNat, BitVec.~~~◌, BitVec.◌&&&◌, BitVec.◌>>>◌,
+  Arithmetic.add_overflows, Arithmetic.amount_of, Arithmetic.bool_not, Arithmetic.carry_overflows,
+  Arithmetic.div_overflows, Arithmetic.equal, Arithmetic.extended, Arithmetic.funneled,
+  Arithmetic.high_half, Arithmetic.is_negative, Arithmetic.is_outside, Arithmetic.largest,
+  Arithmetic.less, Arithmetic.magnitude, Arithmetic.moved_left, Arithmetic.moved_right,
+  Arithmetic.mul_overflows, Arithmetic.negated_if, Arithmetic.ones, Arithmetic.quotient,
+  Arithmetic.rest, Arithmetic.reverse, Arithmetic.reversed, Arithmetic.rotated,
+  Arithmetic.saturate, Arithmetic.saturating_cast, Arithmetic.signs_differ,
+  Arithmetic.sub_overflows, Arithmetic.subtracted, Arithmetic.zeros_above, Arithmetic.zeros_below,
+  Terms.are_equal, Terms.both, Terms.by_halves, Terms.differ, Terms.difference, Terms.either,
+  Terms.is_before, Terms.is_zero, Terms.minus, Terms.pick, Terms.picked, Terms.plus, Terms.product,
+  Terms.product_is_long, Terms.shifted_left, Terms.shifted_right, Terms.sum, Terms.times,
+  Chunks.contents_of,
+  Code.ahead_of, Code.at_base, Code.before, Code.by_spec, Code.bytes_before, Code.displaced,
+  Code.emit, Code.given, Code.if_below, Code.in_memory, Code.in_register, Code.is_valid, Code.jump,
+  Code.jump_back, Code.jump_if, Code.nothing, Code.parts_of, Code.quickly, Code.with_immediate,
+  Code.◌++◌,
+  Commands.command_code, Commands.copying, Commands.displaced, Commands.either_way,
+  Commands.filling, Commands.from_rax, Commands.in_order, Commands.in_registers,
+  Commands.jump_over, Commands.locate, Commands.moves, Commands.plus, Commands.spreading,
+  Commands.widest,
+  Control.begin_storage, Control.bits_of, Control.branch, Control.call_statement, Control.compiled,
+  Control.compiled_in, Control.has_key, Control.homes_from, Control.in_group, Control.in_groups,
+  Control.in_words, Control.is_one_of, Control.or_stub, Control.plan_for, Control.plan_with,
+  Control.run_statement, Control.simply, Control.size_for, Control.storage_at,
+  Control.without_sign,
+  Data.descriptor_datum, Data.local_contents, Data.static_datum, Data.table_datum,
+  Layouts.arrangement, Layouts.extent, Layouts.find_field, Layouts.level,
+  Linker.bytes_for, Linker.is_whole, Linker.jobs, Linker.pack, Linker.piece, Linker.piece_for,
+  Linker.quick_piece_for,
+  Directory.compare_items, Directory.compare_symbols, Directory.hash, Directory.is_listed,
+  Directory.look_up, Directory.offset_of, Directory.places, Directory.same_item,
+  Directory.same_symbol,
+  Header.header_page,
+  Quick.code_before, Quick.flush, Quick.flush_if_long, Quick.lay_code, Quick.padded_words,
+  Quick.words_of,
+  Slots.definition_at, Slots.is_fine, Slots.lay, Slots.pointer_list, Slots.slot_for,
+  Objects.advance, Objects.alignment, Objects.build, Objects.element, Objects.field,
+  Objects.fill_array, Objects.get, Objects.get_variant, Objects.load_integer, Objects.look_up,
+  Objects.move, Objects.plus, Objects.runs, Objects.set, Objects.set_tag, Objects.size,
+  Objects.store_integer, Objects.times, Objects.write_fields,
+  Operands.callee_code, Operands.callee_pointer, Operands.item_address, Operands.local,
+  Operands.place, Operands.read, Operands.read_word, Operands.source, Operands.table,
+  Operands.type_of, Operands.unless_among, Operands.write,
+  Program.code_for, Program.define, Program.is_complete, Program.may_keep, Program.piece,
+  Runtime.assemble_all, Runtime.calls_among, Runtime.runtime_definitions,
+  Drafts.appended, Drafts.assembled,
+  Settled.settled,
+  Simple.evaluate, Simple.run_intrinsic, Simple.simple,
+  Atomics.at_pointer, Atomics.atomic_width, Atomics.exchange_code, Atomics.fence_code,
+  Atomics.load_code, Atomics.subtract_code, Atomics.update_code,
+  Calls.as_word, Calls.call_code, Calls.function_call, Calls.go_to, Calls.keep_result, Calls.lay,
+  Calls.leave, Calls.pass, Calls.pass_all, Calls.prologue, Calls.put, Calls.receive,
+  Calls.receive_all, Calls.refer, Calls.return_code, Calls.routine_call, Calls.spill_registers,
+  Calls.stub, Calls.to_overflow, Calls.word_in,
+  Floats.float_code, Floats.in_xmm,
+  Scalars.by_sign, Scalars.computed,
+  Vectors.lane_number, Vectors.lane_of, Vectors.lane_type, Vectors.make, Vectors.top_bit,
+  Vectors.vector,
+  Streams.all_down, Streams.all_filled, Streams.all_up, Streams.bytes_up,
+  X64.comparing, X64.comparison, X64.comparison_step, X64.depth_of, X64.direct, X64.displacement,
+  X64.division_step, X64.fails_if, X64.frame_address, X64.into, X64.is_chain, X64.item_address,
+  X64.long_division, X64.long_operands, X64.on_registers, X64.operands, X64.reload, X64.shift_of,
+  X64.skip_equal_words, X64.skipping, X64.small_number, X64.source, X64.spill,
+  X64.unary_instruction, X64.until_zero, X64.with_source,
+  List.replicate,
+)

@@ -1,0 +1,55 @@
+from Prim.Native.Nat use ℕ, zero, suc
+from BendMir.Bend use Book, Term, Evaluates, app, once, get, are_values, bound, step, done, is_value, applies, accepts, lam, calls, ref, spine, substitute, Outcome, reaches, walk
+from BendMir.Calls use function, argument, and_then
+from BendMir.Evaluator use find, when, Found, Headed, headed
+from BendMir.TypeCheck use take
+from std.Bool use true
+from std.Option use Option, none, some
+from std.List use [], ◌∷◌
+from std.Path use subst, sym, refl, ◌≡◌
+
+mod _ (bk : Book) where
+  abbrev Value : Term → Type 0
+  Value t = (v : Term) × Evaluates bk t v × (is_value bk v ≡ true)
+
+  abbrev actual : {t : Term} → Found bk t → Option (Value t)
+  actual (v,[],h,ok) = some (v,(h tt).0,ok)
+  actual (_,_ ∷ _,_,_) = none
+
+  abbrev pub reduce : ℕ → (t : Term) → Option (Value t)
+  reduce n t = take (find bk (λ _ _. none) n t) actual
+
+  mod _ (P : Term → Type 0) (inspect : (t : Term) → Option (P t)) where
+    abbrev pub Path : Term → Type 0
+    Path x = (y : Term) × Evaluates bk x y × P y
+
+    abbrev follow : {t u : Term} → Evaluates bk t u → Path u → Option (Path t)
+    follow p (y,e,h) = some (y,and_then bk p e,h)
+
+    mod _ (next : (t : Term) → Option (Path t)) where
+      abbrev named : {t : Term} → Headed bk t → Option (Path t)
+      named {t} (k,xs,e) = when (are_values bk xs) λ vx. lookup (get bk k) refl vx
+        where
+          branch : (f : Term) → get bk k ≡ some f → are_values bk xs ≡ true → (o : Outcome) → walk f [] xs ≡ o → Option (Path (spine (ref k) xs))
+          branch f h vx (reaches r) w = take (next r) (follow (step _ _ _ (calls k xs f r h vx w) (done _)))
+          branch _ _ _ _ _ = none
+          lookup : (v : Option Term) → get bk k ≡ v → are_values bk xs ≡ true → Option (Path t)
+          lookup none _ _ = none
+          lookup (some f) h vx = subst (λ z. Option (Path z)) (sym e) (branch f h vx (walk f [] xs) refl)
+
+      abbrev enter : (f x : Term) → is_value bk x ≡ true → Option (Path (app once f x))
+      enter (lam p body) x v = when (accepts p once x) λ ok. take (next (substitute (bound [ x ]) body))
+        (follow (step _ _ _ (applies p once body x v ok) (done _)))
+      enter f x _ = take (headed bk (app once f x) []) named
+
+      abbrev stop : (f x : Term) → is_value bk x ≡ true → Option (Path (app once f x))
+      stop f x v = elim (inspect (app once f x)) [
+        | some h ↦ some (_,done _,h)
+        | none ↦ enter f x v
+      ]
+
+    abbrev pub search : ℕ → (t : Term) → Option (Path t)
+    search zero _ = none
+    search (suc n) (app once f x) = take (reduce n f) λ g. take (reduce n x) λ y.
+      take (stop (search n) g.0 y.0 y.2) (follow (and_then bk (function bk once x g.1) (argument bk once g.0 g.2 refl y.1)))
+    search (suc _) _ = none

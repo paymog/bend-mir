@@ -1,0 +1,127 @@
+from BendMir.Allocation use answer, open_answer
+from Prim.Native.String use String
+from BendMir.Bend use applies, step, in_function, Book, Term, Evaluates, app, done, erased, is_value, lam, once, prj, ref, var
+from BendMir.Calls use and_then, another, called, no_more, unused
+from BendMir.ExpireRow use box, unbox
+from BendMir.Expiry use one, nothing
+from BendMir.TimerScan use two, Task
+from BendMir.Parallel use Closed
+from BendMir.UpdateRow use three
+from BendMir.Print use eta, execute
+from BendMir.Packets use name, result, decoder, call, packet, absent, returned, empty
+from BendMir.Parking use raise, drop
+from BendMir.Tags use accepts, pack, encode, Selects
+from BendMir.Timed use then_do, continue, unwrap
+from BendMir.Utf8 use book, core
+from BendMir.RequestTurn use Selected, action, observed, active_task, live
+from BendMir.Mailboxes use Cell, rows, Preserved
+from BendMir.Mail use callback, answered
+from BendMir.Words use width, value_width
+from Prim.Native.Nat use ℕ
+from native.List use length
+from std.List use List
+from std.Bool use true, false, Bool
+from std.Path use refl, ◌≡◌
+
+abbrev reply : Term
+reply = result false (ref "DriverPayload")
+
+abbrev pub unpack : String → Term → Term → Term
+unpack send a arms = lam once (lam erased (lam once (app once (app erased (app once (app once (app erased (ref send) (raise 3 a)) (var 2)) (decoder (prj (raise 3 arms)))) (var 1)) (lam once (app once (var 1) (var 0))))))
+
+abbrev pub resumed : String → Term → Term → Term → Term
+resumed send a arms k = answer (eta (then_do (unpack send a arms) k))
+
+abbrev pub send : Term → String → Term → Term → Term → Term
+send a tag arms id x = app once (app once (app once (app once (app erased (ref "io.mail__send") a) (pack tag)) (prj arms)) id) x
+
+mod _ (user : Book) where
+  pub deliver : (a : Term) (tag : String) (arms id x k : Term) → is_value (book user) id ≡ true → is_value (book user) x ≡ true → is_value (book user) k ≡ true
+      → (accepts tag (one tag x) ≡ true) × Evaluates (book user) (execute (send a tag arms id x) k)
+        (one "io.mail" (three "Deliver" id (one tag x) (resumed (name true) a arms k)))
+  deliver a tag arms id x k vi vx vk = let bk = book user in let encoded = encode user tag x vx in
+    let f = unpack (name true) a arms in let t = app once (app once (ref "io.mail__put") id) (app once (pack tag) x) in
+    (encoded.1,called bk "io.mail__send" _ refl (unused a _ _ (another once _ (pack tag) _ _ refl refl (done _)
+      (another once _ (prj arms) _ _ refl refl (done _) (another once _ id _ _ refl vi (done _) (another once _ x _ _ refl vx (done _)
+        (unused (ref "Unit") _ _ (another once _ k _ _ refl vk (done _) no_more))))))) refl refl
+      (called bk "IO.bind" _ refl (unused reply _ _ (unused (result true a) _ _ (another once _ (box t) _ _ refl refl (done _)
+        (another once _ f _ _ refl refl (done _) (unused (ref "Unit") _ _ (another once _ (eta k) _ _ refl refl (done _) no_more)))))) refl refl
+        (and_then bk (unbox user t (then_do f k) refl) (called bk "io.mail__put" _ refl (another once _ id _ _ refl vi (done _)
+          (another once _ (one tag x) _ _ refl (rw (vx) refl) encoded.0 (unused (ref "Unit") _ _ (another once _ (eta (then_do f k)) _ _ refl refl (done _) no_more)))) refl refl (done _)))))
+
+  pub receive : (a arms id k : Term) → is_value (book user) id ≡ true → is_value (book user) k ≡ true
+      → Evaluates (book user) (execute (app once (app once (app erased (ref "io.mail__recv") a) (prj arms)) id) k)
+        (one "io.mail" (two "Receive" id (resumed (name false) a arms k)))
+  receive a arms id k vi vk = let bk = book user in let f = unpack (name false) a arms in let t = app once (ref "io.mail__get") id in
+    called bk "io.mail__recv" _ refl (unused a _ _ (another once _ (prj arms) _ _ refl refl (done _)
+      (another once _ id _ _ refl vi (done _) (unused (ref "Unit") _ _ (another once _ k _ _ refl vk (done _) no_more))))) refl refl
+      (called bk "IO.bind" _ refl (unused reply _ _ (unused (result false a) _ _ (another once _ (box t) _ _ refl refl (done _)
+        (another once _ f _ _ refl refl (done _) (unused (ref "Unit") _ _ (another once _ (eta k) _ _ refl refl (done _) no_more)))))) refl refl
+        (and_then bk (unbox user t (then_do f k) refl) (called bk "io.mail__get" _ refl (another once _ id _ _ refl vi (done _)
+          (unused (ref "Unit") _ _ (another once _ (eta (then_do f k)) _ _ refl refl (done _) no_more))) refl refl (done _))))
+
+  pub resume : (side : String) (a arms k t u : Term) → is_value (book user) t ≡ true → is_value (book user) u ≡ true
+      → Evaluates (book user) (execute (app once (resumed side a arms k) t) u) (execute (call side a t (prj arms)) (eta (eta (eta k))))
+  resume side a arms k t u v h = let bk = book user in let f = unpack side a arms in
+    and_then bk (open_answer user (eta (then_do f k)) t u v h) (and_then bk (continue user f k t v)
+      (step _ _ _ (in_function once _ _ _ (in_function erased _ _ _ (applies once once _ _ v refl)))
+        (rw (drop user 2 t a,drop user 5 t arms) (step _ _ _ (in_function once _ _ _ (applies erased erased _ _ refl refl))
+          (rw (drop user 1 (ref "Unit") a,drop user 1 (ref "Unit") t,drop user 4 (ref "Unit") arms)
+            (step _ _ _ (applies once once _ _ refl refl)
+              (rw (drop user 0 (eta (eta k)) a,drop user 0 (eta (eta k)) t,drop user 3 (eta (eta k)) arms) (done _))))))))
+
+  pub strip : (k t : Term) → is_value (book user) t ≡ true → Evaluates (book user) (app once (eta (eta (eta k))) t) (app once k t)
+  strip k t h = and_then (book user) (unwrap user (eta (eta k)) t h) (and_then (book user) (unwrap user (eta k) t h) (unwrap user k t h))
+
+  pub present : (side : Bool) (tag : String) (a arms k x u : Term) → Selects tag a arms → Closed a
+      → is_value (book user) x ≡ true → is_value (book user) u ≡ true
+      → Evaluates (book user) (execute (app once (resumed (name side) a arms k) (one "Some" (one tag x))) u)
+          (app once k (one (returned side) x))
+  present side tag a arms k x u sel c v h = let bk = book user in
+    and_then bk (resume (name side) a arms k (one "Some" (one tag x)) u (rw (v) refl) h)
+      (and_then bk (packet user side a (prj arms) x (eta (eta (eta k))) tag (BendMir.Packets.direct user tag a arms x sel c v) v refl) (strip k (one (returned side) x) (rw (v) refl)))
+
+  pub missing : (side : Bool) (a arms k u : Term) → is_value (book user) u ≡ true
+      → Evaluates (book user) (execute (app once (resumed (name side) a arms k) nothing) u) (app once k (empty side))
+  missing side a arms k u h = let bk = book user in and_then bk (resume (name side) a arms k nothing u refl h)
+    (and_then bk (absent user side a (prj arms) (eta (eta (eta k))) refl) (strip k (empty side) (value side)))
+    where
+      value : (b : Bool) → is_value (book user) (empty b) ≡ true
+      value true = refl
+      value false = refl
+
+  abbrev pub wake : Bool → Term → Term → Term → Term → Term
+  wake side a arms k item = BendMir.Wake.deliver (callback (raise 6 (resumed (name side) a arms k))) item
+
+  pub returned_payload : (side : Bool) (tag : String) (a arms k x u : Term) → Selects tag a arms → Closed a
+      → is_value (book user) x ≡ true → is_value (book user) u ≡ true
+      → Evaluates (book user) (execute (wake side a arms k (one "Some" (one tag x))) u) (app once k (one (returned side) x))
+  returned_payload side tag a arms k x u sel c v h = and_then (book user)
+    (answered user (resumed (name side) a arms k) (one "Some" (one tag x)) u (rw (v) refl) h)
+    (present side tag a arms k x (eta (eta (eta u))) sel c v refl)
+
+  pub no_payload : (side : Bool) (a arms k u : Term) → is_value (book user) u ≡ true
+      → Evaluates (book user) (execute (wake side a arms k nothing) u) (app once k (empty side))
+  no_payload side a arms k u h = and_then (book user) (answered user (resumed (name side) a arms k) nothing u refl h)
+    (missing side a arms k (eta (eta (eta u))) refl)
+
+  mod _ (xs ys : List (Cell user)) (cell : Cell user) (f b : List (Task user)) (n : ℕ) (w : Selected user)
+      (loop : Term) (vl : is_value (book user) loop ≡ true) where
+    abbrev id : ℕ
+    id = length (rows user xs)
+
+    abbrev change : Type 0
+    change = Preserved user xs ys cell f b n (active_task user w) loop (live user w) vl
+
+    pub sending : (tag : String) (a arms k x : Term) → cell.accept ≡ accepts tag → is_value (book user) x ≡ true
+        → is_value (book user) k ≡ true → Evaluates (book user) (action user w) (execute (send a tag arms (width id) x) k) → change
+    sending tag a arms k x h v vk p = let bk = book user in
+      let g = deliver a tag arms (width id) x k (value_width bk (core user) id) v vk in
+      BendMir.Mailboxes.send user xs ys cell f b n (active_task user w) loop (live user w) vl (resumed (name true) a arms k) (one tag x)
+        (rw (v) refl) refl (rw (h) g.0) (observed user w (and_then bk p g.1))
+
+    pub receiving : (a arms k : Term) → is_value (book user) k ≡ true
+        → Evaluates (book user) (action user w) (execute (app once (app once (app erased (ref "io.mail__recv") a) (prj arms)) (width id)) k) → change
+    receiving a arms k vk p = let bk = book user in
+      BendMir.Mailboxes.get user xs ys cell f b n (active_task user w) loop (live user w) vl (resumed (name false) a arms k) refl
+        (observed user w (and_then bk p (receive a arms (width id) k (value_width bk (core user) id) vk)))

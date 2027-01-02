@@ -1,0 +1,146 @@
+from Prim.Native.Nat use ℕ, ◌<◌
+from BendMir.Bend use Book, Evaluates, Term, app, done, erased, is_value, lab, many, once, ref, tup
+from BendMir.Calls use another, called, first, second, no_more, unused
+from BendMir.Evaluator use find, settled
+from BendMir.Extension use extended, run
+from BendMir.Numbers use u32_argument, u32_term
+from BendMir.Registers use modulus
+from BendMir.TimerScan use two
+from BendMir.Expiry use one
+from BendMir.Utf8 use book, core, push
+from BendMir.Utf8Text use text, value, Words
+from BendMir.Words use bit, unit
+from BendMir.WordTests use eq_u32
+from native.Bool use eqb, ltb, ltb-eq-true_iff
+from std.Bool use Bool, cond, true, false
+from std.List use List, [], ◌∷◌
+from std.Option use none
+from std.Path use refl, ◌≡◌
+
+abbrev Rows : Type 0
+Rows = List (ℕ × List ℕ)
+
+abbrev table : Rows
+table =
+    (1,[ 79, 112, 101, 114, 97, 116, 105, 111, 110, 32, 110, 111, 116, 32, 112, 101, 114, 109, 105, 116, 116, 101, 100 ]) ∷
+    (2,[ 78, 111, 32, 115, 117, 99, 104, 32, 102, 105, 108, 101, 32, 111, 114, 32, 100, 105, 114, 101, 99, 116, 111, 114, 121 ]) ∷
+    (4,[ 73, 110, 116, 101, 114, 114, 117, 112, 116, 101, 100, 32, 115, 121, 115, 116, 101, 109, 32, 99, 97, 108, 108 ]) ∷
+    (5,[ 73, 110, 112, 117, 116, 47, 111, 117, 116, 112, 117, 116, 32, 101, 114, 114, 111, 114 ]) ∷
+    (6,[ 78, 111, 32, 115, 117, 99, 104, 32, 100, 101, 118, 105, 99, 101, 32, 111, 114, 32, 97, 100, 100, 114, 101, 115, 115 ]) ∷
+    (9,[ 66, 97, 100, 32, 102, 105, 108, 101, 32, 100, 101, 115, 99, 114, 105, 112, 116, 111, 114 ]) ∷
+    (11,[ 82, 101, 115, 111, 117, 114, 99, 101, 32, 116, 101, 109, 112, 111, 114, 97, 114, 105, 108, 121, 32, 117, 110, 97, 118, 97, 105, 108, 97, 98, 108, 101 ]) ∷
+    (12,[ 67, 97, 110, 110, 111, 116, 32, 97, 108, 108, 111, 99, 97, 116, 101, 32, 109, 101, 109, 111, 114, 121 ]) ∷
+    (13,[ 80, 101, 114, 109, 105, 115, 115, 105, 111, 110, 32, 100, 101, 110, 105, 101, 100 ]) ∷
+    (14,[ 66, 97, 100, 32, 97, 100, 100, 114, 101, 115, 115 ]) ∷
+    (16,[ 68, 101, 118, 105, 99, 101, 32, 111, 114, 32, 114, 101, 115, 111, 117, 114, 99, 101, 32, 98, 117, 115, 121 ]) ∷
+    (17,[ 70, 105, 108, 101, 32, 101, 120, 105, 115, 116, 115 ]) ∷
+    (19,[ 78, 111, 32, 115, 117, 99, 104, 32, 100, 101, 118, 105, 99, 101 ]) ∷
+    (20,[ 78, 111, 116, 32, 97, 32, 100, 105, 114, 101, 99, 116, 111, 114, 121 ]) ∷
+    (21,[ 73, 115, 32, 97, 32, 100, 105, 114, 101, 99, 116, 111, 114, 121 ]) ∷
+    (22,[ 73, 110, 118, 97, 108, 105, 100, 32, 97, 114, 103, 117, 109, 101, 110, 116 ]) ∷
+    (23,[ 84, 111, 111, 32, 109, 97, 110, 121, 32, 111, 112, 101, 110, 32, 102, 105, 108, 101, 115, 32, 105, 110, 32, 115, 121, 115, 116, 101, 109 ]) ∷
+    (24,[ 84, 111, 111, 32, 109, 97, 110, 121, 32, 111, 112, 101, 110, 32, 102, 105, 108, 101, 115 ]) ∷
+    (26,[ 84, 101, 120, 116, 32, 102, 105, 108, 101, 32, 98, 117, 115, 121 ]) ∷
+    (27,[ 70, 105, 108, 101, 32, 116, 111, 111, 32, 108, 97, 114, 103, 101 ]) ∷
+    (28,[ 78, 111, 32, 115, 112, 97, 99, 101, 32, 108, 101, 102, 116, 32, 111, 110, 32, 100, 101, 118, 105, 99, 101 ]) ∷
+    (29,[ 73, 108, 108, 101, 103, 97, 108, 32, 115, 101, 101, 107 ]) ∷
+    (30,[ 82, 101, 97, 100, 45, 111, 110, 108, 121, 32, 102, 105, 108, 101, 32, 115, 121, 115, 116, 101, 109 ]) ∷
+    (32,[ 66, 114, 111, 107, 101, 110, 32, 112, 105, 112, 101 ]) ∷
+    (36,[ 70, 105, 108, 101, 32, 110, 97, 109, 101, 32, 116, 111, 111, 32, 108, 111, 110, 103 ]) ∷
+    (38,[ 70, 117, 110, 99, 116, 105, 111, 110, 32, 110, 111, 116, 32, 105, 109, 112, 108, 101, 109, 101, 110, 116, 101, 100 ]) ∷
+    (40,[ 84, 111, 111, 32, 109, 97, 110, 121, 32, 108, 101, 118, 101, 108, 115, 32, 111, 102, 32, 115, 121, 109, 98, 111, 108, 105, 99, 32, 108, 105, 110, 107, 115 ]) ∷
+    (75,[ 86, 97, 108, 117, 101, 32, 116, 111, 111, 32, 108, 97, 114, 103, 101, 32, 102, 111, 114, 32, 100, 101, 102, 105, 110, 101, 100, 32, 100, 97, 116, 97, 32, 116, 121, 112, 101 ]) ∷
+    (84,[ 73, 110, 118, 97, 108, 105, 100, 32, 111, 114, 32, 105, 110, 99, 111, 109, 112, 108, 101, 116, 101, 32, 109, 117, 108, 116, 105, 98, 121, 116, 101, 32, 111, 114, 32, 119, 105, 100, 101, 32, 99, 104, 97, 114, 97, 99, 116, 101, 114 ]) ∷
+    (90,[ 77, 101, 115, 115, 97, 103, 101, 32, 116, 111, 111, 32, 108, 111, 110, 103 ]) ∷
+    (98,[ 65, 100, 100, 114, 101, 115, 115, 32, 97, 108, 114, 101, 97, 100, 121, 32, 105, 110, 32, 117, 115, 101 ]) ∷
+    (99,[ 67, 97, 110, 110, 111, 116, 32, 97, 115, 115, 105, 103, 110, 32, 114, 101, 113, 117, 101, 115, 116, 101, 100, 32, 97, 100, 100, 114, 101, 115, 115 ]) ∷
+    (101,[ 78, 101, 116, 119, 111, 114, 107, 32, 105, 115, 32, 117, 110, 114, 101, 97, 99, 104, 97, 98, 108, 101 ]) ∷
+    (103,[ 83, 111, 102, 116, 119, 97, 114, 101, 32, 99, 97, 117, 115, 101, 100, 32, 99, 111, 110, 110, 101, 99, 116, 105, 111, 110, 32, 97, 98, 111, 114, 116 ]) ∷
+    (104,[ 67, 111, 110, 110, 101, 99, 116, 105, 111, 110, 32, 114, 101, 115, 101, 116, 32, 98, 121, 32, 112, 101, 101, 114 ]) ∷
+    (105,[ 78, 111, 32, 98, 117, 102, 102, 101, 114, 32, 115, 112, 97, 99, 101, 32, 97, 118, 97, 105, 108, 97, 98, 108, 101 ]) ∷
+    (107,[ 84, 114, 97, 110, 115, 112, 111, 114, 116, 32, 101, 110, 100, 112, 111, 105, 110, 116, 32, 105, 115, 32, 110, 111, 116, 32, 99, 111, 110, 110, 101, 99, 116, 101, 100 ]) ∷
+    (110,[ 67, 111, 110, 110, 101, 99, 116, 105, 111, 110, 32, 116, 105, 109, 101, 100, 32, 111, 117, 116 ]) ∷
+    (111,[ 67, 111, 110, 110, 101, 99, 116, 105, 111, 110, 32, 114, 101, 102, 117, 115, 101, 100 ]) ∷
+    (113,[ 78, 111, 32, 114, 111, 117, 116, 101, 32, 116, 111, 32, 104, 111, 115, 116 ]) ∷
+    (122,[ 68, 105, 115, 107, 32, 113, 117, 111, 116, 97, 32, 101, 120, 99, 101, 101, 100, 101, 100 ]) ∷ []
+
+abbrev unknown : List ℕ
+unknown = [ 85, 110, 107, 110, 111, 119, 110, 32, 101, 114, 114, 111, 114 ]
+
+abbrev lookup : ℕ → Rows → List ℕ
+lookup _ [] = unknown
+lookup n ((m,x) ∷ rest) = cond (eqb m n) x (lookup n rest)
+
+abbrev pub message : ℕ → List ℕ
+message n = lookup n table
+
+abbrev pub failure : ℕ → Term
+failure n = one "Fail" (two "Tuple" (u32_term n) (text (message n)))
+
+abbrev encode : Rows → Term
+encode [] = tup once (lab "Nil") unit
+encode ((m,x) ∷ rest) = push (two "Message" (u32_term m) (text x)) (encode rest)
+
+abbrev valid : List ℕ → Bool
+valid [] = true
+valid (x ∷ xs) = cond (ltb x modulus) (valid xs) false
+
+checked : (xs : List ℕ) → valid xs ≡ true → Words xs
+checked [] _ = tt
+checked (x ∷ xs) h = branch (ltb x modulus) refl h (checked xs)
+  where
+    branch : (b : Bool) → ltb x modulus ≡ b → cond b (valid xs) false ≡ true → (valid xs ≡ true → Words xs) → Words (x ∷ xs)
+    branch true p q rest = ((ltb-eq-true_iff x modulus).0 p,rest q)
+    branch false _ q _ = absurd (std.Bool.false≢true q)
+
+abbrev readable : Rows → Type 0
+readable [] = Unit
+readable ((_,xs) ∷ rows) = (valid xs ≡ true) × readable rows
+
+pub bounded : (n : ℕ) → Words (message n)
+bounded n = checked (message n) (go table (refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,tt))))))))))))))))))))))))))))))))))))))))))
+  where
+    select : (b : Bool) (x y : List ℕ) → valid x ≡ true → valid y ≡ true → valid (cond b x y) ≡ true
+    select true _ _ h _ = h
+    select false _ _ _ h = h
+    go : (rows : Rows) → readable rows → valid (lookup n rows) ≡ true
+    go [] _ = refl
+    go ((m,x) ∷ rows) h = select (eqb m n) x (lookup n rows) h.0 (go rows h.1)
+
+abbrev Small : Rows → Type 0
+Small [] = Unit
+Small ((m,_) ∷ rest) = (m < modulus) × Small rest
+
+small : Small table
+small = (omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,tt)))))))))))))))))))))))))))))))))))))))))
+
+constants : Evaluates (book []) (ref "io.messages") (encode table)
+constants = (settled (book []) (find (book []) (λ _ _. none) 1000 (ref "io.messages")) (encode table) [] refl tt).0
+
+mod _ (user : Book) where
+  stored : (rows : Rows) → is_value (book user) (encode rows) ≡ true
+  stored [] = refl
+  stored ((_,x) ∷ rows) = rw (value user x,stored rows) refl
+
+  choose : (b : Bool) (x y : List ℕ) {t p : Term} → Evaluates (book user) t (bit b) → Evaluates (book user) p (text y)
+      → Evaluates (book user) (app once (app once (app once (ref "io.or__later") t) (text x)) p) (text (cond b x y))
+  choose true x y h p = called (book user) "io.or__later" _ refl (another once _ (bit true) _ _ refl refl h
+      (another once _ (text x) _ _ refl (value user x) (done _) (another once _ (text y) _ _ refl (value user y) p no_more))) refl refl (done _)
+  choose false x y h p = called (book user) "io.or__later" _ refl (another once _ (bit false) _ _ refl refl h
+      (another once _ (text x) _ _ refl (value user x) (done _) (another once _ (text y) _ _ refl (value user y) p no_more))) refl refl (done _)
+
+  search : (n : ℕ) (rows : Rows) {t : Term} → n < modulus → Small rows → Evaluates (book user) t (encode rows)
+      → Evaluates (book user) (app many (app once (ref "io.message") t) (u32_term n)) (text (lookup n rows))
+  search n [] h _ p = called (book user) "io.message" _ refl (another once _ (encode []) _ _ refl refl p
+      (u32_argument (book user) (core user) many n refl (done _) no_more)) refl refl
+      (BendMir.Diagnostic.read user [ "U32.lit85", "U32.lit110", "U32.lit107", "U32.lit110", "U32.lit111", "U32.lit119", "U32.lit110", "U32.lit32", "U32.lit101", "U32.lit114", "U32.lit114", "U32.lit111", "U32.lit114" ] unknown (refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,tt))))))))))))))
+  search n ((m,x) ∷ rows) h s p = called (book user) "io.message" _ refl (another once _ (encode ((m,x) ∷ rows)) _ _ refl (stored ((m,x) ∷ rows)) p
+      (u32_argument (book user) (core user) many n refl (done _) no_more)) refl refl
+      (choose (eqb m n) x (lookup n rows) (eq_u32 (book user) (extended [] user) m n s.0 h (done _) (done _))
+        (search n rows h s.1 (done _)))
+
+  pub fail : (a : Term) (n : ℕ) {x : Term} → n < modulus → Evaluates (book user) x (u32_term n)
+      → Evaluates (book user) (app many (app erased (ref "io.failure") a) x) (failure n)
+  fail a n h p = let bk = book user in called bk "io.failure" _ refl (unused a _ _ (u32_argument bk (core user) many n refl p no_more)) refl refl
+    (second bk once _ refl (first bk once _ refl (second bk once _ refl (second bk once _ refl (first bk once _ refl
+      (search n table h small (run (book []) bk (extended [] user) constants).0))))))

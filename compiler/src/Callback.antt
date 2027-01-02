@@ -1,0 +1,84 @@
+from BendMir.Behaves use Request, request_term
+from BendMir.Bend use Book, Term, all, app, bound, enu, erased, lab, once, ref, sig, tup, var
+from BendMir.Formers use conv_sig
+from BendMir.Generation use gen_pair
+from BendMir.Parallel use Conv, inst, substitute_conv
+from BendMir.Subtyping use fits_sig
+from BendMir.Typing use Typed, by_conv, widen
+from std.List use [], ◌∷◌
+
+abbrev pub op : Term
+op = app erased (ref "IO.OP") (ref "Unit")
+
+abbrev pub arms : Term
+arms = app erased (ref "IO.OP.arms") (ref "Unit")
+
+abbrev pub fields : Term
+fields = sig once (ref "U32") (sig once (ref "U32") (sig once (ref "U32")
+    (sig once (ref "U32") (sig once (ref "U32")
+    (sig once (app erased (app erased (ref "List") (lab "Q2")) (ref "U32"))
+    (sig once (all once (ref "io.Raw") op) (enu [ "()" ])))))))
+
+abbrev pub task : Term
+task = all once (ref "Unit") op
+
+abbrev pub one : Term
+one = enu [ "()" ]
+
+abbrev pub io : Term
+io = app erased (ref "IO") (ref "Unit")
+
+abbrev pub optional : Term
+optional = app erased (app erased (ref "Maybe") (lab "Q1")) (ref "DriverPayload")
+
+abbrev pub response : Term
+response = all once optional io
+
+abbrev pub optional_arms : Term
+optional_arms = app erased (app erased (ref "Maybe.arms") (lab "Q1")) (ref "DriverPayload")
+
+pub record Interface (book : Book) : Type 0 where
+  pub char : Conv book (ref "Char") (sig once (enu [ "Chr" ]) (app once (ref "Char.arms") (var 0)))
+  pub chr : Conv book (app once (ref "Char.arms") (lab "Chr")) (sig once (ref "U32") one)
+  pub string : Conv book (ref "String") (sig once (enu [ "SNil", "SCon" ]) (app once (ref "String.arms") (var 0)))
+  pub snil : Conv book (app once (ref "String.arms") (lab "SNil")) one
+  pub scon : Conv book (app once (ref "String.arms") (lab "SCon")) (sig once (ref "Char") (sig once (ref "String") one))
+  pub unit_type : Conv book (ref "Unit") (sig once (enu [ "Unit" ]) (app once (ref "Unit.arms") (var 0)))
+  pub unit_arm : Conv book (app once (ref "Unit.arms") (lab "Unit")) one
+  pub maybe_payload : Conv book optional (sig once (enu [ "None", "Some" ]) (app once optional_arms (var 0)))
+  pub empty_payload : Conv book (app once optional_arms (lab "None")) one
+  pub full_payload : Conv book (app once optional_arms (lab "Some")) (sig once (ref "DriverPayload") one)
+  pub mail_type : Conv book (ref "DriverMail") (sig once (enu [ "Timed", "Allocate", "Deliver", "Receive", "Shut" ]) (app once (ref "DriverMail.arms") (var 0)))
+  pub timed : Conv book (app once (ref "DriverMail.arms") (lab "Timed")) (sig once (ref "Nat") (sig once optional (sig once (ref "U32") (sig once (all once (ref "DriverAnswer") io) one))))
+  pub allocate : Conv book (app once (ref "DriverMail.arms") (lab "Allocate")) (sig once (ref "U32") (sig once (all once (ref "Nat") io) one))
+  pub deliver : Conv book (app once (ref "DriverMail.arms") (lab "Deliver")) (sig once (ref "Nat") (sig once (ref "DriverPayload") (sig once response one)))
+  pub receive : Conv book (app once (ref "DriverMail.arms") (lab "Receive")) (sig once (ref "Nat") (sig once response one))
+  pub shut : Conv book (app once (ref "DriverMail.arms") (lab "Shut")) (sig once (ref "Nat") (sig once io one))
+  pub io : Conv book op (sig once (enu [ "Emit", "Halt", "Exit", "io.linux", "io.fork", "io.done", "io.mail" ]) (app once arms (var 0)))
+  pub emit : Conv book (app once arms (lab "Emit")) (sig once (ref "Unit") one)
+  pub halt : Conv book (app once arms (lab "Halt")) (sig once (ref "U32") (sig once (ref "String") one))
+  pub exit : Conv book (app once arms (lab "Exit")) (sig once (ref "U32") one)
+  pub linux : Conv book (app once arms (lab "io.linux")) (fields)
+  pub fork : Conv book (app once arms (lab "io.fork")) (sig once task (sig once task one))
+  pub done : Conv book (app once arms (lab "io.done")) (one)
+  pub mail : Conv book (app once arms (lab "io.mail")) (sig once (ref "DriverMail") one)
+
+mod _ (book types : Book) where
+  parts : {x y a b : Term} → Typed book types [] (tup once x y) (sig once a b)
+      → Typed book types [] x a × Typed book types [] y (inst b x)
+  parts {x = x} h =
+      let t = gen_pair book types h in
+      let c = conv_sig book (fits_sig book t.3) in
+      (widen t.2.0 (by_conv c.1), widen t.2.1 (by_conv (substitute_conv book (bound [ x ]) c.2)))
+
+  pub callback : Interface book → (q : Request) (k : Term) → Typed book types [] (request_term q k) op
+      → Typed book types [] k (all once (ref "io.Raw") op)
+  callback r q k h =
+      let payload = (parts (widen h (by_conv r.io))).1 in
+      let args = (parts (widen payload (by_conv r.linux))).1 in
+      let after_a = (parts args).1 in
+      let after_b = (parts after_a).1 in
+      let after_c = (parts after_b).1 in
+      let after_d = (parts after_c).1 in
+      let rest = (parts after_d).1 in
+      (parts rest).0

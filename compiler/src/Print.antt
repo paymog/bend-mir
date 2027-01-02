@@ -1,0 +1,99 @@
+from Prim.Native.Nat use ℕ, suc
+from BendMir.Behaves use Request, list_term, request_term, writes
+from BendMir.Bend use Book, Evaluates, Term, app, applies, bound, done, erased, is_value, lab, lam, once, ref, rename, step, tup, under, var
+from BendMir.Calls use and_then, another, called, in_spine, no_more, unused
+from BendMir.Numbers use u32_argument, u32_term, zero_u32
+from BendMir.Parallel use Closed, ren_closed
+from BendMir.Utf8 use book, core, list_value, literal
+from BendMir.Utf8Text use Words, bytes, line, text, utf8, value
+from std.Bool use true
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+abbrev pub output : ℕ → List ℕ → Request
+output fd xs = record { job = writes; a = fd; b = 0; c = 0; d = 0; bytes = xs; }
+
+abbrev pub eta : Term → Term
+eta k = lam once (app once (rename suc k) (var 0))
+
+abbrev pub execute : Term → Term → Term
+execute f k = app once (app erased f (ref "Unit")) k
+
+abbrev pub on_reply : Term
+on_reply = (lam once (lam erased (lam once (app once (app erased (app once (app once (app once (app erased (ref "io.either") (ref "Unit")) (app once (app once (ref "U32.is__eq") (app once (ref "io.error__of") (var 2))) (ref "U32.lit0"))) (lam erased (lam once (app once (app erased (app once (app erased (ref "IO.pure") (ref "Unit")) (tup once (lab "Unit") (lab "()"))) (var 1)) (lam once (app once (var 1) (var 0))))))) (lam erased (lam once (app once (app erased (ref "io.lost") (var 1)) (lam once (app once (var 1) (var 0))))))) (var 1)) (lam once (app once (var 1) (var 0)))))))
+
+abbrev pub callback : Term → Term
+callback k = app once (ref "io.answer") (eta (lam once (execute (app once on_reply (var 0)) (eta (rename suc (eta k))))))
+
+abbrev send : ℕ → List ℕ → Term
+send fd xs = lam erased (lam once (app once (app erased (app once (app once (app once (app once (app once (app once (ref "io.linux") (ref "U32.lit0")) (u32_term fd)) (ref "U32.lit0")) (ref "U32.lit0")) (ref "U32.lit0")) (list_term xs)) (var 1)) (lam once (app once (var 1) (var 0)))))
+
+pub closed_list : (xs : List ℕ) → Closed (list_term xs)
+closed_list [] s = refl
+closed_list (x ∷ xs) s = rw (closed_list xs s) refl
+
+mod _ (user : Book) where
+  dispatch : (fd : ℕ) (xs : List ℕ) (k : Term) → is_value (book user) k ≡ true
+      → Evaluates (book user) (execute (send fd xs) k) (request_term (output fd xs) (app once (ref "io.answer") (eta k)))
+  dispatch fd xs k val = step _ _ _ (BendMir.Bend.in_function once _ _ _ (applies erased erased _ _ refl refl))
+      (rw (closed_list xs (under (bound [ ref "Unit" ])))
+        (step _ _ _ (applies once once _ _ val refl)
+          (rw (closed_list xs (bound [ k ]))
+            (called (book user) "io.linux" _ refl
+              (u32_argument (book user) (core user) once 0 refl (zero_u32 (book user) (core user))
+              (u32_argument (book user) (core user) once fd refl (done _)
+              (u32_argument (book user) (core user) once 0 refl (zero_u32 (book user) (core user))
+              (u32_argument (book user) (core user) once 0 refl (zero_u32 (book user) (core user))
+              (u32_argument (book user) (core user) once 0 refl (zero_u32 (book user) (core user))
+              (another once _ (list_term xs) _ _ refl (list_value user xs) (done _)
+                (unused (ref "Unit") _ _ (another once _ (eta k) _ _ refl refl (done _) no_more)))))))) refl refl (done _)))))
+
+  pub put : (fd : ℕ) (xs : List ℕ) (k : Term) {x y : Term} → is_value (book user) k ≡ true
+      → Evaluates (book user) x (u32_term fd) → Evaluates (book user) y (list_term xs)
+      → Evaluates (book user) (execute (app once (app once (ref "io.put") x) y) k)
+          (request_term (output fd xs) (callback k))
+  put fd xs k v x y =
+    let moved = ren_closed suc (list_term xs) (closed_list xs) in
+    called (book user) "io.put" _ refl
+      (u32_argument (book user) (core user) once fd refl x (another once _ (list_term xs) _ _ refl (list_value user xs) y
+        (unused (ref "Unit") _ _ (another once _ k _ _ refl v (done _) no_more)))) refl refl
+      (rw (moved, moved) (called (book user) "IO.bind" _ refl
+        (unused (ref "Reply") _ _ (unused (ref "Unit") _ _ (another once _ (send fd xs) _ _ refl refl (done _)
+          (another once _ on_reply _ _ refl refl (done _) (unused (ref "Unit") _ _ (another once _ (eta k) _ _ refl refl (done _) no_more)))))) refl refl
+        (dispatch fd xs (lam once (execute (app once on_reply (var 0)) (eta (rename suc (eta k))))) refl)))
+
+  pub print : (xs : List ℕ) (k : Term) {x : Term} → Words xs → is_value (book user) k ≡ true
+      → Evaluates (book user) x (text xs)
+      → Evaluates (book user) (execute (app once (ref "IO.print") x) k)
+          (request_term (output 1 (bytes xs [ 10 ])) (callback (eta k)))
+  print xs k h v x = and_then (book user)
+      (in_spine (book user) [ (once, _), (erased, ref "Unit"), (once, k) ]
+        (called (book user) "IO.print" _ refl no_more refl refl (done _)))
+      (called (book user) "io.print" _ refl
+        (another once _ (text xs) _ _ refl (value user xs) x (unused (ref "Unit") _ _ (another once _ k _ _ refl v (done _) no_more))) refl refl
+        (put 1 (bytes xs [ 10 ]) (eta k) refl (literal user "U32.lit1" 1 refl)
+          (utf8 user xs [ 10 ] h (done _) (line user))))
+
+  pub write : (xs : List ℕ) (k : Term) {x : Term} → Words xs → is_value (book user) k ≡ true
+      → Evaluates (book user) x (text xs)
+      → Evaluates (book user) (execute (app once (ref "IO.write") x) k)
+          (request_term (output 1 (bytes xs [])) (callback (eta k)))
+  write xs k h v x = and_then (book user)
+      (in_spine (book user) [ (once, _), (erased, ref "Unit"), (once, k) ]
+        (called (book user) "IO.write" _ refl no_more refl refl (done _)))
+      (called (book user) "io.write" _ refl
+        (another once _ (text xs) _ _ refl (value user xs) x (unused (ref "Unit") _ _ (another once _ k _ _ refl v (done _) no_more))) refl refl
+        (put 1 (bytes xs []) (eta k) refl (literal user "U32.lit1" 1 refl)
+          (utf8 user xs [] h (done _) (done _))))
+
+  pub print_err : (xs : List ℕ) (k : Term) {x : Term} → Words xs → is_value (book user) k ≡ true
+      → Evaluates (book user) x (text xs)
+      → Evaluates (book user) (execute (app once (ref "IO.print__err") x) k)
+          (request_term (output 2 (bytes xs [ 10 ])) (callback (eta k)))
+  print_err xs k h v x = and_then (book user)
+      (in_spine (book user) [ (once, _), (erased, ref "Unit"), (once, k) ]
+        (called (book user) "IO.print__err" _ refl no_more refl refl (done _)))
+      (called (book user) "io.print__err" _ refl
+        (another once _ (text xs) _ _ refl (value user xs) x (unused (ref "Unit") _ _ (another once _ k _ _ refl v (done _) no_more))) refl refl
+        (put 2 (bytes xs [ 10 ]) (eta k) refl (literal user "U32.lit2" 2 refl)
+          (utf8 user xs [ 10 ] h (done _) (line user))))

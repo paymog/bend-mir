@@ -1,0 +1,214 @@
+from BendMir.Fields use fields, Fields, message
+from Prim.Native.Nat use ℕ
+from BendMir.AlarmTurn use cells
+from BendMir.Allocation use quantum, front_value, back_value
+from BendMir.Behaves use Request, Reply, reply_term, list_term, are_words, is_supported, Replies
+from BendMir.Bend use Book, Term, Evaluates, app, done, is_value, once, ref, tup, lab
+from BendMir.Calls use and_then, argument, another, called, no_more, unused
+from BendMir.Close use list, valid_list
+from BendMir.Dispatch use dispatch, path, route, regular, yields, shared_queue
+from BendMir.DriverTurn use drive, active, callback, stop
+from BendMir.ExpireRow use box, unbox, queue
+from BendMir.Expiry use one
+from BendMir.Mailboxes use Cell, table
+from BendMir.Numbers use u32_term
+from BendMir.Ownership use Valid, front, back, resume
+from BendMir.Parking use pair
+from BendMir.Print use eta, execute
+from BendMir.QueueOrder use All, items, next_value
+from BendMir.Repark use prepare, callback as prepared
+from BendMir.RunCall use task, reply, state
+from BendMir.ProcessHistory use History, advance
+from BendMir.Semantics use Implements, Trace, invoke, prepend, perform
+from BendMir.Timed use unwrap
+from BendMir.TimerScan use Task, Alarm, time
+from BendMir.IdleScan use Slot, run, poll
+from BendMir.IdleTurn use slot
+from BendMir.UpdateRow use three
+from BendMir.UpdateRow use running
+from BendMir.Utf8 use book, core, list_value
+from BendMir.Words use width, value_width, unit
+from BendMir.WriteReply use finish, boxed
+from RattleLinuxInputs.Inputs use Inputs
+from RattleDenotation.Platform use Event
+from native.Bool use eqb
+from std.Bool use true, false, Bool, cond, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+abbrev pub saved : Term → Term
+saved k = one "ResumeTask" (app once (ref "io.continue") k)
+
+abbrev asking : Fields → Term → Term
+asking q next = tup once (lab "Requesting") (tup once (u32_term q.code) (tup once (u32_term q.a) (tup once (u32_term q.b) (tup once (u32_term q.c) (tup once (u32_term q.d) (tup once (list_term q.bytes) (tup once next unit)))))))
+
+abbrev pub handler : Term → Term → Term
+handler rows k = eta (prepared rows (eta (callback k)))
+
+mod _ (user : Book) where
+  pub begin : (n : ℕ) (w : Term) (f b : List Term) (rows k : Term) (q : Fields) (cb : Term)
+      → is_value (book user) w ≡ true → is_value (book user) cb ≡ true → All user f → All user b
+      → is_value (book user) rows ≡ true → is_value (book user) k ≡ true → Evaluates (book user) (app once (ref "io.observe") w) (asking q cb)
+      → Evaluates (book user) (execute (app once (ref "io.drive") (active n w (queue (items f) (items b)) rows)) k)
+          (execute (path f b n q cb) (eta (handler rows k)))
+  begin n w f b rows k q cb vw v vf vb vr vk e = let bk = book user in let z = queue (items f) (items b) in
+    let vz : is_value bk z ≡ true = rw (vf,vb) refl in
+    and_then bk (drive user n w z rows k vw vz vr vk)
+      (called bk "io.one__task" _ refl (another once _ (asking q cb) _ _ refl (rw (list_value user q.bytes,v) refl) e
+        (another once _ (width n) _ _ refl (value_width bk (core user) n) (done _)
+          (another once _ z _ _ refl vz (done _) (another once _ rows _ _ refl vr (done _)
+            (unused (ref "Unit") _ _ (another once _ (eta (callback k)) _ _ refl refl (done _) no_more)))))) refl refl
+        (called bk "IO.bind" _ refl (unused pair _ _ (unused (ref "DriverSlice") _ _
+          (another once _ (box (dispatch n z q cb)) _ _ refl refl (done _)
+            (another once _ (prepare rows) _ _ refl refl (done _)
+              (unused (ref "Unit") _ _ (another once _ (eta (eta (callback k))) _ _ refl refl (done _) no_more)))))) refl refl
+          (and_then bk (unbox user (dispatch n z q cb) (prepared rows (eta (callback k))) refl)
+            (route user f b n q cb (handler rows k) vf vb v refl))))
+
+  pub deliver : (cb : Term) (r : Reply) (k : Term) → is_value (book user) cb ≡ true → is_value (book user) k ≡ true
+      → Evaluates (book user) (execute (task (saved cb) (boxed r)) k) (app once cb (reply_term r))
+  deliver cb r k v h = let bk = book user in
+    and_then bk (unbox user (app once (app once (ref "io.resume__task") (saved cb)) (boxed r)) k h)
+      (called bk "io.resume__task" _ refl (another once _ (saved cb) _ _ refl (rw (v) refl) (done _)
+        (another once _ (boxed r) _ _ refl (rw (list_value user r.bytes) refl) (done _)
+          (unused (ref "Unit") _ _ (another once _ (eta k) _ _ refl refl (done _) no_more)))) refl refl
+        (called bk "io.continue" _ refl (another once _ cb _ _ refl v (done _)
+          (another once _ (boxed r) _ _ refl (rw (list_value user r.bytes) refl) (done _)
+            (unused (ref "Unit") _ _ (another once _ (eta (eta k)) _ _ refl refl (done _) no_more)))) refl refl (done _)))
+
+  pub data Selected : Type 0 where
+    fresh : (w : Term) → is_value (book user) w ≡ true → Selected
+    deferred : (a : Alarm) (r : Reply) (cb : Term) → is_value (book user) cb ≡ true → Selected
+
+  abbrev pub slot_of : Selected → Slot user
+  slot_of (fresh w v) = run w v
+  slot_of (deferred a r cb v) = poll a (boxed r) (saved cb) (rw (list_value user r.bytes) refl) (rw (v) refl)
+
+  abbrev pub selected : Selected → Task user
+  selected w = slot user (slot_of w)
+
+  abbrev pub action : Selected → Term
+  action (fresh w _) = execute w (eta stop)
+  action (deferred _ r cb _) = app once cb (reply_term r)
+
+  abbrev pub active_task : Selected → Term
+  active_task s = BendMir.TimerScan.task user (selected s)
+
+  pub live : (s : Selected) → is_value (book user) (active_task s) ≡ true
+  live (fresh _ v) = rw (v) refl
+  live (deferred _ r _ v) = rw (list_value user r.bytes,v) refl
+
+  pub view : (s : Selected) → Evaluates (book user) (app once (ref "io.observe") (active_task s)) (app once (ref "io.action") (action s))
+  view (fresh w h) = let bk = book user in called bk "io.observe" _ refl
+      (another once _ (one "RunTask" w) _ _ refl (rw (h) refl) (done _) no_more) refl refl
+      (called bk "io.view" _ refl (another once _ (box w) _ _ refl refl (done _) no_more) refl refl
+        (argument bk once (ref "io.action") refl refl (unbox user w stop refl)))
+  view (deferred a r cb v) = let bk = book user in
+    called bk "io.observe" _ refl (another once _ (three "Polled" (time a) (boxed r) (saved cb)) _ _ refl (rw (list_value user r.bytes,v) refl) (done _) no_more) refl refl
+      (called bk "io.view" _ refl (another once _ (task (saved cb) (boxed r)) _ _ refl refl (done _) no_more) refl refl
+        (argument bk once (ref "io.action") refl refl (deliver cb r stop v refl)))
+
+  pub observed : (s : Selected) {x : Term} → Evaluates (book user) (action s) x → BendMir.DriverTurn.Observed user (active_task s) x
+  observed s e = and_then (book user) (view s) (argument (book user) once (ref "io.action") refl refl e)
+
+  pub observe : (s : Selected) (q : Fields) (cb : Term) → is_value (book user) cb ≡ true → Evaluates (book user) (action s) (message q cb)
+      → Evaluates (book user) (app once (ref "io.observe") (active_task s)) (asking q (saved cb))
+  observe s q cb v e = let bk = book user in and_then bk (view s)
+    (called bk "io.action" _ refl (another once _ (message q cb) _ _ refl (rw (list_value user q.bytes,v) refl) e no_more) refl refl (done _))
+
+  pub launch : (n : ℕ) (w : Selected) (f b : List Term) (rows k : Term) (q : Fields) (cb : Term)
+      → is_value (book user) cb ≡ true → All user f → All user b
+      → is_value (book user) rows ≡ true → is_value (book user) k ≡ true → Evaluates (book user) (action w) (message q cb)
+      → Evaluates (book user) (execute (app once (ref "io.drive") (active n (active_task w) (queue (items f) (items b)) rows)) k)
+          (execute (path f b n q (saved cb)) (eta (handler rows k)))
+  launch n w f b rows k q cb v vf vb vr vk e =
+    begin n (active_task w) f b rows k q (saved cb) (live w) (rw (v) refl) vf vb vr vk (observe w q cb v e)
+
+abbrev pub regular_job : List Term → List Term → Fields → Type 0
+regular_job f b q = shared_queue f b ≡ true → (eqb q.code 11 ≡ false) × (eqb q.code 23 ≡ false)
+
+abbrev pub remaining : List Term → List Term → ℕ → Fields → ℕ
+remaining f b n q = cond (shared_queue f b && yields q) 0 n
+
+abbrev pub cont : List Term → List Term → Term → Term → Term
+cont f b rows k = cond (shared_queue f b) (eta (eta (handler rows k))) (eta (handler rows k))
+
+mod _ (user : Book) where
+  pub request : (n : ℕ) (f b : List Term) (q : Fields) (cb rows k : Term) → All user f → All user b → is_value (book user) cb ≡ true → regular_job f b q
+      → Evaluates (book user) (execute (path f b n q (saved cb)) (eta (handler rows k)))
+          (message q (reply (remaining f b n q) (queue (items f) (items b)) (saved cb) (cont f b rows k)))
+  request n [] [] q cb rows k vf vb v _ = BendMir.RunCall.start user n (queue (items []) (items [])) q (saved cb) (eta (handler rows k)) refl (rw (v) refl) refl
+  request n [] (x ∷ xs) q cb rows k vf vb v h = let z = queue (items []) (items (x ∷ xs)) in let p = h refl in
+    let vz : is_value (book user) z ≡ true = rw (vb) refl in
+    and_then (book user) (regular user n z q (saved cb) (eta (handler rows k)) vz (rw (v) refl) refl p.0 p.1)
+      (BendMir.RunCall.start user (cond (yields q) 0 n) z q (saved cb) (eta (eta (handler rows k))) vz (rw (v) refl) refl)
+  request n (x ∷ xs) b q cb rows k vf vb v h = let z = queue (items (x ∷ xs)) (items b) in let p = h refl in
+    let vz : is_value (book user) z ≡ true = rw (vf,vb) refl in
+    and_then (book user) (regular user n z q (saved cb) (eta (handler rows k)) vz (rw (v) refl) refl p.0 p.1)
+      (BendMir.RunCall.start user (cond (yields q) 0 n) z q (saved cb) (eta (eta (handler rows k))) vz (rw (v) refl) refl)
+
+  pub restore : (d : Bool) (s rows k : Term) → is_value (book user) s ≡ true → Evaluates (book user)
+      (app once (cond d (eta (eta (handler rows k))) (eta (handler rows k))) s) (app once (prepared rows (eta (callback k))) s)
+  restore false s rows k h = and_then (book user) (unwrap user (handler rows k) s h) (unwrap user (prepared rows (eta (callback k))) s h)
+  restore true s rows k h = and_then (book user) (unwrap user (eta (handler rows k)) s h)
+      (and_then (book user) (unwrap user (handler rows k) s h) (unwrap user (prepared rows (eta (callback k))) s h))
+
+  abbrev pub next : List (Cell user) → ℕ → List (Task user) → List (Task user) → Term → Term
+  next xs n f b k = finish (execute (app once (ref "io.drive") (running n (list user f) (list user b) (table user xs))) (eta (eta (eta k))))
+
+  pub restore_queue : (n : ℕ) (a z : List Term) (rows k t c : Term) → All user a → All user z → is_value (book user) rows ≡ true →
+      ((s : Term) → is_value (book user) s ≡ true → Evaluates (book user) (app once c s) (app once (prepared rows (eta (callback k))) s)) →
+      Evaluates (book user) (app once c (state n a z t))
+        (execute (app once (ref "io.drive") (running (quantum n) (BendMir.Allocation.front n a t) (BendMir.Allocation.back n z t) rows)) (eta (eta (eta k))))
+  restore_queue n a z rows k t c vf vb vr strip = let bk = book user in
+    let u = BendMir.Allocation.front n a t in let v = BendMir.Allocation.back n z t in let s = state n a z t in
+    let va = front_value user n a t vf in let vz = back_value user n z t vb in
+    let vs : is_value bk s ≡ true = rw (value_width bk (core user) (quantum n),va,vz) refl in
+    let y = running (quantum n) u v rows in let vy : is_value bk y ≡ true = rw (value_width bk (core user) (quantum n),next_value user u v va vz,vr) refl in
+    and_then bk (strip s vs) (and_then bk (BendMir.Repark.resume user (quantum n) u v rows (eta (callback k)) va vz vr)
+      (BendMir.DriverTurn.resume user k y vy))
+
+  pub issued : (n : ℕ) (w : Term) (a z : List Term) (rows k : Term) (q : Fields) (cb : Term)
+      → All user a → All user z → is_value (book user) cb ≡ true
+      → Evaluates (book user) (execute (app once (ref "io.drive") (active n w (queue (items a) (items z)) rows)) k)
+          (execute (path a z n q (saved cb)) (eta (handler rows k))) → regular_job a z q
+      → Evaluates (book user) (finish (execute (app once (ref "io.drive") (active n w (queue (items a) (items z)) rows)) k))
+          (message q (reply (remaining a z n q) (queue (items a) (items z)) (saved cb) (cont a z rows k)))
+  issued n w a z rows k q cb vf vb v e standard = let bk = book user in
+    let cb0 = reply (remaining a z n q) (queue (items a) (items z)) (saved cb) (cont a z rows k) in
+    called bk "io.finish" _ refl (another once _ (message q cb0) _ _ refl (rw (list_value user q.bytes) refl)
+      (and_then bk e (request n a z q cb rows k vf vb v standard)) no_more) refl refl (done _)
+
+  pub regular_turn : (input : Inputs) (n : ℕ) (w : Term) (a z : List Term) (rows k : Term) (q : Request) (cb : Term) (model : Reply → Trace)
+      → All user a → All user z → is_value (book user) rows ≡ true → is_value (book user) cb ≡ true
+      → Evaluates (book user) (execute (app once (ref "io.drive") (active n w (queue (items a) (items z)) rows)) k)
+          (execute (path a z n (fields q) (saved cb)) (eta (handler rows k))) → (are_words q && is_supported q.job q) ≡ true → regular_job a z (fields q)
+      → ((r : Reply) (events : List Event) → Replies input q r events → let m = remaining a z n (fields q) in let t = task (saved cb) (boxed r) in
+          let target = (finish (execute (app once (ref "io.drive") (running (quantum m) (BendMir.Allocation.front m a t) (BendMir.Allocation.back m z t) rows)) (eta (eta (eta k))))) in
+          (History user input (finish (execute (app once (ref "io.drive") (active n w (queue (items a) (items z)) rows)) k)) → History user input target) → Implements input (book user) target (model r))
+      → Implements input (book user) (finish (execute (app once (ref "io.drive") (active n w (queue (items a) (items z)) rows)) k)) (perform input q model)
+  regular_turn input n w a z rows k q cb model vf vb vr v e ok standard cont0 = let bk = book user in
+    let m = remaining a z n (fields q) in let c = cont a z rows k in let cb0 = reply m (queue (items a) (items z)) (saved cb) c in
+    let sent = issued n w a z rows k (fields q) cb vf vb v e standard in
+    invoke _ q cb0 ok refl sent
+      (λ r events p. let restored = and_then bk (BendMir.RunCall.after user m a z (saved cb) c r vf vb)
+        (argument bk once (ref "io.finish") refl refl (restore_queue m a z rows k (task (saved cb) (boxed r)) c vf vb vr (λ s. restore (shared_queue a z) s rows k))) in
+        prepend input bk restored (cont0 r events p (λ h. advance (BendMir.ProcessHistory.reply q cb0 r events h ok refl sent p) restored)))
+
+  mod _ (xs : List (Cell user)) (f b : List (Task user)) (k : Term) where
+    pub scheduled : (n : ℕ) (cb c : Term) (r : Reply) → Valid user xs f b →
+        ((s : Term) → is_value (book user) s ≡ true → Evaluates (book user) (app once c s) (app once (prepared (table user xs) (eta (callback k))) s)) →
+        let t = task (saved cb) (boxed r) in Valid user xs (front user n f t) (back user n b t) ×
+          Evaluates (book user) (app once c (state n (list user f) (list user b) t))
+            (execute (app once (ref "io.drive") (running (quantum n) (list user (front user n f t)) (list user (back user n b t)) (table user xs))) (eta (eta (eta k))))
+    scheduled n cb c r h strip = let t = task (saved cb) (boxed r) in let p = resume user xs f b n t h in
+      (p.0,rw (p.1,p.2) (restore_queue n (list user f) (list user b) (table user xs) k t c (valid_list user f) (valid_list user b) (cells user xs) strip))
+
+    pub after : (n : ℕ) (cb c : Term) (r : Reply) → Valid user xs f b →
+        ((s : Term) → is_value (book user) s ≡ true → Evaluates (book user) (app once c s) (app once (prepared (table user xs) (eta (callback k))) s)) →
+        let t = task (saved cb) (boxed r) in Valid user xs (front user n f t) (back user n b t) ×
+          Evaluates (book user) (app once (reply n (queue (items (list user f)) (items (list user b))) (saved cb) c) (reply_term r))
+            (next xs (quantum n) (front user n f t) (back user n b t) k)
+    after n cb c r h strip = let g = scheduled n cb c r h strip in let bk = book user in
+      (g.0,and_then bk (BendMir.RunCall.after user n (list user f) (list user b) (saved cb) c r (valid_list user f) (valid_list user b))
+        (argument bk once (ref "io.finish") refl refl g.1))

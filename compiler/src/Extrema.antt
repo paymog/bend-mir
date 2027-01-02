@@ -1,0 +1,86 @@
+from Prim.Native.Nat use ℕ, min, max, suc, zero, ◌-◌
+from Prim.Native.String use String
+from BendMir.Bend use Book, Term, Evaluates, app, done, many, once, ref, get, efq, lab, lam, prj, mat, tup, var
+from BendMir.Calls use another, called, no_more
+from BendMir.Choice use compared
+from BendMir.LimbCorrect use Gives, linked
+from BendMir.LimbValues use copyable, encode, value, arg
+from BendMir.Naturals use nat_argument, order_term, same_width, succ
+from BendMir.Operators use comparison
+from BendMir.Radix use Represents
+from BendMir.RadixBorrow use compare_cases
+from BendMir.Utf8 use book, core
+from BendMir.Words use width, value_width, data_width
+from std.List use List
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+abbrev pub pred_body : Term
+pred_body = (prj (mat "Zero" (mat "()" (tup once (lab "Zero") (lab "()")) efq) (mat "Succ" (prj (lam once (mat "()" (var 0) efq))) efq)))
+
+abbrev pub max_body : Term
+max_body = (prj (mat "Zero" (mat "()" (lam many (var 0)) efq) (mat "Succ" (prj (lam many (mat "()" (prj (mat "Zero" (mat "()" (tup once (lab "Succ") (tup once (var 0) (lab "()"))) efq) (mat "Succ" (prj (lam many (mat "()" (tup once (lab "Succ") (tup once (app many (app many (ref "Nat.max") (var 1)) (var 0)) (lab "()"))) efq))) efq))) efq))) efq)))
+
+mod _ (user : Book) where
+  pub predecessor : (k : String) (a : ℕ) {x : Term} → get (book user) k ≡ some pred_body → Evaluates (book user) x (width a)
+      → Evaluates (book user) (app once (ref k) x) (width (a - 1))
+  predecessor k zero h x = called (book user) k _ h (nat_argument (book user) (core user) once 0 refl x no_more) refl refl (done _)
+  predecessor k (suc a) h x = called (book user) k _ h (nat_argument (book user) (core user) once (suc a) refl x no_more) refl refl
+      (same_width (book user) (core user) {m = a} omega (done _))
+
+  pub maximum : (a b : ℕ) {x y : Term} → get (book user) "Nat.max" ≡ some max_body → Evaluates (book user) x (width a) → Evaluates (book user) y (width b)
+      → Evaluates (book user) (app many (app many (ref "Nat.max") x) y) (width (max a b))
+  maximum zero b h x y = called (book user) "Nat.max" _ h
+      (another many _ (width zero) _ _ refl (value_width (book user) (core user) zero) x
+        (another many _ (width b) _ _ refl (value_width (book user) (core user) b) y no_more)) refl
+      (rw (data_width b) refl)
+      (rw (data_width b) (same_width (book user) (core user) {m = b} omega (done _)))
+  maximum (suc a) zero h x y = called (book user) "Nat.max" _ h
+      (another many _ (width (suc a)) _ _ refl (value_width (book user) (core user) (suc a)) x
+        (another many _ (width zero) _ _ refl (value_width (book user) (core user) zero) y no_more)) (rw (data_width a) refl)
+      (rw (data_width a) refl)
+      (rw (data_width a) (same_width (book user) (core user) {m = suc a} omega (done _)))
+  maximum (suc a) (suc b) h x y = called (book user) "Nat.max" _ h
+      (another many _ (width (suc a)) _ _ refl (value_width (book user) (core user) (suc a)) x
+        (another many _ (width (suc b)) _ _ refl (value_width (book user) (core user) (suc b)) y no_more)) (rw (data_width a) refl)
+      (rw (data_width a, data_width b) refl)
+      (rw (data_width a, data_width b) (same_width (book user) (core user) {m = suc (max a b)} omega (succ (book user) (core user) (maximum a b h (done _) (done _)))))
+
+
+  abbrev pick : Term → List ℕ → List ℕ → Term
+  pick t xs ys = app once (app once (app once (ref "big.pick") t) (encode xs)) (encode ys)
+
+  select : (a b : ℕ) (t : Term) (xs ys : List ℕ) → Represents xs a → Represents ys b
+      → Evaluates (linked user) t (order_term (comparison a b)) → Gives user (pick t xs ys) (min a b) × Gives user (pick t ys xs) (max a b)
+  select a b t xs ys u v = let bk = linked user in
+    compare_cases a b (λ s. Evaluates bk t (order_term s) → Gives user (pick t xs ys) (min a b) × Gives user (pick t ys xs) (max a b))
+      (λ h p. ((xs,(u.0,omega only (h,u.1)),called bk "big.pick" _ refl (another once _ (order_term "LT") _ _ refl refl p
+          (arg bk xs (done _) (arg bk ys (done _) no_more))) refl refl (done _)),
+        (ys,(v.0,omega only (h,v.1)),called bk "big.pick" _ refl (another once _ (order_term "LT") _ _ refl refl p
+          (arg bk ys (done _) (arg bk xs (done _) no_more))) refl refl (done _))))
+      (λ h p. ((xs,(u.0,omega only (h,u.1)),called bk "big.pick" _ refl (another once _ (order_term "EQ") _ _ refl refl p
+          (arg bk xs (done _) (arg bk ys (done _) no_more))) refl refl (done _)),
+        (ys,(v.0,omega only (h,v.1)),called bk "big.pick" _ refl (another once _ (order_term "EQ") _ _ refl refl p
+          (arg bk ys (done _) (arg bk xs (done _) no_more))) refl refl (done _))))
+      (λ h p. ((ys,(v.0,omega only (h,v.1)),called bk "big.pick" _ refl (another once _ (order_term "GT") _ _ refl refl p
+          (arg bk xs (done _) (arg bk ys (done _) no_more))) refl refl (done _)),
+        (xs,(u.0,omega only (h,u.1)),called bk "big.pick" _ refl (another once _ (order_term "GT") _ _ refl refl p
+          (arg bk ys (done _) (arg bk xs (done _) no_more))) refl refl (done _))))
+
+  pub smaller : (a b : ℕ) {x y : Term} → Gives user x a → Gives user y b
+      → Gives user (app many (app many (ref "big.smaller") x) y) (min a b)
+  smaller a b (xs,u,p) (ys,v,q) = let bk = linked user in
+    let t = app once (app once (ref "big.cmp") (encode xs)) (encode ys) in
+    let r = (select a b t xs ys u v (compared user a b (xs,u,done _) (ys,v,done _))).0 in
+    (r.0,r.1,called bk "big.smaller" _ refl (another many _ (encode xs) _ _ refl (value bk xs) p
+      (another many _ (encode ys) _ _ refl (value bk ys) q no_more)) (rw (copyable xs) refl) (rw (copyable xs,copyable ys) refl)
+      (rw (copyable xs,copyable ys) r.2))
+
+  pub larger : (a b : ℕ) {x y : Term} → Gives user x a → Gives user y b
+      → Gives user (app many (app many (ref "big.larger") x) y) (max a b)
+  larger a b (xs,u,p) (ys,v,q) = let bk = linked user in
+    let t = app once (app once (ref "big.cmp") (encode xs)) (encode ys) in
+    let r = (select a b t xs ys u v (compared user a b (xs,u,done _) (ys,v,done _))).1 in
+    (r.0,r.1,called bk "big.larger" _ refl (another many _ (encode xs) _ _ refl (value bk xs) p
+      (another many _ (encode ys) _ _ refl (value bk ys) q no_more)) (rw (copyable xs) refl) (rw (copyable xs,copyable ys) refl)
+      (rw (copyable xs,copyable ys) r.2))

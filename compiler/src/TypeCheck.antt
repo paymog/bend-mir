@@ -1,0 +1,193 @@
+from Prim.Native.Nat use suc, zero, ℕ
+from Prim.Native.String use String
+from BendMir.Bend use
+    Book, Quantity, Term, all, ann, app, efq, enu, eql, field, get, lab, lam, lett, mat, min, prj, ref, rename, rfl, rwt,
+    sig, substitute, tup, typ, var
+from BendMir.EqualTerms use equal, quantity
+from BendMir.EnumEvidence use erase, local_type, member, remaining, subset
+from BendMir.Parallel use Conv, Pars, inst, stay, trans, across, p_app, parallel
+from BendMir.Reduces use ClosedBook
+from BendMir.Substitution use substitute_var
+from BendMir.Typing use
+    Fits, Typed, annotation, apply, arrows, bind, branch, by_conv, empty, enumeration, equality, function, kinds,
+    label, labels, level, minimum, motive, pack, pair, pair_type, pi_type, project, reference, reflexive, rewrite,
+    through, variable, widen
+from BendMir.WeakHead use whnf
+from native.Bool use eqb
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use refl, subst, ◌≡◌
+
+abbrev pub take : {A B : Type 0} → Option A → (A → Option B) → Option B
+take none _ = none
+take (some h) next = next h
+
+mod _ (book : Book) (closed : ClosedBook book) where
+  abbrev pub join : (n : ℕ) (a b : Term) → Option (Conv book a b)
+  join n a b =
+      let x = whnf book closed n a in
+      let y = whnf book closed n b in
+      take (equal x.0 y.0) λ e. some (y.0, subst (Pars book a) e x.1, y.1)
+
+  abbrev EqRel : Type 0
+  EqRel = (a b : Term) → Option (Conv book a b)
+
+  pub combine : (q : Quantity) {a b x y : Term} → Conv book a b → Conv book x y → Conv book (app q a x) (app q b y)
+  combine q {a = a} {b = b} {x = x} {y = y} (f, l, r) (v, p, t) =
+      (app q f v,
+        trans book (across book (λ h. app q h x) (λ _ _ step. p_app q step (parallel book x)) l)
+          (across book (app q f) (λ _ _ step. p_app q (parallel book f) step) p),
+        trans book (across book (λ h. app q h y) (λ _ _ step. p_app q step (parallel book y)) r)
+          (across book (app q f) (λ _ _ step. p_app q (parallel book f) step) t))
+
+  abbrev congruent : EqRel → EqRel
+  congruent next (app p a x) (app q b y) =
+      take (quantity p q) λ e. take (next a b) λ f. take (next x y) λ v.
+        some (subst (λ i. Conv book (app p a x) (app i b y)) e (combine p f v))
+  congruent _ _ _ = none
+
+  abbrev pub convert_at : ℕ → EqRel
+  convert_at zero _ _ = none
+  convert_at (suc n) a b = elim (equal a b) [
+    | some e ↦ some (b, subst (Pars book a) e (stay a), stay b)
+    | none ↦ elim (congruent (convert_at n) a b) [
+      | some c ↦ some c
+      | none ↦ join n a b
+    ]
+  ]
+
+  abbrev Rel : Type 0
+  Rel = (a b : Term) → Option (Fits book a b)
+
+  abbrev narrower : Rel → Rel
+  narrower next (typ g) (typ h) = some (kinds g h)
+  narrower next (enu ks) (enu js) = take (subset ks js) λ keep. some (labels ks js keep)
+  narrower next (all p a b) (all q c d) =
+      take (quantity p q) λ e. take (next c a) λ l. take (next b d) λ r.
+        some (subst (λ j. Fits book (all p a b) (all j c d)) e (arrows p l r))
+  narrower next a b = take (equal a b) λ e. some (by_conv (b, subst (Pars book a) e (stay a), stay b))
+
+  abbrev pub fits : ℕ → Rel
+  fits zero a b = none
+  fits (suc n) a b = elim (equal a b) [
+    | some e ↦ some (by_conv (b, subst (Pars book a) e (stay a), stay b))
+    | none ↦ elim (congruent (convert_at n) a b) [
+      | some c ↦ some (by_conv c)
+      | none ↦
+      let x = whnf book closed n a in
+      let y = whnf book closed n b in
+      take (narrower (fits n) x.0 y.0) λ h.
+        some (through (by_conv (x.0, x.1, stay _)) (through h (by_conv (y.0, stay _, y.1))))
+    ]
+  ]
+
+  mod _ (types : Book) where
+    abbrev Has : List Term → Term → Type 0
+    Has ctx x = (a : Term) × Typed book types ctx x a
+
+    abbrev Check : Type 0
+    Check = (c : List Term) (x t : Term) → Option (Typed book types c x t)
+
+    abbrev Infer : Type 0
+    Infer = (c : List Term) (x : Term) → Option (Has c x)
+
+    abbrev found : (c : List Term) (k : String) (o : Option Term) → get types k ≡ o → Option (Has c (ref k))
+    found c k none _ = none
+    found c k (some a) h = some (a, subst (Typed book types c (ref k)) (substitute_var a) (reference k a var h))
+
+    abbrev applied : (check : Check) (c : List Term) (q : Quantity) (f x t : Term) →
+        Typed book types c f t → Option (Has c (app q f x))
+    applied check c q f x (all p a b) h = take (quantity p q) λ e. take (check c x a) λ v.
+        some (inst b x, apply q (subst (λ i. Typed book types c f (all i a b)) e h) v)
+    applied _ _ _ _ _ _ _ = none
+
+    abbrev infer_at : ℕ → Infer → Check → Infer
+    infer_at n infer check c (var i) = take (local_type c i) λ r. some (r.0, variable r.1)
+    infer_at n infer check c (ref k) = found c k (get types k) refl
+    infer_at n infer check c (ann x a) = take (check c x a) λ h. some (a, annotation h)
+    infer_at n infer check c (app q f x) = take (infer c f) λ h.
+        let v = whnf book closed n h.0 in
+        applied check c q f x v.0 (widen h.1 (by_conv (v.0, v.1, stay _)))
+    infer_at n infer check c (typ g) = some (_, level g)
+    infer_at n infer check c (min a b) = take (check c a BendMir.Typing.qs) λ x. take (check c b BendMir.Typing.qs) λ y. some (_, minimum x y)
+    infer_at n infer check c (all q a b) = some (_, pi_type q a b)
+    infer_at n infer check c (enu ks) = some (_, enumeration ks)
+    infer_at n infer check c (eql a b t) = some (_, equality a b t)
+    infer_at _ _ _ _ _ = none
+
+    abbrev project_at : Check → (c : List Term) (h : Term) (q : Quantity) (a b : Term) →
+        Option (Typed book types c (prj h) (all q a b))
+    project_at check c h q (sig r x y) b =
+        take (check c h (all (field r q) x (all q y (substitute (pack r) b)))) λ w.
+          some (project q r b w)
+    project_at _ _ _ _ _ _ = none
+
+    abbrev match_at : Check → (c : List Term) (k : String) (h m : Term) (q : Quantity) (a b : Term) →
+        Option (Typed book types c (mat k h m) (all q a b))
+    match_at check c k h m q (enu ks) b =
+        take (check c h (inst b (lab k))) λ v.
+        take (check c m (all q (enu (erase k ks)) b)) λ rest.
+          some (branch q k ks (erase k ks) b (remaining k ks) v rest)
+    match_at _ _ _ _ _ _ _ _ = none
+
+    abbrev empty_at : (c : List Term) (q : Quantity) (a b : Term) → Option (Typed book types c efq (all q a b))
+    empty_at c q (enu []) b = some (empty q b)
+    empty_at _ _ _ _ = none
+
+    abbrev split_at : (n : ℕ) (c : List Term) (x : Term) (q : Quantity) (a b : Term) →
+        ((t : Term) → Option (Typed book types c x (all q t b))) → Option (Typed book types c x (all q a b))
+    split_at n c x q a b next =
+        let t = whnf book closed n a in
+        take (next t.0) λ h. some (widen h (arrows q (by_conv (t.0, t.1, stay _)) (by_conv (b, stay _, stay _))))
+
+    abbrev rewrite_at : ℕ → Check → (c : List Term) (e p f t a : Term) → Typed book types c e a →
+        Option (Typed book types c (rwt e p f) t)
+    rewrite_at n check c e p f t (eql a b u) h =
+        take (fits n (motive p b e) t) λ w. take (check c f (motive p a rfl)) λ body.
+          some (rewrite p h w body)
+    rewrite_at _ _ _ _ _ _ _ _ _ = none
+
+    abbrev intro : ℕ → Infer → Check → Check
+    intro n infer check c (lam p f) (all q a b) = take (check (a ∷ c) f b) λ h. some (function p q h)
+    intro n infer check c (sig q a b) (typ g) = some (pair_type q a b g)
+    intro n infer check c (tup p x y) (sig q a b) =
+        take (quantity p q) λ e. take (check c x a) λ h. take (check c y (inst b x)) λ w.
+          some (subst (λ i. Typed book types c (tup p x y) (sig i a b)) e (pair p h w))
+    intro n infer check c (lab k) (enu ks) = take (member k ks) λ m. some (label k ks m)
+    intro n infer check c (prj h) (all q a b) = split_at n c (prj h) q a b (λ t. project_at check c h q t b)
+    intro n infer check c (mat k h m) (all q a b) = split_at n c (mat k h m) q a b (λ t. match_at check c k h m q t b)
+    intro n infer check c efq (all q a b) = split_at n c efq q a b (λ t. empty_at c q t b)
+    intro n infer check c rfl (eql a b t) = take (join n a b) λ e. some (reflexive t e)
+    intro n infer check c x t = none
+
+    abbrev specialized : ℕ → Infer → Check → Check
+    specialized n infer check c (app q f (var i)) t =
+        take (local_type c i) λ x.
+        let p = rename (λ j. cond (eqb j i) zero (suc j)) t in
+        take (check c f (all q x.0 p)) λ h.
+        take (equal (inst p (var i)) t) λ e.
+          some (subst (Typed book types c (app q f (var i))) e (apply q h (variable x.1)))
+    specialized n infer check c x t =
+        let a = whnf book closed n t in
+        take (intro n infer check c x a.0) λ h. some (widen h (by_conv (a.0, stay _, a.1)))
+
+    abbrev check_at : ℕ → Infer → Check → Check
+    check_at n infer check c (lett q v f) t = take (infer c v) λ h.
+        take (check c (inst f v) t) λ b. some (bind q f h.1 b)
+    check_at n infer check c (rwt e p f) t = take (infer c e) λ h.
+        let a = whnf book closed n h.0 in
+        rewrite_at n check c e p f t a.0 (widen h.1 (by_conv (a.0, a.1, stay _)))
+    check_at n infer check c x t = elim (infer c x) [
+      | some h ↦ take (fits n h.0 t) λ w. some (widen h.1 w)
+      | none ↦ specialized n infer check c x t
+    ]
+
+    abbrev mutual
+      pub infer : ℕ → Infer
+      infer zero _ _ = none
+      infer (suc n) c x = infer_at n (infer n) (check n) c x
+
+      pub check : ℕ → Check
+      check zero _ _ _ = none
+      check (suc n) c x t = check_at n (infer n) (check n) c x t

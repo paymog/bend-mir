@@ -1,0 +1,40 @@
+from Prim.Native.Nat use ℕ
+from BendMir.Behaves use Reply, list_term, reply_term, unit
+from BendMir.Bend use Book, Term, app, enu, erased, lab, once, ref, sig, var
+from BendMir.Numbers use u32_term
+from BendMir.Parallel use Conv
+from BendMir.Preservation use reverse
+from BendMir.Typing use Typed, by_conv, here, label, pair, there, widen
+from std.List use List, [], ◌∷◌
+
+abbrev pub bytes : Term
+bytes = app erased (app erased (ref "List") (lab "Q2")) (ref "U32")
+
+abbrev pub arms : Term
+arms = app erased (app erased (ref "List.arms") (lab "Q2")) (ref "U32")
+
+abbrev one : Term
+one = enu [ "()" ]
+
+abbrev pub Layout : Book → Type 0
+Layout book =
+    Conv book (ref "io.Raw") (sig once (ref "U32") (sig once (ref "U32") bytes)) ×
+    Conv book bytes (sig once (enu [ "Nil", "Con" ]) (app once arms (var 0))) ×
+    Conv book (app once arms (lab "Nil")) one ×
+    Conv book (app once arms (lab "Con")) (sig once (ref "U32") (sig once bytes one))
+
+mod _ (book types : Book) (layout : Layout book) (number : (n : ℕ) → Typed book types [] (u32_term n) (ref "U32")) where
+  terminal : Typed book types [] unit one
+  terminal = label "()" _ (here _ _)
+
+  list : (xs : List ℕ) → Typed book types [] (list_term xs) bytes
+  list [] = widen (pair once {b = app once arms (var 0)} (label "Nil" [ "Nil", "Con" ] (here _ _))
+      (widen terminal (by_conv (reverse book layout.2)))) (by_conv (reverse book layout.1))
+  list (n ∷ xs) =
+      let body = pair once {b = sig once bytes one} (number n) (pair once {b = one} (list xs) terminal) in
+      widen (pair once {b = app once arms (var 0)} (label "Con" [ "Nil", "Con" ] (there _ (here _ _)))
+        (widen body (by_conv (reverse book layout.3)))) (by_conv (reverse book layout.1))
+
+  pub reply : (r : Reply) → Typed book types [] (reply_term r) (ref "io.Raw")
+  reply r = widen (pair once {b = sig once (ref "U32") bytes} (number r.error)
+      (pair once {b = bytes} (number r.value) (list r.bytes))) (by_conv (reverse book layout.0))

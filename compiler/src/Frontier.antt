@@ -1,0 +1,72 @@
+from BendMir.Arrival use All
+from BendMir.Behaves use Request, Reply, Replies, request_term, reply_term, are_words, is_supported
+from BendMir.Bend use Term, Book, Evaluates, app, once, is_value, ref, get
+from BendMir.Calls use both
+from BendMir.Determined use result_unique, suffix
+from BendMir.ProcessHistory use History, initial, advance, reply
+from BendMir.Progress use progress, Boundary, terminal, exchange, multiple
+from BendMir.Replay use Execution
+from BendMir.Segment use Plan, Segment, reached, issue
+from BendMir.Semantics use invoke, end
+from BendMir.Source use Runtime
+from BendMir.Utf8 use book, list_value
+from RattleDenotation.Platform use Event
+from RattleLinuxInputs.Inputs use Inputs
+from std.Bool use true, ◌&&◌, false≢true
+from std.List use List, [], ◌∷◌
+from std.Option use some, none, Option
+from std.Path use ◌≡◌, ◌∙◌, refl, subst, ap, sym
+
+mod _ (user : Book) (input : Inputs) where
+  mod _ (rt : Runtime (book user)) (run0 : Execution user input) where
+    resume : {x : Term} {s : Plan} → History user input x → All user s → Segment user input x s → Boundary user input x
+    resume h a (reached e p) = BendMir.Progress.prepend user input e (progress user input rt run0 (advance h e) (a p))
+    resume h a (issue x q cb ok v e next) = multiple q _ (a,issue x q cb ok v e next)
+
+    mod _ (x : Term) (j : Request) (k : Term) (r : Reply) (es : List Event) (words : are_words j ≡ true)
+        (live : is_value (book user) k ≡ true) (p : Evaluates (book user) x (request_term j k)) (answer : Replies input j r es)
+        (hist : History user input (app once k (reply_term r))) where
+      abbrev Result : Type 1
+      Result = Boundary user input (app once k (reply_term r))
+
+      match_reply : (q : Request) (cb : Term) → (are_words q && is_supported q.job q) ≡ true → is_value (book user) cb ≡ true →
+          Evaluates (book user) x (request_term q cb) →
+          (Replies input q r es → History user input (app once cb (reply_term r)) → Boundary user input (app once cb (reply_term r))) → Result
+      match_reply q cb ok v e cont = let eq = result_unique (book user) e (rw (list_value user q.bytes,v) refl) p (rw (list_value user j.bytes,live) refl) in
+        let g = BendMir.RequestIdentity.same q j cb k (both _ _ ok).0 words eq in
+        subst (λ f. Boundary user input (app once f (reply_term r))) g.1
+          (cont (subst (λ job. Replies input job r es) (sym g.0) answer) (subst (λ f. History user input (app once f (reply_term r))) (sym g.1) hist))
+
+      consume : Boundary user input x → Result
+      consume (exchange q cb ok v e rest) = match_reply q cb ok v e (λ a h. progress user input rt run0 h (rest r es a))
+      consume (terminal _ _ (end _ _ _ e)) = absurd (false≢true (ap BendMir.Replay.linux
+        (result_unique (book user) e refl p (rw (list_value user j.bytes,live) refl))))
+      consume (terminal _ t (invoke _ q cb ok v e rest)) = match_reply q cb ok v e (λ a _. terminal _ (BendMir.Shutdown.step q cb r es t ok v e a) (rest r es a))
+      consume (multiple q next (all,issue _ _ cb ok v e rest)) = match_reply q cb ok v e (λ a h. resume h (all r) (rest r es a))
+
+    residual : {x y : Term} → Evaluates (book user) x y → Boundary user input x → Boundary user input y
+    residual e (terminal _ t (end _ m small p)) = (terminal _ (BendMir.Shutdown.advance t e) (end _ m small (suffix (book user) e p refl)))
+    residual e (terminal _ t (invoke _ q cb ok v p next)) = (terminal _ (BendMir.Shutdown.advance t e)
+      (invoke _ q cb ok v (suffix (book user) e p (rw (list_value user q.bytes,v) refl)) next))
+    residual e (exchange q cb ok v p rest) =
+      (exchange q cb ok v (suffix (book user) e p (rw (list_value user q.bytes,v) refl)) rest)
+    residual e (multiple q next (a,issue _ _ cb ok v p rest)) =
+      (multiple q next (a,issue _ q cb ok v (suffix (book user) e p (rw (list_value user q.bytes,v) refl)) rest))
+
+    pub cover : get (book user) "io.start" ≡ some BendMir.Drain.start → {x : Term} → History user input x → Boundary user input x
+    cover root initial = progress user input rt run0 initial ([],[ BendMir.Ownership.runnable user BendMir.Drain.main ],[],63,BendMir.Print.eta (ref "io.emit"),BendMir.Prefix.begin user root)
+    cover root (advance h e) = residual e (cover root h)
+    cover root (reply q cb r es h ok v e p) = consume _ q cb r es (both _ _ ok).0 v e p
+      (reply q cb r es h ok v e p) (cover root h)
+
+    pub data Coverage (types : Book) : Type 1 where
+      direct : get types "io.schedule" ≡ none → Coverage types
+      scheduled : (signature : Term) → get types "io.schedule" ≡ some signature →
+        ((x : Term) → History user input x → Boundary user input x) → Coverage types
+
+    pub checked : (types : Book) → BendMir.Slots.Entry user types → Coverage types
+    checked types e = decide (get types "io.schedule") refl
+      where
+        decide : (o : Option Term) → get types "io.schedule" ≡ o → Coverage types
+        decide none eq = direct eq
+        decide (some t) eq = scheduled t eq (λ _ h. cover (e ∙ ap (BendMir.Slots.expected user) eq) h)

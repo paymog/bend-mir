@@ -1,0 +1,125 @@
+from BendMir.Behaves use list_term
+from BendMir.Bend use Book, Evaluates, Term, app, done, many, once, ref
+from BendMir.Calls use another, called, no_more
+from BendMir.TimerScan use Alarm, Task, tasks, cut, time, scan, call, run, two, values, hit, insert
+from BendMir.Utf8 use book, core
+from BendMir.Words use bit, width, value_width, data_width
+from std.Bool use Bool, true, false, cond
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use refl, ◌≡◌, ap, ◌∙◌
+
+mod _ (user : Book) where
+  abbrev pub queue : List (Task user) → List (Task user) → Term
+  queue f b = two "DriverQueue" (tasks user f) (tasks user b)
+
+  abbrev pub result : Alarm → List (Task user) → List (Task user) → List (Task user) × List (Task user)
+  result a f b = let r = scan user a true f false in (r.1, std.Bool.cond r.0 b (scan user a false b false).1)
+
+  back : (a : Alarm) (f b : List (Task user)) → Evaluates (book user)
+      (app once (app once (ref "io.cut__back") (tasks user f)) (call user a false b (bit false))) (queue f (scan user a false b false).1)
+  back a f b = called (book user) "io.cut__back" _ refl (another once _ (tasks user f) _ _ refl (values user f) (done _)
+      (another once _ (cut user (scan user a false b false)) _ _ refl (rw (values user (scan user a false b false).1) refl)
+        (run user a false b false (done _)) no_more)) refl refl (done _)
+
+  front : (a : Alarm) (r : std.Bool.Bool × List (Task user)) (b : List (Task user)) {x : Term}
+      → Evaluates (book user) x (cut user r) → Evaluates (book user)
+        (app once (app once (app once (app once (ref "io.cut__front") x) (tasks user b)) (width a.id)) (time a))
+        (queue r.1 (std.Bool.cond r.0 b (scan user a false b false).1))
+  front a (true,f) b p = called (book user) "io.cut__front" _ refl
+      (another once _ (cut user (true,f)) _ _ refl (rw (values user f) refl) p
+        (another once _ (tasks user b) _ _ refl (values user b) (done _)
+          (another once _ (width a.id) _ _ refl (value_width (book user) (core user) a.id) (done _)
+            (another once _ (time a) _ _ refl refl (done _) no_more)))) refl refl (done _)
+  front a (false,f) b p = called (book user) "io.cut__front" _ refl
+      (another once _ (cut user (false,f)) _ _ refl (rw (values user f) refl) p
+        (another once _ (tasks user b) _ _ refl (values user b) (done _)
+          (another once _ (width a.id) _ _ refl (value_width (book user) (core user) a.id) (done _)
+            (another once _ (time a) _ _ refl refl (done _) no_more)))) refl refl (back a f b)
+
+  abbrev pub cancel : Alarm → List (Task user) → List (Task user) → Term
+  cancel a f b = app once (app many (app once (ref "io.cancel") (queue f b)) (width a.id)) (time a)
+
+  pub execute : (a : Alarm) (f b : List (Task user)) → Evaluates (book user) (cancel a f b)
+      (queue (result a f b).0 (result a f b).1)
+  execute a f b = called (book user) "io.cancel" _ refl
+      (another once _ (queue f b) _ _ refl (rw (values user f, values user b) refl) (done _)
+        (another many _ (width a.id) _ _ refl (value_width (book user) (core user) a.id) (done _)
+          (another once _ (time a) _ _ refl refl (done _) no_more))) (rw (data_width a.id) refl) (rw (data_width a.id) refl)
+      (rw (data_width a.id) (front a (scan user a true f false) b (run user a true f false (done _))))
+
+  pub untimed : (id : Prim.Native.Nat.ℕ) (f b : List (Task user)) → Evaluates (book user)
+      (app once (app many (app once (ref "io.cancel") (queue f b)) (width id)) (list_term [])) (queue f b)
+  untimed id f b = called (book user) "io.cancel" _ refl
+      (another once _ (queue f b) _ _ refl (rw (values user f, values user b) refl) (done _)
+        (another many _ (width id) _ _ refl (value_width (book user) (core user) id) (done _)
+          (another once _ (list_term []) _ _ refl refl (done _) no_more))) (rw (data_width id) refl) (rw (data_width id) refl)
+      (rw (data_width id) (done _))
+
+  abbrev pub reverse : List (Task user) → List (Task user)
+  reverse [] = []
+  reverse (x ∷ xs) = reverse xs ++ [ x ]
+
+  abbrev pub order : List (Task user) → List (Task user) → List (Task user)
+  order f b = f ++ reverse b
+
+  abbrev Row : Type 0
+  Row = Bool × List (Task user)
+
+  abbrev keep : Task user → Row → Row
+  keep x r = (r.0, x ∷ r.1)
+
+  abbrev pub erase : Alarm → List (Task user) → Row
+  erase a [] = (false, [])
+  erase a (x ∷ xs) = cond (hit user a x) (true, xs) (keep x (erase a xs))
+
+  stopped : (a : Alarm) (xs : List (Task user)) → scan user a true xs true ≡ (false,xs)
+  stopped a [] = refl
+  stopped a (x ∷ xs) = refl
+
+  forward : (a : Alarm) (xs : List (Task user)) → scan user a true xs false ≡ erase a xs
+  forward a [] = refl
+  forward a (x ∷ xs) = by (hit user a x) (forward a xs)
+    where
+      by : (b : Bool) → scan user a true xs false ≡ erase a xs
+          → insert user x b (scan user a true xs b) ≡ cond b (true,xs) (keep x (erase a xs))
+      by true _ = rw (stopped a xs) refl
+      by false e = rw (e) refl
+
+  abbrev combine : Alarm → Row → List (Task user) → Row
+  combine a (true,xs) ys = (true,xs ++ ys)
+  combine a (false,xs) ys = ((erase a ys).0, xs ++ (erase a ys).1)
+
+  append : (a : Alarm) (xs ys : List (Task user)) → erase a (xs ++ ys) ≡ combine a (erase a xs) ys
+  append a [] ys = refl
+  append a (x ∷ xs) ys = by (hit user a x) (erase a xs) (append a xs ys)
+    where
+      by : (b : Bool) (r : Row) → erase a (xs ++ ys) ≡ combine a r ys
+          → cond b (true,xs ++ ys) (keep x (erase a (xs ++ ys))) ≡ combine a (cond b (true,xs) (keep x r)) ys
+      by true _ _ = refl
+      by false (true,_) e = rw (e) refl
+      by false (false,_) e = rw (e) refl
+
+  abbrev rev : Row → Row
+  rev r = (r.0, reverse r.1)
+
+  right : (xs : List (Task user)) → xs ++ [] ≡ xs
+  right [] = refl
+  right (x ∷ xs) = rw (right xs) refl
+
+  backward : (a : Alarm) (xs : List (Task user)) → erase a (reverse xs) ≡ rev (scan user a false xs false)
+  backward a [] = refl
+  backward a (x ∷ xs) = append a (reverse xs) [ x ] ∙ ap (λ r. combine a r [ x ]) (backward a xs)
+      ∙ by (scan user a false xs false) (hit user a x) refl
+    where
+      by : (r : Row) (b : Bool) → (hit user a x ≡ b) → combine a (rev r) [ x ] ≡ rev (insert user x (hit user a x) r)
+      by (true,ys) true e = rw (e) refl
+      by (true,ys) false e = rw (e) refl
+      by (false,ys) true e = rw (e, right (reverse ys)) refl
+      by (false,ys) false e = rw (e) refl
+
+  pub fifo : (a : Alarm) (f b : List (Task user)) → (erase a (order f b)).1 ≡ order (result a f b).0 (result a f b).1
+  fifo a f b = rw (append a f (reverse b), forward a f) (by (erase a f))
+    where
+      by : (r : Row) → (combine a r (reverse b)).1 ≡ order r.1 (cond r.0 b (scan user a false b false).1)
+      by (true,xs) = refl
+      by (false,xs) = rw (backward a b) refl

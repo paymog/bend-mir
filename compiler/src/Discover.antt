@@ -1,0 +1,55 @@
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from BendMir.Bend use Argument, Book, Term, Evaluates, erased, once, is_value, prj
+from BendMir.CheckHandle use Site, site
+from BendMir.EqualTerms use equal
+from BendMir.Evaluator use headed, when
+from BendMir.Focus use search
+from BendMir.HandleCall use Call, put, get, close, try_put, try_get
+from BendMir.Operators use a_u32
+from BendMir.Origins use Kind
+from BendMir.Recognize use amount
+from BendMir.Reduces use ClosedBook
+from BendMir.Sites use decoder
+from BendMir.TypeCheck use take
+from BendMir.Utf8 use book
+from std.Bool use true
+from std.List use List, [], ◌∷◌
+from std.Option use Option, some, none
+from std.Path use ◌≡◌
+
+mod _ (user original types : Book) (ctx : List Term) (xs : List Kind) (s : ℕ → Term) (t : Term) where
+  abbrev pub Checked : Term → Type 0
+  Checked call = (label : String) × (a x cb : Term) × Site original types user ctx xs s t a x label ×
+    Call user label a cb x call × (is_value (book user) cb ≡ true)
+
+  abbrev pub Found : Term → Type 0
+  Found start = (call : Term) × Evaluates (book user) start call × Checked call
+
+  mod _ (closed : ClosedBook original) (safe : ClosedBook (book user)) (full : Book) (c : ClosedBook full) (n : ℕ) (close_tag : String) where
+    abbrev accept : (label : String) (call a x cb actual : Term) → Call user label a cb x actual → Option (Checked call)
+    accept label call a x cb actual op = take (equal call actual) λ eq. when (is_value (book user) cb) λ v.
+      take (site original types user ctx xs s closed safe n t a x label) λ p. some (label,a,x,cb,p,rw (eq) op,v)
+
+    abbrev recognize : (call : Term) → List Argument → Option (Checked call)
+    recognize call [ (erased,a),(once,x),(erased,_),(once,k) ] =
+      accept close_tag call a x k _ close
+    recognize call [ (erased,a),(once,prj arms),(once,x),(erased,_),(once,k) ] =
+      take (decoder full c n a arms) λ m.
+        accept m.0 call a x k _ (get arms m.2 m.1)
+    recognize call [ (erased,a),(once,_),(once,prj arms),(once,x),(once,item),(erased,_),(once,k) ] =
+      take (decoder full c n a arms) λ m.
+        when (is_value (book user) item) λ vi. accept m.0 call a x k _ (put arms item m.2 m.1 vi)
+    recognize call [ (erased,a),(once,prj arms),(once,x),(once,ms),(erased,_),(once,k) ] =
+      take (decoder full c n a arms) λ m.
+        accept m.0 call a x k _ (try_get arms (amount a_u32 ms) m.2 m.1)
+    recognize call [ (erased,a),(once,_),(once,prj arms),(once,x),(once,item),(once,ms),(erased,_),(once,k) ] =
+      take (decoder full c n a arms) λ m.
+        when (is_value (book user) item) λ vi. accept m.0 call a x k _ (try_put arms item (amount a_u32 ms) m.2 m.1 vi)
+    recognize _ _ = none
+
+    abbrev inspect : (call : Term) → Option (Checked call)
+    inspect call = take (headed (book user) call []) λ h. recognize call h.1
+
+    abbrev pub discover : (start : Term) → Option (Found start)
+    discover start = search (book user) Checked inspect n start

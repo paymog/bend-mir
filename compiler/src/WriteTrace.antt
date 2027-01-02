@@ -1,0 +1,94 @@
+from Prim.Native.Nat use ℕ, ◌<◌
+from BendMir.Behaves use Reply, Replies, reply_term, request_term
+from BendMir.Bend use Book, Evaluates, Term, app, done, is_value, lab, once, ref, tup
+from BendMir.Calls use and_then, another, argument, called, no_more
+from BendMir.Diagnostic use lost
+from BendMir.ShortWrite use failure
+from BendMir.Output use bounded, delivered, write_exact
+from BendMir.Print use callback, eta, output, execute, print, print_err, write
+from BendMir.Registers use modulus
+from BendMir.Semantics use Trace, Implements, invoke, prepend
+from BendMir.Utf8 use book, list_value
+from BendMir.Utf8Text use Valid, Words, bytes, text, valid_bytes
+from BendMir.Words use unit
+from BendMir.WriteReply use finish, reply_to, resume, unbox, unwrap
+from RattleDenotation.Platform use Event
+from RattleLinuxInputs.Inputs use Inputs
+from native.Bool use eqb, ltb-eq-true_iff
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use refl, ◌∙◌, ◌≡◌
+
+pub exact : (input : Inputs) (fd : ℕ) (xs tail : List ℕ) {r : Reply} {events : List Event}
+    → Valid tail → Replies input (output fd (bytes xs tail)) r events
+    → (missing : List ℕ) × (delivered events ++ missing ≡ bytes xs tail) × (r.error ≡ 0 → missing ≡ [])
+exact input fd xs tail h p = let w = write_exact input p refl in
+    (w.0, w.1 ∙ (valid_bytes xs tail h).1, w.2)
+
+abbrev pub token : Term
+token = tup once (lab "Unit") unit
+
+abbrev pub result : Term → Bool → Term
+result k good = cond good (finish (app once k token)) (finish (execute (ref "io.lost") (eta (eta (eta (eta (eta (eta k))))))))
+
+abbrev pub continue : Inputs → Bool → Trace → Trace
+continue _ true next = next
+continue input false _ = lost input
+
+abbrev pub output_trace : Inputs → ℕ → List ℕ → Trace → Trace
+output_trace input fd xs next = BendMir.Semantics.perform input (output fd xs) (λ r. continue input (eqb r.error 0) next)
+
+mod _ (user : Book) where
+  pub forward : (fd : ℕ) (xs : List ℕ) (k : Term) {t : Term}
+      → Evaluates (book user) t (request_term (output fd xs) (callback (eta k)))
+      → Evaluates (book user) (finish t) (request_term (output fd xs) (callback (eta k)))
+  forward fd xs k p = called (book user) "io.finish" _ refl
+      (another once _ (request_term (output fd xs) (callback (eta k))) _ _ refl (rw (list_value user xs) refl) p no_more) refl refl (done _)
+
+  pub answer : (k : Term) (r : Reply) → r.error < modulus
+      → Evaluates (book user) (app once (callback (eta k)) (reply_term r)) (result k (eqb r.error 0))
+  answer k r h = and_then (book user) (unbox user r (eta k))
+      (and_then (book user) (argument (book user) once (ref "io.finish") refl refl (resume user r (eta k) h))
+        (complete (eqb r.error 0)))
+    where
+      complete : (b : Bool) → Evaluates (book user) (finish (reply_to (eta (eta (eta (eta k)))) b)) (result k b)
+      complete true = argument (book user) once (ref "io.finish") refl refl (and_then (book user) (unwrap user (eta (eta (eta k)))) (and_then (book user) (unwrap user (eta (eta k)))
+          (and_then (book user) (unwrap user (eta k)) (unwrap user k))))
+      complete false = done _
+
+  mod _ (input : Inputs) where
+    pub at_request : (fd : ℕ) (xs : List ℕ) (k : Term) {t : Term} {s : Trace} → fd < modulus → Valid xs
+        → Evaluates (book user) t (request_term (output fd xs) (callback (eta k)))
+        → Implements input (book user) (finish (app once k token)) s
+        → Implements input (book user) t (output_trace input fd xs s)
+    at_request fd xs k {t} {s} h v p next = invoke _ (output fd xs) (callback (eta k))
+        (rw ((ltb-eq-true_iff fd modulus).1 h, v.0) refl) refl p
+        (λ r events reply. prepend input (book user) (answer k r (bounded input reply refl)) (go (eqb r.error 0)))
+      where
+        go : (b : Bool) → Implements input (book user) (result k b) (continue input b s)
+        go true = next
+        go false = failure user input (eta (eta (eta (eta (eta (eta k)))))) refl
+
+    pub perform : (fd : ℕ) (xs : List ℕ) (k : Term) {t : Term} {s : Trace} → fd < modulus → Valid xs
+        → Evaluates (book user) t (request_term (output fd xs) (callback (eta k)))
+        → Implements input (book user) (finish (app once k token)) s
+        → Implements input (book user) (finish t) (output_trace input fd xs s)
+    perform fd xs k h v p = at_request fd xs k h v (forward fd xs k p)
+
+    pub stdout : (xs : List ℕ) (k : Term) {x : Term} {s : Trace} → Words xs → is_value (book user) k ≡ true
+        → Evaluates (book user) x (text xs) → Implements input (book user) (finish (app once k token)) s
+        → Implements input (book user) (finish (execute (app once (ref "IO.print") x) k)) (output_trace input 1 (bytes xs [ 10 ]) s)
+    stdout xs k h v x next = perform 1 (bytes xs [ 10 ]) k omega (valid_bytes xs [ 10 ] (refl,refl))
+        (print user xs k h v x) next
+
+    pub raw : (xs : List ℕ) (k : Term) {x : Term} {s : Trace} → Words xs → is_value (book user) k ≡ true
+        → Evaluates (book user) x (text xs) → Implements input (book user) (finish (app once k token)) s
+        → Implements input (book user) (finish (execute (app once (ref "IO.write") x) k)) (output_trace input 1 (bytes xs []) s)
+    raw xs k h v x next = perform 1 (bytes xs []) k omega (valid_bytes xs [] (refl,refl))
+        (write user xs k h v x) next
+
+    pub stderr : (xs : List ℕ) (k : Term) {x : Term} {s : Trace} → Words xs → is_value (book user) k ≡ true
+        → Evaluates (book user) x (text xs) → Implements input (book user) (finish (app once k token)) s
+        → Implements input (book user) (finish (execute (app once (ref "IO.print__err") x) k)) (output_trace input 2 (bytes xs [ 10 ]) s)
+    stderr xs k h v x next = perform 2 (bytes xs [ 10 ]) k omega (valid_bytes xs [ 10 ] (refl,refl))
+        (print_err user xs k h v x) next

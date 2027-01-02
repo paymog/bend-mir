@@ -1,0 +1,59 @@
+from Prim.Native.String use String
+from BendMir.Bend use Book, Evaluates, Term, app, applies, bound, done, erased, hits, in_function, is_value, lab, lam, mat, misses, once, prj, ref, same, splits, step, tup, under, var
+from BendMir.Calls use and_then, another, both, called, function, no_more, unused
+from BendMir.Encoded use same_itself
+from BendMir.Expiry use one
+from BendMir.Operators use same_is
+from BendMir.Parallel use Closed
+from BendMir.Print use execute
+from BendMir.TimerScan use cancel
+from BendMir.Utf8 use book
+from BendMir.Words use unit
+from std.Bool use Bool, true, false, false≢true, ◌&&◌
+from std.List use [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+abbrev pub pack : String → Term
+pack tag = lam once (one tag (var 0))
+
+abbrev pub accepts : String → Term → Bool
+accepts tag (tup once (lab k) (tup once _ (lab end))) = same k tag && same end "()"
+accepts _ _ = false
+
+abbrev pub take : Term → Term
+take a = prj (lam once (lam once (app once (app erased (ref "IO.pure") a) (var 1))))
+
+pub data Selects (tag : String) (a : Term) : Term → Type 0 where
+  here : (rest : Term) → Selects tag a (mat tag (take a) rest)
+  skip : (k : String) (branch rest : Term) → same tag k ≡ false → Selects tag a rest → Selects tag a (mat k branch rest)
+
+mod _ (user : Book) where
+  pub encode : (tag : String) (x : Term) → is_value (book user) x ≡ true
+      → Evaluates (book user) (app once (pack tag) x) (one tag x) × (accepts tag (one tag x) ≡ true)
+  encode tag x v = (step _ _ _ (applies once once _ _ v refl) (done _),rw (same_itself tag) refl)
+
+  select : (tag : String) (a : Term) {arms : Term} → Selects tag a arms
+      → Evaluates (book user) (app once arms (lab tag)) (take a)
+  select tag a (here rest) = step _ _ _ (hits once tag tag (take a) rest refl (same_itself tag)) (done _)
+  select tag a (skip k branch rest h p) = step _ _ _ (misses once tag k branch rest refl h) (select tag a p)
+
+  pub decode : (tag : String) (a arms x k : Term) → Selects tag a arms → Closed a → is_value (book user) x ≡ true → is_value (book user) k ≡ true
+      → Evaluates (book user) (execute (app once (prj arms) (one tag x)) k) (app once k x)
+  decode tag a arms x k sel c v h = let bk = book user in
+    and_then bk (function bk once k (function bk erased (ref "Unit")
+      (step _ _ _ (splits once once arms (lab tag) (tup once x unit) refl (rw (v) refl))
+        (and_then bk (function bk once (tup once x unit) (select tag a sel))
+          (step _ _ _ (splits once once _ x unit refl (rw (v) refl))
+            (step _ _ _ (in_function once _ _ _ (applies once once _ _ v refl))
+              (rw (c (under (bound [ x ]))) (step _ _ _ (applies once once _ _ refl refl)
+                (rw (c (bound [ unit ]),cancel user unit x) (done _))))))))))
+      (called bk "IO.pure" _ refl (unused a _ _ (another once _ x _ _ refl v (done _)
+        (unused (ref "Unit") _ _ (another once _ k _ _ refl h (done _) no_more)))) refl refl (done _))
+
+  pub payload : (tag : String) (packet : Term) → is_value (book user) packet ≡ true → accepts tag packet ≡ true
+      → (x : Term) × (packet ≡ one tag x) × (is_value (book user) x ≡ true)
+  payload tag (tup once (lab j) (tup once x (lab end))) v p =
+    let eq = both (same j tag) (same end "()") p in
+    (x,rw (same_is j tag eq.0,same_is end "()" eq.1) refl,
+      (both (is_value (book user) x) true (both true (is_value (book user) x && true) v).1).0)
+  payload _ _ _ p = absurd (false≢true p)

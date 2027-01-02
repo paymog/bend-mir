@@ -1,0 +1,151 @@
+from Prim.Native.Nat use ℕ, suc, zero, ◌-◌, ◌<◌
+from Prim.Native.String use String
+from BendMir.Allocation use quantum
+from BendMir.Behaves use exit_term
+from BendMir.Bend use tup, Book, Term, Evaluates, app, ref, once, var
+from BendMir.Calls use and_then
+from BendMir.Discover use Found, discover
+from BendMir.EqualTerms use equal, number
+from BendMir.MailStore use Command, Row, command, update, table, fresh
+from BendMir.OriginalMail use op, Request, request
+from BendMir.Origins use Kind
+from BendMir.Reduces use ClosedBook
+from BendMir.Slice use action, drive, state, find
+from BendMir.TokenHistory use Tagged, start, create, reconstruct
+from BendMir.TypeCheck use take
+from BendMir.Utf8 use book
+from BendMir.Words use width
+from BendMir.WriteReply use finish
+from native.List use length
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌, subst
+
+mod _ (user full original types : Book) (ks : List Kind) (tags : Tagged full ks) where
+  abbrev pub Agrees : Term → Term → ℕ → Command → Term → Type 0
+  Agrees u w i cmd cb = let env = reconstruct full tags in (j : ℕ) × (i ≡ length ks - suc j) ×
+    (p : Found user original types env.0 ks env.1 (var j) (action w)) ×
+    let h = p.2 in let what = op h.5 in (t : Term) ×
+    (q : Request original user env.1 u h.1 what.0 what.1 t) ×
+    (s : BendMir.CheckHandle.Site original types user env.0 ks env.1 t h.1 h.2 h.0) ×
+    (s.1 ≡ j) × (h.2 ≡ width i) × (command h.5 q.0 ≡ some cmd) × (q.1 ≡ cb)
+
+  abbrev Matched : Term → Term → Type 0
+  Matched u w = (i : ℕ) × (cmd : Command) × (cb : Term) × Agrees u w i cmd cb
+
+  mod _ (c : ClosedBook full) (o : ClosedBook original) (safe : ClosedBook (book user)) (fuel : ℕ) where
+    abbrev test : (u w : Term) (j : ℕ) (tag : String) → Option (Matched u w)
+    test u w j tag = let env = reconstruct full tags in let i = length ks - suc j in
+      take (discover user original types env.0 ks env.1 (var j) o safe full c fuel tag (action w)) λ p.
+      let h = p.2 in let what = op h.5 in
+      take (equal h.2 (width i)) λ row.
+      take (request original user env.1 o fuel u h.1 what.0 what.1) λ q.
+      take (BendMir.CheckHandle.site original types user env.0 ks env.1 o safe fuel q.0 h.1 h.2 h.0) λ s.
+      take (number s.1 j) λ same.
+      take (result (command h.5 q.1.0)) λ r. some (i,r.0,q.1.1,(j,refl,p,(q.0,q.1,s,same,row,r.1,refl)))
+      where
+        result : (x : Option Command) → Option ((cmd : Command) × (x ≡ some cmd))
+        result none = none
+        result (some cmd) = some (cmd,refl)
+
+    abbrev probe : (u w : Term) → ℕ → {ys : List Kind} → Tagged full ys → Option (Matched u w)
+    probe u w j start = none
+    probe u w j (create _ _ _ _ m more) = elim (test u w j m.0) [
+      | some hit ↦ some hit
+      | none ↦ probe u w (suc j) more
+    ]
+
+mod _ (user full original types : Book) (p : BendMir.FirstMail.First user full original types) where
+  abbrev Driver : ℕ → Term → Term → List Row → Term
+  Driver n w k rs = drive (state n w (table user rs)) k
+
+  pub data History : ℕ → Term → ℕ → Term → Term → List Row → Type 0 where
+    initial : (u : Term) → BendMir.OriginalMail.Path original p.0.10.0 p.0.4 [ u ] →
+      Evaluates (book user) (ref "io.start") (finish (Driver p.0.4 (BendMir.ExpireRow.box p.0.6) p.0.5 (fresh p.0.1))) →
+      History 0 u p.0.4 (BendMir.ExpireRow.box p.0.6) p.0.5 (fresh p.0.1)
+    next : {d : ℕ} {u : Term} {n : ℕ} {w k : Term} {rs : List Row} (i : ℕ) (cmd : Command) (cb : Term)
+      (ys : List Row) (y v : Term) → History d u n w k rs → Agrees user full original types p.0.1 p.2.0 u w i cmd cb → update rs i cmd ≡ some (ys,y) →
+      Evaluates (book user) (finish (Driver n w k rs)) (finish (Driver (quantum n) v (BendMir.Prefix.resume k) ys)) →
+      History (suc d) (app once cb y) (quantum n) v (BendMir.Prefix.resume k) ys
+
+  abbrev pub State : Type 0
+  State = (d : ℕ) × (u : Term) × (n : ℕ) × (w k : Term) × (rs : List Row) × History d u n w k rs
+
+  pub reached : {d : ℕ} {u : Term} {n : ℕ} {w k : Term} {rs : List Row} → History d u n w k rs →
+    Evaluates (book user) (ref "io.start") (finish (Driver n w k rs))
+  reached (initial _ _ e) = e
+  reached (next _ _ _ _ _ _ h _ _ e) = and_then (book user) (reached h) e
+
+  mod _ (c : ClosedBook full) (o : ClosedBook original) (safe : ClosedBook (book user)) (fuel : ℕ) where
+    abbrev pub advance : State → Option State
+    advance (d,u,n,w,k,rs,h) = take (probe user full original types p.0.1 p.2.0 c o safe fuel u w 0 p.2.0) λ m.
+      change m.0 m.1 m.2 m.3 (update rs m.0 m.1) refl
+      where
+        change : (i : ℕ) (cmd : Command) (cb : Term) → Agrees user full original types p.0.1 p.2.0 u w i cmd cb → (v : Option (List Row × Term)) →
+          update rs i cmd ≡ v → Option State
+        change i cmd cb p none _ = none
+        change i cmd cb agreement (some (ys,y)) e = take (find user (quantum n) (table user ys) k fuel (Driver n w k rs)) λ r.
+          some (_,_,_,_,_,_,next i cmd cb ys y r.0 h agreement e r.1)
+
+    abbrev pub follow : ℕ → State → State
+    follow zero s = s
+    follow (suc n) s = elim (advance s) [
+      | none ↦ s
+      | some t ↦ follow n t
+    ]
+
+  abbrev pub begin : ClosedBook original → ℕ → Option (State)
+  begin o fuel = let s = p.0 in let w = BendMir.ExpireRow.box s.6 in
+    let x = BendMir.Schedule.state user s.0 (BendMir.FirstMail.ready user full (s.6 ∷ s.7)) (BendMir.FirstMail.ready user full s.8) s.4 s.5 in
+    take (equal x (finish (drive (state s.4 w (table user (fresh s.1))) s.5))) λ eq.
+    take (BendMir.OriginalMail.active original o fuel s.10.0) λ r.
+    take (number r.1 s.4) λ e. build r.0 r.2 (subst (λ m. BendMir.OriginalMail.Path original s.10.0 m (r.0 ∷ r.2)) e r.3)
+      (subst (Evaluates (book user) (ref "io.start")) eq s.9.3)
+    where
+      build : (u : Term) (q : List Term) → BendMir.OriginalMail.Path original p.0.10.0 p.0.4 (u ∷ q) →
+        Evaluates (book user) (ref "io.start") (finish (drive (state p.0.4 (BendMir.ExpireRow.box p.0.6) (table user (fresh p.0.1))) p.0.5)) →
+        Option (State)
+      build u [] h e = some (_,_,_,_,_,_,initial u h e)
+      build u (_ ∷ _) _ _ = none
+
+  abbrev pub Run : ℕ → ℕ → Type 0
+  Run d status = (s : State) × (s.0 ≡ d) × (status < 256) ×
+    Evaluates original s.1 (exit_term status) × Evaluates (book user) (ref "io.start") (exit_term status)
+
+  abbrev end_state : ℕ → (s : State) → Option ((status : ℕ) × Run s.0 status)
+  end_state fuel s = take (BendMir.Focus.reduce original fuel s.1) λ src.
+    take (code src.0) λ status. take (equal src.0 (exit_term status)) λ a.
+    BendMir.Evaluator.when (native.Bool.ltb status 256) λ h.
+    take (BendMir.Focus.reduce (book user) fuel (finish (Driver s.2 s.3 s.4 s.5))) λ dst.
+    take (equal dst.0 (exit_term status)) λ b.
+    some (status,(s,refl,(native.Bool.ltb-eq-true_iff status 256).0 h,subst (Evaluates original s.1) a src.1,
+      subst (Evaluates (book user) (ref "io.start")) b (and_then (book user) (reached s.6) dst.1)))
+    where
+      code : Term → Option ℕ
+      code (tup _ _ (tup _ v _)) = some (BendMir.Recognize.amount BendMir.Operators.a_u32 v)
+      code _ = none
+
+  abbrev pub check : ClosedBook full → ClosedBook original → ClosedBook (book user) → ℕ → ℕ → Option ((d n : ℕ) × Run d n)
+  check c o safe fuel limit = take (begin o fuel) λ s.
+    let z = follow c o safe fuel limit s in
+    take (end_state fuel z) λ r. some (z.0,r.0,r.1)
+
+  abbrev pub report : Option ((d n : ℕ) × Run d n) → Option (ℕ × ℕ)
+  report none = none
+  report (some (d,n,_)) = some (d,n)
+
+  pub certify : (v : Option ((d n : ℕ) × Run d n)) (d n : ℕ) → report v ≡ some (d,n) → Run d n
+  certify none d n bad = absurd (std.Option.none-ne-some _ bad)
+  certify (some (a,b,r)) d n e = subst (λ x. Run x.0 x.1) (std.Option.some-injective _ _ e) r
+
+mod _ (user full original types : Book) (c : ClosedBook full) (o : ClosedBook original) (safe : ClosedBook (book user)) (fuel limit : ℕ) where
+  abbrev pub summary : Option (BendMir.FirstMail.First user full original types) → Option (ℕ × ℕ)
+  summary none = none
+  summary (some p) = report user full original types p (check user full original types p c o safe fuel limit)
+
+  pub verified : (v : Option (BendMir.FirstMail.First user full original types)) (i d n : ℕ)
+    (h : BendMir.FirstMail.index user full original types v ≡ some i) → summary v ≡ some (d,n) →
+    Run user full original types (BendMir.FirstMail.certify user full original types v i h).0 d n
+  verified none i d n h _ = absurd (std.Option.none-ne-some _ h)
+  verified (some p) i d n h e = rw (BendMir.FirstMail.certified user full original types p i h)
+    (certify user full original types p (check user full original types p c o safe fuel limit) d n e)

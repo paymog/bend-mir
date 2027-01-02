@@ -1,0 +1,70 @@
+from Prim.Native.Nat use suc, zero, ℕ
+from Prim.Native.String use String
+from BendMir.Bend use Book, Term, app, enu, is_value, lab, once, ref, sig, tup, var
+from BendMir.Classify use parts, tag
+from BendMir.Operators use a_nat
+from BendMir.Parallel use Conv, stay
+from BendMir.Preservation use Definitions
+from BendMir.Recognize use amount, is_shape
+from BendMir.Reduces use ClosedBook
+from BendMir.ShapeBits use width_has_shape
+from BendMir.Typing use Member, Typed, here, there
+from BendMir.Words use unit, width
+from std.Bool use true
+from std.List use [], ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev arm : Term → Term
+arm x = app once (ref "Nat.arms") x
+
+abbrev pub NatBase : Book → Type 0
+NatBase book =
+    Conv book (ref "Nat") (sig once (enu [ "Zero", "Succ" ]) (arm (var 0))) ×
+    Conv book (arm (lab "Zero")) (enu [ "()" ]) ×
+    Conv book (arm (lab "Succ")) (sig once (ref "Nat") (enu [ "()" ]))
+
+singleton : {k j : String} → Member k [ j ] → k ≡ j
+singleton (here _ _) = refl
+singleton (there _ m) = elim m [ ]
+
+abbrev next : Term → Term
+next x = tup once (lab "Succ") (tup once x unit)
+
+mod _ (book types : Book) where
+  data View : Term → Type 0 where
+    first : View (width 0)
+    more : (x : Term) → is_value book x ≡ true → Typed book types [] x (ref "Nat") → View (next x)
+
+  mod _ (closed : ClosedBook book) (defs : Definitions book types) (base : NatBase book) where
+    as_unit : {x a : Term} → is_value book x ≡ true → Typed book types [] x a → Conv book a (enu [ "()" ]) → x ≡ unit
+    as_unit v h c =
+        let l = tag book types closed defs v h c in
+        l.2 ∙ ap lab (singleton l.1)
+
+    branch : {k : String} {y : Term} → Member k [ "Zero", "Succ" ] → is_value book y ≡ true →
+        Typed book types [] y (arm (lab k)) → View (tup once (lab k) y)
+    branch (here _ _) v h = subst (λ y. View (tup once (lab "Zero") y)) (sym (as_unit v h base.1)) first
+    branch (there _ (here _ _)) v h =
+        let p = parts book types closed defs v h base.2 in
+        let e = as_unit p.4 p.6 (_, stay _, stay _) in
+        subst (λ y. View (tup once (lab "Succ") y)) (sym (p.2 ∙ ap (tup once p.0) e)) (more p.0 p.3 p.5)
+    branch (there _ (there _ m)) v h = elim m [ ]
+
+    view : {x : Term} → is_value book x ≡ true → Typed book types [] x (ref "Nat") → View x
+    view v h =
+        let p = parts book types closed defs v h base.0 in
+        let l = tag book types closed defs p.3 p.5 (_, stay _, stay _) in
+        let b = branch l.1 p.4 (subst (λ t. Typed book types [] p.1 (arm t)) l.2 p.6) in
+        subst View (sym (p.2 ∙ ap (λ t. tup once t p.1) l.2)) b
+
+    canonical : (n : ℕ) {x : Term} → View x → amount a_nat x ≡ n → x ≡ width n
+    canonical zero first e = refl
+    canonical zero (more x v h) e = absurd (omega only e)
+    canonical (suc n) first e = absurd (omega only e)
+    canonical (suc n) (more x v h) e = ap next (canonical n (view v h) (omega only e))
+
+    pub number : (x : Term) → is_value book x ≡ true → Typed book types [] x (ref "Nat") → x ≡ width (amount a_nat x)
+    number x v h = canonical (amount a_nat x) (view v h) refl
+
+    pub nat_form : (x : Term) → is_value book x ≡ true → Typed book types [] x (ref "Nat") → is_shape a_nat x ≡ true
+    nat_form x v h = subst (λ t. is_shape a_nat t ≡ true) (sym (number x v h)) (width_has_shape (amount a_nat x))

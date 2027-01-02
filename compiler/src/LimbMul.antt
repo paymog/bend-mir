@@ -1,0 +1,63 @@
+from Prim.Native.Nat use ℕ, suc, zero, ◌<◌
+from BendMir.Bend use Book, Evaluates, Term, app, done, get, many, once, ref
+from BendMir.LimbBook use body
+from BendMir.Calls use another, called, no_more
+from BendMir.Carry use carry_body
+from BendMir.Effects use with_base
+from BendMir.Extension use Extends
+from BendMir.LimbCalls use build, limb_body, small_body
+from BendMir.LimbScale use scale_body, scale_run
+from BendMir.LimbValues use arg, copyable, encode, value
+from BendMir.Numbers use u32_argument, u32_term, zero_u32
+from BendMir.Radix use Canonical, limb, limb_exact, mul, mul_exact, mul_step
+from BendMir.WordTests use basic, eq_u32
+from BendMir.Words use bit
+from native.Bool use eqb-eq-false_iff
+from std.Bool use true, false
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use refl, subst, ◌≡◌
+
+abbrev pub mul_body : Term
+mul_body = body "big.mul"
+
+abbrev pub step_body : Term
+step_body = body "big.mul__step"
+
+mod _ (book : Book) (has : Extends (with_base []) book)
+    (mask : get book "U32.lit65535" ≡ some (u32_term 65535))
+    (carry : get book "big.propagate" ≡ some carry_body)
+    (scale : get book "big.scale__add" ≡ some scale_body)
+    (small : get book "big.small" ≡ some small_body)
+    (make : get book "big.limb" ≡ some limb_body)
+    (next : get book "big.mul__step" ≡ some step_body)
+    (found : get book "big.mul" ≡ some mul_body) where
+  partial_product : (a : ℕ) (y z : List ℕ) {t : Term} → a < 65536 → Canonical y → Canonical z
+      → Evaluates book t (encode z)
+      → Evaluates book (app once (app once (app once (app once (ref "big.mul__step")
+          (app once (app once (ref "U32.is__eq") (u32_term a)) (ref "U32.lit0"))) (u32_term a)) (encode y)) t)
+          (encode (mul_step a y z))
+  partial_product zero y z _ _ _ t = called book "big.mul__step" _ next
+      (another once _ (bit true) _ _ refl refl (eq_u32 book has 0 0 omega omega (done _) (zero_u32 book (basic book has)))
+        (u32_argument book (basic book has) once 0 refl (done _) (arg book y (done _) (arg book z t no_more))))
+      refl refl (done _)
+  partial_product (suc a) y z h hy hz t = called book "big.mul__step" _ next
+      (another once _ (bit false) _ _ refl refl
+        (subst (λ b. Evaluates book (app once (app once (ref "U32.is__eq") (u32_term (suc a))) (ref "U32.lit0")) (bit b))
+          ((eqb-eq-false_iff (suc a) 0).1 (λ e. absurd (omega only e)))
+          (eq_u32 book has (suc a) 0 omega omega (done _) (zero_u32 book (basic book has))))
+        (u32_argument book (basic book has) once (suc a) refl (done _) (arg book y (done _) (arg book z t no_more))))
+      refl refl (scale_run book has mask carry scale y z (suc a) 0 hy hz h omega (done _) (done _) (done _) (zero_u32 book (basic book has)))
+
+  pub multiply : (xs ys : List ℕ) {x y : Term} → Canonical xs → Canonical ys
+      → Evaluates book x (encode xs) → Evaluates book y (encode ys)
+      → Evaluates book (app many (app once (ref "big.mul") x) y) (encode (mul xs ys))
+  multiply [] ys _ _ x y = called book "big.mul" _ found
+      (arg book [] x (another many _ (encode ys) _ _ refl (value book ys) y no_more))
+      refl (rw (copyable ys) refl) (rw (copyable ys) (done _))
+  multiply (a ∷ xs) ys (ha, hx, _) hy x y = called book "big.mul" _ found
+      (arg book (a ∷ xs) x (another many _ (encode ys) _ _ refl (value book ys) y no_more))
+      refl (rw (copyable ys) refl) (rw (copyable ys)
+        (partial_product a ys (limb 0 (mul xs ys)) ha hy (limb_exact 0 (mul xs ys) omega (mul_exact xs ys hx hy).0).0
+          (build book has small make 0 (mul xs ys) omega (zero_u32 book (basic book has))
+            (multiply xs ys hx hy (done _) (done _)))))

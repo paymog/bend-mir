@@ -1,0 +1,107 @@
+from Prim.Native.Nat use ℕ, ◌<◌
+from BendMir.Behaves use Reply, reply_term, request_term, list_term
+from BendMir.Bend use Book, Evaluates, Term, app, applies, done, erased, in_function, is_value, lam, once, many, ref, step, var
+from BendMir.Calls use and_then, argument, another, called, no_more, unused, in_spine
+from BendMir.ClockWord use valid
+from BendMir.DecodeWord use Octets
+from BendMir.Deadline use compute
+from BendMir.ExpireRow use box, unbox
+from BendMir.Numbers use u32_term, u32_argument, zero_u32
+from BendMir.Print use eta, execute
+from BendMir.Parking use sleep, drop
+from BendMir.Timed use due, words, clock, then_do, continue, unwrap
+from BendMir.Monotonic use request, read, reply, receive, octets
+from BendMir.Utf8 use book, core, literal, list_value
+from BendMir.WriteReply use boxed, finish
+from BendMir.WriteTrace use token
+from BendMir.OutputEntry use Ready, pure
+from BendMir.Registers use modulus
+from BendMir.Semantics use Trace, perform, invoke, prepend
+from RattleLinuxInputs.Inputs use Inputs
+from RattleLanguage.Options use all
+from native.Bool use ltb, ltb-eq-true_iff
+from std.Bool use true
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+abbrev ignore : Term
+ignore = lam once (box pure)
+
+abbrev ask : ℕ → Term → Term
+ask ms xs = app once (app once (app once (app once (app once (app once (ref "io.linux") (ref "U32.lit11")) (ref "U32.lit0")) (ref "U32.lit0")) (ref "U32.lit0")) (ref "U32.lit0")) (app many (app many (ref "io.deadline") (u32_term ms)) xs)
+
+abbrev wait : ℕ → Term → Term
+wait ms xs = app once (app once (app erased (app erased (ref "IO.bind") (ref "Reply")) (ref "Unit")) (box (ask ms xs))) ignore
+
+abbrev pub later : ℕ → Term
+later ms = lam once (box (wait ms (var 0)))
+
+abbrev pub resume : Term → Term
+resume k = app once (ref "io.answer") (eta (then_do ignore k))
+
+abbrev pub plan : Inputs → ℕ → Trace → Trace
+plan input ms rest = perform input read (λ r. perform input (sleep (due 0 ms r.bytes)) (λ _. rest))
+
+pub bounded : (xs : List ℕ) → Octets xs → all (λ x. ltb x modulus) xs ≡ true
+bounded [] _ = refl
+bounded (x ∷ xs) h = rw ((ltb-eq-true_iff x modulus).1 (omega only h.0),bounded xs h.1) refl
+
+mod _ (user : Book) where
+  start : (t : Term) (ms : ℕ) (k : Term) → BendMir.OutputEntry.Value user t (u32_term ms) → is_value (book user) k ≡ true
+      → Evaluates (book user) (finish (execute (app once (ref "IO.sleep") t) k)) (request_term read (reply (eta (then_do (later ms) k))))
+  start t ms k h v = let bk = book user in
+    called bk "io.finish" _ refl (another once _ (request_term read (reply (eta (then_do (later ms) k)))) _ _ refl refl
+      (and_then bk (in_spine bk [ (once, t), (erased,ref "Unit"), (once,k) ] (called bk "IO.sleep" _ refl no_more refl refl (done _)))
+        (called bk "io.sleep" _ refl (u32_argument bk (core user) once ms refl h.1
+          (unused (ref "Unit") _ _ (another once _ k _ _ refl v (done _) no_more))) refl refl
+          (called bk "IO.bind" _ refl (unused words _ _ (unused (ref "Unit") _ _
+            (another once _ (box clock) _ _ refl refl (done _) (another once _ (later ms) _ _ refl refl (done _)
+              (unused (ref "Unit") _ _ (another once _ (eta k) _ _ refl refl (done _) no_more)))))) refl refl
+            (and_then bk (unbox user clock (then_do (later ms) k) refl) (request user _ refl))))) no_more) refl refl (done _)
+
+  submit : (ms : ℕ) (xs : List ℕ) (k : Term) → ms < modulus → Octets xs → Evaluates (book user)
+      (execute (wait ms (list_term xs)) (eta k)) (request_term (sleep (due 0 ms xs)) (resume k))
+  submit ms xs k small h = let bk = book user in let base = core user in
+    called bk "IO.bind" _ refl (unused (ref "Reply") _ _ (unused (ref "Unit") _ _ (another once _ (box (ask ms (list_term xs))) _ _ refl refl (done _)
+      (another once _ ignore _ _ refl refl (done _) (unused (ref "Unit") _ _ (another once _ (eta k) _ _ refl refl (done _) no_more)))))) refl refl
+      (and_then bk (unbox user (ask ms (list_term xs)) (then_do ignore k) refl)
+        (called bk "io.linux" _ refl
+            (u32_argument bk base once 11 refl (literal user "U32.lit11" 11 refl)
+            (u32_argument bk base once 0 refl (zero_u32 bk base)
+            (u32_argument bk base once 0 refl (zero_u32 bk base)
+            (u32_argument bk base once 0 refl (zero_u32 bk base)
+            (u32_argument bk base once 0 refl (zero_u32 bk base)
+            (another once _ (list_term (sleep (due 0 ms xs)).bytes) _ _ refl refl (compute user ms xs small h)
+              (unused (ref "Unit") _ _ (another once _ _ _ _ refl refl (done _) no_more)))))))) refl refl (done _)))
+
+  pub after : (ms : ℕ) (r : Reply) (k : Term) → ms < modulus → Octets r.bytes → Evaluates (book user)
+      (app once (reply (eta (then_do (later ms) k))) (reply_term r)) (request_term (sleep (due 0 ms r.bytes)) (resume (eta (eta k))))
+  after ms r k small h = let bk = book user in let xs = list_term r.bytes in
+    and_then bk (receive user _ r) (called bk "io.finish" _ refl
+      (another once _ (request_term (sleep (due 0 ms r.bytes)) (resume (eta (eta k)))) _ _ refl refl
+        (and_then bk (continue user (later ms) k xs (list_value user r.bytes))
+          (step _ _ _ (in_function once _ _ _ (in_function erased _ _ _ (applies once once _ _ (list_value user r.bytes) refl)))
+            (step _ _ _ (in_function once _ _ _ (applies erased erased _ _ refl refl))
+              (rw (drop user 3 (ref "Unit") xs) (step _ _ _ (applies once once _ _ refl refl)
+                (rw (drop user 2 (eta (eta k)) xs) (submit ms r.bytes (eta (eta k)) small h))))))) no_more) refl refl (done _))
+
+  pub wake : (k : Term) (r : Reply) → Evaluates (book user) (app once (resume k) (reply_term r)) (finish (app once k token))
+  wake k r = let bk = book user in let h : is_value bk (boxed r) ≡ true = rw (list_value user r.bytes) refl in
+    called bk "io.answer" _ refl (another once _ (eta (then_do ignore k)) _ _ refl refl (done _)
+      (another once _ (reply_term r) _ _ refl (rw (list_value user r.bytes) refl) (done _) no_more)) refl refl
+      (argument bk once (ref "io.finish") refl refl (and_then bk (continue user ignore k (boxed r) h)
+        (step _ _ _ (in_function once _ _ _ (in_function erased _ _ _ (applies once once _ _ h refl)))
+          (and_then bk (unbox user pure (eta (eta k)) refl)
+            (called bk "IO.pure" _ refl (unused (ref "Unit") _ _ (another once _ token _ _ refl refl (done _)
+              (unused (ref "Unit") _ _ (another once _ _ _ _ refl refl (done _) no_more)))) refl refl
+              (and_then bk (unwrap user (eta (eta k)) token refl) (and_then bk (unwrap user (eta k) token refl) (unwrap user k token refl))))))))
+
+  pub ready : (input : Inputs) (t : Term) (ms : ℕ) → ms < modulus → BendMir.OutputEntry.Value user t (u32_term ms)
+      → Ready user input (app once (ref "IO.sleep") t) (plan input ms)
+  ready input t ms small h = let bk = book user in
+    (λ s. rw (h.0 s) refl, λ k s _ v next. invoke _ read (reply (eta (then_do (later ms) k))) refl refl (start t ms k h v)
+      (λ r events p. let a = due 0 ms r.bytes in
+        invoke _ (sleep a) (resume (eta (eta k))) (rw (bounded (sleep a).bytes (valid a.hi a.lo a.ns)) refl) refl
+          (after ms r k small (octets input p refl))
+          (λ w _ _. prepend input bk (and_then bk (wake (eta (eta k)) w)
+            (argument bk once (ref "io.finish") refl refl (and_then bk (unwrap user (eta k) token refl) (unwrap user k token refl)))) next)))

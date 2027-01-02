@@ -1,0 +1,53 @@
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌<◌, ◌-◌
+from Prim.Native.String use String
+from BendMir.Bend use Book, Term, var
+from BendMir.Opaque use chan
+from BendMir.Origins use Kind, channel, lookup
+from BendMir.Parallel use Closed, Conv, ren_closed
+from BendMir.Typing use Local, top, pop
+from BendMir.Words use width
+from native.List use length, length-append
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use some
+from std.Path use refl, ap, sym, ◌∙◌, ◌≡◌
+from BendMir.Sites use Match, field, entry, Listed
+
+abbrev Mapping : Book → List Term → List Kind → (ℕ → Term) → Type 0
+Mapping full ctx xs s = (i : ℕ) (t : Term) → Local ctx i t → (a : Term) × (tag : String) × (cap id : ℕ) ×
+  Closed a × (t ≡ chan a) × (s i ≡ width id) × (lookup xs id ≡ some (channel cap tag)) × (suc (i + id) ≡ length xs) × Listed full tag × Conv full (field tag) (entry a)
+
+abbrev pub World : Book → List Term → List Kind → (ℕ → Term) → Type 0
+World full ctx xs s = (length ctx ≡ length xs) × Mapping full ctx xs s
+
+pub empty : (full : Book) → World full [] [] var
+empty full = (refl,λ i t h. elim h [ ])
+
+abbrev pub bind : (ℕ → Term) → ℕ → ℕ → Term
+bind s id zero = width id
+bind s id (suc i) = s i
+
+pub last : (xs : List Kind) (k : Kind) → lookup (xs ++ [ k ]) (length xs) ≡ some k
+last [] k = refl
+last (_ ∷ xs) k = last xs k
+
+pub extend : (full : Book) (ctx : List Term) (xs : List Kind) (s : ℕ → Term) → World full ctx xs s → (a : Term) (cap : ℕ) (arms : Term) (m : Match full a arms)
+    → World full (chan a ∷ ctx) (xs ++ [ channel cap m.0 ]) (bind s (length xs))
+extend full ctx xs s w a cap arms m = (rw (length-append xs [ channel cap m.0 ],w.0) omega,go)
+  where
+    go : Mapping full (chan a ∷ ctx) (xs ++ [ channel cap m.0 ]) (bind s (length xs))
+    go _ _ (top _ _) = (a,m.0,cap,length xs,m.1,rw (ren_closed suc a m.1) refl,refl,last xs (channel cap m.0),rw (length-append xs [ channel cap m.0 ]) omega,m.3,m.4)
+    go _ _ (pop _ {i = i} {b = b} h) = let v = w.1 i b h in
+      (v.0,v.1,v.2,v.3,v.4,rw (v.5,ren_closed suc v.0 v.4) refl,v.6,BendMir.Handles.later xs [ channel cap m.0 ] v.3 _ v.7,rw (length-append xs [ channel cap m.0 ]) (omega only (v.8)),v.9,v.10)
+
+local_at : (ctx : List Term) (i : ℕ) → i < length ctx → (t : Term) × Local ctx i t
+local_at [] i h = absurd (omega only h)
+local_at (a ∷ ctx) zero h = (_,top a ctx)
+local_at (a ∷ ctx) (suc i) h = let p = local_at ctx i (omega only h) in (_,pop a p.1)
+
+pub inverse : (full : Book) (ctx : List Term) (xs : List Kind) (s : ℕ → Term) → World full ctx xs s → (id : ℕ) → id < length xs →
+  (a : Term) × (tag : String) × (cap : ℕ) × Local ctx (length xs - suc id) (chan a) × (s (length xs - suc id) ≡ width id) ×
+  (lookup xs id ≡ some (channel cap tag)) × Listed full tag × Conv full (field tag) (entry a)
+inverse full ctx xs s w id h = let i = length xs - suc id in
+  let l = local_at ctx i (omega only (h,w.0)) in let g = w.1 i l.0 l.1 in
+  let e : id ≡ g.3 = omega only (h,g.8) in
+  (g.0,g.1,g.2,rw (← g.5) l.1,g.6 ∙ ap width (sym e),ap (lookup xs) e ∙ g.7,g.9,g.10)

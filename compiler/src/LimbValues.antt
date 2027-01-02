@@ -1,0 +1,63 @@
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌*◌
+from Prim.Native.String use String
+from BendMir.Base use base
+from BendMir.Bend use Argument, Book, Evaluates, Term, app, done, get, is_data, is_value, lab, once, ref, tup
+from BendMir.LimbBook use body
+from BendMir.Calls use Arguments, another, called, no_more
+from BendMir.Numbers use add_u32, mul_u32, same_number, u32_term, zero_u32
+from BendMir.Radix use Canonical, magnitude
+from BendMir.Registers use modulus
+from BendMir.Words use unit
+from std.Bool use true
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+abbrev pub end_term : Term
+end_term = tup once (lab "End") unit
+
+abbrev pub cell : Term → Term → Term
+cell x xs = tup once (lab "Limb") (tup once x (tup once xs unit))
+
+abbrev pub encode : List ℕ → Term
+encode [] = end_term
+encode (a ∷ xs) = cell (u32_term a) (encode xs)
+
+pub copyable : (xs : List ℕ) → is_data (encode xs) ≡ true
+copyable [] = refl
+copyable (a ∷ xs) = rw (copyable xs) refl
+
+abbrev pub zero_body : Term
+zero_body = body "big.is__zero"
+
+abbrev pub low_body : Term
+low_body = body "big.to__word"
+
+mod _ (book : Book) where
+  pub value : (xs : List ℕ) → is_value book (encode xs) ≡ true
+  value [] = refl
+  value (a ∷ xs) = rw (value xs) refl
+
+  abbrev pub arg : {x : Term} (a : List ℕ) {xs ys : List Argument}
+      → Evaluates book x (encode a) → Arguments book xs ys
+      → Arguments book ((once, x) ∷ xs) ((once, encode a) ∷ ys)
+  arg a it rest = another once _ (encode a) _ _ refl (value a) it rest
+
+  pub empty : (found : get book "big.is__zero" ≡ some zero_body) (xs : List ℕ) {x : Term}
+      → Evaluates book x (encode xs)
+      → Evaluates book (app once (ref "big.is__zero") x)
+          (tup once (lab (elim xs [ [] ↦ "True" | _ ∷ _ ↦ "False" ])) unit)
+  empty found [] it = called book "big.is__zero" _ found (arg [] it no_more) refl refl (done _)
+  empty found (a ∷ xs) it = called book "big.is__zero" _ found (arg (a ∷ xs) it no_more) refl refl (done _)
+
+  mod _ (has : (k : String) (body : Term) → get base k ≡ some body → get book k ≡ some body)
+      (radix : get book "U32.lit65536" ≡ some (u32_term 65536))
+      (low : get book "big.to__word" ≡ some low_body) where
+    pub to_word : (xs : List ℕ) {x : Term} → Canonical xs
+        → Evaluates book x (encode xs)
+        → Evaluates book (app once (ref "big.to__word") x)
+          (u32_term (magnitude xs % modulus))
+    to_word [] _ it = called book "big.to__word" _ low (arg [] it no_more) refl refl (zero_u32 book has)
+    to_word (a ∷ []) (ha, _, _) it = called book "big.to__word" _ low (arg (a ∷ []) it no_more) refl refl (same_number book has {m = a} omega (done _))
+    to_word (a ∷ b ∷ xs) (ha, (hb, _, _), _) it = called book "big.to__word" _ low (arg (a ∷ b ∷ xs) it no_more) refl refl
+      (same_number book has {m = (a + (b * 65536 % modulus)) % modulus} omega (add_u32 book has once once a (b * 65536 % modulus) refl refl omega omega (done _) (mul_u32 book has once once b 65536 refl refl omega omega (done _) (called book "U32.lit65536" _ radix no_more refl refl (done _)))))

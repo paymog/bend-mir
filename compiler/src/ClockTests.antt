@@ -1,0 +1,101 @@
+from Prim.Native.Nat use ℕ, min, suc, zero, ◌<◌
+use Prim.Native.Nat.compare
+from Prim.Native.String use String
+from BendMir.Bend use Book, Evaluates, Term, app, done, many, once, ref
+from BendMir.Calls use another, called, no_more
+from BendMir.Naturals use cmp_gives, order, order_term, same_width, succ
+from BendMir.Compared use cmp_u32
+from BendMir.Numbers use u32_term, u32_argument
+from BendMir.Operators use comparison
+from BendMir.Registers use modulus
+from BendMir.Utf8 use book, core
+from BendMir.Words use bit, width, value_width, data_width
+from native.Bool use ltb, ltb-eq-false_iff, ltb-eq-true_iff, eqb, eqb-eq-false_iff
+from std.Bool use Bool, true, false, not, ◌&&◌, ◌||◌
+from std.Path use refl, ◌≡◌
+
+pub cases : (a b : ℕ) (P : String → Bool → Bool → Bool → Type 0)
+    → P "LT" true false false → P "EQ" false true false → P "GT" false false true
+    → P (order a b) (ltb a b) (eqb a b) (ltb b a)
+cases zero zero P _ eq _ = eq
+cases zero (suc b) P lt _ _ = rw ((ltb-eq-true_iff 0 (suc b)).1 omega, (eqb-eq-false_iff 0 (suc b)).1 omega, (ltb-eq-false_iff (suc b) 0).1 omega) lt
+cases (suc a) zero P _ _ gt = rw ((ltb-eq-false_iff (suc a) 0).1 omega, (eqb-eq-false_iff (suc a) 0).1 omega, (ltb-eq-true_iff 0 (suc a)).1 omega) gt
+cases (suc a) (suc b) P lt eq gt = rw (compare.suc-suc a b, compare.suc-suc (suc a) b, compare.suc-suc (suc b) a) (cases a b P lt eq gt)
+
+mod _ (user : Book) where
+  abbrev Test : String → Term → String → Bool → Type 0
+  Test f t k v = Evaluates (book user) t (order_term k) → Evaluates (book user) (app once (ref f) t) (bit v)
+
+  pub ge : (a b : ℕ) → Evaluates (book user) (app once (app once (ref "Nat.is__ge") (width a)) (width b)) (bit (not (ltb a b)))
+  ge a b = called (book user) "Nat.is__ge" _ refl
+      (another once _ (width a) _ _ refl (value_width (book user) (core user) a) (done _)
+        (another once _ (width b) _ _ refl (value_width (book user) (core user) b) (done _) no_more)) refl refl
+      (cases a b (λ k l e g. Test "Cmp.is__ge" (app once (app once (ref "Nat.cmp") (width a)) (width b)) k (not l))
+        (λ it. called (book user) "Cmp.is__ge" _ refl (another once _ (order_term "LT") _ _ refl refl it no_more) refl refl (done _))
+        (λ it. called (book user) "Cmp.is__ge" _ refl (another once _ (order_term "EQ") _ _ refl refl it no_more) refl refl (done _))
+        (λ it. called (book user) "Cmp.is__ge" _ refl (another once _ (order_term "GT") _ _ refl refl it no_more) refl refl (done _))
+        (cmp_gives (book user) (core user) once once a b refl refl (done _) (done _)))
+
+  pub gt : (a b : ℕ) → Evaluates (book user) (app once (app once (ref "Nat.is__gt") (width a)) (width b)) (bit (ltb b a))
+  gt a b = called (book user) "Nat.is__gt" _ refl
+      (another once _ (width a) _ _ refl (value_width (book user) (core user) a) (done _)
+        (another once _ (width b) _ _ refl (value_width (book user) (core user) b) (done _) no_more)) refl refl
+      (cases a b (λ k l e g. Test "Cmp.is__gt" (app once (app once (ref "Nat.cmp") (width a)) (width b)) k g)
+        (λ it. called (book user) "Cmp.is__gt" _ refl (another once _ (order_term "LT") _ _ refl refl it no_more) refl refl (done _))
+        (λ it. called (book user) "Cmp.is__gt" _ refl (another once _ (order_term "EQ") _ _ refl refl it no_more) refl refl (done _))
+        (λ it. called (book user) "Cmp.is__gt" _ refl (another once _ (order_term "GT") _ _ refl refl it no_more) refl refl (done _))
+        (cmp_gives (book user) (core user) once once a b refl refl (done _) (done _)))
+
+  pub eq : (a b : ℕ) → Evaluates (book user) (app once (app once (ref "Nat.is__eq") (width a)) (width b)) (bit (eqb a b))
+  eq a b = called (book user) "Nat.is__eq" _ refl
+      (another once _ (width a) _ _ refl (value_width (book user) (core user) a) (done _)
+        (another once _ (width b) _ _ refl (value_width (book user) (core user) b) (done _) no_more)) refl refl
+      (cases a b (λ k l e g. Test "Cmp.is__eq" (app once (app once (ref "Nat.cmp") (width a)) (width b)) k e)
+        (λ it. called (book user) "Cmp.is__eq" _ refl (another once _ (order_term "LT") _ _ refl refl it no_more) refl refl (done _))
+        (λ it. called (book user) "Cmp.is__eq" _ refl (another once _ (order_term "EQ") _ _ refl refl it no_more) refl refl (done _))
+        (λ it. called (book user) "Cmp.is__eq" _ refl (another once _ (order_term "GT") _ _ refl refl it no_more) refl refl (done _))
+        (cmp_gives (book user) (core user) once once a b refl refl (done _) (done _)))
+
+  pub minimum : (a b : ℕ) {x y : Term} → Evaluates (book user) x (width a) → Evaluates (book user) y (width b)
+      → Evaluates (book user) (app many (app many (ref "Nat.min") x) y) (width (min a b))
+  minimum zero b x y = called (book user) "Nat.min" _ refl
+      (another many _ (width zero) _ _ refl (value_width (book user) (core user) zero) x
+        (another many _ (width b) _ _ refl (value_width (book user) (core user) b) y no_more)) refl
+      (rw (data_width b) refl)
+      (rw (data_width b) (same_width (book user) (core user) {m = 0} omega (done _)))
+  minimum (suc a) zero x y = called (book user) "Nat.min" _ refl
+      (another many _ (width (suc a)) _ _ refl (value_width (book user) (core user) (suc a)) x
+        (another many _ (width zero) _ _ refl (value_width (book user) (core user) zero) y no_more)) (rw (data_width a) refl)
+      (rw (data_width a) refl)
+      (rw (data_width a) (same_width (book user) (core user) {m = 0} omega (done _)))
+  minimum (suc a) (suc b) x y = called (book user) "Nat.min" _ refl
+      (another many _ (width (suc a)) _ _ refl (value_width (book user) (core user) (suc a)) x
+        (another many _ (width (suc b)) _ _ refl (value_width (book user) (core user) (suc b)) y no_more)) (rw (data_width a) refl)
+      (rw (data_width a, data_width b) refl)
+      (rw (data_width a, data_width b) (same_width (book user) (core user) {m = suc (min a b)} omega (succ (book user) (core user) (minimum a b (done _) (done _)))))
+
+  pub greater : (a b : ℕ) → a < modulus → b < modulus
+      → Evaluates (book user) (app once (app once (ref "U32.is__gt") (u32_term a)) (u32_term b)) (bit (ltb b a))
+  greater a b h k = called (book user) "U32.is__gt" _ refl (u32_argument (book user) (core user) once a refl (done _)
+      (u32_argument (book user) (core user) once b refl (done _) no_more)) refl refl
+      (by (ltb a b) (ltb b a) refl refl (cmp_u32 (book user) (core user) once once a b refl refl h k (done _) (done _)))
+    where
+      by : (l g : Bool) → ltb a b ≡ l → ltb b a ≡ g → Test "Cmp.is__gt" (app once (app once (ref "U32.cmp") (u32_term a)) (u32_term b)) (comparison a b) g
+      by true true x y = λ _. absurd (omega only ((ltb-eq-true_iff a b).0 x, (ltb-eq-true_iff b a).0 y))
+      by true false x y = rw (x) (λ p. called (book user) "Cmp.is__gt" _ refl (another once _ (order_term "LT") _ _ refl refl p no_more) refl refl (done _))
+      by false true x y = rw (x, y) (λ p. called (book user) "Cmp.is__gt" _ refl (another once _ (order_term "GT") _ _ refl refl p no_more) refl refl (done _))
+      by false false x y = rw (x, y) (λ p. called (book user) "Cmp.is__gt" _ refl (another once _ (order_term "EQ") _ _ refl refl p no_more) refl refl (done _))
+
+  pub and_bit : (a b : Bool) {x y : Term} → Evaluates (book user) x (bit a) → Evaluates (book user) y (bit b)
+      → Evaluates (book user) (app once (app once (ref "Bool.and") x) y) (bit (a && b))
+  and_bit true b x y = called (book user) "Bool.and" _ refl (another once _ (bit true) _ _ refl refl x
+      (another once _ (bit b) _ _ refl refl y no_more)) refl refl (done _)
+  and_bit false b x y = called (book user) "Bool.and" _ refl (another once _ (bit false) _ _ refl refl x
+      (another once _ (bit b) _ _ refl refl y no_more)) refl refl (done _)
+
+  pub or_bit : (a b : Bool) {x y : Term} → Evaluates (book user) x (bit a) → Evaluates (book user) y (bit b)
+      → Evaluates (book user) (app once (app once (ref "Bool.or") x) y) (bit (a || b))
+  or_bit true b x y = called (book user) "Bool.or" _ refl (another once _ (bit true) _ _ refl refl x
+      (another once _ (bit b) _ _ refl refl y no_more)) refl refl (done _)
+  or_bit false b x y = called (book user) "Bool.or" _ refl (another once _ (bit false) _ _ refl refl x
+      (another once _ (bit b) _ _ refl refl y no_more)) refl refl (done _)

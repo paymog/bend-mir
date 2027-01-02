@@ -1,0 +1,90 @@
+from Prim.Native.Nat use ℕ, ◌<◌
+from BendMir.Behaves use Reply, request_term, reply_term, are_words, is_supported
+from BendMir.Bend use Book, Term, Evaluates, is_value, app, once
+from BendMir.Calls use and_then
+from BendMir.Diagnostic use short, message, next, stop_reply, decided, status, refused
+from BendMir.Registers use modulus
+from BendMir.Numbers use u32_term
+from BendMir.Bend use ref
+from BendMir.Drain use Job, Tree, exits, exits_now, send, writes
+from BendMir.DriverTurn use stop
+from BendMir.ExpireRow use box, unbox
+from BendMir.Print use callback, eta, execute, output
+from BendMir.RequestTurn use deliver, saved
+from BendMir.RunCall use task
+from BendMir.Utf8 use book
+from BendMir.Utf8Text use bytes
+from BendMir.WriteReply use boxed, finish
+from BendMir.WriteTrace use token, result, answer
+from native.Bool use eqb, ltb, ltb-eq-true_iff, ltb-eq-false_iff
+from std.Bool use Bool, cond, true, false, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌, refl
+
+abbrev pub fallback : Tree
+fallback = send 2 (bytes short [ 10 ]) (exits 1) (exits 1)
+
+abbrev pub denied : Tree
+denied = send 2 (bytes message [ 10 ]) (exits 1) (exits 1)
+
+abbrev pub accepted : ℕ → Tree
+accepted n = cond (ltb n 256) (exits n) denied
+
+abbrev pub reported : ℕ → List ℕ → Tree
+reported n xs = send 2 (bytes xs [ 10 ]) (accepted n) fallback
+
+abbrev pub resumed : Term → Reply → Term
+resumed cb r = box (task (saved cb) (boxed r))
+
+mod _ (user : Book) where
+  pub delivered : (cb : Term) (r : Reply) → is_value (book user) cb ≡ true → Evaluates (book user) (execute (resumed cb r) (eta stop)) (app once cb (reply_term r))
+  delivered cb r h = and_then (book user) (unbox user (task (saved cb) (boxed r)) (eta stop) refl) (deliver user cb r (eta (eta stop)) h refl)
+
+  done_both : (b : Bool) → cond b (exits 1) (exits 1) ≡ exits 1
+  done_both true = refl
+  done_both false = refl
+
+  pub last : (w : Term) (xs : List ℕ) → is_value (book user) w ≡ true
+      → (are_words (output 2 xs) && is_supported BendMir.Behaves.writes (output 2 xs)) ≡ true
+      → Evaluates (book user) (execute w (eta stop)) (request_term (output 2 xs) BendMir.Diagnostic.stop)
+      → Job user w (send 2 xs (exits 1) (exits 1))
+  last w xs v ok h = let cb = BendMir.Diagnostic.stop in writes w cb 2 xs (exits 1) (exits 1) v refl ok h
+    (λ _ r _ _. rw (done_both (eqb r.error 0)) (exits_now (resumed cb r) 1 refl omega
+      (and_then (book user) (delivered cb r refl) (stop_reply user r))))
+
+  decision : (n : ℕ) (w : Term) → n < modulus → is_value (book user) w ≡ true
+      → Evaluates (book user) (execute w (eta stop)) (app once (ref "io.status") (u32_term n)) → Job user w (accepted n)
+  decision n w h v p = check (ltb n 256) refl
+    where
+      check : (b : Bool) → ltb n 256 ≡ b → Job user w (cond b (exits n) denied)
+      check true g = exits_now w n v h (and_then (book user) p (status user n ((ltb-eq-true_iff n 256).0 g)))
+      check false g = last w (bytes message [ 10 ]) v refl (and_then (book user) p (refused user n ((ltb-eq-false_iff n 256).0 g) h))
+
+  pub tell : (w : Term) (n : ℕ) (xs : List ℕ) → n < modulus → is_value (book user) w ≡ true
+      → (are_words (output 2 (bytes xs [ 10 ])) && is_supported BendMir.Behaves.writes (output 2 (bytes xs [ 10 ]))) ≡ true
+      → Evaluates (book user) (execute w (eta stop)) (request_term (output 2 (bytes xs [ 10 ])) (next n)) → Job user w (reported n xs)
+  tell w n xs h v ok p = writes w (next n) 2 (bytes xs [ 10 ]) (accepted n) fallback v refl ok p
+      (λ input r _ legal. let hr = BendMir.Output.bounded input legal refl in by (eqb r.error 0) (resumed (next n) r) refl (and_then (book user) (delivered (next n) r refl) (BendMir.Diagnostic.reply user n r hr)))
+    where
+      by : (b : Bool) (u : Term) → is_value (book user) u ≡ true → Evaluates (book user) (execute u (eta stop)) (decided user n b) → Job user u (cond b (accepted n) fallback)
+      by true u a e = decision n u h a e
+      by false u a e = last u (bytes short [ 10 ]) a refl e
+
+  failed : (w k : Term) → is_value (book user) w ≡ true → Evaluates (book user) (execute w (eta stop)) (result k false) → Job user w fallback
+  failed w k v h = let a = eta (eta (eta (eta (eta (eta k))))) in let cb = BendMir.ShortWrite.callback a in
+    writes w cb 2 (bytes short [ 10 ]) (exits 1) (exits 1) v refl refl (and_then (book user) h (BendMir.ShortWrite.forward user a refl))
+      (λ _ r _ _. rw (done_both (eqb r.error 0)) (exits_now (resumed cb r) 1 refl omega
+        (and_then (book user) (delivered cb r refl) (BendMir.ShortWrite.stop user a r))))
+
+  pub write : (w k : Term) (fd : ℕ) (xs : List ℕ) (x : Tree) → is_value (book user) w ≡ true
+      → (are_words (output fd xs) && is_supported BendMir.Behaves.writes (output fd xs)) ≡ true
+      → Evaluates (book user) (execute w (eta stop)) (request_term (output fd xs) (callback (eta k)))
+      → ((u : Term) → is_value (book user) u ≡ true → Evaluates (book user) (execute u (eta stop)) (finish (app once k token)) → Job user u x)
+      → Job user w (send fd xs x fallback)
+  write w k fd xs x v ok h next = let cb = callback (eta k) in
+    writes w cb fd xs x fallback v refl ok h (λ input r _ legal. let hr = BendMir.Output.bounded input legal refl in branch (eqb r.error 0) (resumed cb r) refl
+      (and_then (book user) (delivered cb r refl) (answer user k r hr)))
+    where
+      branch : (b : Bool) (u : Term) → is_value (book user) u ≡ true → Evaluates (book user) (execute u (eta stop)) (result k b) → Job user u (cond b x fallback)
+      branch true u a p = next u a p
+      branch false u a p = failed u k a p

@@ -1,0 +1,78 @@
+from Prim.Native.Nat use ℕ, zero, suc
+from Prim.Native.String use String
+from BendMir.Bend use Book, Term
+from BendMir.Expiry use one, nothing
+from BendMir.ExpireRow use buffered
+from BendMir.HandleCall use Call, put, close, try_put, try_get
+from BendMir.Origins use Kind
+from BendMir.QueueOrder use items
+from BendMir.UpdateRow use boxes
+from BendMir.WriteTrace use token
+from native.List use length
+from std.Bool use Bool, true, false
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use Option, some, none
+
+abbrev pub Packet : Type 0
+Packet = Term × Term
+
+pub data Row : Type 0 where
+  open_row : ℕ → List Packet → Row
+  idle : ℕ → Row
+  shut : List Packet → Row
+
+abbrev pub fresh : List Kind → List Row
+fresh [] = []
+fresh (k ∷ ks) = open_row k.capacity [] ∷ fresh ks
+
+abbrev payloads : List Packet → List Term
+payloads [] = []
+payloads (p ∷ ps) = p.1 ∷ payloads ps
+
+mod _ (user : Book) where
+  abbrev rows : List Row → List Term
+  rows [] = []
+  rows (open_row n ps ∷ rs) = buffered user n (items (payloads ps)) [] ∷ rows rs
+  rows (idle n ∷ rs) = BendMir.ExpireRow.listening user n [] ∷ rows rs
+  rows (shut ps ∷ rs) = one "ClosedRow" (items (payloads ps)) ∷ rows rs
+
+  abbrev pub table : List Row → Term
+  table rs = boxes (length rs) (rows rs) 0
+
+pub data Command : Type 0 where
+  send : Bool → Packet → Command
+  recv : Bool → Command
+  end : Command
+
+abbrev pub command : {user : Book} {tag : String} {a cb x z : Term} → Call user tag a cb x z → List Term → Option Command
+command {user} {tag} (put _ item _ _ _) [ y ] = some (send false (y,one tag item))
+command (BendMir.HandleCall.get _ _ _) [] = some (recv false)
+command close [] = some end
+command {user} {tag} (try_put _ item zero _ _ _) [ y,_ ] = some (send true (y,one tag item))
+command (try_get _ zero _ _) [ _ ] = some (recv true)
+command _ _ = none
+
+abbrev answer : Bool → Term → Term
+answer false x = x
+answer true x = one "Ready" x
+
+abbrev change : Row → Command → Option (Row × Term)
+change (open_row (suc n) ps) (send now p) = some (open_row n (ps ++ [ p ]),answer now (one "Done" token))
+change (open_row zero ps) (send true p) = some (open_row 0 ps,one "Wait" p.0)
+change (open_row n (p ∷ ps)) (recv now) = some (open_row (suc n) ps,answer now (one "Some" p.0))
+change (open_row n []) (recv true) = some (idle n,one "Wait" token)
+change (open_row _ ps) end = some (shut ps,token)
+change (shut ps) (send now p) = some (shut ps,answer now (one "Fail" p.0))
+change (shut (p ∷ ps)) (recv now) = some (shut ps,answer now (one "Some" p.0))
+change (shut []) (recv now) = some (shut [],answer now nothing)
+change (shut ps) end = some (shut ps,token)
+change _ _ = none
+
+abbrev active : Row → Row
+active (idle n) = open_row n []
+active r = r
+
+abbrev pub update : List Row → ℕ → Command → Option (List Row × Term)
+update [] _ _ = none
+update (r ∷ rs) zero cmd = BendMir.TypeCheck.take (change (active r) cmd) λ p. some (p.0 ∷ rs,p.1)
+update (r ∷ rs) (suc i) cmd = BendMir.TypeCheck.take (update rs i cmd) λ p. some (r ∷ p.0,p.1)

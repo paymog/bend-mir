@@ -1,0 +1,200 @@
+from Prim.Native.Nat use ℕ, suc
+from Prim.Native.String use String
+from BendMir.AlarmMatch use same
+from BendMir.Behaves use list_term
+from BendMir.Bend use Book, Evaluates, Term, app, done, erased, is_data, is_value, lab, lam, many, once, ref, rename, tup, var
+from BendMir.Calls use another, called, no_more
+from BendMir.Deadline use instant
+from BendMir.TimerScan use Alarm, two, time, cancel, bind
+from BendMir.Utf8 use book, core, push
+from BendMir.Words use width, bit, value_width, data_width, unit
+from native.Bool use eqb
+from std.Bool use Bool, true, false, cond
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
+
+pub data End : Type 0 where
+  forever : End
+  until : Alarm → End
+
+abbrev pub stamp : End → Term
+stamp forever = list_term []
+stamp (until a) = time a
+
+abbrev pub due : Alarm → End → Bool
+due _ forever = false
+due a (until b) = eqb (instant b.hi b.lo b.ns) (instant a.hi a.lo a.ns)
+
+abbrev pub one : String → Term → Term
+one name x = tup once (lab name) (tup once x unit)
+
+abbrev pub nothing : Term
+nothing = tup once (lab "None") unit
+
+abbrev later : Term → Term
+later x = rename suc (rename suc x)
+
+abbrev pub wake : Term → Term → Term
+wake k item = lam erased (lam once (app once (app erased (app once (app once (ref "io.timeout__waiter") (later k)) (later item)) (var 1))
+    (lam once (app once (var 1) (var 0)))))
+
+abbrev pub expire : Bool → Term
+expire true = ref "io.expire__sender"
+expire false = ref "io.expire__receiver"
+
+mod _ (user : Book) where
+  pub valid : (e : End) → is_value (book user) (stamp e) ≡ true
+  valid forever = refl
+  valid (until _) = refl
+
+  pub copy : (e : End) → is_data (stamp e) ≡ true
+  copy forever = refl
+  copy (until _) = refl
+
+  pub compare : (a : Alarm) (e : End) → Evaluates (book user) (app many (app once (ref "io.alarm__matches") (stamp e)) (time a)) (bit (due a e))
+  compare a forever = called (book user) "io.alarm__matches" _ refl (another once _ (list_term []) _ _ refl refl (done _)
+      (another many _ (time a) _ _ refl refl (done _) no_more)) refl refl (done _)
+  compare a (until b) = called (book user) "io.alarm__matches" _ refl (another once _ (time b) _ _ refl refl (done _)
+      (another many _ (time a) _ _ refl refl (done _) no_more)) refl refl
+      (same user 0 0 b.hi b.lo b.ns a.hi a.lo a.ns b.high b.low b.normalized a.high a.low a.normalized)
+
+  pub record Waiter : Type 0 where
+    pub id : ℕ
+    pub end_at : End
+    pub k : Term
+    pub item : Term
+    pub ready : is_value (book user) k ≡ true
+    pub payload : is_value (book user) item ≡ true
+
+  abbrev pub pending : Waiter → Term
+  pending w = tup once (lab "Pending") (tup once (width w.id) (tup once (stamp w.end_at) (tup once w.k unit)))
+
+  abbrev pub entry : Bool → Waiter → Term
+  entry true w = two "Sender" w.item (pending w)
+  entry false w = pending w
+
+  abbrev pub rows : Bool → List Waiter → Term
+  rows _ [] = list_term []
+  rows send (w ∷ xs) = push (entry send w) (rows send xs)
+
+  pub value : (send : Bool) (w : Waiter) → is_value (book user) (entry send w) ≡ true
+  value true w = rw (w.payload, value_width (book user) (core user) w.id, valid w.end_at, w.ready) refl
+  value false w = rw (value_width (book user) (core user) w.id, valid w.end_at, w.ready) refl
+
+  pub values : (send : Bool) (xs : List Waiter) → is_value (book user) (rows send xs) ≡ true
+  values _ [] = refl
+  values send (w ∷ xs) = rw (value send w, values send xs) refl
+
+  abbrev pub returned : Bool → Waiter → Term
+  returned send w = cond send (one "Some" w.item) nothing
+
+  abbrev pub resume : Bool → Option Waiter → Term
+  resume _ none = nothing
+  resume send (some w) = one "Some" (wake w.k (returned send w))
+
+  pub ready : (send : Bool) (r : Option Waiter) → is_value (book user) (resume send r) ≡ true
+  ready _ none = refl
+  ready _ (some _) = refl
+
+  abbrev Result : Type 0
+  Result = List Waiter × Option Waiter
+
+  abbrev pub pair : Bool → Result → Term
+  pair send r = two "Tuple" (rows send r.0) (resume send r.1)
+
+  pub result_value : (send : Bool) (r : Result) → is_value (book user) (pair send r) ≡ true
+  result_value send r = rw (values send r.0, ready send r.1) refl
+
+  abbrev pub first : Alarm → List Waiter → Result
+  first a [] = ([],none)
+  first a (w ∷ xs) = cond (due a w.end_at) (xs, some w) (w ∷ (first a xs).0, (first a xs).1)
+
+  abbrev pub call : Bool → Alarm → List Waiter → Bool → Term
+  call send a xs stop = app many (app once (app once (expire send) (rows send xs)) (bit stop)) (time a)
+
+  stop : (send : Bool) (a : Alarm) (xs : List Waiter) → Evaluates (book user) (call send a xs true) (pair send (xs,none))
+  stop true a [] = called (book user) "io.expire__sender" _ refl
+      (another once _ (rows true []) _ _ refl (values true []) (done _)
+        (another once _ (bit true) _ _ refl refl (done _) (another many _ (time a) _ _ refl refl (done _) no_more)))
+      refl refl (done _)
+  stop true a (w ∷ xs) = called (book user) "io.expire__sender" _ refl
+      (another once _ (rows true (w ∷ xs)) _ _ refl (values true (w ∷ xs)) (done _)
+        (another once _ (bit true) _ _ refl refl (done _) (another many _ (time a) _ _ refl refl (done _) no_more)))
+      (rw (data_width w.id, copy w.end_at) refl) (rw (data_width w.id, copy w.end_at) refl)
+      (rw (data_width w.id, copy w.end_at) (done _))
+  stop false a [] = called (book user) "io.expire__receiver" _ refl
+      (another once _ (rows false []) _ _ refl (values false []) (done _)
+        (another once _ (bit true) _ _ refl refl (done _) (another many _ (time a) _ _ refl refl (done _) no_more)))
+      refl refl (done _)
+  stop false a (w ∷ xs) = called (book user) "io.expire__receiver" _ refl
+      (another once _ (rows false (w ∷ xs)) _ _ refl (values false (w ∷ xs)) (done _)
+        (another once _ (bit true) _ _ refl refl (done _) (another many _ (time a) _ _ refl refl (done _) no_more)))
+      (rw (data_width w.id, copy w.end_at) refl) (rw (data_width w.id, copy w.end_at) refl)
+      (rw (data_width w.id, copy w.end_at) (done _))
+
+  abbrev pop : Bool → Waiter → Bool → Term → Term
+  pop true w b tail = app once (app once (app once (app once (app once (app once (ref "io.pop__sender") (bit b)) w.item) (width w.id)) (stamp w.end_at)) w.k) tail
+  pop false w b tail = app once (app once (app once (app once (app once (ref "io.pop__receiver") (bit b)) (width w.id)) (stamp w.end_at)) w.k) tail
+
+  decide : (send : Bool) (a : Alarm) (w : Waiter) (xs : List Waiter) (b : Bool)
+      → Evaluates (book user) (call send a xs false) (pair send (first a xs))
+      → Evaluates (book user) (pop send w b (call send a xs b))
+          (pair send (cond b (xs, some w) (w ∷ (first a xs).0, (first a xs).1)))
+  decide true a w xs true p = called (book user) "io.pop__sender" _ refl
+      (another once _ (bit true) _ _ refl refl (done _)
+        (another once _ w.item _ _ refl w.payload (done _)
+        (another once _ (width w.id) _ _ refl (value_width (book user) (core user) w.id) (done _)
+          (another once _ (stamp w.end_at) _ _ refl (valid w.end_at) (done _)
+            (another once _ w.k _ _ refl w.ready (done _)
+              (another once _ (pair true (xs,none)) _ _ refl (result_value true (xs,none)) (stop true a xs) no_more)))))) refl refl (done _)
+  decide true a w xs false p = called (book user) "io.pop__sender" _ refl
+      (another once _ (bit false) _ _ refl refl (done _)
+        (another once _ w.item _ _ refl w.payload (done _)
+        (another once _ (width w.id) _ _ refl (value_width (book user) (core user) w.id) (done _)
+          (another once _ (stamp w.end_at) _ _ refl (valid w.end_at) (done _)
+            (another once _ w.k _ _ refl w.ready (done _)
+              (another once _ (pair true (first a xs)) _ _ refl (result_value true (first a xs)) p no_more)))))) refl refl (done _)
+  decide false a w xs true p = called (book user) "io.pop__receiver" _ refl
+      (another once _ (bit true) _ _ refl refl (done _)
+        (another once _ (width w.id) _ _ refl (value_width (book user) (core user) w.id) (done _)
+          (another once _ (stamp w.end_at) _ _ refl (valid w.end_at) (done _)
+            (another once _ w.k _ _ refl w.ready (done _)
+              (another once _ (pair false (xs,none)) _ _ refl (result_value false (xs,none)) (stop false a xs) no_more))))) refl refl (done _)
+  decide false a w xs false p = called (book user) "io.pop__receiver" _ refl
+      (another once _ (bit false) _ _ refl refl (done _)
+        (another once _ (width w.id) _ _ refl (value_width (book user) (core user) w.id) (done _)
+          (another once _ (stamp w.end_at) _ _ refl (valid w.end_at) (done _)
+            (another once _ w.k _ _ refl w.ready (done _)
+              (another once _ (pair false (first a xs)) _ _ refl (result_value false (first a xs)) p no_more))))) refl refl (done _)
+
+  pub run : (send : Bool) (a : Alarm) (xs : List Waiter) → Evaluates (book user) (call send a xs false) (pair send (first a xs))
+  run true a [] = called (book user) "io.expire__sender" _ refl
+      (another once _ (rows true []) _ _ refl (values true []) (done _)
+        (another once _ (bit false) _ _ refl refl (done _) (another many _ (time a) _ _ refl refl (done _) no_more)))
+      refl refl (done _)
+  run true a (w ∷ xs) = called (book user) "io.expire__sender" _ refl
+      (another once _ (rows true (w ∷ xs)) _ _ refl (values true (w ∷ xs)) (done _)
+        (another once _ (bit false) _ _ refl refl (done _) (another many _ (time a) _ _ refl refl (done _) no_more)))
+      (rw (data_width w.id, copy w.end_at) refl) (rw (data_width w.id, copy w.end_at) refl)
+      (rw (data_width w.id, copy w.end_at) (bind user _ (due a w.end_at) (compare a w.end_at)
+        (rw (cancel user (bit (due a w.end_at)) (width w.id),
+             cancel user (bit (due a w.end_at)) (stamp w.end_at),
+             cancel user (bit (due a w.end_at)) w.k,
+             cancel user (bit (due a w.end_at)) w.item,
+             cancel user (bit (due a w.end_at)) (rows true xs))
+          (decide true a w xs (due a w.end_at) (run true a xs)))))
+  run false a [] = called (book user) "io.expire__receiver" _ refl
+      (another once _ (rows false []) _ _ refl (values false []) (done _)
+        (another once _ (bit false) _ _ refl refl (done _) (another many _ (time a) _ _ refl refl (done _) no_more)))
+      refl refl (done _)
+  run false a (w ∷ xs) = called (book user) "io.expire__receiver" _ refl
+      (another once _ (rows false (w ∷ xs)) _ _ refl (values false (w ∷ xs)) (done _)
+        (another once _ (bit false) _ _ refl refl (done _) (another many _ (time a) _ _ refl refl (done _) no_more)))
+      (rw (data_width w.id, copy w.end_at) refl) (rw (data_width w.id, copy w.end_at) refl)
+      (rw (data_width w.id, copy w.end_at) (bind user _ (due a w.end_at) (compare a w.end_at)
+        (rw (cancel user (bit (due a w.end_at)) (width w.id),
+             cancel user (bit (due a w.end_at)) (stamp w.end_at),
+             cancel user (bit (due a w.end_at)) w.k,
+             cancel user (bit (due a w.end_at)) (rows false xs))
+          (decide false a w xs (due a w.end_at) (run false a xs)))))

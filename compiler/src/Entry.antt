@@ -4,7 +4,8 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Prim.Native.String use String
 from BendMir.Acts use Acts, Later, acts, part_of
 from BendMir.Array use Placed
-from BendMir.Behaves use Did, Runs
+from BendMir.Behaves use Did, RunsFor
+from BendMir.Paths use initial, cutoff
 from BendMir.Bend use Book, Term
 from BendMir.Blocks use AllRight, code_of, exists_in, exists_is
 from BendMir.Calls use both
@@ -44,7 +45,7 @@ from native.List use get_or, length
 from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌≢◌
-from std.Option use none, none-ne-some, some
+from std.Option use Option, none, none-ne-some, some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 abbrev zeros : Regs
@@ -160,16 +161,16 @@ mod _ (book : Book) (routines : List Routine) (labels : List String) (main : Str
         → Ends (code_of book) Good (state (jump (closure 3) [ some 1 ]) f h []))
       (V : Value)
       (ends : Ends (code_of book) (λ w h. Rep (index_of book) exists h w V) (state (code_of book main 0) (λ _. nothing) empty []))
-      {t : Term} (runs : Runs input book t)
+      {d : Option ℕ} {t : Term} (runs : RunsFor input book d t)
       (valued : Valued input book runs V)
       (whole : (status : ℕ) (events : List Event) → Did input book runs status events → Whole status events) where
     mod _ (address : ℕ) (placed : Placed capacity address) where
       abbrev Runs_on : Later
-      Runs_on = Running declarations transfers slots capacity input Whole most statics known cases address placed
+      Runs_on = Running declarations transfers slots capacity input Whole most statics Unit known cases address placed
 
       entering : (h : List Event) (r : Regs) (m : Memory)
           → Acts capacity input Whole most (arms (r block)) h r m Runs_on → Runs_on h r m
-      entering = enters declarations transfers slots capacity input Whole most statics known cases address placed low.1
+      entering = enters declarations transfers slots capacity input Whole most statics Unit known cases address placed low.1
 
       entering_low : (h : List Event) (r : Regs) (m : Memory) → 0 < r block → Leads capacity (arms (r block)) r m (Runs_on h)
           → Runs_on h r m
@@ -185,13 +186,14 @@ mod _ (book : Book) (routines : List Routine) (labels : List String) (main : Str
 
       driving : BendMir.Driver.Reaches labels labels_begin.0 labels_begin.1 few.0 capacity transfers sizes.1 sizes.0 six entries exists
           arms (code_of book) (index_of book) input Whole most Runs_on entering
-          (allowed declarations transfers slots capacity input Whole most statics known cases address placed)
+          (allowed declarations transfers slots capacity input Whole most statics Unit known cases address placed)
           collecting functions_ refl refl refl refl refl parts_small V []
       driving =
           BendMir.Driver.drives labels labels_begin.0 labels_begin.1 few.0 capacity transfers sizes.1 sizes.0 six entries exists
             arms (code_of book) (index_of book) input Whole most Runs_on entering
-            (allowed declarations transfers slots capacity input Whole most statics known cases address placed)
-            collecting functions_ refl refl refl refl refl parts_small book turns runs V [] valued whole
+            (allowed declarations transfers slots capacity input Whole most statics Unit known cases address placed)
+            collecting functions_ refl refl refl refl refl parts_small book turns
+            (λ _ H past _ _ _ _ _ _ _ _ _ _ _. cutoff _ H _ tt past) runs V [] valued whole
 
       abbrev first_memory : Memory
       first_memory = change (λ _. 0) (capacity - 1) (header 0 0)
@@ -256,7 +258,7 @@ mod _ (book : Book) (routines : List Routine) (labels : List String) (main : Str
                   (state code (λ _. nothing) empty []) ends))
 
     pub main_runs : (l : Locals)
-        → Does declarations transfers slots capacity input Whole most statics
+        → Does declarations transfers slots capacity input Whole most statics Unit
           (program_body transfers slots capacity (begin capacity) cases) l
-          (leaving declarations transfers slots capacity input Whole most statics known cases) none []
-    main_runs l = begins declarations transfers slots capacity input Whole most statics known cases (begin capacity) l low.0 sizes.1 runs_well
+          (leaving declarations transfers slots capacity input Whole most statics Unit known cases) initial []
+    main_runs l = begins declarations transfers slots capacity input Whole most statics Unit known cases (begin capacity) l low.0 sizes.1 runs_well

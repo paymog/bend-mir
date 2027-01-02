@@ -1,0 +1,66 @@
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from BendMir.Bend use Book, Term, Evaluates, is_value, ref, substitute
+from BendMir.Canonical use operand, unchanged
+from BendMir.ClockWord use closed
+from BendMir.Extension use run, value
+from BendMir.NatForm use number
+from BendMir.Operators use a_nat, same_is
+from BendMir.Origins use Kind, Refers, channel
+from BendMir.Parallel use Conv, convert, substitute_conv, stay
+from BendMir.Preservation use preserved, reverse
+from BendMir.Recognize use amount
+from BendMir.Reduces use evaluation
+from BendMir.ShapeBits use width_amount
+from BendMir.Source use Runtime
+from BendMir.Typing use Typed
+from BendMir.Utf8 use book
+from BendMir.Words use width, unit
+from std.Bool use true
+from std.List use List, []
+from std.Option use some-injective
+from BendMir.Calls use both
+from BendMir.Tags use accepts
+from BendMir.Expiry use one
+from BendMir.Encoded use same_itself
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub injective : (i j : ℕ) (s t : String) → channel i s ≡ channel j t → (i ≡ j) × (s ≡ t)
+injective i j s t p = let e = ap (λ k. k.accepts_item (one s unit)) p in
+  let h : accepts t (one s unit) ≡ true = sym e ∙ (rw (same_itself s) refl) in
+  (ap (λ k. k.capacity) p,same_is s t (both _ _ h).0)
+
+mod _ (user : Book) (rt : Runtime (book user)) where
+  abbrev pub Denotes : Term → ℕ → Type 0
+  Denotes t id = Conv rt.full t (width id)
+
+  pub substitute_id : (t : Term) (id : ℕ) (s : ℕ → Term) → Denotes t id → Denotes (substitute s t) id
+  substitute_id t id s h = let p = substitute_conv rt.full s h in
+    (p.0,p.1,rw (← closed id s) p.2)
+
+  pub unique : (t : Term) (i j : ℕ) → Denotes t i → Denotes t j → i ≡ j
+  unique t i j p q = let h = convert rt.full (reverse rt.full p) q in
+    sym (width_amount i) ∙ ap (amount a_nat) (unchanged rt.full (operand a_nat i) h.1 ∙ sym (unchanged rt.full (operand a_nat j) h.2)) ∙ width_amount j
+
+  pub evaluated : (t u : Term) → Evaluates (book user) t u → is_value (book user) u ≡ true
+      → Typed rt.full rt.types [] t (ref "Nat") → (u ≡ width (amount a_nat u)) × Denotes t (amount a_nat u)
+  evaluated t u p v h = let path = evaluation rt.full rt.closed (run (book user) rt.full rt.includes p).0 in
+    let typed = preserved rt.full rt.types rt.definitions h path in
+    let e = number rt.full rt.types rt.closed rt.definitions rt.naturals u (value (book user) rt.full rt.includes u v) typed in
+    (e,(u,path,rw (← e) (stay _)))
+
+  pub transport : (xs : List Kind) (cap : ℕ) (tag : String) (t u v : Term) → Refers user xs cap tag t → Conv rt.full t u
+      → Typed rt.full rt.types [] u (ref "Nat") → Evaluates (book user) u v → is_value (book user) v ≡ true
+      → Refers user xs cap tag u
+  transport xs cap tag t u v p cv h ev ready = let path = evaluation rt.full rt.closed (run (book user) rt.full rt.includes p.2).0 in
+    let old : Denotes u p.0 = convert rt.full (reverse rt.full cv) (_,path,stay _) in
+    let actual = evaluated u v ev ready h in
+    let eq = unique u p.0 (amount a_nat v) old actual.1 in
+    (p.0,p.1,rw (eq,← actual.0) ev)
+
+  pub coherent : (xs : List Kind) (a b : ℕ) (s t : String) (x y : Term) → Refers user xs a s x → Refers user xs b t y
+      → Conv rt.full x y → (a ≡ b) × (s ≡ t)
+  coherent xs a b s t x y p q cv = let left = evaluation rt.full rt.closed (run (book user) rt.full rt.includes p.2).0 in
+    let right = evaluation rt.full rt.closed (run (book user) rt.full rt.includes q.2).0 in
+    let e = unique x p.0 q.0 (_,left,stay _) (convert rt.full cv (_,right,stay _)) in
+    injective a b s t (some-injective _ _ (sym p.1 ∙ ap (BendMir.Origins.lookup xs) e ∙ q.1))
