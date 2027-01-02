@@ -1,7 +1,6 @@
 from BendMir.Fields use fields
 from Prim.Native.Nat use ℕ, suc, zero
 from BendMir.AlarmMatch use small, zero as is_zero
-from BendMir.AlarmTurn use due
 from BendMir.Behaves use Reply, request_term, reply_term, list_term
 from BendMir.Bend use Book, Term, Evaluates, app, applies, done, erased, in_function, is_value, lam, many, once, ref, step, var
 from BendMir.Calls use first, second, and_then, argument, another, called, no_more, unused

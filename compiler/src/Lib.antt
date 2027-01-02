@@ -254,3 +254,4 @@ pub mod Shutdown
 pub mod ImageHistory
 pub mod Quantum
 pub mod SleepLimit
+pub mod Descriptor

@@ -77,8 +77,8 @@ ANTT
       cat >> src/Certificate.antt <<'ANTT'
 
 pub buffered : MeetsClaim usual_config (link x86_64 limits linux_calls [ crate_of main ]) 0
-    (BendMir.Semantics.specification (BendMir.Buffered.observed Build.Whole.stream_fd Build.Whole.model Build.Whole.stream)) (file_of image)
-buffered = BendMir.Buffered.executable Build.Whole.stream_fd Build.Whole.model Build.Whole.stream established
+    (BendMir.Semantics.specification (BendMir.Buffered.observed Build.Whole.model Build.Whole.stream)) (file_of image)
+buffered = BendMir.Buffered.executable Build.Whole.model Build.Whole.stream established
 ANTT
     fi
   fi

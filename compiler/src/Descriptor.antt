@@ -1,0 +1,81 @@
+from Prim.Native.Nat use ℕ, suc, zero
+from BendMir.Behaves use Request, Reply, Replies, writes, if_any, without_call, is_write, asks_again, at_once, fails, gives, takes_nothing, takes
+from RattleDenotation.Platform use Event, requested, replied
+from RattleLinuxInputs.Inputs use Inputs
+from native.List use get_or
+from native.Bool use eqb
+from std.Bool use Bool, true, false, cond, false≢true, ◌&&◌
+from RattleIntegers.Integer use ℤ, negsuc, pos
+from std.Option use some, none-ne-some
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use refl, ◌≡◌, sym, ap, ◌∙◌
+
+abbrev port : Event → ℕ
+port (requested _ q) = get_or q.arguments 0 0
+port (replied _ r) = get_or r.request.arguments 0 0
+port _ = 0
+
+mod _ (fd : ℕ) where
+  abbrev pub project : List Event → List Event
+  project [] = []
+  project (e ∷ es) = cond (eqb fd (port e)) (e ∷ project es) (project es)
+
+  pub append : (a b : List Event) → project (a ++ b) ≡ project a ++ project b
+  append [] b = refl
+  append (x ∷ a) b = rw (append a b) (by (eqb fd (port x)))
+    where
+      by : (d : Bool) → cond d (x ∷ (project a ++ project b)) (project a ++ project b) ≡ cond d (x ∷ project a) (project a) ++ project b
+      by true = refl
+      by false = refl
+
+  two : (b : Bool) (x y : Event) → cond b (x ∷ cond b [ y ] []) (cond b [ y ] []) ≡ cond b [ x, y ] []
+  two true _ _ = refl
+  two false _ _ = refl
+
+  pair : (b : Bool) (x y : Event) (es : List Event) →
+    let tail = cond b es [] in let rest = cond b (y ∷ tail) tail in cond b (x ∷ rest) rest ≡ cond b (x ∷ y ∷ es) []
+  pair true _ _ _ = refl
+  pair false _ _ _ = refl
+
+  mod _ (input : Inputs) where
+    pub write : {q : Request} {r : Reply} {es : List Event} → Replies input q r es → q.job ≡ writes →
+        project es ≡ cond (eqb fd q.a) es []
+    write (at_once q _ _) _ = empty (eqb fd q.a)
+      where
+        empty : (b : Bool) → ◌≡◌ {A = List Event} [] (cond b [] [])
+        empty true = refl
+        empty false = refl
+    write (asks_again q r xs es _ _ h) w = rw (write h w,w) (pair (eqb fd q.a) _ _ es)
+    write (fails q _ _ _ _ _) w = rw (w) (two (eqb fd q.a) _ _)
+    write (gives q _ _ _ _ _) w = rw (w) (two (eqb fd q.a) _ _)
+    write (takes_nothing q _ _ _) w = rw (w) (two (eqb fd q.a) _ _)
+    write (takes q r n xs es _ _ _ h) w = rw (write h w,w) (pair (eqb fd q.a) _ _ es)
+
+abbrev good : ℤ → Bool
+good (pos zero) = false
+good (pos (suc _)) = true
+good (negsuc m) = eqb m 3
+
+abbrev pub clean : List Event → Bool
+clean [] = true
+clean (replied _ r ∷ es) = good r.result && clean es
+clean (_ ∷ es) = clean es
+
+empty_ok : (xs : List ℕ) (r : Reply) → if_any xs ≡ some r → eqb r.error 0 ≡ true
+empty_ok [] r p = rw (← std.Option.some-injective _ r p) refl
+empty_ok (_ ∷ _) r p = absurd (none-ne-some r p)
+
+mod _ (input : Inputs) where
+  pub success : {q : Request} {r : Reply} {es : List Event} → Replies input q r es → q.job ≡ writes →
+    (tail : List Event) → clean (es ++ tail) ≡ (eqb r.error 0 && clean tail)
+  success (at_once q r p) w tail = rw (empty_ok q.bytes r (sym (ap (λ j. without_call input j q) w) ∙ p)) refl
+  success (asks_again _ _ _ _ _ _ h) w tail = success h w tail
+  success (fails q m _ _ bad _) w tail = rw ((native.Bool.eqb-eq-false_iff (suc m) 0).1 (λ e. omega only e)) (by (eqb m 3) (sym (ap (λ j. eqb m 3 && BendMir.Behaves.retries j) w) ∙ bad))
+    where
+      by : (d : Bool) → d && true ≡ false → d && clean tail ≡ false
+      by false _ = refl
+      by true h = absurd (false≢true (sym h))
+  success (gives q _ _ _ h _) w _ = absurd (false≢true (sym h ∙ ap is_write w))
+  success (takes_nothing _ _ _ _) _ _ = refl
+  success (takes _ _ zero _ _ _ _ h _) _ _ = absurd (false≢true h)
+  success (takes _ _ (suc _) _ _ _ _ _ h) w tail = success h w tail

@@ -8,7 +8,8 @@ from RattleLanguage.Syntax use FunctionId
 from X86User.Abi.Elf use File
 from BendMir.WriteTrace use output_trace, continue
 from native.Bool use eqb, eqb-eq-true_iff
-from std.Bool use Bool, true, false
+from std.Bool use Bool, true, false, cond, ◌&&◌
+from BendMir.Descriptor use project, append, clean
 from BendMir.Output use delivered, write_exact
 from BendMir.Print use output
 from BendMir.Utf8Text use bytes, Valid, valid_bytes
@@ -21,6 +22,12 @@ pub join : (es tail : List Event) → delivered (es ++ tail) ≡ delivered es ++
 join [] _ = refl
 join (replied _ e ∷ es) tail = rw (join es tail,append_assoc _ (delivered es) (delivered tail)) refl
 join (_ ∷ es) tail = join es tail
+
+mod _ (input : Inputs) where
+  abbrev pub Failed : ℕ → List Event → Type 0
+  Failed n es = (n ≡ 1) × (before first rest : List Event) × (dst : ℕ) × (xs : List ℕ) × (r : Reply) ×
+    (clean before ≡ true) × Replies input (output dst xs) r first × (eqb r.error 0 ≡ false) ×
+    (es ≡ before ++ (first ++ rest)) × BendMir.Diagnostic.lost input n rest
 
 mod _ (input : Inputs) (fd : ℕ) where
   pub data Buffer : List ℕ → List ℕ → List Event → List ℕ → Type 0 where
@@ -51,24 +58,41 @@ mod _ (input : Inputs) (fd : ℕ) where
 
   pub data Direct : List ℕ → Trace → Type 1 where
     exit : (n : ℕ) → Direct [] (finish n)
-    write : (chunk rest : List ℕ) {s : Trace} → octets chunk ≡ chunk → Direct rest s →
-      Direct (chunk ++ rest) (output_trace input fd chunk s)
+    write : (dst : ℕ) (chunk rest : List ℕ) {s : Trace} → octets chunk ≡ chunk → Direct rest s →
+      Direct (cond (eqb fd dst) chunk [] ++ rest) (output_trace input dst chunk s)
 
-  succeeded : (d : Bool) (s : Trace) (n : ℕ) (es : List Event) → (n ≡ 1 → ⊥) → continue input d s n es →
-      (d ≡ true) × s n es
-  succeeded true s n es _ p = (refl,p)
-  succeeded false s n es ne p = absurd (ne p.5.0)
+  failed_write : {xs : List ℕ} {s : Trace} → Direct xs s → (n : ℕ) (es : List Event) → s n es → clean es ≡ false → Failed input n es
+  failed_write (exit _) n es p bad = absurd (std.Bool.false≢true (sym bad ∙ ap clean p.1))
+  failed_write (write dst chunk rest {s = s} oct h) n es (r,a,b,ok,e,p) bad =
+    branch (eqb r.error 0) refl p (sym (BendMir.Descriptor.success input ok refl b) ∙ sym (ap clean e) ∙ bad) (failed_write h n b)
+    where
+      branch : (d : Bool) → eqb r.error 0 ≡ d → continue input d s n b → (d && clean b) ≡ false →
+        (s n b → clean b ≡ false → Failed input n b) → Failed input n es
+      branch false eq q _ _ = (q.5.0,[],a,b,dst,chunk,r,refl,ok,eq,e,q)
+      branch true eq q bad0 more = let t = more q bad0 in
+        (t.0,a ++ t.1,t.2,t.3,t.4,t.5,t.6,rw (BendMir.Descriptor.success input ok refl t.1,eq) t.7,t.8,t.9,
+          e ∙ ap (λ tail. a ++ tail) t.10 ∙ sym (append_assoc a t.1 (t.2 ++ t.3)),t.11)
 
-  pub direct : {xs : List ℕ} {s : Trace} → Direct xs s → (n : ℕ) (es : List Event) → (n ≡ 1 → ⊥) →
-      s n es → Buffer [] xs es []
+  add : (dst : ℕ) (chunk rest : List ℕ) (r : Reply) (es tail : List Event) → octets chunk ≡ chunk →
+      Replies input (output dst chunk) r es → r.error ≡ 0 → Buffer [] rest tail [] →
+      Buffer [] (cond (eqb fd dst) chunk [] ++ rest) (project fd es ++ tail) []
+  add dst chunk rest r es tail oct ok success h = rw (BendMir.Descriptor.write fd input ok refl) (select (eqb fd dst) refl)
+    where
+      select : (b : Bool) → eqb fd dst ≡ b → Buffer [] (cond b chunk [] ++ rest) (cond b es [] ++ tail) []
+      select false _ = h
+      select true eq = enqueue [] chunk rest (es ++ tail) [] (rw (← append-nil chunk)
+        (flush chunk [] rest r es tail [] oct (std.Path.subst (λ d. Replies input (output d chunk) r es) (sym ((eqb-eq-true_iff fd dst).0 eq)) ok) success h))
+
+  pub direct : {xs : List ℕ} {s : Trace} → Direct xs s → (n : ℕ) (es : List Event) → clean es ≡ true →
+      s n es → Buffer [] xs (project fd es) []
   direct (exit _) n es ne p = rw (p.1) (stop [])
-  direct (write chunk rest oct h) n es ne (r,first,tail,ok,e,p) =
-    let g = succeeded (eqb r.error 0) _ n tail ne p in
-    rw (e) (enqueue [] chunk rest (first ++ tail) [] (rw (← append-nil chunk)
-      (flush chunk [] rest r first tail [] oct ok ((eqb-eq-true_iff r.error 0).0 g.0) (direct h n tail ne g.1))))
+  direct (write dst chunk rest {s = s} oct h) n es ne (r,first,tail,ok,e,p) =
+    let good = sym (BendMir.Descriptor.success input ok refl tail) ∙ sym (ap clean e) ∙ ne in
+    let g = BendMir.Calls.both (eqb r.error 0) (clean tail) good in
+    rw (e,append fd first tail) (add dst chunk rest r first (project fd tail) oct ok ((eqb-eq-true_iff r.error 0).0 g.0) (direct h n tail g.1 (std.Path.subst (λ d. continue input d s n tail) g.0 p)))
 
-pub equivalent : (input : Inputs) (fd : ℕ) {xs : List ℕ} {s : Trace} → Direct input fd xs s → (n : ℕ) (es : List Event) → (n ≡ 1 → ⊥) →
-      s n es → (host : Inputs) (actual : List Event) → Buffer host fd [] xs actual [] → delivered es ≡ delivered actual
+pub equivalent : (input : Inputs) (fd : ℕ) {xs : List ℕ} {s : Trace} → Direct input fd xs s → (n : ℕ) (es : List Event) → clean es ≡ true →
+      s n es → (host : Inputs) (actual : List Event) → Buffer host fd [] xs actual [] → delivered (project fd es) ≡ delivered actual
 equivalent input fd h n es ne p host actual b = synced input fd (direct input fd h n es ne p) ∙ sym (synced host fd b)
 
 mod _ (input : Inputs) (fd : ℕ) where
@@ -78,16 +102,16 @@ mod _ (input : Inputs) (fd : ℕ) where
   abbrev pub stop_at : (n : ℕ) → Stream (finish n)
   stop_at n = ([],exit n)
 
-  abbrev pub text : (xs tail : List ℕ) → Valid tail → {s : Trace} → Stream s →
-      Stream (output_trace input fd (bytes xs tail) s)
-  text xs tail ok (rest,h) = (bytes xs tail ++ rest,write (bytes xs tail) rest (valid_bytes xs tail ok).1 h)
+  abbrev pub text : (dst : ℕ) (xs tail : List ℕ) → Valid tail → {s : Trace} → Stream s →
+      Stream (output_trace input dst (bytes xs tail) s)
+  text dst xs tail ok (rest,h) = (cond (eqb fd dst) (bytes xs tail) [] ++ rest,write dst (bytes xs tail) rest (valid_bytes xs tail ok).1 h)
 
-mod _ (fd : ℕ) (model : Inputs → Trace) (stream : (input : Inputs) → Stream input fd (model input)) where
+mod _ (model : Inputs → Trace) (stream : (input : Inputs) (fd : ℕ) → Stream input fd (model input)) where
   abbrev pub observed : Inputs → Trace
-  observed input n es = model input n es × ((n ≡ 1 → ⊥) → (delivered es ≡ (stream input).0) ×
-    ((host : Inputs) (actual : List Event) → Buffer host fd [] (stream input).0 actual [] → delivered es ≡ delivered actual))
+  observed input n es = model input n es × (clean es ≡ false → Failed input n es) × (clean es ≡ true → (fd : ℕ) → (delivered (project fd es) ≡ (stream input fd).0) ×
+    ((host : Inputs) (actual : List Event) → Buffer host fd [] (stream input fd).0 actual [] → delivered (project fd es) ≡ delivered actual))
 
   pub executable : {config : RuntimeConfig} {program : Program} {main : FunctionId} {image : File} →
       MeetsClaim config program main (specification model) image → MeetsClaim config program main (specification observed) image
   executable = map_trace model observed λ i n es h.
-    (h,λ ne. (synced i fd (direct i fd (stream i).1 n es ne h),equivalent i fd (stream i).1 n es ne h))
+    (h,failed_write i 1 (stream i 1).1 n es h,λ ne fd. (synced i fd (direct i fd (stream i fd).1 n es ne h),equivalent i fd (stream i fd).1 n es ne h))
