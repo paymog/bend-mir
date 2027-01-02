@@ -1,14 +1,14 @@
 from Prim.Native.Nat use ℕ, suc, ◌%◌
-from BendMir.Bend use Book, Term, Evaluates, app, applies, bound, done, erased, get, in_function, lam, once, ref, step, under, var
+from BendMir.Bend use is_value, Book, Term, Evaluates, app, applies, bound, done, erased, get, in_function, lam, once, ref, step, under, var
 from BendMir.Calls use and_then, argument, another, called, unused, no_more
-from BendMir.ClockWord use milliseconds, closed
+from BendMir.ClockWord use milliseconds
 from BendMir.Clocks use now, read
 from BendMir.Diagnostic use result, validate
 from BendMir.Monotonic use query
 from BendMir.Numbers use from_nat_u32
 from BendMir.Operators use small_wrapped
 from BendMir.OutputEntry use Ready, check_status, wrap
-from BendMir.Parallel use Closed, ren_closed
+from BendMir.Parallel use Closed
 from BendMir.Print use eta, execute
 from BendMir.Registers use modulus
 from BendMir.Semantics use Implements, Trace, prepend, perform
@@ -16,7 +16,9 @@ from BendMir.Timed use unwrap
 from BendMir.TimerScan use cancel
 from BendMir.Bend use rename
 from BendMir.Utf8 use book, core
-from BendMir.WordExpr use Expr, Valid, evaluate, term, number, subst
+from BendMir.ExpireRow use unbox
+from std.Bool use true
+from BendMir.WordExpr use Gives, Expr, Valid, evaluate, term, number, subst, ren
 from BendMir.Words use value_width, width
 from BendMir.WriteReply use finish
 from RattleLinuxInputs.Inputs use Inputs
@@ -24,45 +26,55 @@ from std.List use [], ◌∷◌
 from std.Option use some
 from std.Path use refl, ◌≡◌
 
-abbrev narrow : Term → Term
-narrow t = app once (ref "U32.from__nat") t
+pub data Kind : Type 0 where
+  time random : Kind
 
-abbrev body : Expr → Term
-body e = lam once (wrap (app once (ref "IO.exit") (term e (narrow (var 2)))))
+abbrev narrow : Kind → Term → Term
+narrow random t = t
+narrow time t = app once (ref "U32.from__nat") t
 
-abbrev next : Term → Term → Term
+abbrev pub body : Kind → Expr → Term
+body mode e = lam once (wrap (app once (ref "IO.exit") (term e (narrow mode (var 2)))))
+
+abbrev pub next : Term → Term → Term
 next f k = lam once (execute (app once (rename suc f) (var 0)) (eta (rename suc k)))
 
 abbrev pub program : Expr → Term
-program e = app once (app once (app erased (app erased (ref "IO.bind") (ref "Nat")) (ref "Unit")) (wrap (ref "IO.now"))) (body e)
+program e = app once (app once (app erased (app erased (ref "IO.bind") (ref "Nat")) (ref "Unit")) (wrap (ref "IO.now"))) (body time e)
 
 abbrev pub plan : Inputs → Expr → Trace
 plan input e = perform input (query 1) (λ r. result input (number e (milliseconds r.bytes % modulus)))
 
 mod _ (user : Book) (input : Inputs) (e : Expr) (valid : Valid user e) where
-  after : (k : Term) (n : ℕ) → Implements input (book user) (finish (app once (eta (next (body e) k)) (width n))) (result input (number e (n % modulus)))
-  after k n = let bk = book user in let v = value_width bk (core user) n in
-    let p = evaluate user e (narrow (width n)) (n % modulus) valid (small_wrapped n,from_nat_u32 bk (core user) once n refl (done _)) in
-    let t = term e (narrow (width n)) in let a = app once (ref "IO.exit") t in
-    let c : Closed a = λ s. rw (subst e (narrow (width n)) s,closed n s) refl in
-    let start : Evaluates bk (app once (eta (next (body e) k)) (width n)) (execute (app once (body e) (width n)) (eta k)) =
-      and_then bk (unwrap user (next (body e) k) (width n) v) (step _ _ _ (applies once once _ _ v refl)
-        (rw (cancel user (width n) (body e),BendMir.WriteReply.cancel user (width n) k) (done _))) in
-    let g : Evaluates bk (execute (app once (body e) (width n)) (eta k)) (execute a (eta (eta k))) =
+  pub fixed : (mode : Kind) → Closed (body mode e)
+  fixed time s = rw (subst e (narrow time (var 2)) (under (under (under s)))) refl
+  fixed random s = rw (subst e (var 2) (under (under (under s)))) refl
+
+  pub after : (mode : Kind) (k x : Term) (n : ℕ) → is_value (book user) x ≡ true → Gives user (narrow mode x) n
+      → Implements input (book user) (finish (app once (eta (next (body mode e) k)) x)) (result input (number e n))
+  after mode k x n v h = let bk = book user in let f = body mode e in
+    let p = evaluate user e (narrow mode x) n valid h in let t = term e (narrow mode x) in
+    let start : Evaluates bk (app once (eta (next f k)) x) (execute (app once f x) (eta k)) =
+      and_then bk (unwrap user (next f k) x v) (step _ _ _ (applies once once _ _ v refl)
+        (rw (cancel user x f,BendMir.WriteReply.cancel user x k) (done _))) in
+    let g : Evaluates bk (execute (app once f x) (eta k)) (execute (app once (ref "IO.exit") t) (eta (eta k))) =
       step _ _ _ (in_function once _ _ _ (in_function erased _ _ _ (applies once once _ _ v refl)))
-        (rw (subst e (narrow (var 2)) (under (under (bound [ width n ]))),ren_closed suc (width n) (closed n),ren_closed suc (width n) (closed n))
-          (step _ _ _ (in_function once _ _ _ (applies erased erased _ _ refl refl))
-            (rw (c (under (bound [ ref "Unit" ]))) (step _ _ _ (applies once once _ _ refl refl)
-              (rw (c (bound [ eta k ])) (done _)))))) in
+        (rw (subst e (narrow mode (var 2)) (under (under (bound [ x ])))) (open_body mode x k)) in
     prepend input bk (and_then bk (argument bk once (ref "io.finish") refl refl (and_then bk start g))
-      (check_status user t (eta (eta k)) (number e (n % modulus)) p.1 refl)) (validate user input _ p.0)
+      (check_status user t (eta (eta k)) (number e n) p.1 refl)) (validate user input _ p.0)
+    where
+      open_body : (kind : Kind) (a b : Term) → Evaluates (book user)
+        (execute (wrap (app once (ref "IO.exit") (term e (BendMir.Bend.substitute (under (under (bound [ a ]))) (narrow kind (var 2)))))) (eta b))
+        (execute (app once (ref "IO.exit") (term e (narrow kind a))) (eta (eta b)))
+      open_body time a b = rw (← ren e (rename suc (narrow time a)) suc,← ren e (narrow time a) suc) (unbox user (app once (ref "IO.exit") (term e (narrow time a))) (eta b) refl)
+      open_body random a b = rw (← ren e (rename suc a) suc,← ren e a suc) (unbox user (app once (ref "IO.exit") (term e a)) (eta b) refl)
 
   pub ready : get (book user) "IO.now" ≡ some (ref "io.now") → Ready user input (program e) (λ _. plan input e)
-  ready alias = let bk = book user in let fixed : Closed (body e) = λ s. rw (subst e (narrow (var 2)) (under (under (under s)))) refl in
-    (λ s. rw (fixed s) refl, λ k _ _ vk _. prepend input bk (argument bk once (ref "io.finish") refl refl
+  ready alias = let bk = book user in
+    (λ s. rw (fixed time s) refl, λ k _ _ vk _. prepend input bk (argument bk once (ref "io.finish") refl refl
       (called bk "IO.bind" _ refl (unused (ref "Nat") _ _ (unused (ref "Unit") _ _
-        (another once _ (wrap (ref "IO.now")) _ _ refl refl (done _) (another once _ (body e) _ _ refl refl (done _)
+        (another once _ (wrap (ref "IO.now")) _ _ refl refl (done _) (another once _ (body time e) _ _ refl refl (done _)
           (unused (ref "Unit") _ _ (another once _ k _ _ refl vk (done _) no_more)))))) refl refl
         (step _ _ _ (in_function once _ _ _ (applies erased erased _ _ refl refl)) (step _ _ _ (applies once once _ _ refl refl) (done _)))))
-      (read user input now "IO.now" (eta (next (body e) k)) (λ r. result input (number e (milliseconds r.bytes % modulus))) alias refl
-        (λ r _ _. after k (milliseconds r.bytes))))
+      (read user input now "IO.now" (eta (next (body time e) k)) (λ r. result input (number e (milliseconds r.bytes % modulus))) alias refl
+        (λ r _ _. after time k (width (milliseconds r.bytes)) (milliseconds r.bytes % modulus) (value_width bk (core user) (milliseconds r.bytes)) (small_wrapped (milliseconds r.bytes),from_nat_u32 bk (core user) once (milliseconds r.bytes) refl (done _)))))

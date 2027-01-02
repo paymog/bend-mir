@@ -29,11 +29,11 @@ from std.Path use refl, ap, sym, ◌∙◌, ◌≡◌
 abbrev pub request : Request
 request = record { job = entropy; a = 0; b = 4; c = 0; d = 0; bytes = []; }
 
-abbrev outcome : Bool → ℕ → List ℕ → Term
+abbrev pub outcome : Bool → ℕ → List ℕ → Term
 outcome true _ xs = one "Done" (u32_term (read xs 4))
 outcome false e _ = failure e
 
-abbrev result : Bool → ℕ → List ℕ → Term
+abbrev pub result : Bool → ℕ → List ℕ → Term
 result true e xs = outcome (eqb e 0) e xs
 result false e _ = failure (cond (eqb e 0) 5 e)
 

@@ -8,10 +8,10 @@ from BendMir.Registers use modulus
 from BendMir.TimerScan use two
 from BendMir.Expiry use one
 from BendMir.Utf8 use book, core, push
-from BendMir.Utf8Text use text, value
+from BendMir.Utf8Text use text, value, Words
 from BendMir.Words use bit, unit
 from BendMir.WordTests use eq_u32
-from native.Bool use eqb
+from native.Bool use eqb, ltb, ltb-eq-true_iff
 from std.Bool use Bool, cond, true, false
 from std.List use List, [], ◌∷◌
 from std.Option use none
@@ -80,6 +80,32 @@ failure n = one "Fail" (two "Tuple" (u32_term n) (text (message n)))
 abbrev encode : Rows → Term
 encode [] = tup once (lab "Nil") unit
 encode ((m,x) ∷ rest) = push (two "Message" (u32_term m) (text x)) (encode rest)
+
+abbrev valid : List ℕ → Bool
+valid [] = true
+valid (x ∷ xs) = cond (ltb x modulus) (valid xs) false
+
+checked : (xs : List ℕ) → valid xs ≡ true → Words xs
+checked [] _ = tt
+checked (x ∷ xs) h = branch (ltb x modulus) refl h (checked xs)
+  where
+    branch : (b : Bool) → ltb x modulus ≡ b → cond b (valid xs) false ≡ true → (valid xs ≡ true → Words xs) → Words (x ∷ xs)
+    branch true p q rest = ((ltb-eq-true_iff x modulus).0 p,rest q)
+    branch false _ q _ = absurd (std.Bool.false≢true q)
+
+abbrev readable : Rows → Type 0
+readable [] = Unit
+readable ((_,xs) ∷ rows) = (valid xs ≡ true) × readable rows
+
+pub bounded : (n : ℕ) → Words (message n)
+bounded n = checked (message n) (go table (refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,tt))))))))))))))))))))))))))))))))))))))))))
+  where
+    select : (b : Bool) (x y : List ℕ) → valid x ≡ true → valid y ≡ true → valid (cond b x y) ≡ true
+    select true _ _ h _ = h
+    select false _ _ _ h = h
+    go : (rows : Rows) → readable rows → valid (lookup n rows) ≡ true
+    go [] _ = refl
+    go ((m,x) ∷ rows) h = select (eqb m n) x (lookup n rows) h.0 (go rows h.1)
 
 abbrev Small : Rows → Type 0
 Small [] = Unit

@@ -1,6 +1,6 @@
 from Prim.Native.Nat use ℕ, ◌<◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, bit_and, bit_or, bit_xor
 from Prim.Native.String use String
-from BendMir.Bend use Book, Term, Evaluates, app, get, once, ref, substitute
+from BendMir.Bend use Book, Term, Evaluates, app, get, once, ref, substitute, rename
 from BendMir.Division use div_u32, mod_u32
 from BendMir.Numbers use u32_term, add_u32, sub_u32, mul_u32, and_u32, or_u32, xor_u32
 from BendMir.Operators use small_wrapped, small_left, small_over, small_and, small_or, small_xor
@@ -51,6 +51,11 @@ pub subst : (e : Expr) (v : Term) (s : ℕ → Term) → substitute s (term e v)
 subst input _ _ = refl
 subst (word _ _) _ _ = refl
 subst (binary op x y) v s = rw (subst x v s,subst y v s) refl
+
+pub ren : (e : Expr) (v : Term) (s : ℕ → ℕ) → rename s (term e v) ≡ term e (rename s v)
+ren input _ _ = refl
+ren (word _ _) _ _ = refl
+ren (binary op x y) v s = rw (ren x v s,ren y v s) refl
 
 mod _ (user : Book) where
   abbrev pub Valid : Expr → Type 0

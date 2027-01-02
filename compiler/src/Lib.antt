@@ -202,3 +202,5 @@ pub mod ParkHistory
 pub mod Slots
 pub mod WordExpr
 pub mod LiveExit
+pub mod Pass
+pub mod RandomExit

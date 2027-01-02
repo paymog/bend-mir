@@ -193,16 +193,17 @@ def letters (bk : Book) : Term → Option (List (String × Nat))
     return (k,← word bk k) :: (← letters bk xs)
   | _ => none
 
-def liveWord (bk : Book) : Term → Option (String × String)
-  | App Q1 (Ref "U32.from__nat") (Var 2) => some ("BendMir.WordExpr.input", "tt")
+def liveWord (bk : Book) (operand : Term) : Term → Option (String × String)
   | Ref k => do
     return (s!"(BendMir.WordExpr.word {reprStr k} {← word bk k})", "(omega,refl)")
   | App Q1 (App Q1 (Ref op) x) y => do
     guard (["U32.add", "U32.sub", "U32.mul", "U32.div", "U32.mod", "U32.and", "U32.or", "U32.xor"].contains op)
-    let (a,h) ← liveWord bk x
-    let (b,g) ← liveWord bk y
+    let (a,h) ← liveWord bk operand x
+    let (b,g) ← liveWord bk operand y
     return (s!"(BendMir.WordExpr.binary BendMir.WordExpr.op_{(op.drop 4).toString} {a} {b})", s!"({h},{g})")
-  | _ => none
+  | t => do
+    guard (t == operand)
+    return ("BendMir.WordExpr.input", "tt")
 
 def action? : Term → Option Term
   | Lam Q0 (Lam Q1 (App Q1 (App Q0 act (Var 1)) (Lam Q1 (App Q1 (Var 1) (Var 0))))) => some act
@@ -216,8 +217,14 @@ def actions (bk : Book) : Term → Option (String × String)
   | Lam Q0 (Lam Q1 (App Q1 (App Q0 (App Q1 (App Q1 (App Q0 (App Q0 (Ref "IO.bind") (Ref "Nat")) (Ref "Unit")) f) (Lam Q1 body)) (Var 1)) (Lam Q1 (App Q1 (Var 1) (Var 0))))) => do
     let some (Ref "IO.now") := action? f | none
     let App Q1 (Ref "IO.exit") code ← action? body | none
-    let (e,h) ← liveWord bk code
+    let (e,h) ← liveWord bk (App Q1 (Ref "U32.from__nat") (Var 2)) code
     return (s!"(λ (_ : BendMir.Semantics.Trace). BendMir.LiveExit.plan input {e})", s!"(BendMir.LiveExit.ready user input {e} {h} refl)")
+  | Lam Q0 (Lam Q1 (App Q1 (App Q0 (App Q1 (App Q1 (App Q0 (App Q0 (Ref "IO.bind") (Ref "U32")) (Ref "Unit")) f) (Lam Q1 g)) (Var 1)) (Lam Q1 (App Q1 (Var 1) (Var 0))))) => do
+    let App Q1 (App Q0 (Ref "IO.try") (Ref "U32")) act ← action? f | none
+    let some (Ref "IO.random__u32") := action? act | none
+    let App Q1 (Ref "IO.exit") code ← action? g | none
+    let (e,h) ← liveWord bk (Var 2) code
+    return (s!"(λ (_ : BendMir.Semantics.Trace). BendMir.RandomExit.plan input {e})", s!"(BendMir.RandomExit.ready user input {e} {h} refl refl)")
   | Lam Q0 (Lam Q1 (App Q1 (App Q0 (App Q1 (App Q1 (App Q0 (App Q0 (Ref "IO.bind") (Ref "Unit")) (Ref "Unit")) f) (Lam Q1 g)) (Var 1)) (Lam Q1 (App Q1 (Var 1) (Var 0))))) => do
     let a ← actions bk f
     let b ← actions bk g

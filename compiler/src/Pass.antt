@@ -1,0 +1,70 @@
+from Prim.Native.Nat use ℕ
+from BendMir.Bend use Book, Term, app, applies, step, in_function, done, efq, erased, get, is_value, lab, lam, mat, once, prj, ref, var, Evaluates
+from BendMir.Calls use and_then, another, called, no_more, unused
+from BendMir.Diagnostic use die, halt
+from BendMir.Expiry use one
+from BendMir.Numbers use u32_term
+from BendMir.OutputEntry use wrap
+from BendMir.Print use eta, execute
+from BendMir.TimerScan use two
+from BendMir.Utf8 use book
+from BendMir.Utf8Text use value, text
+from BendMir.Timed use then_do, continue
+from BendMir.ExpireRow use unbox
+from std.Bool use true
+from std.List use List
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+abbrev pub pass : Term
+pass = (lam erased (prj (mat "Done" (prj (lam once (mat "()" (lam erased (lam once (app once (app erased (app once (app erased (ref "IO.pure") (var 3)) (var 2)) (var 1)) (lam once (app once (var 1) (var 0)))))) efq))) (mat "Fail" (prj (prj (mat "Tuple" (prj (lam once (prj (lam once (mat "()" (mat "()" (lam erased (lam once (app once (app erased (app once (app once (app erased (ref "IO.die") (var 4)) (var 3)) (var 2)) (var 1)) (lam once (app once (var 1) (var 0)))))) efq) efq))))) efq))) efq))))
+
+abbrev pub attempt : Term
+attempt = (lam erased (lam once (lam erased (lam once (app once (app erased (app once (app once (app erased (app erased (ref "IO.bind") (app erased (app erased (app erased (app erased (ref "Result") (lab "Q1")) (lab "Q1")) (app erased (app erased (ref "Pair") (ref "U32")) (ref "String"))) (var 3))) (var 3)) (lam erased (lam once (app once (app erased (var 4) (var 1)) (lam once (app once (var 1) (var 0))))))) (lam once (lam erased (lam once (app once (app erased (app once (app erased (ref "IO.pass") (var 6)) (var 2)) (var 1)) (lam once (app once (var 1) (var 0)))))))) (var 1)) (lam once (app once (var 1) (var 0))))))))
+
+abbrev pub apply : Term → Term
+apply x = app once (app erased (ref "IO.pass") (ref "U32")) x
+
+mod _ (user : Book) (lookup : get (book user) "IO.pass" ≡ some pass) where
+  pub success : (n : ℕ) (k : Term) → is_value (book user) k ≡ true
+      → Evaluates (book user) (execute (apply (one "Done" (u32_term n))) k) (app once (eta k) (u32_term n))
+  success n k h = let bk = book user in
+    called bk "IO.pass" _ lookup (unused (ref "U32") _ _ (another once _ (one "Done" (u32_term n)) _ _ refl refl (done _)
+      (unused (ref "Unit") _ _ (another once _ k _ _ refl h (done _) no_more)))) refl refl
+      (called bk "IO.pure" _ refl (unused (ref "U32") _ _ (another once _ (u32_term n) _ _ refl refl (done _)
+        (unused (ref "Unit") _ _ (another once _ (eta k) _ _ refl refl (done _) no_more)))) refl refl (done _))
+
+  pub failure : (n : ℕ) (xs : List ℕ) (k : Term) → is_value (book user) k ≡ true
+      → Evaluates (book user) (execute (apply (one "Fail" (two "Tuple" (u32_term n) (text xs)))) k) (halt n xs)
+  failure n xs k h = let bk = book user in
+    called bk "IO.pass" _ lookup (unused (ref "U32") _ _ (another once _ (one "Fail" (two "Tuple" (u32_term n) (text xs))) _ _ refl (rw (value user xs) refl) (done _)
+      (unused (ref "Unit") _ _ (another once _ k _ _ refl h (done _) no_more)))) refl refl
+      (die user (ref "U32") (ref "Unit") n xs (done _) (done _) refl)
+
+abbrev pub trying : Term
+trying = app once (app erased (ref "IO.try") (ref "U32")) (wrap (ref "IO.random__u32"))
+
+abbrev handler : Term
+handler = lam once (wrap (apply (var 2)))
+
+abbrev pub receive : Term → Term
+receive k = eta (eta (then_do handler k))
+
+pub start : (user : Book) (k : Term) → get (book user) "IO.try" ≡ some attempt → is_value (book user) k ≡ true
+    → Evaluates (book user) (execute trying k) (execute (ref "IO.random__u32") (receive k))
+start user k alias v = let bk = book user in
+  called bk "IO.try" _ alias (unused (ref "U32") _ _ (another once _ (wrap (ref "IO.random__u32")) _ _ refl refl (done _)
+    (unused (ref "Unit") _ _ (another once _ k _ _ refl v (done _) no_more)))) refl refl
+    (called bk "IO.bind" _ refl (unused (app erased (app erased (app erased (app erased (ref "Result") (lab "Q1")) (lab "Q1")) (app erased (app erased (ref "Pair") (ref "U32")) (ref "String"))) (ref "U32")) _ _ (unused (ref "U32") _ _
+      (another once _ (wrap (wrap (ref "IO.random__u32"))) _ _ refl refl (done _) (another once _ handler _ _ refl refl (done _)
+        (unused (ref "Unit") _ _ (another once _ (eta k) _ _ refl refl (done _) no_more)))))) refl refl
+      (and_then bk (unbox user (wrap (ref "IO.random__u32")) (then_do handler k) refl)
+        (unbox user (ref "IO.random__u32") (eta (then_do handler k)) refl)))
+
+pub resume : (user : Book) (k x : Term) → is_value (book user) x ≡ true
+    → Evaluates (book user) (app once (receive k) x) (execute (apply x) (eta (eta (eta k))))
+resume user k x v = let bk = book user in
+  and_then bk (BendMir.Timed.unwrap user (eta (then_do handler k)) x v)
+    (and_then bk (continue user handler k x v)
+      (step _ _ _ (in_function once _ _ _ (in_function erased _ _ _ (applies once once _ _ v refl)))
+        (unbox user (apply x) (eta (eta k)) refl)))

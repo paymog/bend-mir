@@ -1,0 +1,84 @@
+from Prim.Native.Nat use ℕ, ◌<◌
+from BendMir.Bend use Book, Term, app, done, erased, get, once, ref
+from BendMir.Calls use and_then, another, argument, called, no_more, unused
+from BendMir.DecodeWord use Octets, read, small
+from BendMir.Diagnostic use complete, report, result
+from BendMir.Entropy use request, valid
+from BendMir.Errno use failure, message, bounded
+from BendMir.Expiry use one
+from BendMir.ExpireRow use unbox
+from BendMir.LiveExit use after, next, fixed, body, random
+from BendMir.Numbers use u32_term
+from BendMir.OutputEntry use Ready, wrap
+from BendMir.Pass use attempt, pass, trying, start, receive, success, resume
+from BendMir.Print use eta
+from BendMir.Registers use modulus
+from BendMir.Semantics use Implements, Trace, perform, prepend
+from BendMir.SharedSleep use strip
+from BendMir.Utf8 use book
+from BendMir.Utf8Text use value
+from BendMir.WordExpr use Expr, Valid, number
+from BendMir.WriteReply use finish
+from RattleLinuxInputs.Inputs use Inputs
+from native.Bool use eqb
+from std.Bool use true, false, Bool, cond
+from std.List use List
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+abbrev pub program : Expr → Term
+program e = app once (app once (app erased (app erased (ref "IO.bind") (ref "U32")) (ref "Unit")) (wrap trying)) (body random e)
+
+mod _ (input : Inputs) (e : Expr) where
+  abbrev outcome : Bool → ℕ → List ℕ → Trace
+  outcome true _ xs = result input (number e (read xs 4))
+  outcome false n _ = report input n (message n)
+
+  abbrev status : Bool → ℕ → List ℕ → Trace
+  status true n xs = outcome (eqb n 0) n xs
+  status false n _ = report input (cond (eqb n 0) 5 n) (message (cond (eqb n 0) 5 n))
+
+  abbrev pub plan : Trace
+  plan = perform input request (λ r. status (eqb r.value 4) r.error r.bytes)
+
+mod _ (user : Book) (input : Inputs) (e : Expr) (p : Valid user e) (alias : get (book user) "IO.pass" ≡ some pass) where
+  mod _ (k : Term) where
+    abbrev cb : Term
+    cb = eta (next (body random e) k)
+
+    abbrev Run : Term → Trace → Type 1
+    Run t s = Implements input (book user) (finish (app once (receive cb) t)) s
+
+    bad : (n : ℕ) → n < modulus → Run (failure n) (report input n (message n))
+    bad n h = complete user input n (message n) h (bounded n) (and_then (book user)
+      (resume user cb (failure n) (rw (value user (message n)) refl))
+      (BendMir.Pass.failure user alias n (message n) (eta (eta (eta cb))) refl))
+
+    good : (n : ℕ) → n < modulus → Run (one "Done" (u32_term n)) (result input (number e n))
+    good n h = let bk = book user in prepend input bk (argument bk once (ref "io.finish") refl refl
+      (and_then bk (resume user cb (one "Done" (u32_term n)) refl)
+        (and_then bk (success user alias n (eta (eta (eta cb))) refl) (strip user 4 cb (u32_term n) refl))))
+      (after user input e p random k (u32_term n) n refl (h,done _))
+
+    full : (ok : Bool) (n : ℕ) (xs : List ℕ) → n < modulus → Octets xs → Run (BendMir.Entropy.outcome ok n xs) (outcome input e ok n xs)
+    full true _ xs _ h = good (read xs 4) (small xs 4 h)
+    full false n _ h _ = bad n h
+
+    short : (b : Bool) (n : ℕ) → n < modulus → cond b 5 n < modulus
+    short true _ _ = omega
+    short false _ h = h
+
+    delivered : (ok : Bool) (n : ℕ) (xs : List ℕ) → n < modulus → Octets xs → Run (BendMir.Entropy.result ok n xs) (status input e ok n xs)
+    delivered true n xs h q = full (eqb n 0) n xs h q
+    delivered false n _ h _ = bad (cond (eqb n 0) 5 n) (short (eqb n 0) n h)
+
+  pub ready : get (book user) "IO.try" ≡ some attempt → Ready user input (program e) (λ _. plan input e)
+  ready lookup = let bk = book user in
+    (λ s. rw (fixed user input e p random s) refl, λ k _ _ vk _. let c = cb k in
+      prepend input bk (argument bk once (ref "io.finish") refl refl
+        (called bk "IO.bind" _ refl (unused (ref "U32") _ _ (unused (ref "Unit") _ _
+          (another once _ (wrap trying) _ _ refl refl (done _) (another once _ (body random e) _ _ refl refl (done _)
+            (unused (ref "Unit") _ _ (another once _ k _ _ refl vk (done _) no_more)))))) refl refl
+          (and_then bk (unbox user trying (next (body random e) k) refl) (start user c lookup refl))))
+        (BendMir.Entropy.random user input (receive c) (λ r. status input e (eqb r.value 4) r.error r.bytes) refl
+          (λ r _ legal. let h = valid input legal refl in delivered k (eqb r.value 4) r.error r.bytes h.0 h.2)))
