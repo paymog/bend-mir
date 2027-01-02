@@ -9,7 +9,8 @@ from BendMir.Print use execute, eta
 from BendMir.QueueOrder use items, All
 from BendMir.Timed use then_do, timed, make, continue, immediate, unwrap, later, delay, after, due, clock
 from BendMir.Registers use modulus
-from BendMir.TimerScan use Alarm, time
+from BendMir.Behaves use list_term
+from BendMir.DecodeWord use Octets
 from BendMir.Expiry use until
 from BendMir.Wake use waiter
 from BendMir.TimerScan use cancel
@@ -139,17 +140,17 @@ mod _ (user : Book) where
     and_then (book user) (begin rows id count item waits n q cb k ms g vi vq h v)
       (delay user id ms (captured (raise 3 cb)) (eta (then_do (choose (items rows) id count item waits n q) k)) pos small refl refl)
 
-  pub resume : (xs ys : List Term) (old : Term) (count waits n : ℕ) (q k item cb : Term) (r : Change user) (ms : ℕ) (a : Alarm)
-      → ms < modulus → All user xs → All user ys → is_value (book user) old ≡ true → is_value (book user) q ≡ true
+  pub resume : (xs ys : List Term) (old : Term) (count waits n : ℕ) (q k item cb : Term) (r : Change user) (ms : ℕ) (a : List ℕ)
+      → Octets a → ms < modulus → All user xs → All user ys → is_value (book user) old ≡ true → is_value (book user) q ≡ true
       → Evaluates (book user) (timed item old (waiter (length xs) (until (due (length xs) ms a))
           (captured (raise 3 (captured (raise 3 cb))))) waits n q) (update user r)
-      → Evaluates (book user) (app once (upon (xs ++ (old ∷ ys)) (length xs) count item waits n q cb k ms) (time a))
+      → Evaluates (book user) (app once (upon (xs ++ (old ∷ ys)) (length xs) count item waits n q cb k ms) (list_term a))
           (app once k (running r.remaining r.f r.b (boxes count (xs ++ (r.row ∷ ys)) r.waits)))
-  resume xs ys old count waits n q k item cb r ms a small l g v vq p = let bk = book user in
+  resume xs ys old count waits n q k item cb r ms a octets small l g v vq p = let bk = book user in
     let id = length xs in let f = choose (items (xs ++ (old ∷ ys))) id count item waits n q in
     let t = captured (raise 3 cb) in let c = eta (then_do f k) in let w = waiter id (until (due id ms a)) (captured (raise 3 t)) in
     let h : is_value bk w ≡ true = rw (value_width bk (core user) id) refl in
-    and_then bk (continue user (later id ms t) c (time a) refl)
-      (and_then bk (after user id ms a t (eta (eta c)) small refl)
+    and_then bk (continue user (later id ms t) c (list_term a) (BendMir.Utf8.list_value user a))
+      (and_then bk (after user id ms a t (eta (eta c)) octets small refl)
         (and_then bk (unwrap user (eta c) w h) (and_then bk (unwrap user c w h)
           (commit xs ys old count waits n q k item w r l g v vq h p))))

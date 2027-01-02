@@ -1,4 +1,7 @@
 from Prim.Native.Nat use ℕ, suc, ◌%◌, ◌<◌, ◌+◌
+from BendMir.Behaves use list_term
+from BendMir.ClockWord use at_word
+from BendMir.DecodeWord use Octets
 from BendMir.AlarmMatch use zero
 from BendMir.Bend use Book, Term, Evaluates, app, applies, done, erased, is_value, lab, lam, many, once, ref, rename, step, var, in_function
 from BendMir.Calls use and_then, first, second, another, called, no_more, unused
@@ -16,8 +19,8 @@ from BendMir.Parking use raise, drop
 from BendMir.Print use eta, execute
 from BendMir.Registers use modulus
 from BendMir.TimerQueue use queue
-from BendMir.TimerScan use Alarm, time, Task, values, cancel
-from BendMir.Utf8 use book, core
+from BendMir.TimerScan use Alarm, Task, values, cancel
+from BendMir.Utf8 use book, core, list_value
 from BendMir.Words use width, value_width, bit
 from std.Bool use true, false, Bool
 from std.List use List
@@ -31,9 +34,9 @@ abbrev pub timed : Term → Term → Term → ℕ → ℕ → Term → Term
 timed item row w waits n q = app once (app once (app once (app once (app once (app once
     (ref "io.timed__row") item) row) w) (width waits)) (width n)) q
 
-abbrev pub due : (id ms : ℕ) → Alarm → Alarm
-due id ms a = let lo = seconds ms a.lo a.ns in record { id = id; hi = upper a.hi a.lo lo; lo = lo;
-    ns = nanos ms a.ns % 1000000000; high = omega; low = omega; normalized = omega; }
+abbrev pub due : (id ms : ℕ) → List ℕ → Alarm
+due id ms a = let lo = seconds ms (at_word a 0) (at_word a 8) in record { id = id; hi = upper (at_word a 4) (at_word a 0) lo; lo = lo;
+    ns = nanos ms (at_word a 8) % 1000000000; high = omega; low = omega; normalized = omega; }
 
 abbrev pub clock : Term
 clock = app once (ref "io.clock") (ref "U32.lit1")
@@ -72,20 +75,20 @@ mod _ (user : Book) where
           (unused (ref "Unit") _ _ (another once _ (eta k) _ _ refl refl (done _) no_more)))))) refl refl
         (unbox user clock (then_do (later id ms cb) k) refl))
 
-  pub after : (id ms : ℕ) (a : Alarm) (cb k : Term) → ms < modulus → is_value (book user) k ≡ true
-      → Evaluates (book user) (execute (app once (later id ms cb) (time a)) k)
+  pub after : (id ms : ℕ) (a : List ℕ) (cb k : Term) → Octets a → ms < modulus → is_value (book user) k ≡ true
+      → Evaluates (book user) (execute (app once (later id ms cb) (list_term a)) k)
           (app once k (waiter id (until (due id ms a)) (captured (raise 3 cb))))
-  after id ms a cb k small v = let bk = book user in let t = waiter id (until (due id ms a)) (captured (raise 3 cb)) in
+  after id ms a cb k octets small v = let bk = book user in let t = waiter id (until (due id ms a)) (captured (raise 3 cb)) in
     let h : is_value bk t ≡ true = rw (value_width bk (core user) id) refl in
-    step _ _ _ (in_function once _ _ _ (in_function erased _ _ _ (applies once once _ _ refl refl)))
-      (rw (drop user 2 (time a) (width id),drop user 5 (time a) cb)
+    step _ _ _ (in_function once _ _ _ (in_function erased _ _ _ (applies once once _ _ (list_value user a) refl)))
+      (rw (drop user 2 (list_term a) (width id),drop user 5 (list_term a) cb)
         (step _ _ _ (in_function once _ _ _ (applies erased erased _ _ refl refl))
-          (rw (drop user 1 (ref "Unit") (width id),drop user 4 (ref "Unit") cb)
+          (rw (drop user 1 (ref "Unit") (width id),drop user 4 (ref "Unit") cb,drop user 1 (ref "Unit") (list_term a))
             (step _ _ _ (applies once once _ _ v refl)
-              (rw (cancel user k (width id),drop user 3 k cb)
+              (rw (cancel user k (width id),drop user 3 k cb,cancel user k (list_term a))
                 (called bk "IO.pure" _ refl (unused (ref "DriverWaiter") _ _ (another once _ t _ _ refl h
                   (second bk once (lab "Pending") refl (second bk once (width id) (value_width bk (core user) id)
-                    (first bk once _ refl (compute user ms a.hi a.lo a.ns small a.high a.low a.normalized))))
+                    (first bk once _ refl (compute user ms a small octets))))
                   (unused (ref "Unit") _ _ (another once _ (eta k) _ _ refl refl (done _) no_more)))) refl refl
                   (step _ _ _ (applies once once _ _ h refl) (rw (cancel user t k) (done _)))))))))
 

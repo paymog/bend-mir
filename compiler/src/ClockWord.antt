@@ -31,7 +31,7 @@ pub closed : (n : ℕ) → Closed (width n)
 closed zero _ = refl
 closed (suc n) s = rw (closed n s) refl
 
-copyable : (xs : List ℕ) → BendMir.Bend.is_data (list_term xs) ≡ std.Bool.true
+pub copyable : (xs : List ℕ) → BendMir.Bend.is_data (list_term xs) ≡ std.Bool.true
 copyable [] = refl
 copyable (x ∷ xs) = rw (copyable xs) refl
 

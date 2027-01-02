@@ -1,10 +1,13 @@
-from Prim.Native.Nat use ℕ, ◌<◌, ◌+◌, ◌*◌, ◌%◌, ◌/◌
+from Prim.Native.Nat use ℕ, suc, ◌<◌, ◌+◌, ◌*◌, ◌%◌, ◌/◌
+from BendMir.Print use closed_list
+from BendMir.Parallel use ren_closed
 from BendMir.Behaves use list_term
-from BendMir.Bend use Book, Evaluates, Term, app, bound, done, lets, lett, many, once, ref, step, substitute, erased
+from BendMir.Bend use Book, Evaluates, Term, app, bound, done, lets, lett, many, once, ref, step, substitute, erased, under
 from BendMir.Calls use another, called, no_more, unused, and_then
 from BendMir.Carry use binding
-from BendMir.ClockWord use stamp, valid, inside
-from BendMir.DecodeWord use word, decode, little, encode
+from BendMir.ClockWord use stamp, at_word, inside, copyable
+from BendMir.DecodeWord use word, Octets, offset, small as bound_word, little, encode
+from native.List use drop
 from BendMir.Division use div_u32, mod_u32
 from BendMir.Extension use extended
 from BendMir.Numbers use u32_term, u32_argument, same_number, mul_u32, add_u32
@@ -18,7 +21,7 @@ from std.List use List, [], ◌∷◌
 from std.Path use refl, ◌≡◌
 
 abbrev pub nanos : ℕ → ℕ → ℕ
-nanos ms ns = ns + ms % 1000 * 1000000
+nanos ms ns = (ns + ms % 1000 * 1000000) % modulus
 
 abbrev pub seconds : ℕ → ℕ → ℕ → ℕ
 seconds ms lo ns = (lo + ms / 1000 + nanos ms ns / 1000000000) % modulus
@@ -57,13 +60,15 @@ mod _ (user : Book) where
       (another once _ (bit false) _ _ refl refl p (u32_argument (book user) (core user) once 1 refl (literal user "U32.lit1" 1 refl)
         (u32_argument (book user) (core user) once 0 refl (literal user "U32.lit0" 0 refl) no_more)))) refl refl (done _)
 
-  pub compute : (ms hi lo ns : ℕ) → ms < modulus → hi < modulus → lo < modulus → ns < 1000000000
-      → Evaluates (book user) (app many (app many (ref "io.deadline") (u32_term ms)) (list_term (stamp hi lo ns))) (list_term (deadline ms hi lo ns))
-  compute ms hi lo ns m h l n =
+  pub compute : (ms : ℕ) (xs : List ℕ) → ms < modulus → Octets xs
+      → Evaluates (book user) (app many (app many (ref "io.deadline") (u32_term ms)) (list_term xs))
+          (list_term (deadline ms (at_word xs 4) (at_word xs 0) (at_word xs 8)))
+  compute ms xs m v =
     let bk = book user in
     let c = core user in
-    let xs = stamp hi lo ns in
-    let v = valid hi lo ns in
+    let hi = at_word xs 4 in let lo = at_word xs 0 in let ns = at_word xs 8 in
+    let h = bound_word (drop 4 xs) 4 (offset xs 4 v) in
+    let l = bound_word (drop 0 xs) 4 (offset xs 0 v) in
     let frac = nanos ms ns in
     let f : frac < modulus = omega in
     let sec = seconds ms lo ns in
@@ -74,24 +79,27 @@ mod _ (user : Book) where
     let thousand = literal user "U32.lit1000" 1000 refl in
     let billion = literal user "U32.lit1000000000" 1000000000 refl in
     called bk "io.deadline" _ refl (u32_argument bk c many ms refl (done _)
-      (another many _ (list_term xs) _ _ refl (list_value user xs) (done _) no_more)) refl refl
-      (binding bk _ frac (same_number bk c {m = (ns + ms % 1000 * 1000000 % modulus) % modulus} omega
-        (add_u32 bk c once once ns (ms % 1000 * 1000000 % modulus) refl refl omega omega
-          (same_number bk c (decode ns [ 0, 0, 0, 0 ] omega) (word user xs 8 v))
+      (another many _ (list_term xs) _ _ refl (list_value user xs) (done _) no_more)) refl (rw (copyable xs) refl)
+      (rw (copyable xs) (binding bk _ frac (same_number bk c {m = (ns + ms % 1000 * 1000000 % modulus) % modulus} omega
+        (add_u32 bk c once once ns (ms % 1000 * 1000000 % modulus) refl refl (bound_word (drop 8 xs) 4 (offset xs 8 v)) omega
+          (word user xs 8 v)
           (mul_u32 bk c once once (ms % 1000) 1000000 refl refl omega omega
             (mod_u32 bk c once once ms 1000 refl refl m omega (done _) thousand) (literal user "U32.lit1000000" 1000000 refl))))
-        (binding bk _ lo (same_number bk c (decode lo (little hi (little ns [ 0, 0, 0, 0 ])) l) (word user xs 0 v))
-          (binding bk _ sec (same_number bk c {m = ((lo + ms / 1000) % modulus + frac / 1000000000) % modulus} omega
+        (rw (ren_closed suc (list_term xs) (closed_list xs), ren_closed suc (list_term xs) (closed_list xs), ren_closed suc (list_term xs) (closed_list xs),
+          closed_list xs (bound [ u32_term frac ]), closed_list xs (under (under (bound [ u32_term frac ]))))
+        (binding bk _ lo (word user xs 0 v)
+          (rw (closed_list xs (under (bound [ u32_term lo ]))) (binding bk _ sec (same_number bk c {m = ((lo + ms / 1000) % modulus + frac / 1000000000) % modulus} omega
             (add_u32 bk c once once ((lo + ms / 1000) % modulus) (frac / 1000000000) refl refl omega omega
               (add_u32 bk c once once lo (ms / 1000) refl refl l omega (done _) (div_u32 bk c once once ms 1000 refl refl m omega (done _) thousand))
               (div_u32 bk c once once frac 1000000000 refl refl f omega (done _) billion)))
-            (let_word _ top (add_u32 bk c once once hi (cond (ltb sec lo) 1 0) refl refl h (bounded (ltb sec lo))
-              (same_number bk c (decode hi (little ns [ 0, 0, 0, 0 ]) h) (word user xs 4 v))
+            (rw (closed_list xs (bound [ u32_term sec ])) (let_word _ top (add_u32 bk c once once hi (cond (ltb sec lo) 1 0) refl refl h (bounded (ltb sec lo))
+              (word user xs 4 v)
               (pick (ltb sec lo) (lt_u32 bk (extended [] user) sec lo s l (done _) (done _))))
               (encode user sec (little top (little (frac % 1000000000) [ 0, 0, 0, 0 ])) s (done _)
                 (encode user top (little (frac % 1000000000) [ 0, 0, 0, 0 ]) small (done _)
                   (encode user (frac % 1000000000) [ 0, 0, 0, 0 ] omega (mod_u32 bk c once once frac 1000000000 refl refl f omega (done _) billion)
                     (cons user 0 [ 0, 0, 0 ] z (cons user 0 [ 0, 0 ] z (cons user 0 [ 0 ] z (cons user 0 [] z (done _))))))))))))
+      ))))
     where
       bounded : (b : Bool) → cond b 1 0 < modulus
       bounded true = omega
