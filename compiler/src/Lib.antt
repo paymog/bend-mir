@@ -249,3 +249,6 @@ pub mod Advance
 pub mod Forget
 pub mod Progress
 pub mod Frontier
+pub mod Buffered
+pub mod Shutdown
+pub mod ImageHistory

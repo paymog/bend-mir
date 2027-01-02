@@ -1,0 +1,96 @@
+from Prim.Native.Nat use ℕ
+from BendMir.Behaves use Reply, Replies, octets
+from BendMir.Semantics use Trace, finish, specification, refine
+from Rattle.linux.specs.Claim use MeetsClaim
+from RattleBehavior.Budget use RuntimeConfig
+from RattleDenotation.Program use Program
+from RattleLanguage.Syntax use FunctionId
+from X86User.Abi.Elf use File
+from BendMir.WriteTrace use output_trace, continue
+from native.Bool use eqb, eqb-eq-true_iff
+from std.Bool use Bool, true, false
+from BendMir.Output use delivered, write_exact
+from BendMir.Print use output
+from BendMir.Utf8Text use bytes, Valid, valid_bytes
+from RattleDenotation.Platform use Event, replied
+from RattleLinuxInputs.Inputs use Inputs
+from std.List use List, [], ◌∷◌, ◌++◌, append_assoc, append-nil
+from std.Path use refl, sym, ap, ◌≡◌, ◌∙◌
+
+pub join : (es tail : List Event) → delivered (es ++ tail) ≡ delivered es ++ delivered tail
+join [] _ = refl
+join (replied _ e ∷ es) tail = rw (join es tail,append_assoc _ (delivered es) (delivered tail)) refl
+join (_ ∷ es) tail = join es tail
+
+mod _ (input : Inputs) (fd : ℕ) where
+  pub data Buffer : List ℕ → List ℕ → List Event → List ℕ → Type 0 where
+    stop : (pending : List ℕ) → Buffer pending [] [] pending
+    enqueue : (pending xs rest : List ℕ) (es : List Event) (left : List ℕ) →
+      Buffer (pending ++ xs) rest es left → Buffer pending (xs ++ rest) es left
+    flush : (xs pending rest : List ℕ) (r : Reply) (es tail : List Event) (left : List ℕ) →
+      octets xs ≡ xs → Replies input (output fd xs) r es → r.error ≡ 0 → Buffer pending rest tail left →
+      Buffer (xs ++ pending) rest (es ++ tail) left
+
+  pub exact : {pending xs : List ℕ} {es : List Event} {left : List ℕ} → Buffer pending xs es left →
+    delivered es ++ left ≡ pending ++ xs
+  exact (stop pending) = sym (append-nil pending)
+  exact (enqueue pending xs rest es left h) = exact h ∙ append_assoc pending xs rest
+  exact (flush xs pending rest r es tail left oct p ok h) = let w = write_exact input p refl in
+    let e = sym (append-nil (delivered es)) ∙ ap (λ a. delivered es ++ a) (sym (w.2 ok)) ∙ w.1 ∙ oct in
+    rw (join es tail,e,append_assoc xs (delivered tail) left,exact h,append_assoc xs pending rest) refl
+
+  pub synced : {xs : List ℕ} {es : List Event} → Buffer [] xs es [] → delivered es ≡ xs
+  synced {es = es} h = sym (append-nil (delivered es)) ∙ exact h
+
+  pub failed : {xs pending : List ℕ} {es : List Event} → Buffer [] xs es pending →
+      (chunk rest : List ℕ) (r : Reply) (tail : List Event) → pending ≡ chunk ++ rest → octets chunk ≡ chunk →
+      Replies input (output fd chunk) r tail → (missing : List ℕ) × (delivered (es ++ tail) ++ (missing ++ rest) ≡ xs) ×
+      (r.error ≡ 0 → missing ≡ [])
+  failed {es = es} h chunk rest r tail split oct p = let w = write_exact input p refl in
+    (w.0,rw (join es tail,append_assoc (delivered es) (delivered tail) (w.0 ++ rest),← append_assoc (delivered tail) w.0 rest,w.1,oct,← split) (exact h),w.2)
+
+  pub data Direct : List ℕ → Trace → Type 1 where
+    exit : (n : ℕ) → Direct [] (finish n)
+    write : (chunk rest : List ℕ) {s : Trace} → octets chunk ≡ chunk → Direct rest s →
+      Direct (chunk ++ rest) (output_trace input fd chunk s)
+
+  succeeded : (d : Bool) (s : Trace) (n : ℕ) (es : List Event) → (n ≡ 1 → ⊥) → continue input d s n es →
+      (d ≡ true) × s n es
+  succeeded true s n es _ p = (refl,p)
+  succeeded false s n es ne p = absurd (ne p.5.0)
+
+  pub direct : {xs : List ℕ} {s : Trace} → Direct xs s → (n : ℕ) (es : List Event) → (n ≡ 1 → ⊥) →
+      s n es → Buffer [] xs es []
+  direct (exit _) n es ne p = rw (p.1) (stop [])
+  direct (write chunk rest oct h) n es ne (r,first,tail,ok,e,p) =
+    let g = succeeded (eqb r.error 0) _ n tail ne p in
+    rw (e) (enqueue [] chunk rest (first ++ tail) [] (rw (← append-nil chunk)
+      (flush chunk [] rest r first tail [] oct ok ((eqb-eq-true_iff r.error 0).0 g.0) (direct h n tail ne g.1))))
+
+pub equivalent : (input : Inputs) (fd : ℕ) {xs : List ℕ} {s : Trace} → Direct input fd xs s → (n : ℕ) (es : List Event) → (n ≡ 1 → ⊥) →
+      s n es → (host : Inputs) (actual : List Event) → Buffer host fd [] xs actual [] → delivered es ≡ delivered actual
+equivalent input fd h n es ne p host actual b = synced input fd (direct input fd h n es ne p) ∙ sym (synced host fd b)
+
+mod _ (input : Inputs) (fd : ℕ) where
+  abbrev pub Stream : Trace → Type 1
+  Stream s = (xs : List ℕ) × Direct input fd xs s
+
+  abbrev pub stop_at : (n : ℕ) → Stream (finish n)
+  stop_at n = ([],exit n)
+
+  abbrev pub text : (xs tail : List ℕ) → Valid tail → {s : Trace} → Stream s →
+      Stream (output_trace input fd (bytes xs tail) s)
+  text xs tail ok (rest,h) = (bytes xs tail ++ rest,write (bytes xs tail) rest (valid_bytes xs tail ok).1 h)
+
+mod _ (fd : ℕ) (model : Inputs → Trace) (stream : (input : Inputs) → Stream input fd (model input)) where
+  abbrev pub observed : Inputs → Trace
+  observed input n es = model input n es × ((n ≡ 1 → ⊥) → (delivered es ≡ (stream input).0) ×
+    ((host : Inputs) (actual : List Event) → Buffer host fd [] (stream input).0 actual [] → delivered es ≡ delivered actual))
+
+  pub executable : {config : RuntimeConfig} {program : Program} {main : FunctionId} {image : File} →
+      MeetsClaim config program main (specification model) image → MeetsClaim config program main (specification observed) image
+  executable = refine (specification model) (λ i. (specification observed i).always) (λ i. (specification observed i).ensures)
+    (λ i _ h p. let w = h p in (w.0,w.1,show i w.0 _ w.2)) (λ i n es h p. show i n es (h p))
+    where
+      show : (i : Inputs) (n : ℕ) (es : List Event) → model i n es → observed i n es
+      show i n es h = (h,λ ne. (synced i fd (direct i fd (stream i).1 n es ne h),equivalent i fd (stream i).1 n es ne h))

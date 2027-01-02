@@ -40,7 +40,7 @@ mod _ (user : Book) (input : Inputs) where
     Evaluates (book user) (task user w) (request_term q cb)
 
   pub data Boundary (source : Term) : Type 1 where
-    terminal : (s : Trace) → Implements input (book user) source s → Boundary source
+    terminal : (s : Trace) → BendMir.Shutdown.Tail user input source s → Implements input (book user) source s → Boundary source
     exchange : (q : Request) (cb : Term) → (are_words q && is_supported q.job q) ≡ true → is_value (book user) cb ≡ true →
         Evaluates (book user) source (request_term q cb) →
         ((r : Reply) (es : List Event) → Replies input q r es → Ready user (app once cb (reply_term r))) → Boundary source
@@ -81,7 +81,7 @@ mod _ (user : Book) (input : Inputs) where
       status xs ys row h c (wrong _ g p) = effect _ _ _ g c p
 
       mail : {xs : List (Cell user)} {x : Term} → BendMir.MailMove.Result user source f b n w k xs x → Tick source k
-      mail (missing c i _ p) = visible (terminal _ (p input))
+      mail (missing c i _ p) = visible (terminal _ (BendMir.Shutdown.start (BendMir.Shutdown.absent c) (p input)) (p input))
       mail (found c xs ys row _ h p) = status xs ys row h c p
       mail (created cap cb small g) = silent _ _ _ _ (g BendMir.Forget.any)
 
@@ -97,8 +97,8 @@ mod _ (user : Book) (input : Inputs) where
         action : {x : Term} → Outcome user rt input source xs u z n w k x → Tick source k
         action (finished _ h) = silent _ _ _ 63 h
         action (spawned _ _ _ _ h) = silent _ _ _ _ h
-        action (exited _ _ p) = visible (terminal _ p)
-        action (failed _ _ _ _ p) = visible (terminal _ p)
+        action (exited code _ p) = visible (terminal _ (BendMir.Shutdown.start (BendMir.Shutdown.status code) p) p)
+        action (failed code text _ _ p) = visible (terminal _ (BendMir.Shutdown.start (BendMir.Shutdown.diagnostic code text) p) p)
         action (submitted p) = route p
         action (posted _ _ p) = mail (queue_of user u) (queue_of user z) n w p
 
@@ -109,7 +109,7 @@ mod _ (user : Book) (input : Inputs) where
       sleeper a cb v (shared _ _ _ p) = visible (multiple _ _ p)
 
       pub tick : {f b : List (Task user)} → Selection user rt input source xs n k f b → Tick source k
-      tick (idle _ p) = visible (terminal _ p)
+      tick (idle _ p) = visible (terminal _ (BendMir.Shutdown.start (BendMir.Shutdown.empty (BendMir.Reachable.size user xs)) p) p)
       tick (worker w u z _ _ _ _ p) = action u z w p
       tick (timer _ _ _ _ p) = visible (multiple _ _ p)
       tick (sleeping a cb v _ _ _ p) = sleeper a cb v p
@@ -119,7 +119,7 @@ mod _ (user : Book) (input : Inputs) where
       one (x ∷ f) b p = tick {f = x ∷ f} {b = b} p
 
   pub prepend : {x y : Term} → Evaluates (book user) x y → Boundary y → Boundary x
-  prepend e (terminal s p) = terminal s (BendMir.Semantics.prepend input (book user) e p)
+  prepend e (terminal s a p) = terminal s (BendMir.Shutdown.earlier e a) (BendMir.Semantics.prepend input (book user) e p)
   prepend e (exchange q cb ok v p rest) = exchange q cb ok v (and_then (book user) e p) rest
   prepend e (multiple q next p) = multiple q next (p.0,BendMir.Segment.prefix user input e p.1)
   prepend e (irregular (q,id,bad,xs,f,b,n,w,k,c,g,h,a) cb v p) =

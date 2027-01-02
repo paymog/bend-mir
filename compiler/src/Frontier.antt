@@ -2,7 +2,7 @@ from BendMir.Arrival use All
 from BendMir.Behaves use Request, Reply, Replies, request_term, reply_term, are_words, is_supported
 from BendMir.Bend use Term, Book, Evaluates, app, once, is_value, done, ref, get
 from BendMir.Calls use both, and_then
-from BendMir.Determined use result_unique
+from BendMir.Determined use result_unique, suffix
 from BendMir.ProcessHistory use History, initial, advance, reply
 from BendMir.Progress use progress, Boundary, terminal, exchange, multiple, irregular, Irregular
 from BendMir.Replay use Execution
@@ -64,9 +64,9 @@ mod _ (user : Book) (input : Inputs) where
       consume (earlier h) = earlier (right h)
       consume (normal (irregular e _ _ _)) = earlier (left e)
       consume (normal (exchange q cb ok v e rest)) = match_reply q cb ok v e (λ a h. progress user input rt run0 h (rest r es a))
-      consume (normal (terminal _ (end _ _ _ e))) = absurd (false≢true (ap BendMir.Replay.linux
+      consume (normal (terminal _ _ (end _ _ _ e))) = absurd (false≢true (ap BendMir.Replay.linux
         (result_unique (book user) e refl p (rw (list_value user j.bytes,live) refl))))
-      consume (normal (terminal _ (invoke _ q cb ok v e rest))) = match_reply q cb ok v e (λ a _. terminal _ (rest r es a))
+      consume (normal (terminal _ t (invoke _ q cb ok v e rest))) = match_reply q cb ok v e (λ a _. terminal _ (BendMir.Shutdown.step q cb r es t ok v e a) (rest r es a))
       consume (normal (multiple q next (all,issue _ _ cb ok v e rest))) = match_reply q cb ok v e (λ a h. resume h (all r) (rest r es a))
 
     pub cover : get (book user) "io.start" ≡ some BendMir.Drain.start → {x : Term} (h : History user input x) → Phase (origin h) (Exception h)
@@ -75,14 +75,31 @@ mod _ (user : Book) (input : Inputs) where
     cover root (reply q cb r es h ok v e p) = consume (origin h) q cb r es (both _ _ ok).0 v (and_then (book user) (previous h) e) p
       (reply q cb r es h ok v e p) (Exception h) (cover root h)
 
+    pub data Current (x root : Term) (bad : Type 0) : Type 1 where
+      classified : Boundary user input x → Current x root bad
+      malformed : Irregular user input root → (cb : Term) → is_value (book user) cb ≡ true →
+        Evaluates (book user) x (request_term BendMir.Monotonic.read cb) → Current x root bad
+      prior : bad → Current x root bad
+
+    residual : {x y : Term} {bad : Type 0} → Evaluates (book user) x y → Phase x bad → Current y x bad
+    residual _ (earlier b) = prior b
+    residual e (normal (irregular b cb v p)) = malformed b cb v (suffix (book user) e p (rw (v) refl))
+    residual e (normal (terminal _ t (end _ m small p))) = classified (terminal _ (BendMir.Shutdown.advance t e) (end _ m small (suffix (book user) e p refl)))
+    residual e (normal (terminal _ t (invoke _ q cb ok v p next))) = classified (terminal _ (BendMir.Shutdown.advance t e)
+      (invoke _ q cb ok v (suffix (book user) e p (rw (list_value user q.bytes,v) refl)) next))
+    residual e (normal (exchange q cb ok v p rest)) = classified
+      (exchange q cb ok v (suffix (book user) e p (rw (list_value user q.bytes,v) refl)) rest)
+    residual e (normal (multiple q next (a,issue _ _ cb ok v p rest))) = classified
+      (multiple q next (a,issue _ q cb ok v (suffix (book user) e p (rw (list_value user q.bytes,v) refl)) rest))
+
     pub data Coverage (types : Book) : Type 1 where
       direct : get types "io.schedule" ≡ none → Coverage types
       scheduled : (signature : Term) → get types "io.schedule" ≡ some signature →
-        ((x : Term) (h : History user input x) → Phase (origin h) (Exception h)) → Coverage types
+        ((x : Term) (h : History user input x) → Current x (origin h) (Exception h)) → Coverage types
 
     pub checked : (types : Book) → BendMir.Slots.Entry user types → Coverage types
     checked types e = decide (get types "io.schedule") refl
       where
         decide : (o : Option Term) → get types "io.schedule" ≡ o → Coverage types
         decide none eq = direct eq
-        decide (some t) eq = scheduled t eq (λ _ h. cover (e ∙ ap (BendMir.Slots.expected user) eq) h)
+        decide (some t) eq = scheduled t eq (λ _ h. residual (previous h) (cover (e ∙ ap (BendMir.Slots.expected user) eq) h))

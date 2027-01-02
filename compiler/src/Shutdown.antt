@@ -1,0 +1,28 @@
+from Prim.Native.Nat use ℕ
+from BendMir.Behaves use Request, Reply, Replies, are_words, is_supported, request_term, reply_term
+from BendMir.Bend use Term, Book, Evaluates, app, once, is_value
+from BendMir.Semantics use Trace, Implements, perform
+from BendMir.Utf8 use book
+from BendMir.Diagnostic use result, report
+from BendMir.Drain use outcome
+from BendMir.MailMove use Command, failure
+from RattleLinuxInputs.Inputs use Inputs
+from RattleDenotation.Platform use Event
+from std.List use List
+from std.Bool use true, ◌&&◌
+from std.Path use ◌≡◌
+
+mod _ (user : Book) (input : Inputs) where
+  pub data Reason : Trace → Type 1 where
+    status : (n : ℕ) → Reason (result input n)
+    diagnostic : (n : ℕ) (xs : List ℕ) → Reason (report input n xs)
+    empty : (waiting : ℕ) → Reason (outcome input waiting)
+    absent : (c : Command user) → Reason (failure user input c)
+
+  pub data Tail : Term → Trace → Type 1 where
+    start : {x : Term} {s : Trace} → Reason s → Implements input (book user) x s → Tail x s
+    step : {x : Term} (q : Request) (cb : Term) (r : Reply) (es : List Event) {next : Reply → Trace} →
+      Tail x (perform input q next) → (are_words q && is_supported q.job q) ≡ true → is_value (book user) cb ≡ true →
+      Evaluates (book user) x (request_term q cb) → Replies input q r es → Tail (app once cb (reply_term r)) (next r)
+    advance : {x y : Term} {s : Trace} → Tail x s → Evaluates (book user) x y → Tail y s
+    earlier : {x y : Term} {s : Trace} → Evaluates (book user) x y → Tail y s → Tail x s

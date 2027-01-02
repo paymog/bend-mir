@@ -1,0 +1,42 @@
+from Prim.Native.Nat use ℕ
+from BendMir.Behaves use does, Runs
+from BendMir.Bend use Book, ref
+from BendMir.Observations use observable
+from BendMir.ProcessHistory use initial
+from BendMir.Residual use Stops, Ends, forward, complete
+from BendMir.Semantics use refine, specification
+from BendMir.Utf8 use book
+from RattleLinuxInputs.Inputs use Inputs, are_possible
+from Rattle.linux.specs.Claim use MeetsClaim
+from RattleBehavior.Budget use RuntimeConfig
+from RattleDenotation.Program use Program
+from RattleGuarantees.Guarantee use Claim
+from RattleLanguage.Syntax use FunctionId
+from X86User.Abi.Elf use File
+from RattleDenotation.Platform use Event
+from std.Bool use true
+from std.List use List, ◌++◌
+from std.Option use Option
+from std.Path use refl, ◌≡◌
+
+mod _ (user : Book) where
+  abbrev pub prefixes : Inputs → Claim {0, 0}
+  prefixes input = record (observable (book user) (ref "io.start") input) {
+    always = λ es. are_possible input ≡ true → (s : Option ℕ) × (tail : List Event) × Stops user input s (es ++ tail);
+    ensures = λ n es. are_possible input ≡ true → Ends user input n es;
+  }
+
+  pub productive : {config : RuntimeConfig} {program : Program} {main : FunctionId} {image : File} →
+      MeetsClaim config program main (observable (book user) (ref "io.start")) image → MeetsClaim config program main prefixes image
+  productive = refine (observable (book user) (ref "io.start")) (λ i. (prefixes i).always) (λ i. (prefixes i).ensures)
+    (λ i _ h p. let w = h p in (w.0,w.1,forward user i initial w.2))
+    (λ i _ _ h p. forward user i initial (h p))
+
+  pub finite : (runs : (i : Inputs) → are_possible i ≡ true → Runs i (book user) (ref "io.start"))
+      {config : RuntimeConfig} {program : Program} {main : FunctionId} {image : File} →
+      MeetsClaim config program main (does (book user) (ref "io.start") runs) image →
+      MeetsClaim config program main (specification (Ends user)) image
+  finite runs = refine (does (book user) (ref "io.start") runs)
+    (λ i. (specification (Ends user) i).always) (λ i. (specification (Ends user) i).ensures)
+    (λ i _ h p. let w = h p in (w.0,w.1,complete user i (runs i p) refl initial w.0 _ w.2))
+    (λ i n es h p. complete user i (runs i p) refl initial n es (h p))

@@ -333,51 +333,80 @@ def textProof (bk : Book) (t : Term) : Option (String × String × String × Str
     return (s!"(BendMir.Diagnostic.text_of ({ks}))",ns,words,s!"(BendMir.OutputEntry.letters user ({ks}) ({ns}) {h})")
   return (emit t,ns,words,"(BendMir.OutputEntry.replay user 2000 _ _ refl refl)")
 
-def actions (bk : Book) : Term → Option (String × String)
+structure Actions where
+  spec : String
+  proof : String
+  stream : Nat → Option String → Option String := fun _ _ => none
+
+def actions (bk : Book) : Term → Option Actions
   | Lam Q0 (Lam Q1 (App Q1 (App Q0 (App Q1 (App Q1 (App Q0 (App Q0 (Ref "IO.bind") (Ref "Nat")) (Ref "Unit")) f) (Lam Q1 body)) (Var 1)) (Lam Q1 (App Q1 (Var 1) (Var 0))))) => do
     let some (Ref "IO.now") := action? f | none
     let App Q1 (Ref "IO.exit") code ← action? body | none
     let (e,h) ← liveWord bk (App Q1 (Ref "U32.from__nat") (Var 2)) none code
-    return (s!"(λ (_ : BendMir.Semantics.Trace). BendMir.LiveExit.plan input {e})", s!"(BendMir.LiveExit.ready user input {e} {h "tt"} refl)")
+    return {
+      spec := s!"(λ (_ : BendMir.Semantics.Trace). BendMir.LiveExit.plan input {e})", proof := s!"(BendMir.LiveExit.ready user input {e} {h "tt"} refl)" }
   | Lam Q0 (Lam Q1 (App Q1 (App Q0 (App Q1 (App Q1 (App Q0 (App Q0 (Ref "IO.bind") (Ref "U32")) (Ref "Unit")) f) (Lam Q1 g)) (Var 1)) (Lam Q1 (App Q1 (Var 1) (Var 0))))) => do
     let App Q1 (App Q0 (Ref "IO.try") (Ref "U32")) act ← action? f | none
     let some (Ref "IO.random__u32") := action? act | none
     let App Q1 (Ref "IO.exit") code ← action? g | none
     let (e,h) ← liveWord bk (Var 2) none code
-    return (s!"(λ (_ : BendMir.Semantics.Trace). BendMir.RandomExit.plan input {e})", s!"(BendMir.RandomExit.ready user input {e} {h "tt"} refl refl)")
+    return {
+      spec := s!"(λ (_ : BendMir.Semantics.Trace). BendMir.RandomExit.plan input {e})", proof := s!"(BendMir.RandomExit.ready user input {e} {h "tt"} refl refl)" }
   | Lam Q0 (Lam Q1 (App Q1 (App Q0 (App Q1 (App Q1 (App Q0 (App Q0 (Ref "IO.bind") (Ref "Unit")) (Ref "Unit")) f) (Lam Q1 g)) (Var 1)) (Lam Q1 (App Q1 (Var 1) (Var 0))))) => do
     let a ← actions bk f
     let b ← actions bk g
-    return (s!"(λ (rest : BendMir.Semantics.Trace). {a.1} ({b.1} rest))", s!"(BendMir.OutputEntry.sequence user input {a.2} {b.2})")
+    return {
+      spec := s!"(λ (rest : BendMir.Semantics.Trace). {a.spec} ({b.spec} rest))", proof := s!"(BendMir.OutputEntry.sequence user input {a.proof} {b.proof})",
+      stream := fun fd rest => a.stream fd (b.stream fd rest) }
   | Lam Q0 (Lam Q1 (App Q1 (App Q0 (App Q1 (App Q0 (Ref "IO.pure") (Ref "Unit")) (Tup Q1 (Lab "Unit") (Lab "()"))) (Var 1)) (Lam Q1 (App Q1 (Var 1) (Var 0))))) =>
-    some ("(λ (rest : BendMir.Semantics.Trace). rest)", "(BendMir.OutputEntry.returned user input)")
+    some {
+      spec := "(λ (rest : BendMir.Semantics.Trace). rest)", proof := "(BendMir.OutputEntry.returned user input)",
+      stream := fun _ rest => rest }
   | Lam Q0 (Lam Q1 (App Q1 (App Q0 (App Q1 (Ref "IO.sleep") t) (Var 1)) (Lam Q1 (App Q1 (Var 1) (Var 0))))) => do
     let (ms,h) ← wordProof bk t
-    return (s!"(BendMir.Sleep.plan input {ms})", s!"(BendMir.Sleep.ready user input {emit t} {ms} omega {h})")
+    return {
+      spec := s!"(BendMir.Sleep.plan input {ms})", proof := s!"(BendMir.Sleep.ready user input {emit t} {ms} omega {h})" }
   | Lam Q0 (Lam Q1 (App Q1 (App Q0 (App Q1 (Ref "IO.exit") t) (Var 1)) (Lam Q1 (App Q1 (Var 1) (Var 0))))) => do
     let (n,h) ← wordProof bk t
-    return (s!"(λ (_ : BendMir.Semantics.Trace). BendMir.Diagnostic.result input {n})",
-      s!"(BendMir.OutputEntry.computed user input {emit t} {n} omega {h})")
+    return {
+      spec := s!"(λ (_ : BendMir.Semantics.Trace). BendMir.Diagnostic.result input {n})",
+      proof := s!"(BendMir.OutputEntry.computed user input {emit t} {n} omega {h})",
+      stream := fun fd _ => if n < 256 then some s!"(BendMir.Buffered.stop_at input {fd} {n})" else none }
   | Lam Q0 (Lam Q1 (App Q1 (App Q0 (App Q1 f xs) (Var 1)) (Lam Q1 (App Q1 (Var 1) (Var 0))))) => do
-    let (mode,valid) ← match f with
-      | Ref "IO.print" => some ("BendMir.OutputEntry.line", "tt")
-      | Ref "IO.write" => some ("BendMir.OutputEntry.raw_text", "tt")
-      | Ref "IO.print__err" => some ("BendMir.OutputEntry.error_line", "tt")
+    let (mode,valid,stream) ← match f with
+      | Ref "IO.print" => some ("BendMir.OutputEntry.line", "tt", some (1, "[ 10 ]"))
+      | Ref "IO.write" => some ("BendMir.OutputEntry.raw_text", "tt", some (1, "[]"))
+      | Ref "IO.print__err" => some ("BendMir.OutputEntry.error_line", "tt", some (2, "[ 10 ]"))
       | App Q1 (App Q0 (Ref "IO.die") (Ref "Unit")) t => do
         let (n,h) ← wordProof bk t
-        pure (s!"(BendMir.OutputEntry.diagnostic {emit t} {n})", s!"(omega,{h})")
+        pure (s!"(BendMir.OutputEntry.diagnostic {emit t} {n})", s!"(omega,{h})", none)
       | _ => none
     let (t,ns,words,proof) ← textProof bk xs
-    return (s!"(BendMir.OutputEntry.plan input {mode} ({ns}))",
-      s!"(BendMir.OutputEntry.simple user input {mode} {t} ({ns}) {valid} {words} {proof})")
+    return {
+      spec := s!"(BendMir.OutputEntry.plan input {mode} ({ns}))",
+      proof := s!"(BendMir.OutputEntry.simple user input {mode} {t} ({ns}) {valid} {words} {proof})",
+      stream := fun target rest => do
+        let (fd,tail) ← stream
+        guard (fd == target)
+        return s!"(BendMir.Buffered.text input {fd} ({ns}) {tail} (refl,refl) {← rest})" }
   | _ => none
 
 def printed (bk : Book) : Option String := do
   let entry ← bk.get "io.start"
   guard (entry.v == App Q1 (Ref "io.finish") (App Q1 (App Q0 (Ref "main") (Ref "Unit")) (Ref "io.emit")))
   let d ← bk.get "main"
-  let (spec,proof) ← actions bk d.v
-  return establish s!"{spec} (BendMir.Semantics.finish 0)" s!"BendMir.OutputEntry.run user input {proof} refl refl"
+  let a ← actions bk d.v
+  let body := establish s!"{a.spec} (BendMir.Semantics.finish 0)" s!"BendMir.OutputEntry.run user input {a.proof} refl refl"
+  for fd in [1,2] do
+    if let some p := a.stream fd (some s!"(BendMir.Buffered.stop_at input {fd} 0)") then
+      return body ++ s!"
+
+abbrev pub stream_fd : ℕ
+stream_fd = {fd}
+
+abbrev pub stream : (input : Inputs) → BendMir.Buffered.Stream input stream_fd (model input)
+stream input = {p}"
+  return body
 
 -- This predicts only the tree shape. AnTT derives each fork and completion from the linked book.
 inductive Jobs where

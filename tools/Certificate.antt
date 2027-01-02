@@ -80,6 +80,16 @@ observes runs = subst
       (observable book (ref "io.start")) (file_of bytes)) reconstructed
     (executable_observes user "io.start" capacity main is_compiled (λ d input p. executions input book typed (runs d input p)) hints pieces computed)
 
+pub histories : (runs : (input : Inputs) → are_possible input ≡ true → Source input book none (ref "io.start"))
+    → MeetsClaim usual_config (link x86_64 limits linux_calls [ crate_of main ]) 0
+        (BendMir.Semantics.specification (BendMir.Residual.Ends user)) (file_of image)
+histories runs = BendMir.ImageHistory.finite user (λ input p. executions input book typed (runs input p)) (correct runs)
+
+pub prefixes : ((d : ℕ) (input : Inputs) → are_possible input ≡ true → Source input book (some d) (ref "io.start"))
+    → MeetsClaim usual_config (link x86_64 limits linux_calls [ crate_of main ]) 0
+        (BendMir.ImageHistory.prefixes user) (file_of image)
+prefixes runs = BendMir.ImageHistory.productive user (observes runs)
+
 pub budgeted : (runs : (input : Inputs) → are_possible input ≡ true → Source input book none (ref "io.start"))
     → (launch : Launch) → Paid book "io.start" capacity (inputs_of launch)
     → BeforeIO book "io.start" capacity main is_compiled (correct runs) launch
