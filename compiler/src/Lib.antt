@@ -181,3 +181,4 @@ pub mod Extrema
 pub mod Sleep
 pub mod Errno
 pub mod Entropy
+pub mod Clocks

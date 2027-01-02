@@ -1,0 +1,118 @@
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from BendMir.Behaves use Reply, Replies, request_term, reply_term, list_term
+from BendMir.Bend use substitute, bound, under, Book, Term, Evaluates, app, applies, done, erased, get, in_function, is_value, lam, many, once, ref, step, var
+from BendMir.Calls use and_then, argument, another, called, in_spine, no_more, unused
+from BendMir.ClockWord use at_word, milliseconds, millis, pair, times
+from BendMir.DecodeWord use Octets
+from BendMir.ExpireRow use box, unbox
+from BendMir.Monotonic use query, submit, reply, receive, octets
+from BendMir.Numbers use u32_term
+from BendMir.Print use eta, execute
+from BendMir.Parking use drop, raise
+from BendMir.Timed use continue, then_do, unwrap, words
+from BendMir.Utf8 use book, core, list_value
+from BendMir.Words use width, value_width
+from BendMir.WriteReply use finish
+from BendMir.Semantics use Trace, Implements, invoke, perform, prepend
+from RattleLinuxInputs.Inputs use Inputs
+from RattleDenotation.Platform use Event
+from std.Bool use true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+pub data Kind : Type 0 where
+  now mono wall : Kind
+
+abbrev pub id : Kind → ℕ
+id wall = 0
+id _ = 1
+
+abbrev key : Kind → String
+key wall = "U32.lit0"
+key _ = "U32.lit1"
+
+abbrev handler : Kind → String
+handler now = "io.now"
+handler mono = "io.monotonic"
+handler wall = "io.wall"
+
+abbrev convert : Kind → String
+convert now = "io.milliseconds"
+convert _ = "io.times"
+
+abbrev type_of : Kind → Term
+type_of now = ref "Nat"
+type_of _ = app erased (app erased (ref "Pair") (ref "U32")) (app erased (app erased (ref "Pair") (ref "U32")) (ref "U32"))
+
+abbrev pub answer : Kind → List ℕ → Term
+answer now xs = width (milliseconds xs)
+answer _ xs = pair (u32_term (at_word xs 4)) (pair (u32_term (at_word xs 0)) (u32_term (at_word xs 8)))
+
+abbrev extract : Kind → Term
+extract c = lam once (box (app once (app erased (ref "IO.pure") (type_of c)) (app many (ref (convert c)) (var 0))))
+
+abbrev clock : Kind → Term
+clock c = app once (ref "io.clock") (ref (key c))
+
+abbrev cont : Kind → Term → Term
+cont c k = eta (then_do (extract c) k)
+
+restore : (c : Kind) (k xs : Term) → substitute (bound [ k ]) (substitute (under (bound [ ref "Unit" ]))
+    (substitute (under (under (bound [ xs ]))) (raise 2 (type_of c)))) ≡ type_of c
+restore now k xs = refl
+restore mono k xs = refl
+restore wall k xs = refl
+
+mod _ (user : Book) where
+  decode : (c : Kind) (xs : List ℕ) → Octets xs → Evaluates (book user) (app many (ref (convert c)) (list_term xs)) (answer c xs)
+  decode now = millis user
+  decode mono = times user
+  decode wall = times user
+
+  live : (c : Kind) (xs : List ℕ) → is_value (book user) (answer c xs) ≡ true
+  live now xs = value_width (book user) (core user) (milliseconds xs)
+  live mono xs = refl
+  live wall xs = refl
+
+  bind : (c : Kind) (k : Term) → get (book user) (key c) ≡ some (u32_term (id c)) → Evaluates (book user)
+      (execute (app once (app once (app erased (app erased (ref "IO.bind") words) (type_of c)) (box (clock c))) (extract c)) (eta k))
+      (request_term (query (id c)) (reply (cont c k)))
+  bind c k h = let bk = book user in called bk "IO.bind" _ refl (unused words _ _ (unused (type_of c) _ _
+      (another once _ (box (clock c)) _ _ refl refl (done _) (another once _ (extract c) _ _ refl refl (done _)
+        (unused (ref "Unit") _ _ (another once _ (eta k) _ _ refl refl (done _) no_more)))))) refl refl
+      (and_then bk (unbox user (clock c) (then_do (extract c) k) refl) (submit user (key c) (id c) _ h refl))
+
+  call : (c : Kind) (k : Term) → is_value (book user) k ≡ true → Evaluates (book user) (execute (ref (handler c)) k)
+      (request_term (query (id c)) (reply (cont c k)))
+  call now k v = called (book user) (handler now) _ refl (unused (ref "Unit") _ _ (another once _ k _ _ refl v (done _) no_more)) refl refl (bind now k refl)
+  call mono k v = called (book user) (handler mono) _ refl (unused (ref "Unit") _ _ (another once _ k _ _ refl v (done _) no_more)) refl refl (bind mono k refl)
+  call wall k v = called (book user) (handler wall) _ refl (unused (ref "Unit") _ _ (another once _ k _ _ refl v (done _) no_more)) refl refl (bind wall k refl)
+
+  after : (c : Kind) (k : Term) (r : Reply) → Octets r.bytes → Evaluates (book user) (app once (reply (cont c k)) (reply_term r))
+      (finish (app once k (answer c r.bytes)))
+  after c k r h = let bk = book user in let xs = list_term r.bytes in let a = answer c r.bytes in let v = live c r.bytes in
+    and_then bk (receive user (cont c k) r) (argument bk once (ref "io.finish") refl refl
+      (and_then bk (continue user (extract c) k xs (list_value user r.bytes))
+        (step _ _ _ (in_function once _ _ _ (in_function erased _ _ _ (applies once once _ _ (list_value user r.bytes) refl)))
+          (step _ _ _ (in_function once _ _ _ (applies erased erased _ _ refl refl))
+            (step _ _ _ (applies once once _ _ refl refl)
+              (rw (restore c (eta (eta k)) xs,drop user 1 (ref "Unit") xs,drop user 0 (eta (eta k)) xs)
+                (called bk "IO.pure" _ refl (unused (type_of c) _ _ (another once _ a _ _ refl v (decode c r.bytes h)
+                  (unused (ref "Unit") _ _ (another once _ (eta (eta (eta k))) _ _ refl refl (done _) no_more)))) refl refl
+                  (and_then bk (unwrap user (eta (eta k)) a v) (and_then bk (unwrap user (eta k) a v) (unwrap user k a v))))))))))
+
+  supported : (c : Kind) → (BendMir.Behaves.are_words (query (id c)) && BendMir.Behaves.is_supported BendMir.Behaves.gets_time (query (id c))) ≡ true
+  supported now = refl
+  supported mono = refl
+  supported wall = refl
+
+  pub read : (input : Inputs) (c : Kind) (name : String) (k : Term) (next : Reply → Trace)
+      → get (book user) name ≡ some (ref (handler c)) → is_value (book user) k ≡ true
+      → ((r : Reply) (events : List Event) → Replies input (query (id c)) r events → Implements input (book user) (finish (app once k (answer c r.bytes))) (next r))
+      → Implements input (book user) (finish (execute (ref name) k)) (perform input (query (id c)) next)
+  read input c name k next alias v h = let bk = book user in invoke _ (query (id c)) (reply (cont c k)) (supported c) refl
+      (called bk "io.finish" _ refl (another once _ (request_term (query (id c)) (reply (cont c k))) _ _ refl refl
+        (and_then bk (in_spine bk [ (erased,ref "Unit"), (once,k) ] (called bk name _ alias no_more refl refl (done _))) (call c k v)) no_more) refl refl (done _))
+      (λ r events p. prepend input bk (after c k r (octets input p refl)) (h r events p))
