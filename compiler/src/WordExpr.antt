@@ -1,6 +1,6 @@
 from Prim.Native.Nat use ℕ, ◌<◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, bit_and, bit_or, bit_xor
 from Prim.Native.String use String
-from BendMir.Bend use Book, Term, Evaluates, app, get, once, ref, substitute, rename
+from BendMir.Bend use Quantity, Book, Term, Evaluates, app, get, once, ref, substitute, rename
 from BendMir.Division use div_u32, mod_u32
 from BendMir.Numbers use u32_term, add_u32, sub_u32, mul_u32, and_u32, or_u32, xor_u32
 from BendMir.Operators use small_wrapped, small_left, small_over, small_and, small_or, small_xor
@@ -33,38 +33,38 @@ apply op_or a b = bit_or a b
 apply op_xor a b = bit_xor a b
 
 pub data Expr : Type 0 where
-  lifted : String → BendMir.LiveNat.Plan → Expr → Expr
+  lifted : Quantity → String → BendMir.LiveNat.Plan → Expr → Expr
   input : Expr
   word : String → ℕ → Expr
   binary : Op → Expr → Expr → Expr
 
 abbrev pub term : Expr → Term → Term
-term (lifted k _ x) v = app once (ref k) (term x v)
+term (lifted q k _ x) v = app q (ref k) (term x v)
 term input v = v
 term (word key _) _ = ref key
 term (binary op x y) v = app once (app once (ref (name op)) (term x v)) (term y v)
 
 abbrev pub number : Expr → ℕ → ℕ
-number (lifted _ e x) n = BendMir.LimbProgram.output (e (number x n))
+number (lifted _ _ e x) n = BendMir.LimbProgram.output (e (number x n))
 number input n = n
 number (word _ m) _ = m
 number (binary op x y) n = apply op (number x n) (number y n)
 
 pub subst : (e : Expr) (v : Term) (s : ℕ → Term) → substitute s (term e v) ≡ term e (substitute s v)
-subst (lifted _ _ x) v s = rw (subst x v s) refl
+subst (lifted _ _ _ x) v s = rw (subst x v s) refl
 subst input _ _ = refl
 subst (word _ _) _ _ = refl
 subst (binary op x y) v s = rw (subst x v s,subst y v s) refl
 
 pub ren : (e : Expr) (v : Term) (s : ℕ → ℕ) → rename s (term e v) ≡ term e (rename s v)
-ren (lifted _ _ x) v s = rw (ren x v s) refl
+ren (lifted _ _ _ x) v s = rw (ren x v s) refl
 ren input _ _ = refl
 ren (word _ _) _ _ = refl
 ren (binary op x y) v s = rw (ren x v s,ren y v s) refl
 
 mod _ (user : Book) where
   abbrev pub Valid : Expr → Type 0
-  Valid (lifted k e x) = BendMir.LiveNat.Witness user k e × Valid x
+  Valid (lifted q k e x) = BendMir.LiveNat.Witness user q k e × Valid x
   Valid input = Unit
   Valid (word key m) = (m < modulus) × (get (book user) key ≡ some (u32_term m))
   Valid (binary _ x y) = Valid x × Valid y
@@ -83,7 +83,7 @@ mod _ (user : Book) where
   combine op_xor x y a b p q = (small_xor a b p.0 q.0,xor_u32 (book user) (core user) once once a b refl refl p.0 q.0 p.1 q.1)
 
   pub evaluate : (e : Expr) (v : Term) (n : ℕ) → Valid e → Gives v n → Gives (term e v) (number e n)
-  evaluate (lifted k e x) v n h p = let a = evaluate x v n h.1 p in
+  evaluate (lifted q k e x) v n h p = let a = evaluate x v n h.1 p in
     BendMir.LiveNat.run h.0 (term x v) (number x n) a.0 a.1
   evaluate input _ _ _ p = p
   evaluate (word key m) _ _ h _ = (h.0,literal user key m h.1)

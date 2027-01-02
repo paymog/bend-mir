@@ -81,7 +81,7 @@ def constantBranch (bk : Book) (out : Bool) (fuel : Nat) (t : Term) : Option Ari
   return ⟨s!"(BendMir.LimbProgram.constant {reprStr k} {v})", "refl", fuel⟩
 
 -- Limit certificate search, not the program's recursion or the size of a limb value.
-def arithmetic (bk : Book) (env : List String) (out : Bool) (fuel : Nat) (t : Term) : Option Arithmetic := do
+def arithmetic (bk : Book) (env : List (Option String)) (out : Bool) (fuel : Nat) (t : Term) : Option Arithmetic := do
   let n+1 := fuel | none
   match out, t with
   | _, Let Q1 (Ann (Lam p f) ty) body =>
@@ -90,7 +90,7 @@ def arithmetic (bk : Book) (env : List String) (out : Bool) (fuel : Nat) (t : Te
     let r := s!"(BendMir.LimbProgram.captured {quantity p} {emit f} {emit ty} {emit body})"
     return ⟨s!"(BendMir.LimbProgram.{op} {r} {a.expr})", s!"(refl,{a.valid})", a.left⟩
   | false, Var i =>
-    let x ← env[i]?
+    let some x ← env[i]? | none
     return ⟨s!"(BendMir.LimbProgram.slot {i} {x})", "refl", n⟩
   | true, App Q1 (Ref "U32.from__nat") x =>
     let a ← arithmetic bk env false n x
@@ -108,6 +108,9 @@ def arithmetic (bk : Book) (env : List String) (out : Bool) (fuel : Nat) (t : Te
       let op := if k == "U32.shln" then "left_by" else "right_by"
       return {a with expr := s!"({op} {m} {a.expr})"}
   | false, App Q1 (Ref "U32.to__nat") x =>
+    if let Var i := x then
+      guard (env[i]? == some none)
+      return ⟨s!"(BendMir.LimbProgram.input_word {i} reply)", "(refl,reply_bound)", n⟩
     let m := numberOf x
     if x == u32Term m then return ⟨s!"(word {m})", "tt", n⟩
   | false, App Q1 (Ref "Nat.double") x =>
@@ -156,17 +159,21 @@ def arithmetic (bk : Book) (env : List String) (out : Bool) (fuel : Nat) (t : Te
     let arms := s!"({quantity q},{emit z},{emit s},refl,refl,refl,refl,(λ _. refl))"
     if (Projection.refs d.v).contains k then
       guard (!out)
-      let App Q1 (App Q1 (Ref "Nat.add") (App Q1 (Ref f) (Var 0))) step := s | none
+      let App mode (App Q1 (Ref op) (App Q1 (Ref f) (Var 0))) step := s | none
+      let fold ← match mode, op with
+        | Q1, "Nat.add" => some "additive"
+        | Q2, "Nat.mul" => some "geometric"
+        | _, _ => none
       let base := sizeOfNat z
       let stride := sizeOfNat step
       guard (k == f && base < 2^32 && stride < 2^32 && isWidth base z && isWidth stride step)
       let a ← arithmetic bk env false n x
-      return ⟨s!"(BendMir.LimbProgram.additive {reprStr k} {base} {stride} {a.expr})", s!"({arms},{a.valid})", a.left⟩
+      return ⟨s!"(BendMir.LimbProgram.{fold} {reprStr k} {base} {stride} {a.expr})", s!"({arms},{a.valid})", a.left⟩
     let a ← arithmetic bk env false n x
     let name := s!"saved{env.length}"
     let b ← constantBranch bk out (min n a.left) z <|> arithmetic bk env out (min n a.left) z
     let pred := s!"(BendMir.LimbCase.previous (BendMir.LimbProgram.number {name}))"
-    let c ← constantBranch bk out (min n b.left) s <|> arithmetic bk (pred :: env) out (min n b.left) s
+    let c ← constantBranch bk out (min n b.left) s <|> arithmetic bk (some pred :: env) out (min n b.left) s
     let op := if out then "inspect_word" else "inspect_nat"
     return ⟨s!"(let {name} = {a.expr} in BendMir.LimbProgram.{op} {reprStr k} {name} {b.expr} {c.expr})",
       s!"({arms},{a.valid},{b.valid},{c.valid})", c.left⟩
@@ -198,7 +205,7 @@ def arithmetic (bk : Book) (env : List String) (out : Bool) (fuel : Nat) (t : Te
     let a ← arithmetic bk env false n x
     let name := s!"saved{env.length}"
     let op := if out then "local_nat" else "local_value_nat"
-    let b ← arithmetic bk (s!"(BendMir.LimbProgram.number {name})" :: env) out (min n a.left) body
+    let b ← arithmetic bk (some s!"(BendMir.LimbProgram.number {name})" :: env) out (min n a.left) body
     return ⟨s!"(let {name} = {a.expr} in BendMir.LimbProgram.{op} {kind} {name} {b.expr})",
       s!"({h},{a.valid},{b.valid})", b.left⟩
   if let some a := bound then return a
@@ -296,10 +303,10 @@ def liveWord (bk : Book) (operand : Term) (helper : Option String) : Term → Op
     return (s!"(BendMir.WordExpr.binary BendMir.WordExpr.op_{(op.drop 4).toString} {a} {b})", fun p => s!"({h p},{g p})")
   | t => do
     if t == operand then return ("BendMir.WordExpr.input", fun _ => "tt")
-    let App Q1 (Ref k) x := t | none
-    guard (helper == some k)
+    let App q (Ref k) x := t | none
+    guard (q.live && helper == some k)
     let (a,h) ← liveWord bk operand helper x
-    return (s!"(BendMir.WordExpr.lifted {reprStr k} arithmetic_plan {a})", fun p => s!"({p},{h p})")
+    return (s!"(BendMir.WordExpr.lifted {quantity q} {reprStr k} arithmetic_plan {a})", fun p => s!"({p},{h p})")
 
 def action? : Term → Option Term
   | Lam Q0 (Lam Q1 (App Q1 (App Q0 act (Var 1)) (Lam Q1 (App Q1 (Var 1) (Var 0))))) => some act
@@ -321,20 +328,19 @@ def liveArithmetic (bk : Book) : Option String := do
       guard (action? f == some (Ref "IO.random__u32"))
       some ("RandomExit", "refl refl", Var 2)
     | _ => none
-  let (k,q,code) ← (Projection.refs status).findSome? fun k => do
-    let d ← bk.get k
-    let Lam Q1 (Let q (App Q1 (Ref "U32.to__nat") (Var 0)) code) := d.v | none
-    guard q.live
-    return (k,q,code)
-  let (expr,witness) ← liveWord bk operand (some k) status
-  let a ← arithmetic bk ["reply"] true 2000 code
-  let orig := witness s!"(BendMir.LiveNat.original user {reprStr k} {quantity q} arithmetic_plan refl valid_plan refl refl)"
-  let impl := witness s!"(BendMir.LiveNat.compiled changed user {reprStr k} {quantity q} arithmetic_plan refl valid_plan refl refl)"
+  let (k,q,expr,witness,a) ← (Projection.refs status).findSome? fun k => do
+    let (expr,witness) ← liveWord bk operand (some k) status
+    let Lam q code := (← bk.get k).v | none
+    guard (q.live && (Projection.refs code).contains "U32.to__nat")
+    let a ← arithmetic bk [none] true 2000 code
+    return (k,q,expr,witness,a)
+  let orig := witness s!"(BendMir.LiveNat.original user {quantity q} {reprStr k} arithmetic_plan refl valid_plan refl)"
+  let impl := witness s!"(BendMir.LiveNat.compiled changed user {quantity q} {reprStr k} arithmetic_plan refl valid_plan refl)"
   return s!"abbrev pub arithmetic_plan : BendMir.LiveNat.Plan
 arithmetic_plan reply = {a.expr}
 
 pub valid_plan : BendMir.LiveNat.Valid user arithmetic_plan
-valid_plan reply _ = ({a.valid},refl,refl)
+valid_plan reply reply_bound = ({a.valid},refl,refl,refl,refl)
 
 abbrev pub changed : Book
 changed = BendMir.LiveNat.replace {quantity q} {reprStr k} arithmetic_plan user

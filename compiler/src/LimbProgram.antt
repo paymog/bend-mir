@@ -161,8 +161,8 @@ bind_source user (helper k defn args p q) env body n h e t = let bk = with_base 
     (rw (← w.0) (step _ _ _ (calls k (actual env args (q,width n)) defn _ h.2 w.1 w.2) t))
 
 pub data Expr : Type 0 where
-  slot : ℕ → ℕ → Expr
-  additive : String → ℕ → ℕ → Expr → Expr
+  input_word slot : ℕ → ℕ → Expr
+  geometric additive : String → ℕ → ℕ → Expr → Expr
   inspect_nat : String → Expr → Expr → Expr → Expr
   local_value_nat : Binding → Expr → Expr → Expr
   predecessor : String → Expr → Expr
@@ -175,7 +175,9 @@ pub data Expr : Type 0 where
 abbrev pub number : Expr → ℕ
 number (local_value_nat _ _ e) = number e
 number (call _ x) = number x
+number (input_word _ n) = n
 number (slot _ n) = n
+number (geometric _ z d x) = z % modulus * ((d % modulus) ^ number x)
 number (additive _ z d x) = z % modulus + number x * (d % modulus)
 number (inspect_nat _ x z s) = BendMir.LimbCase.pick (number x) (number z) (number s)
 number (predecessor _ x) = number x - 1
@@ -195,8 +197,10 @@ number (modulo x y) = number x % number y
 abbrev pub original : Expr → Term
 original (local_value_nat q x e) = form q (original x) (original e)
 original (call r _) = original_step r
+original (geometric k _ _ x) = app once (ref k) (original x)
 original (additive k _ _ x) = app once (ref k) (original x)
 original (inspect_nat k x _ _) = app once (ref k) (original x)
+original (input_word i _) = app once (ref "U32.to__nat") (var i)
 original (slot i _) = var i
 original (predecessor k x) = app once (ref k) (original x)
 original (smaller x y) = app many (app many (ref "Nat.min") (original x)) (original y)
@@ -215,9 +219,12 @@ original (modulo x y) = app once (app once (ref "Nat.mod") (original x)) (origin
 abbrev pub lower : Expr → Term
 lower (local_value_nat q x e) = lett (quantity q) (lower x) (lower e)
 lower (call _ x) = lower x
+lower (geometric _ z d x) = app many (app once (ref "big.mul") (app once (ref "big.from__word") (u32_term (z % modulus))))
+  (app once (app many (ref "big.pow") (app once (ref "big.from__word") (u32_term (d % modulus)))) (lower x))
 lower (additive _ z d x) = app once (app once (ref "big.add") (app once (ref "big.from__word") (u32_term (z % modulus))))
   (app many (app once (ref "big.mul") (lower x)) (app once (ref "big.from__word") (u32_term (d % modulus))))
 lower (inspect_nat _ x z s) = BendMir.LimbCase.inspect (ref "big.Big") (lower x) (lower z) (lower s)
+lower (input_word i _) = app once (ref "big.from__word") (var i)
 lower (slot i _) = var i
 lower (predecessor _ x) = app once (ref "big.pred") (lower x)
 lower (smaller x y) = app many (app many (ref "big.smaller") (lower x)) (lower y)
@@ -278,7 +285,9 @@ finish x = tup once (lab "Exit") (tup once x unit)
 mod _ (user : Book) where
   abbrev pub Valid : List Term → Expr → Type 0
   Valid env (local_value_nat q x e) = Checks (with_base user) env q (original e) × Valid env x × Valid (width (number x) ∷ env) e
+  Valid env (input_word i n) = (bound env i ≡ u32_term n) × (n < modulus)
   Valid env (slot i n) = bound env i ≡ width n
+  Valid env (geometric k z d x) = BendMir.LimbCase.Cases user k [] (width (z % modulus)) (BendMir.NatFold.times k (d % modulus)) × Valid env x
   Valid env (additive k z d x) = BendMir.LimbCase.Cases user k [] (width (z % modulus)) (BendMir.NatFold.body k (d % modulus)) × Valid env x
   Valid env (inspect_nat k x z s) = BendMir.LimbCase.Cases user k env (original z) (original s) × Valid env x × Valid env z × Valid (width (number x - 1) ∷ env) s
   Valid env (predecessor k x) = (get (with_base user) k ≡ some BendMir.Extrema.pred_body) × Valid env x
@@ -309,11 +318,13 @@ mod _ (user : Book) where
   pub before : (env : List Term) (x : Expr) → Valid env x → Evaluates (with_base user) (substitute (bound env) (original x)) (width (number x))
   before env (local_value_nat q x e) h = bind_source user q env (original e) (number x) h.0
     (before env x h.1) (before (width (number x) ∷ env) e h.2)
+  before env (geometric k z d x) h = BendMir.NatFold.geometric user k (z % modulus) (d % modulus) h.0 (number x) (before env x h.1)
   before env (additive k z d x) h = BendMir.NatFold.run user k (z % modulus) (d % modulus) h.0 (number x) (before env x h.1)
   before env (inspect_nat k x z s) h = BendMir.Calls.and_then (with_base user)
     (BendMir.LimbCase.source user k env (number x) (original z) (original s) h.0 (before env x h.1))
     (BendMir.LimbCase.choose_source (λ t n. Evaluates (with_base user) t (width n)) env (number x) (original z) (original s) (number z) (number s)
       (before env z h.2) (before (width (number x - 1) ∷ env) s h.3))
+  before env (input_word i n) h = rw (h.0) (to_nat_u32 (with_base user) (basic (with_base user) (extended [] user)) once n refl h.1 (done _))
   before env (slot i x) h = rw (h) (done _)
   before env (predecessor k x) h = BendMir.Extrema.predecessor user k (number x) h.0 (before env x h.1)
   before env (smaller x y) h = BendMir.ClockTests.minimum user (number x) (number y) (before env x h.0) (before env y h.1)
@@ -334,15 +345,29 @@ mod _ (user : Book) where
   before env (call r x) h = BendMir.Calls.and_then (with_base user) (open_step (with_base user) env r (original x) h.0) (before env x h.1)
 
   abbrev pub Related : List Term → List Term → Type 0
-  Related env vals = (i n : ℕ) → bound env i ≡ width n → Gives user (bound vals i) n
+  Related env vals = (i n : ℕ) → (bound env i ≡ width n → Gives user (bound vals i) n) ×
+    (bound env i ≡ u32_term n → bound vals i ≡ u32_term n)
 
   pub empty : Related [] []
-  empty i n e = absurd (std.Bool.false≢true (std.Path.ap BendMir.Bend.is_data e ∙ BendMir.Words.data_width n))
+  empty i n = ((λ e. absurd (std.Bool.false≢true (ap BendMir.Bend.is_data e ∙ BendMir.Words.data_width n))),λ e. e)
+
+  abbrev is_word : Term → std.Bool.Bool
+  is_word (tup once (lab k) _) = BendMir.Bend.same k "U32"
+  is_word _ = std.Bool.false
+
+  different : (n m : ℕ) → width n ≡ u32_term m → ⊥
+  different zero m h = std.Bool.false≢true (ap is_word h)
+  different (suc n) m h = std.Bool.false≢true (ap is_word h)
+
+  pub argument : (n : ℕ) → Related [ u32_term n ] [ u32_term n ]
+  argument n zero m = ((λ e. absurd (different m n (sym e))),λ e. e)
+  argument n (suc i) m = empty i m
 
   pub extend : (env vals : List Term) → Related env vals → (xs : List ℕ) (n : ℕ) → Represents xs n →
       Related (width n ∷ env) (encode xs ∷ vals)
-  extend env vals h xs n rep zero m e = (xs,(rep.0,rep.1 ∙ sym (width_amount n) ∙ ap (amount a_nat) e ∙ width_amount m),done _)
-  extend env vals h xs n rep (suc i) m e = h i m e
+  extend env vals h xs n rep zero m = ((λ e. (xs,(rep.0,rep.1 ∙ sym (width_amount n) ∙ ap (amount a_nat) e ∙ width_amount m),done _)),
+    λ e. absurd (different n m e))
+  extend env vals h xs n rep (suc i) m = h i m
 
   pub evaluate : (env : List Term) (e : Output) → Open env e → Evaluates (with_base user) (substitute (bound env) (source e)) (u32_term (output e))
   evaluate env (constant k n) h = step _ _ _ (calls k [] _ _ h refl refl) (done _)
@@ -380,7 +405,11 @@ mod _ (user : Book) where
     let t = after src (width (number x) ∷ env) (encode v.0 ∷ vals) (extend user env vals rel v.0 (number x) v.1) e h.2 in
     (t.0,t.1,bind_value (linked user) (quantity q) vals (lower e) (encode v.0) (used (with_base src) env q (original e) h.0) (copyable v.0) (value (linked user) v.0) v.2 t.2)
   after src env vals rel (call _ x) h = after src env vals rel x h.1
-  after src env vals rel (slot i n) h = rel i n h
+  after src env vals rel (input_word i n) h = rw ((rel i n).1 h.0) (of_u32 user n h.1 (done _))
+  after src env vals rel (slot i n) h = (rel i n).0 h
+  after src env vals rel (geometric k z d x) h = product user (z % modulus) ((d % modulus) ^ number x)
+    (of_u32 user (z % modulus) omega (done _)) (BendMir.LimbPower.target user (d % modulus) (number x)
+      (of_u32 user (d % modulus) omega (done _)) (after src env vals rel x h.1))
   after src env vals rel (additive k z d x) h = sum user (z % modulus) (number x * (d % modulus))
     (of_u32 user (z % modulus) omega (done _)) (product user (number x) (d % modulus)
       (after src env vals rel x h.1) (of_u32 user (d % modulus) omega (done _)))
