@@ -159,12 +159,14 @@ private def millisBody := Lam Q2 (Let Q1 (toNat (atWord 0 0))
 private def leftBody :=
   let millis i := App Q2 (Ref "io.milliseconds") (Var i)
   let fraction i := bin "U32.mod" (atWord i 8) (lit million)
-  let adjust := bin "Bool.and" (bin "Nat.is__ge" (Var 2) (Var 1)) (Var 0)
+  let later := bin "Bool.and" (bin "Nat.is__ge" (Var 3) (Var 2)) (bin "U32.is__gt" (Var 1) (Var 0))
+  let whole := bin "Bool.and" (bin "Nat.is__gt" (Var 4) (Var 3)) (bin "U32.is__eq" (Var 2) (Var 1))
+  let adjust := bin "Bool.or" (Var 1) (Var 0)
   let pickNat := App Q1 (App Q1 (App Q1 (App Q0 (Ref "Bool.pick") (Ref "Nat")) adjust) (width 1)) (width 0)
-  let remaining := bin "Nat.add" (bin "Nat.sub" (Var 3) (Var 2)) (Var 0)
+  let remaining := bin "Nat.add" (bin "Nat.sub" (Var 6) (Var 5)) (Var 0)
   Lam Q2 (Lam Q2 (Let Q2 (millis 1) (Let Q2 (millis 1)
-    (Let Q2 (bin "U32.is__gt" (fraction 3) (fraction 2)) (Let Q1 pickNat
-      (call "U32.from__nat" (App Q2 (App Q2 (Ref "Nat.min") remaining) (toNat (lit 2147483647)))))))))
+    (Let Q2 (fraction 3) (Let Q2 (fraction 3) (Let Q1 later (Let Q1 whole (Let Q1 pickNat
+      (call "U32.from__nat" (App Q2 (App Q2 (Ref "Nat.min") remaining) (toNat (lit 2147483647))))))))))))
 private def pick (c a b : Term) := App Q1 (App Q1 (App Q1 (App Q0 (Ref "Bool.pick") word) c) a) b
 private def put (x xs : Term) := App Q1 (App Q2 (Ref "io.little") x) xs
 private def zeros := List.foldr (tuple "Con") (listTerm []) (List.replicate 4 (lit 0))
@@ -304,6 +306,8 @@ private def builtin : String → List V → V
   | "U32.is__gt", [.num a,.num b] => .bit (decide (b < a))
   | "Nat.is__ge", [.num a,.num b] => .bit (decide (b ≤ a))
   | "Bool.and", [.bit a,.bit b] => .bit (a && b)
+  | "Bool.or", [.bit a,.bit b] => .bit (a || b)
+  | "Nat.is__gt", [.num a,.num b] => .bit (decide (b < a))
   | "Bool.pick", [_,.bit c,a,b] => match a.count, b.count with
     | some x, some y => .num (if c then x else y)
     | _, _ => .invalid
@@ -449,32 +453,36 @@ theorem now (ok : checks bk = true) (s n : Nat) (valid : n < billion) (fits : s 
   rw [library_eq ok, ← now_exact valid fits]
   exact ⟨⟨_,rfl⟩,rfl⟩
 
+def delay (x y : Nat) := if y < x then (x - y) / million + 1 else 0
+
 private theorem rounded (x y : Nat) :
-    x / million - y / million + (if y / million ≤ x / million ∧ y % million < x % million then 1 else 0) =
-      (x - y + 999999) / million := by
-  split <;> omega
+    x / million - y / million + (if (y / million ≤ x / million ∧ y % million < x % million) ∨
+      (y / million < x / million ∧ x % million = y % million) then 1 else 0) = delay x y := by
+  unfold delay
+  split <;> split <;> omega
 
 def pollMillis (s n t m : Nat) :=
   let last := milliseconds s n
   let current := milliseconds t m
-  let correct := decide (current ≤ last) && decide (load m % million < load n % million)
+  let correct := (decide (current ≤ last) && decide (load m % million < load n % million)) ||
+    (decide (current < last) && (load n % million == load m % million))
   min (last - current + (if correct then 1 else 0)) 2147483647 % radix
 
 theorem poll_exact (s n t m : Nat) (a : n < billion) (b : m < billion)
     (stop : s * billion + n < limit) (nowFits : t * billion + m < limit) :
-    pollMillis s n t m = min ((tick s n - tick t m + 999999) / million) 2147483647 := by
+    pollMillis s n t m = min (delay (tick s n) (tick t m)) 2147483647 := by
   have subsec (x y : Nat) (ok : x * billion + y < limit) : tick x y % million = y % million := by
     rw [tick, Nat.mod_eq_of_lt ok]; omega
   have cap (x : Nat) : min x 2147483647 < radix := Nat.lt_of_le_of_lt (Nat.min_le_right _ _) (by decide)
   simp only [pollMillis, now_exact a stop, now_exact b nowFits, load_exact,
     Nat.mod_eq_of_lt (show m < radix by omega), Nat.mod_eq_of_lt (show n < radix by omega),
-    Bool.and_eq_true, decide_eq_true_eq, Nat.mod_eq_of_lt (cap _)]
+    Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, Nat.mod_eq_of_lt (cap _)]
   rw [← subsec s n stop, ← subsec t m nowFits, rounded]
 
 theorem poll_timeout (ok : checks bk = true) (s n t m : Nat) (a : n < billion) (b : m < billion)
     (stop : s * billion + n < limit) (nowFits : t * billion + m < limit) :
     run (library bk) 200 (Ref "io.time__left") [] [.list (timespec s n), .list (timespec t m)] =
-      .num (min ((tick s n - tick t m + 999999) / million) 2147483647) := by
+      .num (min (delay (tick s n) (tick t m)) 2147483647) := by
   rw [library_eq ok, ← poll_exact s n t m a b stop nowFits]
   rfl
 

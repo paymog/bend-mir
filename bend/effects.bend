@@ -613,8 +613,11 @@ def expires(ms: U32) -> IO(List<&2, U32>):
 def time_left(+end: List<&2, U32>, +stamp: List<&2, U32>) -> U32:
   +last = milliseconds(end)
   +now_ms = milliseconds(stamp)
-  +later = U32.is_gt(U32.mod(word_at(end, 8n), 1000000), U32.mod(word_at(stamp, 8n), 1000000))
-  extra = Bool.pick(Nat, Bool.and(Nat.is_ge(last, now_ms), later), 1n, 0n)
+  +last_ns = U32.mod(word_at(end, 8n), 1000000)
+  +now_ns = U32.mod(word_at(stamp, 8n), 1000000)
+  later = Bool.and(Nat.is_ge(last, now_ms), U32.is_gt(last_ns, now_ns))
+  whole = Bool.and(Nat.is_gt(last, now_ms), U32.is_eq(last_ns, now_ns))
+  extra = Bool.pick(Nat, Bool.or(later, whole), 1n, 0n)
   U32.from_nat(Nat.min(Nat.add(Nat.sub(last, now_ms), extra), U32.to_nat(2147483647)))
 
 def wait_time(end: List<&2, U32>) -> IO(U32):
@@ -626,21 +629,23 @@ def wait_time(end: List<&2, U32>) -> IO(U32):
         stamp : List<&2, U32> <- clock(1)
         return time_left(h <> t, stamp)
 
-def poll_ready(fuel: Nat, +fd: U32, +events: U32, +end: List<&2, U32>) -> IO(Reply):
+def poll_ready(fuel: Nat, expired: U32, +fd: U32, +events: U32, +end: List<&2, U32>) -> IO(U32):
   match fuel:
     case 0n:
-      IO.pure(Reply, Reply{5, 0, []})
+      IO.pure(U32, 5)
     case 1n+n:
-      do IO<Reply>:
+      do IO<U32>:
         time : U32 <- wait_time(end)
         +ms : U32 = time
-        raw : Reply <- either(Reply, is_zero(ms), IO.pure(Reply, Reply{11, 0, []}), linux(23, ms, fd, events, 0, []))
-        +r : Reply = raw
-        again : Bool = Bool.or(U32.is_eq(error_of(r), 4), Bool.and(is_zero(error_of(r)), is_zero(value_in(r))))
-        either(Reply, again, poll_ready(n, fd, events, end), IO.pure(Reply, r))
+        either(U32, is_zero(ms), IO.pure(U32, expired), do IO<U32>:
+          raw : Reply <- linux(23, ms, fd, events, 0, [])
+          +r : Reply = raw
+          again : Bool = Bool.or(U32.is_eq(error_of(r), 4), Bool.and(is_zero(error_of(r)), is_zero(value_in(r))))
+          either(U32, again, poll_ready(n, 0, fd, events, end), IO.pure(U32, error_of(r))))
 
-def wait_socket(fd: U32, events: U32, end: List<&2, U32>) -> IO(Reply):
-  poll_ready(U32.to_nat(4294967295), fd, events, end)
+def wait_socket(fd: U32, events: U32, end: List<&2, U32>) -> IO(U32):
+  # Only a parked operation gets a final attempt when its deadline expires.
+  poll_ready(U32.to_nat(4294967295), 11, fd, events, end)
 
 def socket_call(fuel: Nat, +job: U32, +fd: U32, +max: U32, +payload: List<&2, U32>, +end: List<&2, U32>) -> IO(Reply):
   match fuel:
@@ -651,18 +656,18 @@ def socket_call(fuel: Nat, +job: U32, +fd: U32, +max: U32, +payload: List<&2, U3
         raw : Reply <- linux(job, fd, max, 0, 0, payload)
         +r : Reply = raw
         events : U32 = Bool.pick(U32, Bool.and(U32.is_ge(job, 19), U32.is_le(job, 21)), 4, 1)
-        waited : Reply <- either(Reply, U32.is_eq(error_of(r), 11), wait_socket(fd, events, end), IO.pure(Reply, r))
-        +ready : Reply = waited
-        retry : Bool = Bool.and(U32.is_eq(error_of(r), 11), is_zero(error_of(ready)))
-        either(Reply, retry, socket_call(n, job, fd, max, payload, end), IO.pure(Reply, ready))
+        either(Reply, U32.is_eq(error_of(r), 11), do IO<Reply>:
+          waited : U32 <- wait_socket(fd, events, end)
+          +err : U32 = waited
+          either(Reply, is_zero(err), socket_call(n, job, fd, max, payload, end), IO.pure(Reply, Reply{err, 0, []})), IO.pure(Reply, r))
 
 def socket_io(job: U32, fd: U32, max: U32, payload: List<&2, U32>, end: List<&2, U32>) -> IO(Reply):
   socket_call(U32.to_nat(4294967295), job, fd, max, payload, end)
 
 def connected(+fd: U32) -> IO(U32):
   do IO<U32>:
-    ready : Reply <- wait_socket(fd, 4, [])
-    +e : U32 = error_of(ready)
+    ready : U32 <- wait_socket(fd, 4, [])
+    +e : U32 = ready
     raw : Reply <- either(Reply, is_zero(e), linux(24, fd, 0, 0, 0, []), IO.pure(Reply, Reply{e, 0, []}))
     +r : Reply = raw
     return Bool.pick(U32, is_zero(error_of(r)), word_at(received(r), 0n), error_of(r))
