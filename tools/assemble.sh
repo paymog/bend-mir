@@ -95,7 +95,14 @@ ANTT
     echo 'pub mod Mail' >> src/Lib.antt
     found=$("$ANTT" nf --whole "${limits[@]}" src/Mail.antt found)
     found=${found#Build.Mail.}
-    if [[ $found =~ ^(source|token)\ ([0-9]+)$ ]]; then
+    if [[ $found =~ ^complete\ ([0-9]+)\ ([0-9]+)\ ([0-9]+)$ ]]; then
+      printf '\nabbrev pub mail_count : ℕ\nmail_count = %s\nabbrev pub mail_status : ℕ\nmail_status = %s\n' \
+        "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" >> src/Certificate.antt
+      verdict="source ${BASH_REMATCH[1]}"
+    else
+      verdict=$found
+    fi
+    if [[ $verdict =~ ^(source|token)\ ([0-9]+)$ ]]; then
         printf '\nabbrev pub first_row : ℕ\nfirst_row = %s\n' "${BASH_REMATCH[2]}" >> src/Certificate.antt
         cat >> src/Certificate.antt <<'ANTT'
 
@@ -118,7 +125,7 @@ first_operation input run = let full = with_base (user ++ extra) in
   let out = BendMir.FirstMail.authorize user full input_book input_types typed library_eq authorized_mail first_site.0 input run in
   (out,subst (λ i. out.1 ≡ i) first_site.1 (BendMir.FirstMail.selected_row user full input_book input_types typed library_eq first_site.0 out))
 ANTT
-        if [[ $found == source\ * ]]; then
+        if [[ $verdict == source\ * ]]; then
           cat >> src/Certificate.antt <<'ANTT'
 
 pub original_site : BendMir.OriginalMail.Evidence user (with_base (user ++ extra)) input_book input_types first_site.0
@@ -129,6 +136,27 @@ original_site = BendMir.OriginalMail.source_site user (with_base (user ++ extra)
 pub source_handle : (r : FirstOperation) → BendMir.Parallel.Pars input_book original_site.1
     (BendMir.OriginalMail.slot user (with_base (user ++ extra)) input_book input_types first_site.0 r.0.1)
 source_handle r = BendMir.OriginalMail.linked user (with_base (user ++ extra)) input_book input_types typed library_eq first_site.0 original_site r.0
+ANTT
+        fi
+        if [[ $found == complete\ * ]]; then
+          cat >> src/Certificate.antt <<'ANTT'
+
+pub mail_run : BendMir.Correspond.Run user (with_base (user ++ extra)) input_book input_types first_site.0 mail_count mail_status
+unfolding first_site
+mail_run = let full = with_base (user ++ extra) in
+  BendMir.Correspond.verified user full input_book input_types (closed full refl) (closed input_book refl) source_closed
+    2000 256 Build.Mail.prefix first_row mail_count mail_status refl refl
+
+abbrev pub mail_model : Inputs → BendMir.Semantics.Trace
+mail_model _ = BendMir.Semantics.finish mail_status
+
+pub mail_implements : (input : Inputs) → BendMir.Semantics.Implements input book (ref "io.start") (mail_model input)
+mail_implements input = BendMir.Semantics.end _ mail_status (omega only mail_run.2) mail_run.4
+
+pub mail_image : MeetsClaim usual_config (link x86_64 limits linux_calls [ crate_of main ]) 0
+    (BendMir.Semantics.specification mail_model) (file_of image)
+mail_image = BendMir.Semantics.executable book typed mail_model mail_implements
+    (correct (λ input _. BendMir.Semantics.source input book (mail_implements input)))
 ANTT
         fi
         if grep -q '^abbrev pub proven_runs :' src/Whole.antt; then
@@ -142,7 +170,7 @@ ANTT
       echo "unexpected first mailbox verdict: $found" >&2
       exit 1
     fi
-    echo "first mailbox row: $found" >&2
+    echo "mailbox proof: $found" >&2
   fi
   "$ANTT" check "${limits[@]}" src/Certificate.antt
   mv program "$output"

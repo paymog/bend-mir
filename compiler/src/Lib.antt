@@ -227,6 +227,9 @@ pub mod Focus
 pub mod Discover
 pub mod FirstMail
 pub mod OriginalMail
+pub mod Slice
+pub mod MailStore
+pub mod Correspond
 pub mod CheckHandle
 pub mod TokenExchange
 pub mod TokenTurn

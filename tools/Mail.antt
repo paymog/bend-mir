@@ -10,6 +10,7 @@ prefix = let full = with_base (user ++ extra) in
   from_entry user full input_book input_types (closed full refl) (closed input_book refl) (closed book refl) 2000
 
 pub data Verdict : Type 0 where
+  complete : Prim.Native.Nat.ℕ → Prim.Native.Nat.ℕ → Prim.Native.Nat.ℕ → Verdict
   absent : Verdict
   token source : Prim.Native.Nat.ℕ → Verdict
 
@@ -18,5 +19,9 @@ found = let full = with_base (user ++ extra) in
   elim (BendMir.FirstMail.index user full input_book input_types prefix) [
     | std.Option.none ↦ absent
     | std.Option.some i ↦ std.Bool.cond (BendMir.OriginalMail.traced user full input_book input_types
-        (closed input_book refl) (closed book refl) 2000 prefix) (source i) (token i)
+        (closed input_book refl) (closed book refl) 2000 prefix) (elim (BendMir.Correspond.summary user full input_book input_types
+          (closed full refl) (closed input_book refl) (closed book refl) 2000 256 prefix) [
+          | std.Option.some pair ↦ complete i pair.0 pair.1
+          | std.Option.none ↦ source i
+        ]) (token i)
   ]
