@@ -10,7 +10,7 @@ from BendMir.Code use
     word
 from BendMir.Env use Value, both, closure, junk, number, word_value
 from BendMir.Machine use bit_word, unpack
-from BendMir.Recognize use same_is
+from BendMir.Operators use same_is
 from BendMir.Registers use modulus
 from native.Bool use eqb-eq-true_iff, ltb, ltb-eq-true_iff
 from native.List use length

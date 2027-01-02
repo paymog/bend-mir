@@ -9,6 +9,7 @@ export ANTT=/work/.toolchain/rattle-x86_64-linux/antt JOBS=${JOBS:-$(nproc)}
 export ANTT_CACHE_DIR=${ANTT_CACHE_DIR:-/work/build/cache}
 module=$(realpath "$1") output=$(realpath -m "$2")
 work=$(mktemp -d /work/build/program.XXXXXX)
+trap 'rm -rf "$work"' EXIT
 cd "$work"
 mkdir src
 
@@ -26,10 +27,9 @@ mount() { printf '"%s": "%s",\n' "$1" "$2"; }
 cp "$module" src/Whole.antt
 echo 'pub mod Whole' > src/Lib.antt
 if [ "${3:-}" = mir ]; then
-  "$ANTT" check src/Whole.antt
-  "$ANTT" nf src/Whole.antt mir > "$output"
+  limits=(--step-limit 400000000000 --memory-limit "${ANTT_MEMORY:-16GiB}")
+  "$ANTT" nf --whole "${limits[@]}" src/Whole.antt mir > "$output"
 else
   : > statics
   "$root/bootstrap/assemble.sh" "$output"
 fi
-rm -rf "$work"

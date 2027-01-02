@@ -3,18 +3,16 @@
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌
 from Prim.Native.String use String
 from BendMir.Base use base
-from BendMir.Bend use
-    Argument, Book, Evaluates, Quantity, Term, app, done, erased, get, is_value, lab, live, many, once,
-    ref, spine, tup
+from BendMir.Bend use Argument, Book, Evaluates, Quantity, Term, app, done, get, is_value, lab, live, once, ref, spine,
+    tup
 from BendMir.Bits use bits, one_if, worth, worth_of_bits
 from BendMir.Calls use Arguments, another, called, no_more
-from BendMir.Env use comparison
-from BendMir.Numbers use u32_term
+from BendMir.Numbers use u32_argument, u32_term
+from BendMir.Operators use above_named, below_named, comparison, even_named
 from BendMir.Registers use modulus
 from BendMir.Words use bit, unit, value_width, value_word, width, word_of
-from native.Bool use ltb, ltb-eq-true_iff
 from native.List use length
-from std.Bool use Bool, false, false≢true, true
+from std.Bool use Bool, false, true
 from std.List use List, [], ◌∷◌
 from std.Option use some
 from std.Path use refl, subst, ◌≡◌
@@ -74,20 +72,10 @@ order_holds (x ∷ xs) [] long = absurd (omega only long)
 order_holds (x ∷ xs) (y ∷ ys) long =
     joined x y (order xs ys) (worth xs) (worth ys) (order_holds xs ys (omega only long))
 
-is_below : (a b : ℕ) → a < b → ltb a b ≡ true
-is_below a b it = (ltb-eq-true_iff a b).1 it
-
-not_below : (a b : ℕ) → ¬ (a < b) → ltb a b ≡ false
-not_below a b it = by (ltb a b) refl
-  where
-    by : (c : Bool) → ltb a b ≡ c → c ≡ false
-    by true is = absurd (it ((ltb-eq-true_iff a b).0 is))
-    by false _ = refl
-
 named : (o : Order) (a b : ℕ) → Holds o a b → name o ≡ comparison a b
-named less a b it = rw (is_below a b it) refl
-named even a b it = rw (not_below a b (omega only it), not_below b a (omega only it)) refl
-named more a b it = rw (not_below a b (omega only it), is_below b a it) refl
+named less a b it = below_named a b it
+named even a b it = even_named a b it
+named more a b it = above_named a b it
 
 mod _ (book : Book)
     (has : (k : String) (body : Term) → get base k ≡ some body → get book k ≡ some body) where
@@ -155,15 +143,13 @@ mod _ (book : Book)
         refl refl
         (last_gives x y _ (order xs ys) (words_give xs ys (omega only long)))
 
-  numbers_give : (p q : Quantity) (a b : ℕ)
-      → live p ≡ true
-      → live q ≡ true
+  numbers_give : (a b : ℕ)
       → a < modulus
       → b < modulus
       → Evaluates book
           (spine (ref "Word.cmp") [ (once, width 32), (once, word_of (bits a)), (once, word_of (bits b)) ])
           (tup once (lab (comparison a b)) unit)
-  numbers_give p q a b _ _ small_a small_b =
+  numbers_give a b small_a small_b =
       subst (λ k. Evaluates book
           (spine (ref "Word.cmp") [ (once, width 32), (once, word_of (bits a)), (once, word_of (bits b)) ])
           (tup once (lab k) unit))
@@ -173,31 +159,16 @@ mod _ (book : Book)
               (order_holds (bits a) (bits b) refl))))
         (words_give (bits a) (bits b) refl)
 
-  pub cmp_u32 : (p q : Quantity) (a b : ℕ)
+  pub cmp_u32 : (p q : Quantity) (a b : ℕ) {x y : Term}
       → live p ≡ true
       → live q ≡ true
       → a < modulus
       → b < modulus
-      → Evaluates book (spine (ref "U32.cmp") [ (p, u32_term a), (q, u32_term b) ])
-          (tup once (lab (comparison a b)) unit)
-  cmp_u32 erased erased a b live_p live_q small_a small_b = absurd (false≢true live_p)
-  cmp_u32 erased once a b live_p live_q small_a small_b = absurd (false≢true live_p)
-  cmp_u32 erased many a b live_p live_q small_a small_b = absurd (false≢true live_p)
-  cmp_u32 once erased a b live_p live_q small_a small_b = absurd (false≢true live_q)
-  cmp_u32 once once a b live_p live_q small_a small_b =
+      → Evaluates book x (u32_term a)
+      → Evaluates book y (u32_term b)
+      → Evaluates book (app q (app p (ref "U32.cmp") x) y) (tup once (lab (comparison a b)) unit)
+  cmp_u32 p q a b l m small_a small_b x y =
       called book "U32.cmp" _ (has "U32.cmp" _ refl)
-        (settled once (u32_term a) refl refl (done _) (settled once (u32_term b) refl refl (done _) no_more))
-        refl refl (numbers_give once once a b refl refl small_a small_b)
-  cmp_u32 once many a b live_p live_q small_a small_b =
-      called book "U32.cmp" _ (has "U32.cmp" _ refl)
-        (settled once (u32_term a) refl refl (done _) (settled many (u32_term b) refl refl (done _) no_more))
-        refl refl (numbers_give once many a b refl refl small_a small_b)
-  cmp_u32 many erased a b live_p live_q small_a small_b = absurd (false≢true live_q)
-  cmp_u32 many once a b live_p live_q small_a small_b =
-      called book "U32.cmp" _ (has "U32.cmp" _ refl)
-        (settled many (u32_term a) refl refl (done _) (settled once (u32_term b) refl refl (done _) no_more))
-        refl refl (numbers_give many once a b refl refl small_a small_b)
-  cmp_u32 many many a b live_p live_q small_a small_b =
-      called book "U32.cmp" _ (has "U32.cmp" _ refl)
-        (settled many (u32_term a) refl refl (done _) (settled many (u32_term b) refl refl (done _) no_more))
-        refl refl (numbers_give many many a b refl refl small_a small_b)
+        (u32_argument book has p a l x (u32_argument book has q b m y no_more))
+        (rw (l) refl) (rw (l, m) refl)
+        (rw (l, m) (numbers_give a b small_a small_b))

@@ -1,50 +1,45 @@
--- The main loop runs the block of its number, again and again, until block 0.
+-- The main loop runs the block of its number, again and again, until the program leaves.
 
-from Prim.Native.Nat use ℕ, ◌%◌, ◌<◌
+from Prim.Native.Nat use ℕ, ◌≤◌
+from BendMir.Acts use Acts, Later, marks
 from BendMir.Array use Placed
-from BendMir.Emit use last_block
+from BendMir.Inputs use HasInputs
 from BendMir.Lowered use
-    Does, Shows, Small, after_all, after_assign, after_switch, context, goes_case, number, onwards,
-    types
-from BendMir.Paths use Fine, ends, silent
-from BendMir.Registers use Cases, Leads, Memory, Post, Regs, are_low, block, lower_cases, transfer
-from BendMir.Table use arm_of, leads_arm
-from RattleDenotation.Denotation use
-    Flow, after_iteration, and_then, normally, or_fault, returned_value, returning, run_arms, run_body
-from RattleDenotation.Expressions use Locals, update
-from RattleIntegers.Integer use pos
-from BendMir.Wide use wide_fits
-from RattleLanguage.Operators use wrap
-from RattleLanguage.Syntax use
-    Body, Statement, arm, copy, int, return, skip, truncating_cast, u8, usize, ◌⨾◌
-from RattleLanguage.Types use Declarations
-from RattleLanguage.Value use Value, fits
-from RattleMachine.Thread use Computation
+    Does, Leaves, Shows, Small, after_all, after_switch, context, goes_case, leaves_on, onwards, types
+from BendMir.Paths use Fine, silent
+from BendMir.Registers use Cases, Memory, Regs, are_low, block, lower_cases
+from BendMir.Table use acts_arm, arm_of
+from BendMir.Wide use byte_fits
+from RattleDenotation.Denotation use Flow, after_iteration, and_then, normally, or_fault, returned_value, returning,
+    run_body
+from RattleDenotation.Expressions use Locals
 from RattleDenotation.Operations use Call, Op
+from RattleDenotation.Platform use Event
+from RattleIntegers.Integer use pos
+from RattleLanguage.Syntax use Body, Statement, copy, int, skip, u8, ◌⨾◌
+from RattleLanguage.Types use Declarations
+from RattleLanguage.Value use Value
+from RattleLinuxInputs.Inputs use Inputs
+from RattleMachine.Thread use Computation
+from RattleMemory.Memory use Block
 from RattleTrees.Node use ◌⊕◌
 from RattleTrees.Proofs.Tree use again, bind_assoc, iterate_unfold, node-bind, pure-bind
 from RattleTrees.Tree use Tree, iterate, pure, ◌>>=◌
-use native.Bool
-from native.Bool use ltb
+from native.List use length
 from std.Bool use true
-from std.List use [], ◌∷◌
+from std.List use List
 from std.Logic use ◌⊎◌
 from std.Option use some
 from std.Path use ap, fun_ext, refl, subst⁻¹, ◌∙◌, ◌≡◌
 
-mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (cases : Cases) (last : ℕ) where
-  abbrev pub final : Value
-  final = Value.int u8 (pos (last % 256))
-
+mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : Inputs) (Whole : ℕ → List Event → Type 0)
+    (most : ℕ) (statics : List Block) (known : HasInputs statics input) (cases : Cases) where
   -- What `main` does with the loop's result.
   abbrev pub leaving : Flow → Computation
   leaving flow = or_fault (returned_value (context declarations) (int u8) flow)
 
   abbrev pub turning : Body
-  turning = Statement.switch (copy 1) (arm [ 0 ] last_block (lower_cases transfers cases)) ⨾ skip
-
-  byte_of : (n : ℕ) → wrap u8 (pos n) ≡ pos (n % 256)
-  byte_of n = grind_qf
+  turning = Statement.switch (copy 1) (lower_cases transfers cases) ⨾ skip
 
   abbrev round : Body → Locals → Tree (Op ⊕ Call) Flow
   round body l = run_body (context declarations) (types transfers slots) body l
@@ -52,9 +47,9 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (cases : Ca
   abbrev turn : Locals → Tree (Op ⊕ Call) (Locals ⊎ Flow)
   turn l = round turning l >>= λ flow. pure (after_iteration flow)
 
-  mod _ (id address : ℕ) (placed : Placed capacity address) where
+  mod _ (address : ℕ) (placed : Placed capacity address) where
     abbrev back : Flow → Computation
-    back = onwards declarations transfers slots capacity id final skip leaving
+    back = onwards declarations transfers slots capacity input Whole most statics skip leaving
 
     -- What is left at the start of a turn.
     abbrev left : Locals → Computation
@@ -63,12 +58,19 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (cases : Ca
     abbrev turned : Flow → Computation
     turned flow = again turn (after_iteration flow) >>= back
 
-    abbrev pub Running : Post
-    Running r m =
-        (l : Locals)
-        → Shows transfers slots id address l r
-        → Small declarations transfers slots capacity id final m
-        → Fine capacity final id (some (address, m)) (left l)
+    abbrev FineHere : List Event → Memory → Computation → Type 0
+    FineHere h m c = Fine capacity Whole most statics (some (address, m)) h c
+
+    abbrev pub Running : Later
+    Running h r m =
+        marks h ≤ most
+        → (l : Locals)
+        → Shows transfers slots (length statics) address l r
+        → Small declarations transfers slots capacity input Whole most statics m
+        → FineHere h m (left l)
+
+    pub allowed : (h : List Event) (r : Regs) (m : Memory) → (marks h ≤ most → Running h r m) → Running h r m
+    allowed h r m it few = it few few
 
     one_turn : (l : Locals) → left l ≡ round turning l >>= turned
     one_turn l =
@@ -78,83 +80,43 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (cases : Ca
         ∙ ap (λ (next : Flow → Computation). round turning l >>= next)
             (fun_ext λ flow. pure-bind (after_iteration flow) (λ it. again turn it >>= back))
 
-    by_arms : (l : Locals) (r : Regs) (m : Memory)
-        → Shows transfers slots id address l r
-        → Fine capacity final id (some (address, m))
-            (run_arms (context declarations) (types transfers slots)
-              (arm [ 0 ] last_block (lower_cases transfers cases)) (r block) l
-              >>= onwards declarations transfers slots capacity id final skip turned)
-        → Fine capacity final id (some (address, m)) (left l)
-    by_arms l r m shows it =
-        subst⁻¹ (Fine capacity final id (some (address, m))) (one_turn l)
-          (after_switch declarations transfers slots capacity id final block
-            (arm [ 0 ] last_block (lower_cases transfers cases)) skip address l r turned (some (address, m))
-            shows refl it)
+    abbrev LeavesHere : (Flow → Computation) → Type 0
+    LeavesHere = Leaves declarations transfers slots capacity input Whole most statics address known
+
+    pub main_leaves : LeavesHere leaving
+    main_leaves status less = rw (byte_fits status less) refl
+
+    turned_leaves : LeavesHere turned
+    turned_leaves status less =
+        let v = Value.int u8 (pos status) in
+        pure-bind (returning v) back
+        ∙ leaves_on declarations transfers slots capacity input Whole most statics address known skip leaving main_leaves status less
 
     pub enters : are_low transfers slots cases ≡ true
-        → (r : Regs) (m : Memory)
-        → 0 < r block
-        → Leads capacity (arm_of cases (r block)) r m Running
-        → Running r m
-    enters good r m positive leads l shows small =
-        by_arms l r m shows
-          (rw ((native.Bool.eqb-eq-false_iff (r block) 0).1 (omega))
-            (goes_case declarations transfers slots capacity id final address cases (r block) l r m
-              (onwards declarations transfers slots capacity id final skip turned) Running placed good shows small
-              (leads_arm capacity cases (r block) r m Running leads)
-              λ l r m it shows small.
-                after_all declarations transfers slots capacity id final l skip turned (some (address, m))
-                  (subst⁻¹ (Fine capacity final id (some (address, m)))
-                    (pure-bind (normally l) turned ∙ node-bind _ back)
-                    (silent _ _ λ _. it l shows small))))
+        → (h : List Event) (r : Regs) (m : Memory)
+        → Acts capacity input Whole most (arm_of cases (r block)) h r m Running
+        → Running h r m
+    enters good h r m acts_ few l shows small =
+        subst⁻¹ (FineHere h m) (one_turn l)
+          (after_switch declarations transfers slots capacity input Whole most statics block
+            (lower_cases transfers cases) skip address l r turned (some (address, m)) h shows refl
+            (goes_case declarations transfers slots capacity input Whole most statics address known cases (r block) h l r m
+              (onwards declarations transfers slots capacity input Whole most statics skip turned) Running placed good
+              (leaves_on declarations transfers slots capacity input Whole most statics address known skip turned turned_leaves)
+              shows small few
+              (acts_arm capacity input Whole most cases (r block) h r m Running acts_)
+              λ h l r m it shows small few.
+                after_all declarations transfers slots capacity input Whole most statics l skip turned (some (address, m)) h
+                  (subst⁻¹ (FineHere h m) (pure-bind (normally l) turned ∙ node-bind _ back)
+                    (silent _ _ _ λ _. it few l shows small))))
 
-    pub stops : (n : ℕ)
-        → ltb 0 transfers ≡ true
-        → (r : Regs) (m : Memory)
-        → r block ≡ 0
-        → r (transfer 0) ≡ n
-        → n % 256 ≡ last % 256
-        → Running r m
-    stops n some_ r m at_zero is_n same_byte l shows small =
-        by_arms l r m shows
-          (subst⁻¹ (λ k. Fine capacity final id (some (address, m))
-              (run_arms (context declarations) (types transfers slots)
-                (arm [ 0 ] last_block (lower_cases transfers cases)) k l
-                >>= onwards declarations transfers slots capacity id final skip turned)) at_zero
-            (after_assign declarations transfers slots capacity id final 11 (int u8) final
-              (truncating_cast usize (int u8) (copy 12)) (return (copy 11) ⨾ skip) l
-              (onwards declarations transfers slots capacity id final skip turned) (some (address, m))
-              refl refl (rw fits_byte refl)
-              (rw (held, wide_fits (r (transfer 0)) (shows.small (transfer 0) some_), low_byte) refl)
-              (subst⁻¹ (Fine capacity final id (some (address, m))) at_last (ends (some (address, m))))))
-      where
-        byte_small : last % 256 < 256
-        byte_small = omega
-        fits_byte : fits u8 (pos (last % 256)) ≡ true
-        fits_byte = let less = byte_small in grind_qf only less
-        held : l 12 ≡ some (number (r (transfer 0)))
-        held = shows.holds (transfer 0) some_
-        low_byte : wrap u8 (pos (r (transfer 0))) ≡ pos (last % 256)
-        low_byte = byte_of (r (transfer 0)) ∙ ap pos (ap (λ k. k % 256) is_n ∙ same_byte)
-        held_last : Locals
-        held_last = update l 11 final
-        at_last : (round (return (copy 11) ⨾ skip) held_last
-            >>= onwards declarations transfers slots capacity id final skip turned) ≡ pure final
-        at_last =
-            ap (λ (t : _). t >>= onwards declarations transfers slots capacity id final skip turned)
-                (pure-bind (returning final) (and_then (round skip)))
-                ∙ pure-bind (returning final) (onwards declarations transfers slots capacity id final skip turned)
-                ∙ pure-bind (returning final) turned
-                ∙ pure-bind (returning final) back
-                ∙ pure-bind (returning final) leaving
-                ∙ rw fits_byte refl
-
-    pub loops : (l : Locals) (r : Regs) (m : Memory)
-        → Running r m
-        → Shows transfers slots id address l r
-        → Small declarations transfers slots capacity id final m
-        → Does declarations transfers slots capacity id final (Statement.loop turning ⨾ skip) l leaving
-          (some (address, m))
-    loops l r m runs shows small =
-        subst⁻¹ (Fine capacity final id (some (address, m)))
-          (bind_assoc (iterate turn l) (and_then (round skip)) leaving) (runs l shows small)
+    pub loops : (h : List Event) (l : Locals) (r : Regs) (m : Memory)
+        → Running h r m
+        → marks h ≤ most
+        → Shows transfers slots (length statics) address l r
+        → Small declarations transfers slots capacity input Whole most statics m
+        → Does declarations transfers slots capacity input Whole most statics (Statement.loop turning ⨾ skip) l leaving
+          (some (address, m)) h
+    loops h l r m runs few shows small =
+        subst⁻¹ (FineHere h m)
+          (bind_assoc (iterate turn l) (and_then (round skip)) leaving) (runs few l shows small)

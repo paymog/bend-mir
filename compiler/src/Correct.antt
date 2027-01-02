@@ -1,83 +1,175 @@
--- The compiled program ends with the low byte of the value that Bend gives, or runs out of room.
+-- The compiled program does what Bend says it does, for all arguments and every reply that Linux may give.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌^◌
 from Prim.Native.String use String
-from BendMir.Bend use Book
-from BendMir.Blocks use AllRight, AllSmall, code_of, number_words
-from BendMir.Code use u32
+from BendMir.Acts use part_of
+from BendMir.Behaves use Did, Runs, does
+from BendMir.Bend use Book, Term
+from BendMir.Blocks use AllRight, code_of, exists_in
+use BendMir.Calls
+from BendMir.Code use Word, closure, jump, nothing
 from BendMir.Emit use
     Routine, cases_of, crate_of, fits_machine, is_closed, limits, main_of, slots_of, transfers_of,
     variables, words
 from BendMir.Entry use main_runs
+from BendMir.Env use One, Value
+from BendMir.Index use index_of
+from BendMir.Inputs use HasInputs
+from BendMir.Loaded use has_inputs
 from BendMir.Loop use leaving
-from BendMir.Machine use Ends, empty, in_order, state
-from BendMir.Paths use Fine, fine_is_correct, room
-from BendMir.Runs use ends_with
+from BendMir.Machine use Ends, Heap, Slots, empty, state
+from BendMir.Paths use Fine, Good, fine_is_correct, room
+from BendMir.Registers use Cases, modulus
+from BendMir.Represents use Rep
+from BendMir.Traces use some_reply
+from BendMir.Values use Valued
 from RattleContracts.Link use Loads
 from RattleDenotation.Context use Context, type_layout
 from RattleDenotation.Denotation use run_body
 from RattleDenotation.Operations use for_frame, reserve
+from RattleDenotation.Platform use Event
 from RattleDenotation.Program use Program, enter
 from RattleGuarantees.Crates use link
 from RattleGuarantees.Guarantee use IsCorrect, main_call
 from RattleGuarantees.Verified use with_statics
-from RattleIntegers.Integer use pos
 from RattleLanguage.Options use all, is_some
-from RattleLanguage.Syntax use Function, Static, u8
+from RattleLanguage.Syntax use Body, Function, Static, int, u8
 from RattleLanguage.Target use x86_64
-from RattleLanguage.Value use Value
+from RattleLanguage.Value use Value as Datum
 from RattleLinux.SystemCalls use linux_calls
+from RattleLinuxHost.Statics {0} use same_statics
+from RattleLinuxInputs.Inputs use Inputs, are_possible, input_bytes, input_statics, is_string, terminated
+from RattleMachine.Statics use Placement, initial_memory
+from RattleMemory.Memory use Block
+from RattleMemory.Result use done
 from RattleTrees.Node use op
 from RattleTrees.Proofs.Tree use pure-bind
 from RattleTrees.Tree use node, ◌>>=◌
-from native.List use get_elem?, length
-from std.Bool use true
-from std.List use List, [], ◌∷◌
+use native.Bool
+from native.Bool use ltb
+from native.List use get_elem?, get_or, length, length-append
+from std.Bool use Bool, Bool-set, true
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl
-from std.Option use none
-from std.Path use refl, subst⁻¹, ◌≡◌
+from std.Option use none, some
+from std.Path use refl, subst, subst⁻¹, sym, ◌≡◌
 
-mod _ (book : Book) (routines : List Routine) (labels : List String) (name : String) (ns : List ℕ) (n capacity : ℕ)
-    (first : (more : List Routine) × (routines ≡ (name, length ns, code_of book name (length ns)) ∷ more))
-    (right_ : AllRight book routines)
-    (closed : is_closed routines routines ≡ true)
-    (small_all : AllSmall ns)
-    (fits_ : fits_machine labels routines capacity ns ≡ true)
-    (runs : Ends (code_of book) (0, u32 n)
-      (state (code_of book name (length ns)) (in_order (number_words ns)) empty []))
-    (statics : List Static) where
-  abbrev f : Function
-  f = main_of labels routines capacity ns
+-- Every run can end.
+can_end : (input : Inputs) (book : Book) {t : Term} (runs : Runs input book t)
+    → (status : ℕ) × (events : List Event) × Did input book runs status events
+can_end _ _ (Runs.exits _ n _ _ _) = (n % 256, [], (refl, refl))
+can_end input book (Runs.asks _ q _ _ _ _ _ each) =
+    let it = some_reply input q in
+    let later = can_end input book (each it.0 it.1 it.2) in
+    (later.0, it.1 ++ later.1, (it.0, it.1, later.1, it.2, refl, later.2))
 
-  abbrev program : Program
-  program = with_statics statics (link x86_64 limits linux_calls [ crate_of f ])
+-- The tree of a program with this body.
+mod _ (given : List Static) (capacity : ℕ) (input : Inputs) (Whole : ℕ → List Event → Type 0) (most : ℕ) (statics : List Block)
+    (there : HasInputs statics input) (cases : Cases) (transfers slots : ℕ) (body : Body) where
+  abbrev with_body : Function
+  with_body = record {
+    generics = record { parameter_count = 0; terms = [] };
+    parameters = [];
+    result = int u8;
+    variables = variables transfers slots;
+    body = body;
+  }
+
+  abbrev program_ : Program
+  program_ = with_statics given (link x86_64 limits linux_calls [ crate_of with_body ])
 
   abbrev context : Context
-  context = record { declarations = program.declarations; environment = [] }
-
-  abbrev transfers : ℕ
-  transfers = transfers_of routines ns
-
-  abbrev slots : ℕ
-  slots = slots_of routines
+  context = record { declarations = program_.declarations; environment = [] }
 
   laid_out : (k : ℕ) → all (λ ty. is_some (type_layout context ty)) (words k) ≡ true
   laid_out zero = refl
   laid_out (suc k) = laid_out k
 
-  main_tree : enter program (main_call 0)
+  main_tree : enter program_ (main_call 0)
       ≡ node (op (inl (reserve for_frame)) λ _.
-        run_body context (variables transfers slots) f.body (get_elem? [])
-        >>= leaving program.declarations transfers slots capacity (cases_of labels routines) n)
-  main_tree = rw (pure-bind context, laid_out (transfers + slots), pure-bind tt, pure-bind (get_elem? {A = Value} [])) refl
+        run_body context (variables transfers slots) body (get_elem? [])
+        >>= leaving program_.declarations transfers slots capacity input Whole most statics there cases)
+  main_tree = rw (pure-bind context, laid_out (transfers + slots), pure-bind tt, pure-bind (get_elem? {A = Datum} [])) refl
 
-  fine : (id : ℕ) → Fine capacity (Value.int u8 (pos (n % 256))) id none (enter program (main_call 0))
-  fine id =
-      subst⁻¹ (Fine capacity (Value.int u8 (pos (n % 256))) id none) main_tree
-        (room none _
-          (main_runs book routines labels name ns n capacity program.declarations first right_ closed small_all
-            fits_ runs id (get_elem? [])))
+mod _ (book : Book) (routines : List Routine) (labels : List String) (main : String) (capacity : ℕ)
+    (first : (more : List Routine) × (routines ≡ (main, (0, code_of book main 0)) ∷ more))
+    (right_ : AllRight book routines)
+    (closed : is_closed routines (index_of routines) ≡ true)
+    (fits_ : fits_machine labels routines capacity ≡ true) where
+  abbrev exists : String → ℕ → Bool
+  exists = exists_in routines
 
-  pub is_right : Loads {0} program → IsCorrect program 0 (ends_with λ status. status ≡ n % 256)
-  is_right loads =
-      fine_is_correct program (λ status. status ≡ n % 256) (n % 256) (omega) refl refl capacity 0 loads fine
+  mod _ (start : Term)
+      (turns : (Good : Word → Heap → Type 0) (K X V : Value) (h : Heap) (f : Slots)
+        → One book K X V
+        → Rep (index_of book) exists h (f 3) K
+        → Rep (index_of book) exists h (f 1) X
+        → ((h : Heap) (w : Word) → Rep (index_of book) exists h w V → Good w h)
+        → Ends (code_of book) Good (state (jump (closure 3) [ some 1 ]) f h []))
+      (runs : (input : Inputs) → are_possible input ≡ true → Runs input book start)
+      (input : Inputs)
+      (possible : are_possible input ≡ true)
+      (V : Value)
+      (ends : Ends (code_of book) (λ w h. Rep (index_of book) exists h w V) (state (code_of book main 0) (λ _. nothing) empty []))
+      (valued : Valued input book (runs input possible) V) where
+    abbrev f : Function
+    f = main_of labels routines capacity
+
+    abbrev program : Program
+    program = with_statics (input_statics input) (link x86_64 limits linux_calls [ crate_of f ])
+
+    abbrev transfers : ℕ
+    transfers = transfers_of routines
+
+    abbrev slots : ℕ
+    slots = slots_of routines
+
+    abbrev Possible : Type 0
+    Possible = are_possible input ≡ true
+
+    abbrev Each : Possible → ℕ → List Event → Type 0
+    Each possible status events = Did input book (runs input possible) status events
+
+    abbrev Whole : ℕ → List Event → Type 0
+    Whole = Good Possible Each
+
+    whole : (status : ℕ) (events : List Event) → Each possible status events → Whole status events
+    whole status events it again = subst (λ p. Each p status events) (Bool-set _ _ possible again) it
+
+    abbrev halves : (all is_string (input.arguments ++ input.environment) ≡ true) × (ltb (length (input_bytes input)) (2 ^ 31) ≡ true)
+    halves = BendMir.Calls.both (all is_string (input.arguments ++ input.environment)) (ltb (length (input_bytes input)) (2 ^ 31)) possible
+
+    known : (placement : Placement program.declarations.target) (statics : List Block)
+        → initial_memory program placement ≡ done statics → HasInputs statics input
+    known placement statics =
+        subst (λ (s : List Static).
+            initial_memory (with_statics s (link x86_64 limits linux_calls [ crate_of f ])) placement ≡ done statics → HasInputs statics input)
+          (sym (same_statics input)) (has_inputs f input placement halves.0 statics)
+
+    mod _ (statics : List Block) (there : HasInputs statics input) where
+      parts_small : (s : ℕ) → s < 2
+          → ((j : ℕ) → j < length (part_of input s) → get_or (part_of input s) j 0 < 256) × (length (part_of input s) < modulus)
+      parts_small s less = (λ j inside. (there.holds s j less inside).3, short s less)
+        where
+          all_ : length (input_bytes input) ≡ length (terminated input.arguments) + length (terminated input.environment)
+          all_ = length-append (terminated input.arguments) (terminated input.environment)
+          small : length (input_bytes input) < 2 ^ 31
+          small = (native.Bool.ltb-eq-true_iff _ _).0 halves.1
+          short : (s : ℕ) → s < 2 → length (part_of input s) < modulus
+          short zero _ = omega only (all_, small)
+          short (suc zero) _ = omega only (all_, small)
+          short (suc (suc _)) never = absurd (omega only never)
+
+      fine : (most : ℕ) → Fine capacity Whole most statics none [] (enter program (main_call 0))
+      fine most =
+          subst⁻¹ (Fine capacity Whole most statics none [])
+            (main_tree (input_statics input) capacity input Whole most statics there (cases_of labels routines capacity) transfers slots f.body)
+            (room none [] _
+              (main_runs book routines labels main capacity first right_ closed fits_ program.declarations input Whole most statics
+                there parts_small turns V ends (runs input possible) valued whole (get_elem? [])))
+
+    pub is_right : Loads {0} program → IsCorrect program 0 (does book start runs input)
+    is_right loads =
+        let end_ = can_end input book (runs input possible) in
+        fine_is_correct Possible Each program refl refl capacity 0 loads (end_.0, end_.1, whole end_.0 end_.1 end_.2)
+          λ most placement statics e. fine statics (known placement statics e) most

@@ -1,0 +1,691 @@
+-- What the register code for an operator does, on words.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.String use String
+from BendMir.Bend use is_quantity, same
+from BendMir.Code use
+    Operator, Word, add_nats, bits, both_bits, cell, code, compare, compare_nats, divide_nats, either_bits, fields, from_nat,
+    halve, label, left_of_nats, meet, minus, multiply_nats, nat, nat_limit, other_bits, plus, quotient, remainder,
+    shift_down, shift_up, subtract_nats, times, to_nat, u32
+from BendMir.Emit use
+    compared, divided, index_from, is_label, known, known_labels, nat_in, nat_out, number, one_deep, operate_body, two_to_32, u32_out, zero_nat
+from BendMir.Encoded use Valid
+from BendMir.Halves use index_of
+from BendMir.Machine use Made, calculate, made, made_from, makes, met, nat_made, taken, too_many, untyped
+from BendMir.Operators use Answer, Shape, a_nat, a_u32, comparison, gives_nat, gives_nothing, gives_order, gives_u32, in_range, left, result,
+    right, same_is, small_left, small_over, small_wrapped
+from BendMir.Paired use less_by, no_less, yes_less
+from BendMir.Pieces use Kept, kept_put, made_in, on_test, put_there, slot_in
+from BendMir.Registers use
+    Leads, Low, Memory, Post, Reg, Regs, difference, divide, done, equal, kind, low_bits, modulus, overflow, power, product,
+    put, reg, same_reg, set, size, slot, sum, under, value, when, word, x, y, z
+use native.Bits
+use native.Bool
+use native.Nat
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
+from std.List use List, ◌++◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- The number that a register with an operand holds
+
+abbrev pub nat_number : ℕ → ℕ
+nat_number zero = zero_nat
+nat_number (suc n) = 2 * kind + suc n
+
+abbrev pub Stands : Shape → (n v : ℕ) → Type 0
+Stands a_u32 n v = (v ≡ kind + n) × (n < two_to_32)
+Stands a_nat n v = (v ≡ nat_number n) × (n ≤ nat_limit)
+
+divided_leads : (capacity d : ℕ) (next : Low) (r : Regs) (m : Memory) (Q : Post)
+    → Leads capacity next (put x (r y % r z) (put (slot d) (r y / r z) r)) m Q
+    → Leads capacity (divided (slot d) next) r m Q
+divided_leads capacity d next r m Q it =
+    on_test (eqb (r z) 0)
+      (λ is.
+        let zero_ = (native.Bool.eqb-eq-true_iff (r z) 0).0 is in
+        subst (λ n. Leads capacity next (put x n (put (slot d) 0 r)) m Q)
+          (ap (λ k. r y % k) zero_ ∙ native.Nat.mod-zero (r y))
+          (subst (λ n. Leads capacity next (put x (r y % r z) (put (slot d) n r)) m Q)
+            (ap (λ k. r y / k) zero_ ∙ native.Nat.div-zero (r y)) it))
+      (λ is.
+        let some_ = (native.Bool.eqb-eq-false_iff (r z) 0).0 is in
+        (omega only some_, it))
+
+low_half : (v n : ℕ) → (v ≡ kind + n) × (n < two_to_32) → v % two_to_32 ≡ n
+low_half v n (is, less) = omega only (is, less)
+
+-- Whether a product has a word, as the code finds out.
+too_far : (n k : ℕ) → 0 < k → nat_limit / k < n → nat_limit < n * k
+too_far n k some_ less = (native.Nat.div-lt_iff_lt-mul some_).0 less
+
+near_enough : (n k : ℕ) → n ≤ nat_limit / k → n * k ≤ nat_limit
+near_enough n k few =
+    let more = native.Nat.mul-le-mul_right k few in
+    let most = native.Nat.div-mul-le_self nat_limit k in
+    omega only (more, most)
+
+far_shift : (n k : ℕ) → 32 ≤ k → n < two_to_32 → n * 2 ^ k % modulus ≡ 0
+far_shift n k far _ =
+    let most : suc k ≡ 32 + suc (k - 32) = omega only far in
+    ap (λ k. n * k % modulus) (split k far)
+      ∙ ap (λ n. n % modulus) (sym (native.Nat.mul_assoc n (2 ^ (k - 32)) (2 ^ 32)))
+      ∙ native.Nat.mul-mod_left (n * 2 ^ (k - 32)) (2 ^ 32)
+  where
+    split : (k : ℕ) → 32 ≤ k → 2 ^ k ≡ 2 ^ (k - 32) * 2 ^ 32
+    split k far = ap (λ k. 2 ^ k) (omega only far) ∙ native.Nat.pow-add 2 (k - 32) 32
+
+far_down : (n k : ℕ) → 32 ≤ k → n < two_to_32 → n / 2 ^ k ≡ 0
+far_down n k far less =
+    let most = native.Bits.two-pow-le-two-pow 32 k far in
+    native.Nat.div-eq_of_lt (omega only (most, less))
+
+-- `meet` has a rule of its own, and the other operators share one.
+pub each : (P : Operator → Made → Type 0) (a b : Word)
+    → P meet (met a b)
+    → ((o : Operator) → P o (made_from o (taken (left o) a) (taken (right o) b)))
+    → (o : Operator)
+    → P o (calculate o a b)
+each P a b own _ meet = own
+each P a b _ shared plus = shared plus
+each P a b _ shared minus = shared minus
+each P a b _ shared times = shared times
+each P a b _ shared compare = shared compare
+each P a b _ shared both_bits = shared both_bits
+each P a b _ shared either_bits = shared either_bits
+each P a b _ shared other_bits = shared other_bits
+each P a b _ shared halve = shared halve
+each P a b _ shared quotient = shared quotient
+each P a b _ shared remainder = shared remainder
+each P a b _ shared shift_up = shared shift_up
+each P a b _ shared shift_down = shared shift_down
+each P a b _ shared from_nat = shared from_nat
+each P a b _ shared to_nat = shared to_nat
+each P a b _ shared add_nats = shared add_nats
+each P a b _ shared subtract_nats = shared subtract_nats
+each P a b _ shared multiply_nats = shared multiply_nats
+each P a b _ shared compare_nats = shared compare_nats
+each P a b _ shared divide_nats = shared divide_nats
+each P a b _ shared left_of_nats = shared left_of_nats
+
+-- `meet` takes two quantities.
+by_labels : (P : Made → Type 0) (a b : Word)
+    → P untyped
+    → ((i j : String) → a ≡ (0, label i) → b ≡ (0, label j) → is_quantity i ≡ true → is_quantity j ≡ true
+      → P (makes (0, label (BendMir.Bend.meet i j))))
+    → P (met a b)
+by_labels P (zero, label i) (zero, label j) bad good = by (is_quantity i) (is_quantity j) (good i j refl refl)
+  where
+    by : (p q : Bool)
+        → (p ≡ true → q ≡ true → P (makes (0, label (BendMir.Bend.meet i j))))
+        → P (cond (p && q) (makes (0, label (BendMir.Bend.meet i j))) untyped)
+    by true true good = good refl refl
+    by true false _ = bad
+    by false _ _ = bad
+by_labels P (zero, cell _) _ bad _ = bad
+by_labels P (zero, code _) _ bad _ = bad
+by_labels P (zero, u32 _) _ bad _ = bad
+by_labels P (zero, nat _) _ bad _ = bad
+by_labels P (zero, bits _ _) _ bad _ = bad
+by_labels P (zero, fields _ _) _ bad _ = bad
+by_labels P (suc _, _) _ bad _ = bad
+by_labels P (zero, label _) (zero, cell _) bad _ = bad
+by_labels P (zero, label _) (zero, code _) bad _ = bad
+by_labels P (zero, label _) (zero, u32 _) bad _ = bad
+by_labels P (zero, label _) (zero, nat _) bad _ = bad
+by_labels P (zero, label _) (zero, bits _ _) bad _ = bad
+by_labels P (zero, label _) (zero, fields _ _) bad _ = bad
+by_labels P (zero, label _) (suc _, _) bad _ = bad
+
+abbrev Bounded : Answer → Type 0
+Bounded (gives_u32 n) = n < modulus
+Bounded (gives_order k) = (more : List String) → is_label k (known_labels ++ more) ≡ true
+Bounded _ = Unit
+
+ordered : (p q : Bool) → Bounded (gives_order (cond p "LT" (cond q "GT" "EQ")))
+ordered true _ _ = refl
+ordered false true _ = refl
+ordered false false _ = refl
+
+small : (o : Operator) (a b : ℕ) → in_range (left o) a → in_range (right o) b → Bounded (result o a b)
+small plus a b _ _ = small_wrapped (a + b)
+small minus a b _ _ = small_wrapped (a + (modulus - b))
+small times a b _ _ = small_wrapped (a * b)
+small meet a b _ _ = tt
+small both_bits a b s t = BendMir.Operators.small_and a b s t
+small either_bits a b s t = BendMir.Operators.small_or a b s t
+small other_bits a b s t = BendMir.Operators.small_xor a b s t
+small halve a _ less _ = small_over a 2 less
+small quotient a b less _ = small_over a b less
+small remainder a b less _ = small_left a b less
+small shift_up a b _ _ = small_wrapped (a * 2 ^ b)
+small shift_down a b less _ = small_over a (2 ^ b) less
+small from_nat a _ _ _ = small_wrapped a
+small compare a b _ _ = ordered (ltb a b) (ltb b a)
+small to_nat _ _ _ _ = tt
+small add_nats _ _ _ _ = tt
+small subtract_nats _ _ _ _ = tt
+small multiply_nats _ _ _ _ = tt
+small compare_nats a b _ _ = ordered (ltb a b) (ltb b a)
+small divide_nats _ _ _ _ = tt
+small left_of_nats _ _ _ _ = tt
+
+mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) where
+  quantity : (k : String) → is_quantity k ≡ true → (P : String → Type 0) → P "Q0" → P "Q1" → P "Q2" → P k
+  quantity k is P zero_ one_ two_ = by (same k "Q0") (same k "Q1") (same k "Q2") refl refl refl is
+    where
+      by : (p q t : Bool) → same k "Q0" ≡ p → same k "Q1" ≡ q → same k "Q2" ≡ t
+          → cond p true (cond q true t) ≡ true → P k
+      by true _ _ first _ _ _ = subst P (sym (same_is k "Q0" first)) zero_
+      by false true _ _ second _ _ = subst P (sym (same_is k "Q1" second)) one_
+      by false false true _ _ third _ = subst P (sym (same_is k "Q2" third)) two_
+      by false false false _ _ _ never = absurd (false≢true never)
+
+  -- The lower quantity has the lower number.
+  lower_is : (i j : String) → is_quantity i ≡ true → is_quantity j ≡ true
+      → BendMir.Bend.meet i j ≡ cond (ltb (index_from 0 labels i) (index_from 0 labels j)) i j
+  lower_is i j is_i is_j =
+      quantity i is_i (λ i. BendMir.Bend.meet i j ≡ cond (ltb (index_from 0 labels i) (index_from 0 labels j)) i j)
+        (quantity j is_j (At "Q0") (rw (q0) refl) (rw (q0, q1) refl) (rw (q0, q2) refl))
+        (quantity j is_j (At "Q1") (rw (q0, q1) refl) (rw (q1) refl) (rw (q1, q2) refl))
+        (quantity j is_j (At "Q2") (rw (q0, q2) refl) (rw (q1, q2) refl) (rw (q2) refl))
+    where
+      At : String → String → Type 0
+      At i j = BendMir.Bend.meet i j ≡ cond (ltb (index_from 0 labels i) (index_from 0 labels j)) i j
+      q0 : index_from 0 labels "Q0" ≡ 8
+      q0 = index_of labels more begins "Q0" 8 refl
+      q1 : index_from 0 labels "Q1" ≡ 9
+      q1 = index_of labels more begins "Q1" 9 refl
+      q2 : index_from 0 labels "Q2" ≡ 10
+      q2 = index_of labels more begins "Q2" 10 refl
+
+
+  pub stands : (s : Shape) (w : Word) (n : ℕ) → Valid labels w → taken s w ≡ some n → Stands s n (number labels w)
+  stands a_u32 (zero, u32 k) n ok is =
+      subst (λ n. Stands a_u32 n (number labels (zero, u32 k))) (some-injective _ _ is) (omega, ok.1)
+  stands a_u32 (zero, cell _) n ok never = absurd (none-ne-some n never)
+  stands a_u32 (zero, code _) n ok never = absurd (none-ne-some n never)
+  stands a_u32 (zero, nat _) n ok never = absurd (none-ne-some n never)
+  stands a_u32 (zero, label _) n ok never = absurd (none-ne-some n never)
+  stands a_u32 (zero, bits _ _) n ok never = absurd (none-ne-some n never)
+  stands a_u32 (zero, fields _ _) n ok never = absurd (none-ne-some n never)
+  stands a_u32 (suc _, _) n ok never = absurd (none-ne-some n never)
+  stands a_nat (zero, nat zero) n ok _ = let never = ok.1.0 in absurd (omega only never)
+  stands a_nat (zero, nat (suc k)) n ok is =
+      subst (λ n. Stands a_nat n (number labels (zero, nat (suc k)))) (some-injective _ _ is) (omega, ok.1.1)
+  stands a_nat (suc zero, label k) n ok is = by (same k "Zero") refl is
+    where
+      by : (b : Bool) → same k "Zero" ≡ b → cond b (some 0) none ≡ some n
+          → Stands a_nat n (number labels (1, label k))
+      by true is_k is =
+          subst (λ n. Stands a_nat n (number labels (1, label k))) (some-injective _ _ is)
+            (ap (λ k. number labels (1, label k)) (same_is k "Zero" is_k)
+              ∙ (let i = index_of labels more begins "Zero" 3 refl in omega only i), omega)
+      by false _ never = absurd (none-ne-some n never)
+  stands a_nat (zero, cell _) n ok never = absurd (none-ne-some n never)
+  stands a_nat (zero, code _) n ok never = absurd (none-ne-some n never)
+  stands a_nat (zero, u32 _) n ok never = absurd (none-ne-some n never)
+  stands a_nat (zero, label _) n ok never = absurd (none-ne-some n never)
+  stands a_nat (zero, bits _ _) n ok never = absurd (none-ne-some n never)
+  stands a_nat (zero, fields _ _) n ok never = absurd (none-ne-some n never)
+  stands a_nat (suc zero, cell _) n ok never = absurd (none-ne-some n never)
+  stands a_nat (suc zero, code _) n ok never = absurd (none-ne-some n never)
+  stands a_nat (suc zero, u32 _) n ok never = absurd (none-ne-some n never)
+  stands a_nat (suc zero, nat _) n ok never = absurd (none-ne-some n never)
+  stands a_nat (suc zero, bits _ _) n ok never = absurd (none-ne-some n never)
+  stands a_nat (suc zero, fields _ _) n ok never = absurd (none-ne-some n never)
+  stands a_nat (suc (suc _), _) n ok never = absurd (none-ne-some n never)
+
+  mod _ (small_labels : length labels < kind) (capacity : ℕ) (d a b : ℕ) (rest : Low) (r : Regs) (m : Memory)
+      (Q : Post) where
+    -- What must hold after the code, by the operator's result.
+    abbrev pub AfterOperate : Made → Type 0
+    AfterOperate untyped = ⊥
+    AfterOperate too_many = Unit
+    AfterOperate (makes w) =
+        (r' : Regs) → Kept (made_in d) r r' → r' (slot d) ≡ number labels w → Leads capacity rest r' m Q
+
+    abbrev K : Regs → Type 0
+    K r' = Kept (made_in d) r r'
+
+    start : K r
+    start _ _ = refl
+
+    at_x : (n : ℕ) (r' : Regs) → K r' → K (put x n r')
+    at_x n r' = kept_put (made_in d) r r' x n refl
+
+    at_y : (n : ℕ) (r' : Regs) → K r' → K (put y n r')
+    at_y n r' = kept_put (made_in d) r r' y n refl
+
+    at_z : (n : ℕ) (r' : Regs) → K r' → K (put z n r')
+    at_z n r' = kept_put (made_in d) r r' z n refl
+
+    at_d : (n : ℕ) (r' : Regs) → K r' → K (put (slot d) n r')
+    at_d n r' = kept_put (made_in d) r r' (slot d) n (slot_in d)
+
+    gives : (r' : Regs) (n : ℕ) (w : Word) → K r' → n ≡ number labels w → AfterOperate (makes w)
+        → Leads capacity rest (put (slot d) n r') m Q
+    gives r' n w kept is after = after _ (at_d n r' kept) (put_there d n r' ∙ is)
+
+    -- ---- Natural numbers in and out
+
+    nat_in_leads : (e from : Reg) → same_reg e e ≡ true → (next : Low) (r' : Regs) (n : ℕ)
+        → Stands a_nat n (r' from)
+        → Leads capacity next (put e n r') m Q
+        → Leads capacity (nat_in e from next) r' m Q
+    nat_in_leads e from own next r' zero (is, _) it =
+        rw (is) it
+    nat_in_leads e from own next r' (suc n) (is, less) it =
+        on_test (eqb (r' from) zero_nat)
+          (λ is0. let zero_ = (native.Bool.eqb-eq-true_iff (r' from) zero_nat).0 is0 in absurd (omega only (zero_, is, less)))
+          (λ _. on_test (ltb (put e v r' e) kind) (λ _. subst (λ n. Leads capacity next (put e n r') m Q) (sym v_is) it)
+            (λ _. tt))
+      where
+        v : ℕ
+        v = less_by (r' from) (2 * kind)
+        v_is : v ≡ suc n
+        v_is = omega only (is, less)
+
+    nat_out_leads : (from : Reg) (r' : Regs) (n : ℕ)
+        → K r'
+        → r' from ≡ n
+        → n < 4 * kind
+        → AfterOperate (nat_made n)
+        → Leads capacity (nat_out (slot d) from rest) r' m Q
+    nat_out_leads from r' zero kept is _ after =
+        rw is (gives r' zero_nat (1, label "Zero") kept
+          (let i = index_of labels more begins "Zero" 3 refl in omega only i) after)
+    nat_out_leads from r' (suc n) kept is small after =
+        on_test (eqb (r' from) 0)
+          (λ is0. let zero_ = (native.Bool.eqb-eq-true_iff (r' from) 0).0 is0 in absurd (omega only (zero_, is)))
+          (λ _. on_test (ltb nat_limit (r' from)) (λ _. tt)
+            (λ no.
+              let few = (native.Bool.ltb-eq-false_iff nat_limit (r' from)).0 no in
+              gives r' _ (0, nat (suc n)) kept (omega only (is, small))
+                (subst AfterOperate
+                  (ap (λ (b : Bool). cond b (makes (0, nat (suc n))) too_many) (yes_less n nat_limit (omega only (few, is))))
+                  after)))
+
+    u32_gives : (r' : Regs) (v n : ℕ) → K r' → v ≡ n → n < two_to_32 → AfterOperate (makes (0, u32 n))
+        → Leads capacity rest (put (slot d) ((v + kind) % size) r') m Q
+    u32_gives r' v n kept is small = gives r' _ (0, u32 n) kept (omega only (is, small))
+
+    compared_leads : (one two : Reg) (r' : Regs) (n k : ℕ)
+        → K r'
+        → ltb (r' one) (r' two) ≡ ltb n k
+        → ltb (r' two) (r' one) ≡ ltb k n
+        → AfterOperate (makes (1, label (comparison n k)))
+        → Leads capacity (compared (slot d) one two rest) r' m Q
+    compared_leads one two r' n k kept first second after = rw (first, second) (by (ltb n k) (ltb k n) after)
+      where
+        by : (p q : Bool)
+            → AfterOperate (makes (1, label (cond p "LT" (cond q "GT" "EQ"))))
+            → cond p (Leads capacity rest (put (slot d) (one_deep + known 13) r') m Q)
+              (cond q (Leads capacity rest (put (slot d) (one_deep + known 11) r') m Q)
+                (Leads capacity rest (put (slot d) (one_deep + known 12) r') m Q))
+        by true _ = gives r' _ (1, label "LT") kept (let i = index_of labels more begins "LT" 13 refl in omega only i)
+        by false true = gives r' _ (1, label "GT") kept (let i = index_of labels more begins "GT" 11 refl in omega only i)
+        by false false = gives r' _ (1, label "EQ") kept (let i = index_of labels more begins "EQ" 12 refl in omega only i)
+
+    after_made : {n k : ℕ} → n ≡ k → AfterOperate (nat_made k) → AfterOperate (nat_made n)
+    after_made is = subst (λ n. AfterOperate (nat_made n)) (sym is)
+
+    too_many_made : (n : ℕ) → nat_limit < n → nat_made n ≡ too_many
+    too_many_made zero never = absurd (omega only never)
+    too_many_made (suc n) more = ap (λ (b : Bool). cond b (makes (0, nat (suc n))) too_many) (no_less n nat_limit (omega only more))
+
+    mod _ (n k : ℕ) where
+      abbrev Runs : Operator → Type 0
+      Runs o =
+          Stands (left o) n (r (slot a))
+          → Stands (right o) k (r (slot b))
+          → AfterOperate (made (result o n k))
+          → Leads capacity (operate_body o (slot d) (slot a) (slot b) rest) r m Q
+
+      abbrev in_y : Regs
+      in_y = put y n r
+
+      abbrev in_both : Regs
+      in_both = put z k in_y
+
+      kept_both : K in_both
+      kept_both = at_z k in_y (at_y n r start)
+
+      both_nats : (next : Low)
+          → Stands a_nat n (r (slot a))
+          → Stands a_nat k (r (slot b))
+          → Leads capacity next in_both m Q
+          → Leads capacity (BendMir.Emit.two_nats (slot a) (slot b) next) r m Q
+      both_nats next one two it =
+          nat_in_leads y (slot a) refl (nat_in z (slot b) next) r n one (nat_in_leads z (slot b) refl next in_y k two it)
+
+      both_u32s : (next : Low)
+          → Stands a_u32 n (r (slot a))
+          → Stands a_u32 k (r (slot b))
+          → Leads capacity next in_both m Q
+          → Leads capacity (BendMir.Emit.two_u32s (slot a) (slot b) next) r m Q
+      both_u32s next one two it =
+          rw (low_half (r (slot a)) n one, low_half (r (slot b)) k two) it
+
+      tests : (v w : ℕ) → (v ≡ kind + n) × (n < two_to_32) → (w ≡ kind + k) × (k < two_to_32)
+          → (ltb v w ≡ ltb n k) × (ltb w v ≡ ltb k n)
+      tests v w (one, _) (two, _) = (by n k v w one two, by k n w v two one)
+        where
+          by : (n k v w : ℕ) → v ≡ kind + n → w ≡ kind + k → ltb v w ≡ ltb n k
+          by n k v w one two = on (ltb n k) refl
+            where
+              on : (t : Bool) → ltb n k ≡ t → ltb v w ≡ t
+              on true is = let less = (native.Bool.ltb-eq-true_iff n k).0 is in yes_less v w (omega only (less, one, two))
+              on false is = let less = (native.Bool.ltb-eq-false_iff n k).0 is in no_less v w (omega only (less, one, two))
+
+      plain : (v : ℕ) → v < two_to_32 → AfterOperate (makes (0, u32 v)) → Leads capacity rest (put (slot d) (kind + v) r) m Q
+      plain v less = gives r (kind + v) (0, u32 v) start omega
+
+      runs_plus : Runs plus
+      runs_plus one two after = rw (low_half _ n one, low_half _ k two) (plain _ omega after)
+
+      runs_minus : Runs minus
+      runs_minus one two after = rw (low_half _ n one, low_half _ k two) (plain _ omega after)
+
+      runs_times : Runs times
+      runs_times one two after = rw (low_half _ n one, low_half _ k two) (plain _ omega after)
+
+      runs_and : Runs both_bits
+      runs_and one two after = rw (low_half _ n one, low_half _ k two)
+          (plain _ (BendMir.Operators.small_and n k one.1 two.1) after)
+
+      runs_or : Runs either_bits
+      runs_or one two after = rw (low_half _ n one, low_half _ k two)
+          (plain _ (BendMir.Operators.small_or n k one.1 two.1) after)
+
+      runs_xor : Runs other_bits
+      runs_xor one two after = rw (low_half _ n one, low_half _ k two)
+          (plain _ (BendMir.Operators.small_xor n k one.1 two.1) after)
+
+      runs_compare : Runs compare
+      runs_compare one two after =
+          let both_ = tests (r (slot a)) (r (slot b)) one two in
+          compared_leads (slot a) (slot b) r n k start both_.0 both_.1 after
+
+      runs_halve : Runs halve
+      runs_halve one two after =
+          let less = one.1 in
+          rw (low_half _ n one) (u32_gives (put x (n / 2 ^ 1) (put x n r)) (n / 2) (n / 2)
+            (at_x (n / 2) _ (at_x n r start)) refl (omega only less) after)
+
+      abbrev over : Regs
+      over = put x (n % k) (put (slot d) (n / k) in_both)
+
+      kept_over : K over
+      kept_over = at_x (n % k) _ (at_d (n / k) _ kept_both)
+
+      runs_quotient : Runs quotient
+      runs_quotient one two after =
+          let then : Low = (set (slot d) (sum (reg (slot d)) (word kind)) rest) in
+          let next : Low = divided (slot d) then in
+          both_u32s next one two (divided_leads capacity d then in_both m Q
+            (u32_gives over (over (slot d)) (n / k) kept_over (put_there d (n / k) in_both)
+              (let less = one.1 in let most = native.Nat.div-le_self n k in omega only (less, most)) after))
+
+      runs_remainder : Runs remainder
+      runs_remainder one two after =
+          let then : Low = (set (slot d) (sum (reg x) (word kind)) rest) in
+          let next : Low = divided (slot d) then in
+          both_u32s next one two (divided_leads capacity d then in_both m Q
+            (u32_gives over (n % k) (n % k) kept_over refl
+              (let less = one.1 in let most = native.Nat.mod-le n k in omega only (less, most)) after))
+
+      runs_from_nat : Runs from_nat
+      runs_from_nat one two after =
+          let next : Low = u32_out (slot d) y rest in
+          nat_in_leads y (slot a) refl next r n one
+            (gives (put (slot d) (n % modulus) in_y) _ (0, u32 (n % modulus)) (at_d _ _ (at_y n r start))
+              (ap (λ v. (v + kind) % size) (put_there d (n % modulus) in_y) ∙ omega) after)
+
+      runs_to_nat : Runs to_nat
+      runs_to_nat one two after =
+          let less = one.1 in
+          rw (low_half _ n one) (nat_out_leads y in_y n (at_y n r start) refl (omega only less) after)
+
+      runs_add : Runs add_nats
+      runs_add one two after =
+          let next : Low = set y (sum (reg y) (reg z)) (nat_out (slot d) y rest) in
+          let less = one.1 in let few = two.1 in
+          both_nats next one two (nat_out_leads y (put y ((n + k) % size) in_both) (n + k) (at_y _ _ kept_both)
+            (omega only (less, few)) (omega only (less, few)) after)
+
+      runs_subtract : Runs subtract_nats
+      runs_subtract one two after =
+          let next : Low = 
+              when (under (reg y) (reg z)) (set y (value (word 0)) done) (set y (difference (reg y) (reg z)) done)
+                (nat_out (slot d) y rest) in
+          let less = one.1 in let few = two.1 in
+          both_nats next one two (on_test (ltb n k)
+            (λ is.
+              let under_ = (native.Bool.ltb-eq-true_iff n k).0 is in
+              nat_out_leads y (put y 0 in_both) (n - k) (at_y _ _ kept_both) (omega only under_)
+                (omega only less) after)
+            (λ is.
+              let over_ = (native.Bool.ltb-eq-false_iff n k).0 is in
+              nat_out_leads y (put y (less_by n k) in_both) (n - k) (at_y _ _ kept_both)
+                (omega only (over_, less)) (omega only less) after))
+
+      abbrev most : Regs
+      most = put x (nat_limit % k) (put (slot d) (nat_limit / k) (put x nat_limit in_both))
+
+      kept_most : K most
+      kept_most = at_x _ _ (at_d _ _ (at_x _ _ kept_both))
+
+      runs_multiply : Runs multiply_nats
+      runs_multiply one two after =
+          let next : Low = 
+              when (equal (reg z) (word 0)) (set y (value (word 0)) done)
+                (set x (value (word nat_limit)) (divide (slot d) x x z (
+                  when (under (reg (slot d)) (reg y)) overflow (set y (product y z) done) done)))
+                (nat_out (slot d) y rest) in
+          both_nats next one two (on_test (eqb k 0)
+            (λ is.
+              let zero_ = (native.Bool.eqb-eq-true_iff k 0).0 is in
+              nat_out_leads y (put y 0 in_both) (n * k) (at_y _ _ kept_both)
+                (sym (ap (λ k. n * k) zero_ ∙ native.Nat.mul-zero n)) (subst (λ v. v < 4 * kind) (sym (ap (λ k. n * k) zero_)) omega) after)
+            (λ is.
+              let some_ : 0 < k = let not_zero = (native.Bool.eqb-eq-false_iff k 0).0 is in omega only not_zero in
+              (some_, on_test (ltb (most (slot d)) n) (λ _. tt)
+                (λ no.
+                  let few : n ≤ nat_limit / k =
+                    subst (λ v. n ≤ v) (put_there d (nat_limit / k) (put x nat_limit in_both)) ((native.Bool.ltb-eq-false_iff (most (slot d)) n).0 no) in
+                  let small = near_enough n k few in
+                  nat_out_leads y (put y (n * k % size) most) (n * k)
+                    (at_y _ _ kept_most) (omega only small) (omega only small) after))))
+
+      runs_compare_nats : Runs compare_nats
+      runs_compare_nats one two after =
+          let next : Low = compared (slot d) y z rest in
+          both_nats next one two (compared_leads y z in_both n k kept_both refl refl after)
+
+      runs_divide : Runs divide_nats
+      runs_divide one two after =
+          let then : Low = nat_out (slot d) (slot d) rest in
+          let next : Low = divided (slot d) then in
+          let less = one.1 in let most = native.Nat.div-le_self n k in
+          both_nats next one two (divided_leads capacity d then in_both m Q
+            (nat_out_leads (slot d) over (n / k) kept_over (put_there d (n / k) in_both) (omega only (less, most)) after))
+
+      runs_left : Runs left_of_nats
+      runs_left one two after =
+          let then : Low = nat_out (slot d) x rest in
+          let next : Low = divided (slot d) then in
+          let less = one.1 in let most = native.Nat.mod-le n k in
+          both_nats next one two (divided_leads capacity d then in_both m Q
+            (nat_out_leads x over (n % k) kept_over refl (omega only (less, most)) after))
+
+      abbrev shifts : Regs
+      shifts = put y n (put z k r)
+
+      kept_shifts : K shifts
+      kept_shifts = at_y n _ (at_z k r start)
+
+      abbrev powered : Regs
+      powered = put z (2 ^ (k % 64)) shifts
+
+      few_places : ltb k 32 ≡ true → 2 ^ (k % 64) ≡ 2 ^ k
+      few_places is = let less = (native.Bool.ltb-eq-true_iff k 32).0 is in ap (λ k. 2 ^ k) (omega only less)
+
+      runs_shift_up : Runs shift_up
+      runs_shift_up one two after =
+          let next : Low = 
+              set y (low_bits 32 (slot a)) (when (under (reg z) (word 32))
+                (set z (power z) (set y (product y z) (u32_out (slot d) y done)))
+                (set (slot d) (value (word kind)) done) rest) in
+          nat_in_leads z (slot b) refl next r k two (rw (low_half _ n one) (on_test (ltb k 32)
+            (λ is.
+              let places = few_places is in
+              gives (put (slot d) (n * 2 ^ (k % 64) % size % 2 ^ 32) (put y (n * 2 ^ (k % 64) % size) powered)) _
+                (0, u32 (n * 2 ^ k % modulus)) (at_d _ _ (at_y _ _ (at_z _ _ kept_shifts)))
+                (ap (λ v. (v + kind) % size) (put_there d _ (put y (n * 2 ^ (k % 64) % size) powered))
+                  ∙ ap (λ p. (n * p % size % 2 ^ 32 + kind) % size) places ∙ omega) after)
+            (λ no.
+              let far = (native.Bool.ltb-eq-false_iff k 32).0 no in
+              let none_ = far_shift n k far one.1 in
+              gives shifts kind (0, u32 (n * 2 ^ k % modulus)) kept_shifts (omega only none_) after)))
+
+      runs_shift_down : Runs shift_down
+      runs_shift_down one two after =
+          let then : Low = set (slot d) (sum (reg (slot d)) (word kind)) done in
+          let next : Low = 
+              set y (low_bits 32 (slot a)) (when (under (reg z) (word 32)) (set z (power z) (divided (slot d) then))
+                (set (slot d) (value (word kind)) done) rest) in
+          nat_in_leads z (slot b) refl next r k two (rw (low_half _ n one) (on_test (ltb k 32)
+            (λ is.
+              let places = few_places is in
+              divided_leads capacity d then powered m (λ r m. Leads capacity rest r m Q)
+                (gives (put x (n % 2 ^ (k % 64)) (put (slot d) (n / 2 ^ (k % 64)) powered)) _
+                  (0, u32 (n / 2 ^ k)) (at_x _ _ (at_d _ _ (at_z _ _ kept_shifts)))
+                  (ap (λ v. (v + kind) % size) (put_there d _ powered)
+                    ∙ ap (λ p. (n / p + kind) % size) places
+                    ∙ (let less = one.1 in let most = native.Nat.div-le_self n (2 ^ k) in omega only (less, most))) after))
+            (λ no.
+              let far = (native.Bool.ltb-eq-false_iff k 32).0 no in
+              let none_ = far_down n k far one.1 in
+              gives shifts kind (0, u32 (n / 2 ^ k)) kept_shifts (omega only none_) after)))
+
+      runs : (o : Operator) → Runs o
+      runs plus = runs_plus
+      runs minus = runs_minus
+      runs times = runs_times
+      runs compare = runs_compare
+      runs meet = λ _ _ never. absurd never
+      runs both_bits = runs_and
+      runs either_bits = runs_or
+      runs other_bits = runs_xor
+      runs halve = runs_halve
+      runs quotient = runs_quotient
+      runs remainder = runs_remainder
+      runs shift_up = runs_shift_up
+      runs shift_down = runs_shift_down
+      runs from_nat = runs_from_nat
+      runs to_nat = runs_to_nat
+      runs add_nats = runs_add
+      runs subtract_nats = runs_subtract
+      runs multiply_nats = runs_multiply
+      runs compare_nats = runs_compare_nats
+      runs divide_nats = runs_divide
+      runs left_of_nats = runs_left
+
+    on_quantities : (i j : String)
+        → is_quantity i ≡ true → is_quantity j ≡ true
+        → r (slot a) ≡ number labels (0, label i) → r (slot b) ≡ number labels (0, label j)
+        → AfterOperate (makes (0, label (BendMir.Bend.meet i j)))
+        → Leads capacity (operate_body meet (slot d) (slot a) (slot b) rest) r m Q
+    on_quantities i j is_i is_j at_i at_j after =
+        by (ltb (index_from 0 labels i) (index_from 0 labels j)) refl
+          (subst (λ k. AfterOperate (makes (0, label k))) (lower_is i j is_i is_j) after)
+      where
+        by : (t : Bool) → ltb (index_from 0 labels i) (index_from 0 labels j) ≡ t
+            → AfterOperate (makes (0, label (cond t i j)))
+            → Leads capacity (operate_body meet (slot d) (slot a) (slot b) rest) r m Q
+        by true is after =
+            let less = (native.Bool.ltb-eq-true_iff (index_from 0 labels i) (index_from 0 labels j)).0 is in
+            rw (yes_less (r (slot a)) (r (slot b)) (omega only (less, at_i, at_j)))
+              (gives r (r (slot a)) (0, label i) start at_i after)
+        by false is after =
+            let less = (native.Bool.ltb-eq-false_iff (index_from 0 labels i) (index_from 0 labels j)).0 is in
+            rw (no_less (r (slot a)) (r (slot b)) (omega only (less, at_i, at_j)))
+              (gives r (r (slot b)) (0, label j) start at_j after)
+
+    pub operate_leads : (o : Operator) (wa wb : Word)
+        → Valid labels wa
+        → Valid labels wb
+        → r (slot a) ≡ number labels wa
+        → r (slot b) ≡ number labels wb
+        → AfterOperate (calculate o wa wb)
+        → Leads capacity (operate_body o (slot d) (slot a) (slot b) rest) r m Q
+    operate_leads o wa wb ok_a ok_b at_a at_b =
+        each (λ o made. AfterOperate made → Leads capacity (operate_body o (slot d) (slot a) (slot b) rest) r m Q) wa wb
+          (by_labels (λ made. AfterOperate made → Leads capacity (operate_body meet (slot d) (slot a) (slot b) rest) r m Q)
+            wa wb absurd
+            (λ i j is_a is_b is_i is_j. on_quantities i j is_i is_j
+              (at_a ∙ ap (number labels) is_a) (at_b ∙ ap (number labels) is_b)))
+          (λ o. on_numbers o (taken (left o) wa) (taken (right o) wb) refl refl) o
+      where
+        on_numbers : (o : Operator) (p q : Option ℕ)
+            → taken (left o) wa ≡ p
+            → taken (right o) wb ≡ q
+            → AfterOperate (made_from o p q)
+            → Leads capacity (operate_body o (slot d) (slot a) (slot b) rest) r m Q
+        on_numbers o (some n) (some k) is_n is_k after =
+            runs n k o (subst (Stands (left o) n) (sym at_a) (stands (left o) wa n ok_a is_n))
+              (subst (Stands (right o) k) (sym at_b) (stands (right o) wb k ok_b is_k)) after
+        on_numbers o (some _) none _ _ never = absurd never
+        on_numbers o none _ _ _ never = absurd never
+
+  abbrev Fits : Made → Type 0
+  Fits (makes w) = Valid labels w
+  Fits _ = Unit
+
+  is_known : (k : String) → is_label k (known_labels ++ more) ≡ true → is_label k labels ≡ true
+  is_known k is = ap (is_label k) begins ∙ is
+
+  made_valid : (a : Answer) → Bounded a → Fits (made a)
+  made_valid (gives_u32 n) less = (omega, less)
+  made_valid (gives_nat zero) _ = (omega, is_known "Zero" refl)
+  made_valid (gives_nat (suc n)) _ = by (ltb n nat_limit) refl
+    where
+      by : (b : Bool) → ltb n nat_limit ≡ b → Fits (cond b (makes (0, nat (suc n))) too_many)
+      by true is = let less = (native.Bool.ltb-eq-true_iff n nat_limit).0 is in (omega, (omega only less, omega))
+      by false _ = tt
+  made_valid gives_nothing _ = tt
+  made_valid (gives_order k) known_ = (omega, is_known k (known_ more))
+
+  pub operate_valid : (o : Operator) (wa wb w : Word)
+      → calculate o wa wb ≡ makes w
+      → Valid labels wa
+      → Valid labels wb
+      → Valid labels w
+  operate_valid o wa wb w is ok_a ok_b = subst Fits is (each (λ _. Fits) wa wb
+      (by_labels Fits wa wb tt (λ i j is_a is_b is_i is_j.
+        let known_i = subst (Valid labels) is_a ok_a in
+        let known_j = subst (Valid labels) is_b ok_b in
+        (omega, subst (λ k. is_label k labels ≡ true) (sym (lower_is i j is_i is_j))
+          (one_of (ltb (index_from 0 labels i) (index_from 0 labels j)) i j known_i.1 known_j.1))))
+      (λ o. on_numbers o (taken (left o) wa) (taken (right o) wb) refl refl) o)
+    where
+      one_of : (t : Bool) (i j : String) → is_label i labels ≡ true → is_label j labels ≡ true
+          → is_label (cond t i j) labels ≡ true
+      one_of true _ _ is _ = is
+      one_of false _ _ _ is = is
+
+      ranged : (s : Shape) (w : Word) (n : ℕ) → Valid labels w → taken s w ≡ some n → in_range s n
+      ranged a_u32 w n ok is = (stands a_u32 w n ok is).1
+      ranged a_nat _ _ _ _ = tt
+
+      on_numbers : (o : Operator) (p q : Option ℕ)
+          → taken (left o) wa ≡ p
+          → taken (right o) wb ≡ q
+          → Fits (made_from o p q)
+      on_numbers o (some n) (some k) is_n is_k =
+          made_valid (result o n k) (small o n k (ranged (left o) wa n ok_a is_n) (ranged (right o) wb k ok_b is_k))
+      on_numbers o (some _) none _ _ = tt
+      on_numbers o none _ _ _ = tt

@@ -2,18 +2,19 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Prim.Native.String use String
-from BendMir.Bend use Book, Term
+from BendMir.Bend use Term
 from BendMir.Calls use both as split_and
 from BendMir.Code use
-    Atom, Code, Slot, Target, Word, apart, broken, call, cell, choose, close, closure, function,
-    give, if_word, in_a_cell, is_reachable, is_sound, jump, label, operate, pack, pack_both, pair,
+    Atom, Code, Ranges, Slot, Target, Word, apart, broken, call, cell, choose, close, closure, function,
+    give, if_word, in_a_cell, nat_limit, too_large, unit_word, Packed, is_reachable, is_sound, jump, label, operate, pack, pack_both, pair,
     parts, put, split, stuck, word
-from BendMir.Env use Env, Value, bare, is_node, junk, push
+from BendMir.Index use Index
+from BendMir.Env use Env, Value, bare, is_node, junk, nat_value, push, unit_value
 from BendMir.Machine use Heap, Item, Slots, body, fields_of, grow, item, one, set, size, unpack
 from BendMir.Packing use pack_undone, word_for
 from native.Bool use eqb, eqb-eq-true_iff, ltb, ltb-eq-true_iff
 from native.List use length
-from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
 from std.List use List, [], ◌∷◌
 from std.Option use Option, none, none-ne-some, some, some-injective
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -42,7 +43,7 @@ mod _ (exists : String → ℕ → Bool) where
   join : {a b : Bool} → a ≡ true → b ≡ true → (a && b) ≡ true
   join x y = rw (x, y) refl
 
-  reachable_there : (target : Target) (args : List Slot) (known : List ℕ)
+  reachable_there : (target : Target) (args : List Slot) (known : Ranges)
       → is_reachable exists target args known ≡ true
       → is_there target (length args) ≡ true
   reachable_there (function k n) args known is =
@@ -51,7 +52,7 @@ mod _ (exists : String → ℕ → Bool) where
       join own.0 count.0
   reachable_there (closure _) _ _ _ = refl
 
-  pub sound_whole : (c : Code) (known : List ℕ)
+  pub sound_whole : (c : Code) (known : Ranges)
       → is_sound exists c known ≡ true
       → is_whole c ≡ true
   sound_whole (give _) _ _ = refl
@@ -119,9 +120,9 @@ grown_size (Heap.heap _ _) _ _ = refl
 
 -- ---- Words for values
 
-mod _ (book : Book) (exists : String → ℕ → Bool) where
+mod _ (index : Index Term) (exists : String → ℕ → Bool) where
   abbrev pub entering : Term → List Slot → (captures : ℕ) → Code
-  entering t scope k = (parts book t).enter scope (some k) [] (suc k)
+  entering t scope k = (parts index t).enter scope (some k) [] (suc k)
 
   mod _ (h : Heap) where
     mutual
@@ -257,10 +258,89 @@ mod _ (book : Book) (exists : String → ℕ → Bool) where
     keep_all (RepAll.a_some _ _ x X xs Xs it rest) =
         RepAll.a_some f' d' x X xs Xs (keep_slot it) (keep_all rest)
 
-  -- ---- Taking a word apart
+  -- ---- Natural numbers
 
   pub label_word : {h : Heap} {w : Word} {k : String} → Rep h w (Value.label k) → w ≡ (0, label k)
   label_word (Rep.r_label k) = refl
+
+  abbrev is_cell : Packed → Bool
+  is_cell in_a_cell = true
+  is_cell _ = false
+
+  abbrev pub nat_word : ℕ → Word
+  nat_word zero = (1, label "Zero")
+  nat_word (suc n) = (0, Atom.nat (suc n))
+
+  unit_rep : {h : Heap} {b : Word} → Rep h b unit_value → b ≡ unit_word
+  unit_rep (Rep.r_label _) = refl
+
+  -- A pair that packs is in no cell, and has the word that `pack` gives.
+  pair_word : {h : Heap} {w : Word} {A B : Value} (a b : Word)
+      → ((v : Word) → Rep h v A → v ≡ a)
+      → ((v : Word) → Rep h v B → v ≡ b)
+      → (if_word (pack a b) ≡ none → pack a b ≡ in_a_cell → ⊥)
+      → Rep h w (Value.both A B)
+      → pack a b ≡ word w
+  pair_word a b is_a is_b packs (Rep.r_packed a' b' _ _ _ is x y) =
+      subst (λ v. pack v b ≡ word _) (is_a a' x) (subst (λ v. pack a' v ≡ word _) (is_b b' y) is)
+  pair_word a b is_a is_b packs (Rep.r_cell _ a' b' _ _ is _ _ _ x y) =
+      let it : pack a b ≡ in_a_cell =
+        subst (λ v. pack v b ≡ in_a_cell) (is_a a' x) (subst (λ v. pack a' v ≡ in_a_cell) (is_b b' y) is) in
+      absurd (packs (ap if_word it) it)
+
+  word_is : {p : Packed} {v w : Word} → p ≡ word w → if_word p ≡ some v → w ≡ v
+  word_is is it = some-injective _ _ (sym (ap if_word is) ∙ it)
+
+  -- A natural number has one word, and only if it is not too large.
+  pub nat_rep : {h : Heap} (n : ℕ) {w : Word} → Rep h w (nat_value n) → (w ≡ nat_word n) × (n ≤ nat_limit)
+  nat_rep zero it =
+      (word_is (pair_word (0, label "Zero") unit_word (λ _ x. label_word x) (λ _ x. unit_rep x)
+        (λ never _. absurd (none-ne-some _ (sym never))) it) refl, omega)
+  nat_rep {h = h} (suc n) it = by n (λ _ x. nat_rep n x) it
+    where
+      inner : (a : Word) (n : ℕ)
+          → ((v : Word) → Rep h v (nat_value n) → (v ≡ a) × (n ≤ nat_limit))
+          → (b : Word)
+          → pack a unit_word ≡ word b
+          → (v : Word)
+          → Rep h v (Value.both (nat_value n) unit_value)
+          → v ≡ b
+      inner a n known b made v it =
+          word_is (pair_word a unit_word (λ v x. (known v x).0) (λ _ x. unit_rep x)
+            (λ never _. none-ne-some _ (sym never ∙ ap if_word made)) it) (ap if_word made)
+      by : (n : ℕ)
+          → ((v : Word) → Rep h v (nat_value n) → (v ≡ nat_word n) × (n ≤ nat_limit))
+          → {w : Word}
+          → Rep h w (nat_value (suc n))
+          → (w ≡ nat_word (suc n)) × (suc n ≤ nat_limit)
+      by zero known it =
+          (word_is (pair_word (0, label "Succ") (2, label "Zero") (λ _ x. label_word x)
+            (inner (1, label "Zero") 0 known _ refl) (λ never _. absurd (none-ne-some _ (sym never))) it) refl, omega)
+      by (suc n) known {w = w} it =
+          room (ltb (suc n) nat_limit) refl
+            (pair_word (0, label "Succ") (1, Atom.nat (suc n)) (λ _ x. label_word x)
+              (inner (0, Atom.nat (suc n)) (suc n) known _ refl) (never_cell (ltb (suc n) nat_limit)) it)
+        where
+          never_cell : (b : Bool) → if_word (cond b (word (0, Atom.nat (suc (suc n)))) too_large) ≡ none
+              → cond b (word (0, Atom.nat (suc (suc n)))) too_large ≡ in_a_cell → ⊥
+          never_cell true never _ = none-ne-some _ (sym never)
+          never_cell false _ never = false≢true (ap is_cell never)
+          room : (b : Bool) → ltb (suc n) nat_limit ≡ b
+              → cond b (word (0, Atom.nat (suc (suc n)))) too_large ≡ word w
+              → (w ≡ (0, Atom.nat (suc (suc n)))) × (suc (suc n) ≤ nat_limit)
+          room true is made = (word_is made refl, omega only ((ltb-eq-true_iff _ _).0 is))
+          room false _ never = absurd (none-ne-some _ (ap if_word never))
+
+  pub rep_nat : (h : Heap) (n : ℕ) → n ≤ nat_limit → Rep h (nat_word n) (nat_value n)
+  rep_nat h zero _ = Rep.r_packed _ _ _ _ _ refl (Rep.r_label _) (Rep.r_label _)
+  rep_nat h (suc zero) _ =
+      Rep.r_packed (0, label "Succ") (2, label "Zero") _ _ _ refl (Rep.r_label _)
+        (Rep.r_packed (1, label "Zero") unit_word _ _ _ refl (rep_nat h zero omega) (Rep.r_label _))
+  rep_nat h (suc (suc n)) small =
+      let room : ltb (suc n) nat_limit ≡ true = (ltb-eq-true_iff _ _).1 (omega only small) in
+      Rep.r_packed (0, label "Succ") (1, Atom.nat (suc n)) _ _ _ (rw room refl) (Rep.r_label _)
+        (Rep.r_packed (0, Atom.nat (suc n)) unit_word _ _ _ refl (rep_nat h (suc n) (omega only small)) (Rep.r_label _))
+
 
   unpacked_fields : (h : Heap) (w : Word) (both_of : Word × Word)
       → unpack w ≡ some both_of
@@ -280,6 +360,32 @@ mod _ (book : Book) (exists : String → ℕ → Bool) where
   pair_fields {h = h} (Rep.r_packed a b w A B is x y) =
       (a, b, unpacked_fields h w (a, b) (pack_undone a b w is), x, y)
   pair_fields {h = h} (Rep.r_cell n a b A B _ _ at_a at_b x y) = (a, b, rw (at_a, at_b) refl, x, y)
+
+  -- The word of a value without functions stands for it.
+  pub for_word : (h : Heap) (V : Value) (w : Word) → word_for V ≡ some w → Rep h w V
+  for_word h (Value.label k) w is =
+      subst (λ w. Rep h w (Value.label k)) (some-injective _ _ is) (Rep.r_label k)
+  for_word h (Value.closure _ _) w is = absurd (none-ne-some _ is)
+  for_word h junk w is = absurd (none-ne-some _ is)
+  for_word h (Value.both A B) w is =
+      by (for_word h A) (for_word h B) (word_for A) (word_for B) refl refl is
+    where
+      by : ((v : Word) → word_for A ≡ some v → Rep h v A)
+          → ((v : Word) → word_for B ≡ some v → Rep h v B)
+          → (x y : Option Word)
+          → word_for A ≡ x
+          → word_for B ≡ y
+          → pack_both x y ≡ some w
+          → Rep h w (Value.both A B)
+      by rep_a rep_b (some x) (some y) is_a is_b found =
+          Rep.r_packed x y w A B (packed (pack x y) found) (rep_a x is_a) (rep_b y is_b)
+        where
+          packed : (p : Packed) → if_word p ≡ some w → p ≡ word w
+          packed (word _) is = ap word (some-injective _ _ is)
+          packed too_large never = absurd (none-ne-some _ never)
+          packed in_a_cell never = absurd (none-ne-some _ never)
+      by _ _ none _ _ _ never = absurd (none-ne-some _ never)
+      by _ _ (some _) none _ _ never = absurd (none-ne-some _ never)
 
   -- A value without functions has only one word.
   pub only_word : {h : Heap} {w : Word} {V : Value} (v : Word)

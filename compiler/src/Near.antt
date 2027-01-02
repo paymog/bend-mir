@@ -1,0 +1,121 @@
+-- A lookup in an index finds what a lookup in the whole list finds.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Prim.Native.String use String
+from BendMir.Bend use Book, get, same
+from BendMir.Index use Index, bucket, fork, index_of, insert, is_before, near, split_up, those_after, those_before
+from BendMir.Operators use same_is
+from native.Bool use leb
+from native.List use length
+from std.Bool use Bool, cond, false, false≢true, true
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- The second list is the first without some entries that have other names.
+pub data Thinned {A : Type 0} (k : String) : List (String × A) → List (String × A) → Type 0 where
+  nothing_left : Thinned k [] []
+  kept : (one : String × A) (xs ys : List (String × A)) → Thinned k xs ys → Thinned k (one ∷ xs) (one ∷ ys)
+  dropped : (one : String × A) (xs ys : List (String × A))
+      → same one.0 k ≡ false
+      → Thinned k xs ys
+      → Thinned k (one ∷ xs) ys
+
+pub all_kept : {A : Type 0} {k : String} (xs : List (String × A)) → Thinned k xs xs
+all_kept [] = Thinned.nothing_left
+all_kept (one ∷ rest) = Thinned.kept one rest rest (all_kept rest)
+
+and_thinned : {A : Type 0} {k : String} {xs ys zs : List (String × A)}
+    → Thinned k xs ys
+    → Thinned k ys zs
+    → Thinned k xs zs
+and_thinned Thinned.nothing_left more = more
+and_thinned (Thinned.dropped one xs ys off it) more = Thinned.dropped one xs _ off (and_thinned it more)
+and_thinned (Thinned.kept one xs ys it) (Thinned.kept _ _ zs more) = Thinned.kept one xs zs (and_thinned it more)
+and_thinned (Thinned.kept one xs ys it) (Thinned.dropped _ _ zs off more) =
+    Thinned.dropped one xs zs off (and_thinned it more)
+
+-- Names on the two sides of a pivot differ.
+apart : (j k pivot : String) (b : Bool)
+    → is_before j pivot ≡ b
+    → is_before k pivot ≡ cond b false true
+    → same j k ≡ false
+apart j k pivot b is_j is_k = by (same j k) refl b is_j is_k
+  where
+    by : (c : Bool) → same j k ≡ c → (b : Bool) → is_before j pivot ≡ b → is_before k pivot ≡ cond b false true → c ≡ false
+    by false _ _ _ _ = refl
+    by true is true is_j is_k =
+        absurd (false≢true (sym is_k ∙ ap (λ j. is_before j pivot) (sym (same_is j k is)) ∙ is_j))
+    by true is false is_j is_k =
+        absurd (false≢true (sym is_j ∙ ap (λ j. is_before j pivot) (same_is j k is) ∙ is_k))
+
+mod _ {A : Type 0} (k pivot : String) where
+  before_kept : (xs : List (String × A)) → is_before k pivot ≡ true → Thinned k xs (those_before pivot xs)
+  before_kept [] _ = Thinned.nothing_left
+  before_kept (one ∷ rest) is = by (is_before one.0 pivot) refl (before_kept rest is)
+    where
+      by : (b : Bool)
+          → is_before one.0 pivot ≡ b
+          → Thinned k rest (those_before pivot rest)
+          → Thinned k (one ∷ rest) (cond b (one ∷ those_before pivot rest) (those_before pivot rest))
+      by true _ it = Thinned.kept one rest _ it
+      by false off it = Thinned.dropped one rest _ (apart one.0 k pivot false off is) it
+
+  after_kept : (xs : List (String × A)) → is_before k pivot ≡ false → Thinned k xs (those_after pivot xs)
+  after_kept [] _ = Thinned.nothing_left
+  after_kept (one ∷ rest) is = by (is_before one.0 pivot) refl (after_kept rest is)
+    where
+      by : (b : Bool)
+          → is_before one.0 pivot ≡ b
+          → Thinned k rest (those_after pivot rest)
+          → Thinned k (one ∷ rest) (cond b (those_after pivot rest) (one ∷ those_after pivot rest))
+      by false _ it = Thinned.kept one rest _ it
+      by true on it = Thinned.dropped one rest _ (apart one.0 k pivot true on is) it
+
+near_split : {A : Type 0} (depth : ℕ) (xs : List (String × A)) (k : String) → Thinned k xs (near (split_up depth xs) k)
+near_split zero xs k = all_kept xs
+near_split {A = A} (suc depth) xs k = by (leb (length xs) 4) _ (λ ys. near_split depth ys k)
+  where
+    side : (pivot : String) (b : Bool)
+        → is_before k pivot ≡ b
+        → ((ys : List (String × A)) → Thinned k ys (near (split_up depth ys) k))
+        → Thinned k xs (cond b (near (split_up depth (those_before pivot xs)) k)
+          (near (split_up depth (those_after pivot xs)) k))
+    side pivot true is deeper = and_thinned (before_kept k pivot xs is) (deeper (those_before pivot xs))
+    side pivot false is deeper = and_thinned (after_kept k pivot xs is) (deeper (those_after pivot xs))
+    by : (b : Bool) (pivot : String)
+        → ((ys : List (String × A)) → Thinned k ys (near (split_up depth ys) k))
+        → Thinned k xs (near (cond b (bucket xs)
+          (fork pivot (split_up depth (those_before pivot xs)) (split_up depth (those_after pivot xs)))) k)
+    by true _ _ = all_kept xs
+    by false pivot deeper = side pivot (is_before k pivot) refl deeper
+
+pub near_kept : {A : Type 0} (xs : List (String × A)) (k : String) → Thinned k xs (near (index_of xs) k)
+near_kept xs k = near_split 64 xs k
+
+pub near_insert : {A : Type 0} (index : Index A) (j : String) (x : A) (k : String)
+    → Thinned k ((j, x) ∷ near index k) (near (insert j x index) k)
+near_insert (bucket xs) j x k = all_kept _
+near_insert (fork pivot before after) j x k =
+    by (is_before j pivot) (is_before k pivot) refl refl (near_insert before j x k) (near_insert after j x k)
+  where
+    by : (b c : Bool)
+        → is_before j pivot ≡ b
+        → is_before k pivot ≡ c
+        → Thinned k ((j, x) ∷ near before k) (near (insert j x before) k)
+        → Thinned k ((j, x) ∷ near after k) (near (insert j x after) k)
+        → Thinned k ((j, x) ∷ cond c (near before k) (near after k))
+          (near (cond b (fork pivot (insert j x before) after) (fork pivot before (insert j x after))) k)
+    by true true _ is one _ = rw is one
+    by false false _ is _ two = rw is two
+    by true false is_j is_k _ _ = rw is_k (Thinned.dropped _ _ _ (apart j k pivot true is_j is_k) (all_kept _))
+    by false true is_j is_k _ _ = rw is_k (Thinned.dropped _ _ _ (apart j k pivot false is_j is_k) (all_kept _))
+
+get_thinned : {k : String} {xs ys : Book} → Thinned k xs ys → get ys k ≡ get xs k
+get_thinned Thinned.nothing_left = refl
+get_thinned {k = k} (Thinned.kept one xs ys it) =
+    ap (λ found. cond (same one.0 k) (some one.1) found) (get_thinned it)
+get_thinned {k = k} (Thinned.dropped one xs ys off it) = rw off (get_thinned it)
+
+pub near_get : (book : Book) (k : String) → get (near (index_of book) k) k ≡ get book k
+near_get book k = get_thinned (near_kept book k)

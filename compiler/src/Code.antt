@@ -7,7 +7,8 @@ from Prim.Native.String use String
 from BendMir.Bend use
     Book, Quantity, Term, all, ann, app, efq, enu, eql, get, lab, lam, lett, live, mat, min, once, prj, ref,
     rfl, rwt, same, sig, takes, tup, typ, var
-from native.Bool use eqb, ltb
+from BendMir.Index use Index, near
+from native.Bool use eqb, leb, ltb
 from native.List use length
 from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
@@ -87,7 +88,9 @@ pack a b = cond (is_unit b) (pack_unit a) (pack_pair a b)
 -- ---- Code
 
 pub data Operator : Type 0 where
-  plus minus times compare meet : Operator
+  plus minus times compare meet both_bits either_bits other_bits halve
+      quotient remainder shift_up shift_down from_nat to_nat
+      add_nats subtract_nats multiply_nats compare_nats divide_nats left_of_nats : Operator
 
 -- A slot, or `none` for a dead argument.
 abbrev pub Slot : Type 0
@@ -148,47 +151,64 @@ below bound (n ∷ rest) =
     let others = below bound rest in
     cond (ltb n bound && cond (has n others) false true) (n ∷ others) others
 
-abbrev pub all_in : List ℕ → List ℕ → Bool
-all_in [] _ = true
-all_in (s ∷ rest) set = has s set && all_in rest set
+-- Slots that are set, as ranges: the first of each, and the one after its last.
+abbrev pub Ranges : Type 0
+Ranges = List (ℕ × ℕ)
 
-abbrev pub is_new : ℕ → List ℕ → Bool
-is_new d set = cond (has d set) false true
+abbrev pub is_set : ℕ → Ranges → Bool
+is_set _ [] = false
+is_set s ((first, after) ∷ rest) = cond (leb first s && ltb s after) true (is_set s rest)
+
+abbrev pub add : ℕ → Ranges → Ranges
+add s [] = [ (s, suc s) ]
+add s ((first, after) ∷ rest) =
+    cond (eqb s after) ((first, suc after) ∷ rest) ((s, suc s) ∷ (first, after) ∷ rest)
+
+abbrev pub ranges : List ℕ → Ranges
+ranges [] = []
+ranges (s ∷ rest) = add s (ranges rest)
+
+abbrev pub all_in : List ℕ → Ranges → Bool
+all_in [] _ = true
+all_in (s ∷ rest) set = is_set s set && all_in rest set
+
+abbrev pub is_new : ℕ → Ranges → Bool
+is_new d set = cond (is_set d set) false true
 
 abbrev pub count_up : (first count : ℕ) → List ℕ
 count_up _ zero = []
 count_up first (suc count) = first ∷ count_up (suc first) count
 
-abbrev pub is_reachable : (String → ℕ → Bool) → Target → List Slot → List ℕ → Bool
+abbrev pub is_reachable : (String → ℕ → Bool) → Target → List Slot → Ranges → Bool
 is_reachable exists (function k n) slots set = exists k n && (eqb (length slots) n && all_in (used slots) set)
-is_reachable exists (closure s) slots set = eqb (length slots) 1 && (has s set && all_in (used slots) set)
+is_reachable exists (closure s) slots set = eqb (length slots) 1 && (is_set s set && all_in (used slots) set)
 
 -- Whether code only reads slots that are set, and only calls functions that exist.
-abbrev pub is_sound : (exists : String → ℕ → Bool) → Code → (set : List ℕ) → Bool
-is_sound exists (give s) set = has s set
+abbrev pub is_sound : (exists : String → ℕ → Bool) → Code → Ranges → Bool
+is_sound exists (give s) set = is_set s set
 is_sound exists stuck set = true
 is_sound exists broken set = false
-is_sound exists (put d _ rest) set = is_new d set && is_sound exists rest (d ∷ set)
+is_sound exists (put d _ rest) set = is_new d set && is_sound exists rest (add d set)
 is_sound exists (pair d a b rest) set =
-    (has a set && has b set) && (is_new d set && is_sound exists rest (d ∷ set))
+    (is_set a set && is_set b set) && (is_new d set && is_sound exists rest (add d set))
 is_sound exists (split d s rest) set =
-    has s set && ((is_new d set && is_new (suc d) set) && is_sound exists rest (d ∷ suc d ∷ set))
+    is_set s set && ((is_new d set && is_new (suc d) set) && is_sound exists rest (add (suc d) (add d set)))
 is_sound exists (choose s _ hit miss) set =
-    has s set && (is_sound exists hit set && is_sound exists miss set)
+    is_set s set && (is_sound exists hit set && is_sound exists miss set)
 is_sound exists (operate _ d a b rest) set =
-    (has a set && has b set) && (is_new d set && is_sound exists rest (d ∷ set))
+    (is_set a set && is_set b set) && (is_new d set && is_sound exists rest (add d set))
 is_sound exists (close d captures body rest) set =
     all_in captures set
-    && (is_sound exists body (count_up 0 (suc (length captures)))
-      && (is_new d set && is_sound exists rest (d ∷ set)))
+    && (is_sound exists body [ (0, suc (length captures)) ]
+      && (is_new d set && is_sound exists rest (add d set)))
 is_sound exists (jump target slots) set = is_reachable exists target slots set
 is_sound exists (call target slots d saved rest) set =
     is_reachable exists target slots set
-    && (all_in saved set && (is_new d saved && is_sound exists rest (d ∷ saved)))
+    && (all_in saved set && (is_new d (ranges saved) && is_sound exists rest (add d (ranges saved))))
 is_sound exists (apart captures slots d saved body rest) set =
     (all_in captures set && all_in (used slots) set)
-    && (is_sound exists body (count_up 0 (length captures + length slots))
-      && (all_in saved set && (is_new d saved && is_sound exists rest (d ∷ saved))))
+    && (is_sound exists body [ (0, length captures + length slots) ]
+      && (all_in saved set && (is_new d (ranges saved) && is_sound exists rest (add d (ranges saved)))))
 
 -- ---- Variables
 
@@ -267,22 +287,70 @@ constant (lab k) = some (0, label k)
 constant (tup once a b) = pack_both (constant a) (constant b)
 constant _ = none
 
+abbrev pub look : List (String × Operator) → String → Option Operator
+look [] _ = none
+look ((j, o) ∷ rest) k = cond (same j k) (some o) (look rest k)
+
+abbrev pub operators : List (String × Operator)
+operators =
+    ("U32.add", plus) ∷
+    ("U32.sub", minus) ∷
+    ("U32.mul", times) ∷
+    ("U32.cmp", compare) ∷
+    ("U32.and", both_bits) ∷
+    ("U32.or", either_bits) ∷
+    ("U32.xor", other_bits) ∷
+    ("U32.div", quotient) ∷
+    ("U32.mod", remainder) ∷
+    ("U32.shln", shift_up) ∷
+    ("U32.shrn", shift_down) ∷
+    ("Nat.add", add_nats) ∷
+    ("Nat.sub", subtract_nats) ∷
+    ("Nat.mul", multiply_nats) ∷
+    ("Nat.cmp", compare_nats) ∷
+    ("Nat.div", divide_nats) ∷
+    ("Nat.mod", left_of_nats) ∷ []
+
 abbrev pub operator_of : String → Option Operator
-operator_of k =
-    cond (same k "U32.add") (some plus)
-      (cond (same k "U32.sub") (some minus)
-        (cond (same k "U32.mul") (some times) (cond (same k "U32.cmp") (some compare) none)))
+operator_of = look operators
+
+-- An operator on one number, which gets it twice.
+abbrev pub unaries : List (String × Operator)
+unaries =
+    ("U32.shl", plus) ∷
+    ("U32.shr", halve) ∷
+    ("U32.from__nat", from_nat) ∷
+    ("U32.to__nat", to_nat) ∷
+    ("Nat.double", add_nats) ∷ []
+
+abbrev pub unary_of : String → Option Operator
+unary_of = look unaries
 
 -- An operator as a function value.
 abbrev pub wrapper : String → Term
 wrapper k = lam once (lam once (app once (app once (ref k) (var 1)) (var 0)))
+
+abbrev pub unary_wrapper : String → Term
+unary_wrapper k = lam once (app once (ref k) (var 0))
+
+-- `Nat.divmod` counts down, so its body is two operators.
+abbrev pub divided : Term
+divided =
+    let part = λ (k : String). app once (app once (ref k) (var 1)) (var 0) in
+    tup once (lab "Tuple") (tup once (part "Nat.div") (tup once (part "Nat.mod") (lab "()")))
+
+abbrev pub both_parts : Term
+both_parts = lam once (lam once divided)
 
 abbrev pub body_with : Option Operator → String → Option Term → Option Term
 body_with (some _) k _ = some (wrapper k)
 body_with none _ body = body
 
 abbrev pub body_of : Book → String → Option Term
-body_of book k = body_with (operator_of k) k (get book k)
+body_of book k = elim (unary_of k) [
+  | some _ ↦ some (unary_wrapper k)
+  | none ↦ cond (same k "Nat.divmod") (some both_parts) (body_with (operator_of k) k (get book k))
+]
 
 abbrev pub flag_of : List Bool → ℕ → Bool
 flag_of [] _ = false
@@ -345,15 +413,19 @@ apply_all s (x ∷ y ∷ more) d rest =
 abbrev pub result_in : (d : ℕ) → Rest → Code
 result_in d rest = follow rest d (suc d)
 
-mod _ (book : Book) where
+mod _ (index : Index Term) where
   abbrev pub named_constant : Option Term → Option Word
   named_constant (some body) = constant body
   named_constant none = none
 
   abbrev pub by_name : String → List Slot → (d : ℕ) → Rest → Code
-  by_name k [] d rest = elim (named_constant (body_of book k)) [
+  by_name k [] d rest = elim (named_constant (body_of (near index k) k)) [
     | some w ↦ put d w (result_in d rest)
     | none ↦ calling (function k 0) [] d rest
+  ]
+  by_name k (some a ∷ []) d rest = elim (unary_of k) [
+    | some o ↦ operate o d a a (result_in d rest)
+    | none ↦ calling (function k 1) [ some a ] d rest
   ]
   by_name k (some a ∷ some b ∷ []) d rest = elim (operator_of k) [
     | some o ↦ operate o d a b (result_in d rest)

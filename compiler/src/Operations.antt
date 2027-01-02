@@ -1,0 +1,297 @@
+-- Bend's other operations on words: bit by bit, shifts, one more, and the number that a word holds.
+
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, max, min, suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌
+from Prim.Native.String use String
+from BendMir.Base use base
+from BendMir.Bend use Book, Evaluates, Term, app, done, get, once, ref
+from BendMir.Bits use one_if, power, worth
+from BendMir.Calls use another, called, no_more, unused
+from BendMir.Naturals use couple, double_gives, same_width, succ
+from BendMir.Words use and_gives, bit, data_width, fields, one_bit, or_gives, put_bit, value_word, width,
+    width_argument, word_argument, word_of, xor, xor_gives
+from native.Bits use bit_and_step, bit_or_step, bit_xor_step
+from native.List use length
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub both : Bool → Bool → Bool
+both x y = x && y
+
+abbrev pub either : Bool → Bool → Bool
+either x y = x || y
+
+abbrev pub each : (Bool → Bool → Bool) → List Bool → List Bool → List Bool
+each f [] _ = []
+each f (_ ∷ _) [] = []
+each f (x ∷ xs) (y ∷ ys) = f x y ∷ each f xs ys
+
+pub each_length : (f : Bool → Bool → Bool) (xs ys : List Bool)
+    → length ys ≡ length xs
+    → length (each f xs ys) ≡ length xs
+each_length f [] _ _ = refl
+each_length f (x ∷ xs) [] same = absurd (omega only same)
+each_length f (x ∷ xs) (y ∷ ys) same = ap suc (each_length f xs ys (omega only same))
+
+abbrev pub shift_down : List Bool → List Bool
+shift_down [] = []
+shift_down (_ ∷ xs) = xs ++ [ false ]
+
+abbrev pub one_more : List Bool → List Bool
+one_more [] = []
+one_more (false ∷ xs) = true ∷ xs
+one_more (true ∷ xs) = false ∷ one_more xs
+
+-- The bit that `put_bit` drops.
+abbrev pub dropped : Bool → List Bool → Bool
+dropped b [] = b
+dropped b (x ∷ xs) = dropped x xs
+
+-- ---- What they are worth
+
+low_of : (b : Bool) (n : ℕ) → ((one_if b + 2 * n) / 2 ≡ n) × ((one_if b + 2 * n) % 2 ≡ one_if b)
+low_of true n = (omega, omega)
+low_of false n = (omega, omega)
+
+times_twice : (o p : ℕ) → o * (2 * p) ≡ 2 * (o * p)
+times_twice o p = grind
+
+abbrev odd_sum : ℕ → ℕ → ℕ
+odd_sum a b = (a + b) % 2
+
+-- A number's operation that works bit by bit, and the same operation on lists.
+bitwise_worth : (f : Bool → Bool → Bool) (g low : ℕ → ℕ → ℕ)
+    → g 0 0 ≡ 0
+    → ((a b : ℕ) → g a b ≡ g (a / 2) (b / 2) * 2 + low (a % 2) (b % 2))
+    → ((x y : Bool) → low (one_if x) (one_if y) ≡ one_if (f x y))
+    → (xs ys : List Bool)
+    → length ys ≡ length xs
+    → worth (each f xs ys) ≡ g (worth xs) (worth ys)
+bitwise_worth f g low none step one [] [] _ = sym none
+bitwise_worth f g low none step one [] (y ∷ ys) same = absurd (omega only same)
+bitwise_worth f g low none step one (x ∷ xs) [] same = absurd (omega only same)
+bitwise_worth f g low none step one (x ∷ xs) (y ∷ ys) same =
+    let rest = bitwise_worth f g low none step one xs ys (omega only same) in
+    let a = low_of x (worth xs) in
+    let b = low_of y (worth ys) in
+    rw (step (one_if x + 2 * worth xs) (one_if y + 2 * worth ys), a.0, a.1, b.0, b.1, one x y, ← rest) omega
+
+pub and_worth : (xs ys : List Bool)
+    → length ys ≡ length xs
+    → worth (each both xs ys) ≡ bit_and (worth xs) (worth ys)
+and_worth = bitwise_worth both bit_and min refl bit_and_step one
+  where
+    one : (x y : Bool) → min (one_if x) (one_if y) ≡ one_if (both x y)
+    one true true = refl
+    one true false = refl
+    one false true = refl
+    one false false = refl
+
+pub or_worth : (xs ys : List Bool)
+    → length ys ≡ length xs
+    → worth (each either xs ys) ≡ bit_or (worth xs) (worth ys)
+or_worth = bitwise_worth either bit_or max refl bit_or_step one
+  where
+    one : (x y : Bool) → max (one_if x) (one_if y) ≡ one_if (either x y)
+    one true true = refl
+    one true false = refl
+    one false true = refl
+    one false false = refl
+
+pub xor_worth : (xs ys : List Bool)
+    → length ys ≡ length xs
+    → worth (each xor xs ys) ≡ bit_xor (worth xs) (worth ys)
+xor_worth = bitwise_worth xor bit_xor odd_sum refl bit_xor_step one
+  where
+    one : (x y : Bool) → odd_sum (one_if x) (one_if y) ≡ one_if (xor x y)
+    one true true = refl
+    one true false = refl
+    one false true = refl
+    one false false = refl
+
+end_worth : (xs : List Bool) → worth (xs ++ [ false ]) ≡ worth xs
+end_worth [] = refl
+end_worth (x ∷ xs) = rw (end_worth xs) refl
+
+pub end_length : (xs : List Bool) → length (xs ++ [ false ]) ≡ suc (length xs)
+end_length [] = refl
+end_length (x ∷ xs) = ap suc (end_length xs)
+
+pub down_length : (xs : List Bool) → length (shift_down xs) ≡ length xs
+down_length [] = refl
+down_length (_ ∷ xs) = end_length xs
+
+pub down_worth : (xs : List Bool) → worth (shift_down xs) ≡ worth xs / 2
+down_worth [] = refl
+down_worth (x ∷ xs) = end_worth xs ∙ sym (low_of x (worth xs)).0
+
+pub more_length : (xs : List Bool) → length (one_more xs) ≡ length xs
+more_length [] = refl
+more_length (false ∷ xs) = refl
+more_length (true ∷ xs) = ap suc (more_length xs)
+
+pub more_worth : (xs : List Bool)
+    → (o : ℕ) × (worth (one_more xs) + o * power (length xs) ≡ worth xs + 1)
+more_worth [] = (1, refl)
+more_worth (false ∷ xs) = (0, omega)
+more_worth (true ∷ xs) =
+    let rest = more_worth xs in
+    (rest.0, omega only (rest.1, (times_twice rest.0 (power (length xs)))))
+
+pub put_worth : (b : Bool) (xs : List Bool)
+    → worth (put_bit b xs) + one_if (dropped b xs) * power (length xs) ≡ 2 * worth xs + one_if b
+put_worth b [] = omega
+put_worth b (x ∷ xs) =
+    omega only (put_worth x xs, (times_twice (one_if (dropped x xs)) (power (length xs))))
+
+twice_of : (n : ℕ) → n + n ≡ 0 + 2 * n
+twice_of n = omega
+
+mod _ (book : Book)
+    (has : (k : String) (body : Term) → get base k ≡ some body → get book k ≡ some body) where
+  pub and_word : (xs ys : List Bool) {x y : Term}
+      → length ys ≡ length xs
+      → Evaluates book x (word_of xs)
+      → Evaluates book y (word_of ys)
+      → Evaluates book (app once (app once (app once (ref "Word.and") (width (length xs))) x) y)
+          (word_of (each both xs ys))
+  and_word [] ys same x y =
+      called book "Word.and" _ (has "Word.and" _ refl)
+        (width_argument book has once 0 refl (word_argument book has once [] refl x (word_argument book has once ys refl y no_more)))
+        refl refl
+        (done _)
+  and_word (x ∷ xs) [] same a b = absurd (omega only same)
+  and_word (x ∷ xs) (y ∷ ys) same a b =
+      called book "Word.and" _ (has "Word.and" _ refl)
+        (width_argument book has once (suc (length xs)) refl (word_argument book has once (x ∷ xs) refl a (word_argument book has once (y ∷ ys) refl b no_more)))
+        refl refl
+        (fields book has "WCon" (bit (both x y)) (word_of (each both xs ys)) refl (and_gives book has x y (done _) (done _)) (and_word xs ys (omega only same) (done _) (done _)))
+
+  pub or_word : (xs ys : List Bool) {x y : Term}
+      → length ys ≡ length xs
+      → Evaluates book x (word_of xs)
+      → Evaluates book y (word_of ys)
+      → Evaluates book (app once (app once (app once (ref "Word.or") (width (length xs))) x) y)
+          (word_of (each either xs ys))
+  or_word [] ys same x y =
+      called book "Word.or" _ (has "Word.or" _ refl)
+        (width_argument book has once 0 refl (word_argument book has once [] refl x (word_argument book has once ys refl y no_more)))
+        refl refl
+        (done _)
+  or_word (x ∷ xs) [] same a b = absurd (omega only same)
+  or_word (x ∷ xs) (y ∷ ys) same a b =
+      called book "Word.or" _ (has "Word.or" _ refl)
+        (width_argument book has once (suc (length xs)) refl (word_argument book has once (x ∷ xs) refl a (word_argument book has once (y ∷ ys) refl b no_more)))
+        refl refl
+        (fields book has "WCon" (bit (either x y)) (word_of (each either xs ys)) refl (or_gives book has x y (done _) (done _)) (or_word xs ys (omega only same) (done _) (done _)))
+
+  pub xor_word : (xs ys : List Bool) {x y : Term}
+      → length ys ≡ length xs
+      → Evaluates book x (word_of xs)
+      → Evaluates book y (word_of ys)
+      → Evaluates book (app once (app once (app once (ref "Word.xor") (width (length xs))) x) y)
+          (word_of (each xor xs ys))
+  xor_word [] ys same x y =
+      called book "Word.xor" _ (has "Word.xor" _ refl)
+        (width_argument book has once 0 refl (word_argument book has once [] refl x (word_argument book has once ys refl y no_more)))
+        refl refl
+        (done _)
+  xor_word (x ∷ xs) [] same a b = absurd (omega only same)
+  xor_word (x ∷ xs) (y ∷ ys) same a b =
+      called book "Word.xor" _ (has "Word.xor" _ refl)
+        (width_argument book has once (suc (length xs)) refl (word_argument book has once (x ∷ xs) refl a (word_argument book has once (y ∷ ys) refl b no_more)))
+        refl refl
+        (fields book has "WCon" (bit (xor x y)) (word_of (each xor xs ys)) refl (xor_gives book has x y (done _) (done _)) (xor_word xs ys (omega only same) (done _) (done _)))
+
+  pad_word : (xs : List Bool) {x : Term}
+      → Evaluates book x (word_of xs)
+      → Evaluates book (app once (app once (ref "Word.shr.pad") (width (length xs))) x)
+          (word_of (xs ++ [ false ]))
+  pad_word [] x =
+      called book "Word.shr.pad" _ (has "Word.shr.pad" _ refl)
+        (width_argument book has once 0 refl (word_argument book has once [] refl x no_more))
+        refl refl
+        (done _)
+  pad_word (x ∷ xs) a =
+      called book "Word.shr.pad" _ (has "Word.shr.pad" _ refl)
+        (width_argument book has once (suc (length xs)) refl (word_argument book has once (x ∷ xs) refl a no_more))
+        refl refl
+        (fields book has "WCon" (bit x) (word_of (xs ++ [ false ])) refl (done _) (pad_word xs (done _)))
+
+  pub down_word : (xs : List Bool) {x : Term}
+      → Evaluates book x (word_of xs)
+      → Evaluates book (app once (app once (ref "Word.shr") (width (length xs))) x)
+          (word_of (shift_down xs))
+  down_word [] x =
+      called book "Word.shr" _ (has "Word.shr" _ refl)
+        (width_argument book has once 0 refl (word_argument book has once [] refl x no_more))
+        refl refl
+        (done _)
+  down_word (x ∷ xs) a =
+      called book "Word.shr" _ (has "Word.shr" _ refl)
+        (width_argument book has once (suc (length xs)) refl (word_argument book has once (x ∷ xs) refl a no_more))
+        refl refl
+        (pad_word xs (done _))
+
+  pub more_word : (xs : List Bool) {x : Term}
+      → Evaluates book x (word_of xs)
+      → Evaluates book (app once (app once (ref "Word.inc") (width (length xs))) x)
+          (word_of (one_more xs))
+  more_word [] x =
+      called book "Word.inc" _ (has "Word.inc" _ refl)
+        (width_argument book has once 0 refl (word_argument book has once [] refl x no_more))
+        refl refl
+        (done _)
+  more_word (false ∷ xs) a =
+      called book "Word.inc" _ (has "Word.inc" _ refl)
+        (width_argument book has once (suc (length xs)) refl (word_argument book has once (false ∷ xs) refl a no_more))
+        refl refl
+        (done _)
+  more_word (true ∷ xs) a =
+      called book "Word.inc" _ (has "Word.inc" _ refl)
+        (width_argument book has once (suc (length xs)) refl (word_argument book has once (true ∷ xs) refl a no_more))
+        refl refl
+        (fields book has "WCon" (bit false) (word_of (one_more xs)) refl (done _) (more_word xs (done _)))
+
+  pub number_word : (xs : List Bool) {x : Term}
+      → Evaluates book x (word_of xs)
+      → Evaluates book (app once (app once (ref "Word.to__nat") (width (length xs))) x)
+          (width (worth xs))
+  number_word [] x =
+      called book "Word.to__nat" _ (has "Word.to__nat" _ refl)
+        (width_argument book has once 0 refl (word_argument book has once [] refl x no_more))
+        refl refl
+        (done _)
+  number_word (false ∷ xs) a =
+      called book "Word.to__nat" _ (has "Word.to__nat" _ refl)
+        (width_argument book has once (suc (length xs)) refl (word_argument book has once (false ∷ xs) refl a no_more))
+        (rw (data_width (length xs)) refl) (rw (data_width (length xs)) refl)
+        (rw (data_width (length xs)) (same_width book has (twice_of (worth xs)) (double_gives book has once (worth xs) refl (number_word xs (done _)))))
+  number_word (true ∷ xs) a =
+      called book "Word.to__nat" _ (has "Word.to__nat" _ refl)
+        (width_argument book has once (suc (length xs)) refl (word_argument book has once (true ∷ xs) refl a no_more))
+        (rw (data_width (length xs)) refl) (rw (data_width (length xs)) refl)
+        (rw (data_width (length xs)) (same_width book has (ap suc (twice_of (worth xs)) ∙ omega) (succ book has (double_gives book has once (worth xs) refl (number_word xs (done _))))))
+
+  pub out_word : (b : Bool) (xs : List Bool) {x y : Term}
+      → Evaluates book x (bit b)
+      → Evaluates book y (word_of xs)
+      → Evaluates book (app once (app once (app once (ref "Word.shl.out") (width (length xs))) x) y)
+          (couple (bit (dropped b xs)) (word_of (put_bit b xs)))
+  out_word b [] x y =
+      called book "Word.shl.out" _ (has "Word.shl.out" _ refl)
+        (width_argument book has once 0 refl (one_bit book has once b refl x (word_argument book has once [] refl y no_more)))
+        refl refl
+        (done _)
+  out_word b (x ∷ xs) c d =
+      let last = bit (dropped x xs) in
+      let rest = word_of (put_bit x xs) in
+      called book "Word.shl.out" _ (has "Word.shl.out" _ refl)
+        (width_argument book has once (suc (length xs)) refl (one_bit book has once b refl c (word_argument book has once (x ∷ xs) refl d no_more)))
+        refl refl
+        (called book "Word.shl.out.con" _ (has "Word.shl.out.con" _ refl)
+          (unused _ _ _ (one_bit book has once b refl (done _)
+            (another once _ (couple last rest) _ _ refl (rw (value_word book has (put_bit x xs)) refl)
+              (out_word x xs (done _) (done _)) no_more)))
+          refl refl (done _))

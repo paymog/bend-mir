@@ -1,0 +1,38 @@
+-- The three statics that hold a program's arguments and environment, as the program reads them.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌
+from BendMir.Acts use part_of
+from BendMir.Registers use size
+from RattleLanguage.Bytes use Bytes, read_digits, read_provenance
+from RattleLanguage.Value use to_block
+from RattleLinuxInputs.Inputs use Inputs
+from RattleMemory.Memory use Block, find_block, holds_static, load_bytes, pointer_into
+from RattleMemory.Result use done
+from native.List use get_elem?, get_or, length
+from std.List use List
+from std.Option use some
+from std.Path use ◌≡◌
+
+pub record HasInputs (statics : List Block) (input : Inputs) : Type 0 where
+  -- The block of pointers, the block of bytes, and the three addresses in it.
+  pub at_bounds : ℕ
+  pub at_bytes : ℕ
+  pub bounds : Block
+  pub bytes : Block
+  pub spots : ℕ → ℕ
+  pub found : find_block (holds_static 2001) 0 statics ≡ some (at_bounds, bounds)
+  pub bounds_there : get_elem? statics at_bounds ≡ some bounds
+  pub bytes_there : get_elem? statics at_bytes ≡ some bytes
+  pub next : (part : ℕ) → part < 2 → spots (part + 1) ≡ spots part + length (part_of input part)
+  pub small : (i : ℕ) → i < 3 → spots i < size
+  pub bounds_small : bounds.addresses.start + 24 < size
+  pub points : (i : ℕ) → i < 3
+      → (given : Bytes)
+        × (load_bytes statics (pointer_into at_bounds (bounds.addresses.start + 8 * i)) 8 8 ≡ done given)
+        × (read_digits 8 given ≡ some (spots i))
+        × (read_provenance 8 given ≡ to_block at_bytes)
+  pub holds : (part index : ℕ) → part < 2 → index < length (part_of input part)
+      → (given : Bytes)
+        × (load_bytes statics (pointer_into at_bytes (spots part + index)) 1 1 ≡ done given)
+        × (read_digits 1 given ≡ some (get_or (part_of input part) index 0))
+        × (get_or (part_of input part) index 0 < 256)

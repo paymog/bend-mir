@@ -1,0 +1,368 @@
+-- The collector gives a block its room, and keeps the state of the block machine.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.String use String
+from BendMir.Code use Code, Word
+from BendMir.Collected use nowhere, passed
+from BendMir.Copied use Old, plain
+from BendMir.Emit use copy_word, finish, first_space, header, known_labels, least_growth, restore_from, save_from,
+    save_transfers, scan_block, second_space, space, stack_floor, two_to_32, usual_growth
+from BendMir.Index use Index
+from BendMir.Machine use Frame, Heap
+from BendMir.Moves use Map
+from BendMir.Paired use no_equal, no_less, yes_equal, yes_less
+from BendMir.Pieces use Kept, kept_put, on_test, same_slot
+from BendMir.Registers use
+    Leads, Low, Memory, Post, Reg, Regs, block, change, kind, limit, put as assign, size, slot, stack, top, transfer, x,
+    y, z
+use BendMir.Collected
+use BendMir.Scanned
+use BendMir.Simulation
+use BendMir.World
+use native.Bool
+from native.Bool use ltb
+from native.List use length
+from std.Bool use Bool, cond, false, false≢true, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Loops over the transfers
+
+abbrev is_restored : ℕ → Reg → Bool
+is_restored first BendMir.Registers.x = true
+is_restored first (BendMir.Registers.transfer i) = cond (ltb i first) false true
+is_restored _ _ = false
+
+mod _ (labels : List String) (transfers capacity : ℕ) (small : capacity ≤ kind) where
+  saves : (left i p n : ℕ) (rest : Low) (r : Regs) (m : Memory) (Q : Post)
+      → r x ≡ p
+      → p + left < capacity
+      → r z ≡ n
+      → ((r' : Regs) (m' : Memory)
+        → Kept [ x ] r r'
+        → ((j : ℕ) → j < left → m' (suc p + j) ≡ cond (ltb (i + j) n) (r (transfer (i + j))) 0)
+        → ((a : ℕ) → a ≤ p → m' a ≡ m a)
+        → ((a : ℕ) → p + left < a → m' a ≡ m a)
+        → Leads capacity rest r' m' Q)
+      → Leads capacity (save_from labels transfers capacity i left rest) r m Q
+  saves zero i p n rest r m Q at_x room_ is_n after =
+      after r m (λ _ _. refl) (λ j never. absurd (omega only never)) (λ _ _. refl) (λ _ _. refl)
+  saves (suc left) i p n rest r m Q at_x room_ is_n after =
+      on_test (ltb i (r z))
+        (λ yes. (in_, saves left (suc i) (suc p) n rest r1 (change m (r1 x) (r (transfer i))) Q next_is (omega only room_) is_n
+          (go_on (r (transfer i)) (rw (ap (ltb i) (sym is_n) ∙ yes) refl))))
+        (λ no. (in_, saves left (suc i) (suc p) n rest r1 (change m (r1 x) 0) Q next_is (omega only room_) is_n
+          (go_on 0 (rw (ap (ltb i) (sym is_n) ∙ no) refl))))
+    where
+      r1 : Regs
+      r1 = assign x ((r x + 1) % size) r
+      next_is : r1 x ≡ suc p
+      next_is = omega only (at_x, room_, small)
+      in_ : r1 x < capacity
+      in_ = omega only (next_is, room_)
+      go_on : (v : ℕ) → v ≡ cond (ltb i n) (r (transfer i)) 0
+          → (r' : Regs) (m' : Memory)
+          → Kept [ x ] r1 r'
+          → ((j : ℕ) → j < left → m' (suc (suc p) + j) ≡ cond (ltb (suc i + j) n) (r (transfer (suc i + j))) 0)
+          → ((a : ℕ) → a ≤ suc p → m' a ≡ change m (r1 x) v a)
+          → ((a : ℕ) → suc p + left < a → m' a ≡ change m (r1 x) v a)
+          → Leads capacity rest r' m' Q
+      go_on v is_v =
+            λ r' m' kept there under over.
+              after r' m'
+                (λ e outside. kept e outside ∙ kept_put [ x ] r r x ((r x + 1) % size) refl (λ _ _. refl) e outside)
+                (values m' there under)
+                (λ a less. under a (omega only less) ∙ rw (no_equal a (r1 x) (omega only (less, next_is))) refl)
+                (λ a more_. over a (omega only more_) ∙ rw (no_equal a (r1 x) (omega only (more_, next_is))) refl)
+        where
+          values : (m' : Memory)
+              → ((j : ℕ) → j < left → m' (suc (suc p) + j) ≡ cond (ltb (suc i + j) n) (r (transfer (suc i + j))) 0)
+              → ((a : ℕ) → a ≤ suc p → m' a ≡ change m (r1 x) v a)
+              → (j : ℕ) → j < suc left → m' (suc p + j) ≡ cond (ltb (i + j) n) (r (transfer (i + j))) 0
+          values m' there under zero _ =
+              under (suc p + 0) (omega) ∙ rw (yes_equal (suc p + 0) (r1 x) (omega only next_is)) is_v
+              ∙ ap (λ i. cond (ltb i n) (r (transfer i)) 0) (let p : i ≡ i + 0 = omega in p)
+          values m' there under (suc j) less =
+              ap m' (let p : suc p + suc j ≡ suc (suc p) + j = omega in p) ∙ there j (omega only less)
+              ∙ ap (λ i. cond (ltb i n) (r (transfer i)) 0) (let p : suc i + j ≡ i + suc j = omega in p)
+
+  restores : (left i p : ℕ) (rest : Low) (r : Regs) (m : Memory) (Q : Post)
+      → r x ≡ p
+      → p + left < capacity
+      → ((r' : Regs)
+        → ((j : ℕ) → j < left → r' (transfer (i + j)) ≡ m (suc p + j))
+        → r' x ≡ p + left
+        → ((e : Reg) → is_restored i e ≡ false → r' e ≡ r e)
+        → Leads capacity rest r' m Q)
+      → Leads capacity (restore_from labels transfers capacity i left rest) r m Q
+  restores zero i p rest r m Q at_x room_ after = after r (λ j never. absurd (omega only never)) (omega only at_x) (λ _ _. refl)
+  restores (suc left) i p rest r m Q at_x room_ after =
+      (omega only (next_is, room_),
+        restores left (suc i) (suc p) rest r2 m Q next_is (omega only room_)
+          λ r' there at_x' kept. after r' (values r' there kept) (omega only at_x') (through r' kept))
+    where
+      r1 : Regs
+      r1 = assign x ((r x + 1) % size) r
+      r2 : Regs
+      r2 = assign (transfer i) (m (r1 x)) r1
+      next_is : (r x + 1) % size ≡ suc p
+      next_is = omega only (at_x, room_, small)
+      values : (r' : Regs)
+          → ((j : ℕ) → j < left → r' (transfer (suc i + j)) ≡ m (suc (suc p) + j))
+          → ((e : Reg) → is_restored (suc i) e ≡ false → r' e ≡ r2 e)
+          → (j : ℕ) → j < suc left → r' (transfer (i + j)) ≡ m (suc p + j)
+      values r' there kept zero _ =
+          ap (λ i. r' (transfer i)) (let p : i + 0 ≡ i = omega in p)
+          ∙ kept (transfer i) (rw (yes_less i (suc i) omega) refl)
+          ∙ (rw (same_slot i) refl) ∙ ap m (let p : r1 x ≡ suc p + 0 = omega only next_is in p)
+      values r' there kept (suc j) less =
+          ap (λ i. r' (transfer i)) (let p : i + suc j ≡ suc i + j = omega in p) ∙ there j (omega only less)
+          ∙ ap m (let p : suc (suc p) + j ≡ suc p + suc j = omega in p)
+      through : (r' : Regs) → ((e : Reg) → is_restored (suc i) e ≡ false → r' e ≡ r2 e)
+          → (e : Reg) → is_restored i e ≡ false → r' e ≡ r e
+      through r' kept BendMir.Registers.block _ = kept block refl
+      through r' kept BendMir.Registers.top _ = kept top refl
+      through r' kept BendMir.Registers.stack _ = kept stack refl
+      through r' kept BendMir.Registers.x never = absurd (false≢true (sym never))
+      through r' kept BendMir.Registers.y _ = kept y refl
+      through r' kept BendMir.Registers.z _ = kept z refl
+      through r' kept BendMir.Registers.limit _ = kept limit refl
+      through r' kept (BendMir.Registers.slot t) _ = kept (slot t) refl
+      through r' kept (BendMir.Registers.transfer j) out =
+          let less = before_ j i out in
+          kept (transfer j) (rw (yes_less j (suc i) (omega only less)) refl) ∙ rw (no_equal j i (omega only less)) refl
+        where
+          before_ : (j i : ℕ) → cond (ltb j i) false true ≡ false → j < i
+          before_ j i out = by (ltb j i) refl out
+            where
+              by : (b : Bool) → ltb j i ≡ b → cond b false true ≡ false → j < i
+              by true is _ = (native.Bool.ltb-eq-true_iff j i).0 is
+              by false _ never = absurd (false≢true (sym never))
+
+mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) (few_labels : length labels < kind)
+    (capacity transfers : ℕ) (small : capacity ≤ kind) (large : 16777216 ≤ capacity) (few : transfers ≤ least_growth)
+    (six : 6 ≤ transfers) (entries : Index (ℕ × ℕ)) (exists : String → ℕ → Bool) (arms : ℕ → Low)
+    (code_for : String → ℕ → Code) (Running : Post)
+    (enter : (r : Regs) (m : Memory) → 0 < r block → Leads capacity (arms (r block)) r m Running → Running r m)
+    (at_4 : arms 4 ≡ save_transfers labels transfers capacity)
+    (at_5 : arms 5 ≡ scan_block labels transfers capacity)
+    (at_6 : arms 6 ≡ copy_word labels transfers capacity)
+    (at_7 : arms 7 ≡ finish labels transfers capacity) where
+  abbrev Fits : Map → Heap → List Frame → Regs → Memory → Type 0
+  Fits = BendMir.World.World labels capacity transfers entries exists arms
+
+  abbrev Stands : Map → ℕ → Word → Type 0
+  Stands = BendMir.World.Stands labels capacity transfers entries exists arms
+
+  abbrev base : Bool → ℕ
+  base = BendMir.World.base labels capacity transfers entries exists arms
+
+  abbrev other : Bool → Bool
+  other = BendMir.Collected.other labels more begins few_labels capacity transfers entries exists arms
+
+  runs_block : (k : ℕ) (low : Low) (r : Regs) (m : Memory) → r block ≡ k → 0 < k → arms k ≡ low
+      → Leads capacity low r m Running → Running r m
+  runs_block k low r m is some_ at_k it =
+      enter r m (omega only (is, some_)) (subst (λ low. Leads capacity low r m Running) (sym (ap arms is ∙ at_k)) it)
+
+  base_low : (half : Bool) → base half + space capacity ≤ stack_floor capacity
+  base_low true = omega
+  base_low false = omega
+
+  low_base : (half : Bool) (i : ℕ) → i < first_space capacity → i < base half
+  low_base true i less = omega only less
+  low_base false i less = less
+
+  some_space : 0 < space capacity
+  some_space = omega only large
+
+  mod _ (ψ : Map) (h : Heap) (frames : List Frame) (k n : ℕ) (ws : ℕ → Word) (r : Regs) (m : Memory)
+      (world : Fits ψ h frames r m)
+      (given : (i : ℕ) → i < n → Stands ψ (r (transfer i)) (ws i))
+      (n_few : n ≤ transfers) (k_low : k < two_to_32)
+      (after : (ψ' : Map) (r' : Regs) (m' : Memory)
+        → Fits ψ' h frames r' m'
+        → ((i : ℕ) → i < n → Stands ψ' (r' (transfer i)) (ws i))
+        → r' top + least_growth ≤ r' limit
+        → r' block ≡ k
+        → ((i : ℕ) → i < first_space capacity → m' i ≡ m i)
+        → Running r' m')
+      (bottom : ℕ) (is_bottom : bottom + suc transfers ≡ r stack) (over_floor : stack_floor capacity ≤ bottom)
+      (m0 : Memory)
+      (same_low : (i : ℕ) → i < stack_floor capacity → m0 i ≡ m i)
+      (same_high : (i : ℕ) → r stack ≤ i → m0 i ≡ m i)
+      (header_there : m0 bottom ≡ header transfers k)
+      (saved_there : (j : ℕ) → j < transfers → m0 (suc bottom + j) ≡ cond (ltb j n) (r (transfer j)) 0) where
+    stack_in : r stack < capacity
+    stack_in = BendMir.World.stack_inside labels capacity transfers entries exists arms ψ frames (r stack) m world.frames_there
+
+    high : bottom ≤ r stack
+    high = omega only is_bottom
+
+    bottom_few : bottom ≤ kind
+    bottom_few = omega only (high, stack_in, small)
+
+    abbrev new : ℕ
+    new = base (other world.half)
+
+    saved_old : (i : ℕ) → bottom ≤ i → i < r stack → Old ψ (m0 i)
+    saved_old i above under = by (i - bottom) (omega only above)
+      where
+        value_old : (j : ℕ) (b : Bool) → ltb j n ≡ b → Old ψ (cond b (r (transfer j)) 0)
+        value_old j true less =
+            BendMir.Collected.old_of labels more begins few_labels capacity transfers entries exists arms ψ (r (transfer j)) (ws j) (given j ((native.Bool.ltb-eq-true_iff j n).0 less))
+        value_old j false _ = plain 0 0 (omega) (omega) (inl refl)
+        by : (j : ℕ) → i ≡ bottom + j → Old ψ (m0 i)
+        by zero is =
+            BendMir.Collected.header_old labels more begins few_labels capacity transfers entries exists arms ψ (m0 i) transfers k (ap m0 (let p : i ≡ bottom = omega only is in p) ∙ header_there) few k_low
+        by (suc j) is =
+            subst (Old ψ) (sym (ap m0 (let p : i ≡ suc bottom + j = omega only is in p)
+                ∙ saved_there j (omega only (is, under, is_bottom))))
+              (value_old j (ltb j n) refl)
+
+    abbrev Scans : Map → (ℕ → ℕ) → (ℕ → Bool) → ℕ → Memory → Type 0
+    Scans = BendMir.Copied.Mid ψ (BendMir.Collected.long labels more begins few_labels capacity transfers entries exists arms h) m0 (base world.half) new (space capacity) bottom capacity
+
+    finishes_ : (φ : Map) (from : ℕ → ℕ) (t : ℕ) (r' : Regs) (m' : Memory)
+        → Scans φ from (passed bottom capacity t) t m'
+        → (r' (slot 0) ≡ new) × (r' (slot 7) ≡ new + space capacity) × (r' stack ≡ bottom)
+        → r' block ≡ 7
+        → r' top ≡ t
+        → Running r' m'
+    finishes_ φ from t r' m' mid still is_7 is_top =
+        runs_block 7 (finish labels transfers capacity) r' m' is_7 (omega) at_7
+          (on_test (ltb gap least_growth) (λ _. tt) λ no.
+            let it = (native.Bool.ltb-eq-false_iff _ _).0 no in
+            let room_ : t + least_growth ≤ new + space capacity = omega only (it, at_end_, is_top, over_, under_, end_low, bottom_few) in
+            on_test (ltb grown gap)
+              (λ less. let it' = (native.Bool.ltb-eq-true_iff _ _).0 less in
+                tail _ still.2 is_top
+                  (omega only (it', at_start, at_end_, at_stack, is_top, over_, under_, end_low, bottom_few, high, stack_in, small, room_))
+                  (omega only (it', at_start, at_end_, at_stack, is_top, over_, under_, end_low, bottom_few, high, stack_in, small, room_)))
+              (λ _. tail _ still.2 is_top (omega only (at_end_, room_)) (omega only at_end_)))
+      where
+        gap : ℕ
+        gap = (r' (slot 7) + (size - r' top)) % size
+        grown : ℕ
+        grown =
+            ((((r' top + (size - r' (slot 0))) % size + capacity) % size + (size - r' stack)) % size * 2 ^ 2 % size + usual_growth) % size
+        at_start : r' (slot 0) ≡ new
+        at_start = still.0
+        at_end_ : r' (slot 7) ≡ new + space capacity
+        at_end_ = still.1
+        at_stack : r' stack ≡ bottom
+        at_stack = still.2
+        over_ : new ≤ t
+        over_ = mid.over_base
+        under_ : t ≤ new + space capacity
+        under_ = mid.inside_new
+        end_low : new + space capacity ≤ bottom
+        end_low = let one_ = base_low (other world.half) in omega only (one_, over_floor)
+        scanned_at : (i : ℕ) → bottom ≤ i → i < capacity → BendMir.Copied.Renamed ψ φ (m0 i) (m' i)
+        scanned_at = BendMir.Collected.at_end labels more begins few_labels capacity transfers entries exists arms ψ h frames r m world bottom m0 over_floor high bottom_few same_low same_high φ from t m' mid
+        tail : (r2 : Regs) → r2 stack ≡ bottom → r2 top ≡ t → t + least_growth ≤ r2 limit → r2 limit ≤ new + space capacity
+            → Leads capacity
+              (BendMir.Registers.set x (BendMir.Registers.value (BendMir.Registers.reg stack)) (
+                restore_from labels transfers capacity 0 transfers (
+                  BendMir.Registers.fetch block stack (BendMir.Registers.set block (BendMir.Registers.low_bits 32 block) (
+                    BendMir.Registers.set stack (BendMir.Registers.sum (BendMir.Registers.reg x) (BendMir.Registers.word 1))
+                      BendMir.Registers.done)))))
+              r2 m' Running
+        tail r2 at_bottom at_t room_ inside_ =
+            restores labels transfers capacity small transfers 0 bottom _ (assign x (r2 stack) r2) m' Running at_bottom
+              (omega only (is_bottom, stack_in))
+              λ r3 there at_x kept.
+                let same_stack : r3 stack ≡ bottom = kept stack refl ∙ at_bottom in
+                let same_top : r3 top ≡ t = kept top refl ∙ at_t in
+                let same_limit : r3 limit ≡ r2 limit = kept limit refl in
+                (omega only (same_stack, high, stack_in),
+                  after φ _ m'
+                    (BendMir.Collected.ends labels more begins few_labels capacity transfers entries exists arms ψ h frames r m world bottom m0 over_floor high bottom_few same_low same_high φ from t m' mid _
+                      same_top (omega only (at_x, is_bottom, stack_in, small))
+                      (omega only (same_top, same_limit, room_)) (omega only (same_limit, inside_)))
+                    (λ i less.
+                      BendMir.Collected.stands_after labels more begins few_labels capacity transfers entries exists arms ψ φ (r (transfer i)) (r3 (transfer i)) (ws i) world.zero_there mid.zero_to
+                        (subst (λ v. BendMir.Copied.Renamed ψ φ v (r3 (transfer i)))
+                          (saved_there i (omega only (less, n_few)) ∙ (rw (yes_less i n less) refl))
+                          (subst (λ v. BendMir.Copied.Renamed ψ φ (m0 (suc bottom + i)) v) (sym (ap (λ i. r3 (transfer i)) (let p : i ≡ 0 + i = omega in p) ∙ there i (omega only (less, n_few))))
+                            (scanned_at (suc bottom + i) (omega) (omega only (less, n_few, is_bottom, stack_in)))))
+                        (given i less))
+                    (omega only (same_top, same_limit, room_))
+                    (ap (λ v. v % 2 ^ 32) (ap m' same_stack
+                        ∙ BendMir.Collected.header_after labels more begins few_labels capacity transfers entries exists arms ψ φ (m0 bottom) (m' bottom) transfers k
+                          (scanned_at bottom (omega) (omega only (high, stack_in))) header_there few k_low)
+                      ∙ BendMir.Simulation.header_block transfers k k_low)
+                    (λ i less. mid.below_ i (low_base world.half i less) (low_base (other world.half) i less) ∙ same_low i (omega only less)))
+
+    scans : (r' : Regs) → r' (slot 0) ≡ new → r' (slot 7) ≡ new + space capacity → r' stack ≡ bottom → r' block ≡ 5
+        → r' top ≡ new → r' (slot 1) ≡ bottom → Running r' m0
+    scans r' at_start at_end_ at_stack is_5 is_top is_scan =
+        BendMir.Scanned.scans_stack labels transfers capacity arms Running enter at_5 at_6 ψ (BendMir.Collected.long labels more begins few_labels capacity transfers entries exists arms h) m0 (base world.half) new
+          (space capacity) bottom
+          (BendMir.Collected.spaces labels more begins few_labels capacity transfers entries exists arms ψ h frames r m world bottom m0 over_floor high bottom_few same_low same_high)
+          (omega only (high, stack_in)) small
+          (BendMir.Collected.shape0 labels more begins few_labels capacity transfers entries exists arms ψ h frames r m world bottom m0 over_floor high bottom_few same_low same_high)
+          (BendMir.Collected.sources0 labels more begins few_labels capacity transfers entries exists arms ψ h frames r m world bottom m0 over_floor high bottom_few same_low same_high)
+          finishes_ (capacity - bottom) bottom new nowhere (λ i. i) r' m0
+          (omega only (high, stack_in)) (omega)
+          (let one_ = base_low (other world.half) in omega only (one_, over_floor, some_space))
+          (BendMir.Collected.starts labels more begins few_labels capacity transfers entries exists arms ψ h frames r m world bottom m0 over_floor high bottom_few same_low same_high saved_old)
+          (at_start, at_end_, at_stack) is_5 is_top is_scan
+
+  pub collects : BendMir.Simulation.Collects labels more begins few_labels capacity transfers small six entries exists arms code_for Running
+  collects ψ h frames k n ws r m world given n_few k_low is_4 is_y is_z after =
+      runs_block 4 (save_transfers labels transfers capacity) r m is_4 (omega) at_4
+        (on_test (ltb (r stack) _) (λ _. tt) λ no.
+          let it = (native.Bool.ltb-eq-false_iff _ _).0 no in
+          let sum_ : bottom + suc transfers ≡ r stack = omega only (it, stack_in, small) in
+          let header_is : (r y + header transfers 0) % size ≡ header transfers k = omega only (is_y, k_low, few) in
+          (omega only (sum_, stack_in),
+            saves labels transfers capacity small transfers 0 bottom n _ _ _ Running refl (omega only (sum_, stack_in)) is_z
+              λ r' m' kept there under over.
+                let top_is : r' top ≡ r top = kept top refl in
+                let stack_is : r' stack ≡ bottom = kept stack refl in
+                let over_floor : stack_floor capacity ≤ bottom = omega only (it, sum_) in
+                let go_on = λ (r2 : Regs) (at_start : r2 (slot 0) ≡ base (other world.half)) (at_stack : r2 stack ≡ bottom).
+                  scans ψ h frames k n ws r m world given n_few k_low after bottom sum_ over_floor m'
+                    (λ i less. under i (omega only (less, over_floor)) ∙ rw (no_equal i bottom (omega only (less, over_floor))) refl)
+                    (λ i more_. over i (omega only (more_, sum_)) ∙ rw (no_equal i bottom (omega only (more_, sum_))) refl)
+                    (under bottom (omega) ∙ rw (yes_equal bottom bottom refl) header_is)
+                    (λ j less. there j less ∙ ap (λ j. cond (ltb j n) (r (transfer j)) 0) (let p : 0 + j ≡ j = omega in p))
+                    (assign block 5 (assign (slot 1) (r2 stack) (assign top (r2 (slot 0))
+                      (assign (slot 7) ((r2 (slot 0) + space capacity) % size) r2))))
+                    at_start
+                    (let one_ = base_low (other world.half) in omega only (at_start, one_, over_floor, sum_, stack_in, small))
+                    at_stack refl at_start at_stack in
+                by_half r' top_is stack_is go_on))
+    where
+      stack_in : r stack < capacity
+      stack_in = BendMir.World.stack_inside labels capacity transfers entries exists arms ψ frames (r stack) m world.frames_there
+      bottom : ℕ
+      bottom = (r stack + (size - suc transfers)) % size
+      by_half : (r' : Regs) {m' : Memory} → r' top ≡ r top → r' stack ≡ bottom
+          → ((r2 : Regs) → r2 (slot 0) ≡ base (other world.half) → r2 stack ≡ bottom
+            → Running (assign block 5 (assign (slot 1) (r2 stack) (assign top (r2 (slot 0))
+              (assign (slot 7) ((r2 (slot 0) + space capacity) % size) r2)))) m')
+          → cond (ltb (r' top) (second_space capacity))
+            (Running (assign block 5 (assign (slot 1) (r' stack) (assign top (second_space capacity)
+              (assign (slot 7) ((second_space capacity + space capacity) % size) (assign (slot 0) (second_space capacity) r'))))) m')
+            (Running (assign block 5 (assign (slot 1) (r' stack) (assign top (first_space capacity)
+              (assign (slot 7) ((first_space capacity + space capacity) % size) (assign (slot 0) (first_space capacity) r'))))) m')
+      by_half r' {m' = m'} top_is stack_is go_on = by world.half world.over_base world.under_limit world.limit_inside go_on
+        where
+          by : (half : Bool) → base half ≤ r top → r top ≤ r limit → r limit ≤ base half + space capacity
+              → ((r2 : Regs) → r2 (slot 0) ≡ base (other half) → r2 stack ≡ bottom
+                → Running (assign block 5 (assign (slot 1) (r2 stack) (assign top (r2 (slot 0))
+                  (assign (slot 7) ((r2 (slot 0) + space capacity) % size) r2)))) m')
+              → cond (ltb (r' top) (second_space capacity))
+                (Running (assign block 5 (assign (slot 1) (r' stack) (assign top (second_space capacity)
+                  (assign (slot 7) ((second_space capacity + space capacity) % size) (assign (slot 0) (second_space capacity) r'))))) m')
+                (Running (assign block 5 (assign (slot 1) (r' stack) (assign top (first_space capacity)
+                  (assign (slot 7) ((first_space capacity + space capacity) % size) (assign (slot 0) (first_space capacity) r'))))) m')
+          by true low_ _ _ go_on =
+              rw (no_less (r' top) (second_space capacity) (omega only (top_is, low_)))
+                (go_on (assign (slot 0) (first_space capacity) r') refl stack_is)
+          by false _ under_ inside_ go_on =
+              rw (yes_less (r' top) (second_space capacity) (omega only (top_is, under_, inside_)))
+                (go_on (assign (slot 0) (second_space capacity) r') refl stack_is)

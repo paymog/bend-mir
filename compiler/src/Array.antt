@@ -32,22 +32,22 @@ array_block capacity start contents = new_block pages (range start (8 * capacity
 
 -- ---- Lists
 
-get_last : {A : Type 0} (l : List A) (a : A) → get_elem? (l ++ [ a ]) (length l) ≡ some a
+pub get_last : {A : Type 0} (l : List A) (a : A) → get_elem? (l ++ [ a ]) (length l) ≡ some a
 get_last [] a = refl
 get_last (_ ∷ rest) a = get_last rest a
 
-set_last : {A : Type 0} (l : List A) (a b : A) → set (l ++ [ a ]) (length l) b ≡ l ++ [ b ]
+pub set_last : {A : Type 0} (l : List A) (a b : A) → set (l ++ [ a ]) (length l) b ≡ l ++ [ b ]
 set_last [] a b = refl
 set_last (c ∷ rest) a b = ap (λ l. c ∷ l) (set_last rest a b)
 
 -- ---- Bytes
 
-within : (start size i : ℕ) → start ≤ i → i < start + size → in_range (range start size) i ≡ true
+pub within : (start size i : ℕ) → start ≤ i → i < start + size → in_range (range start size) i ≡ true
 within start size i above below =
     rw ((native.Bool.leb-eq-true_iff start i).1 above, (native.Bool.ltb-eq-true_iff i (start + size)).1 below)
       refl
 
-outside : (start size i : ℕ) → ¬ ((start ≤ i) × (i < start + size)) → in_range (range start size) i ≡ false
+pub outside : (start size i : ℕ) → ¬ ((start ≤ i) × (i < start + size)) → in_range (range start size) i ≡ false
 outside start size i never = by (in_range (range start size) i) refl
   where
     by : (b : Bool) → in_range (range start size) i ≡ b → b ≡ false

@@ -536,7 +536,7 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) (fe
       rw (no_less (less_by a (one_deep + known 1)) 2 bit, no_equal a (known 4) succ_,
           no_equal a (known 6) bits_, no_equal a (known 7) u32_) refl
 
-  first_right : (a b : Word) → Valid labels a → Valid labels b
+  pub first_right : (a b : Word) → Valid labels a → Valid labels b
       → first_of (number labels a) (number labels b) ≡ outcome labels (pack_pair a b)
   first_right (zero, cell n) b ok ok_b =
       let less = ok.1 in

@@ -5,17 +5,17 @@ from BendMir.Array use limit
 from BendMir.Checks use cases_report, cases_typed, low_reports, low_typed
 from BendMir.Emit use clear, crate_of, function_of, limits, words
 from BendMir.Registers use
-    Cases, Low, Reg, are_low, block, is_low, is_reg, local, lower, lower_cases, slot, stack, top,
+    Cases, Low, Reg, are_low, block, is_low, is_reg, limit as limit_, local, lower, lower_cases, slot, stack, top,
     transfer, x, y, z
 from RattleGuarantees.Crates use CrateCode
 from RattleGuarantees.Typed use
     CrateHeaders, CrateIsTyped, ProgramIsTyped, declarations_seen, header_index, headers_seen,
-    next_crate, no_crates, own_headers
+    next_crate, no_crates, own_headers, static_header
 from RattleLanguage.Options use traverse
-from RattleLanguage.Syntax use Body, Local, int, skip, u32, u8, usize
+from RattleLanguage.Syntax use Body, Local, int, isize, skip, u32, u64, u8, usize
 from RattleLanguage.Target use x86_64
 from RattleLanguage.Types use Declarations
-from RattleLinuxInputs.Inputs use linux_loader
+from RattleLinuxInputs.Inputs use input_bounds_id, linux_loader
 from RattleTypeCheck.Bodies use body_by
 from RattleTypeCheck.Headers use Headers, Signature
 from RattleTypeCheck.Items use function_ok
@@ -47,7 +47,8 @@ opens (suc n) = W ∷ opens n
 abbrev kinds : ℕ → List Open
 kinds n =
     scalar RattleLanguage.Syntax.raw_pointer ∷ opens 6 ++ scalar RattleLanguage.Syntax.bool ∷ scalar (int u32)
-      ∷ scalar (int u32) ∷ scalar (int u32) ∷ scalar (int u8) ∷ opens n
+      ∷ scalar (int u32) ∷ scalar (int u32) ∷ scalar (int u8) ∷ scalar RattleLanguage.Syntax.raw_pointer ∷ scalar (int u64)
+      ∷ scalar isize ∷ W ∷ scalar (int u64) ∷ opens (suc n)
 
 is_there : (n i : ℕ) → i < n → get_elem? (opens n) i ≡ some W
 is_there zero i never = absurd (omega only never)
@@ -59,19 +60,19 @@ clear_reports zero i rest ok = ok
 clear_reports (suc n) i rest ok = clear_reports n (suc i) rest ok
 
 mod _ (D : Declarations) (H : Headers) (is_x86 : D.target ≡ x86_64) (transfers slots capacity : ℕ) (start : Low) (cases : Cases)
-    (two : ltb 0 transfers ≡ true)
     (small : ltb (8 * capacity) limit ≡ true)
     (start_low : is_low transfers slots start ≡ true)
-    (cases_low : are_low transfers slots cases ≡ true) where
+    (cases_low : are_low transfers slots cases ≡ true)
+    (has_inputs : H.is_static 2001 ≡ true) where
   abbrev site : Site
   site = record { declarations = D; headers = H; scope = signature.scope }
 
   abbrev found : Local → Option Open
   found = get_elem? (kinds (transfers + slots))
 
-  late : (i : ℕ) → i < transfers + slots → found (12 + i) ≡ some W
+  late : (i : ℕ) → i < transfers + slots → found (18 + i) ≡ some W
   late i less =
-      let is : suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc i))))))))))) ≡ 12 + i = omega in
+      let is : suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc i))))))))))))))))) ≡ 18 + i = omega in
       subst (λ n. found n ≡ some W) is (is_there (transfers + slots) i less)
 
   register : (a : Reg) → is_reg transfers slots a ≡ true → found (local transfers a) ≡ some W
@@ -81,6 +82,7 @@ mod _ (D : Declarations) (H : Headers) (is_x86 : D.target ≡ x86_64) (transfers
   register x _ = refl
   register y _ = refl
   register z _ = refl
+  register limit_ _ = refl
   register (transfer i) good =
       let less = (native.Bool.ltb-eq-true_iff i transfers).0 good in late i (omega only less)
   register (slot i) good =
@@ -116,31 +118,42 @@ mod _ (D : Declarations) (H : Headers) (is_x86 : D.target ≡ x86_64) (transfers
   abbrev loop_ : Body
   loop_ = RattleLanguage.Syntax.seq (RattleLanguage.Syntax.Statement.loop
     (RattleLanguage.Syntax.seq (RattleLanguage.Syntax.Statement.switch (RattleLanguage.Syntax.copy 1)
-      (RattleLanguage.Syntax.arm [ 0 ] BendMir.Emit.last_block (lower_cases transfers cases))) skip)) skip
+      (lower_cases transfers cases)) skip)) skip
 
   loop_typed : Typed 0 loop_
   loop_typed =
-      rw (late 0 (let less = (native.Bool.ltb-eq-true_iff 0 transfers).0 two in omega only less),
-          cases_typed site (scalar (int u8)) (kinds (transfers + slots)) found transfers slots is_x86 refl register refl
-            (refl, refl, refl) cases 1 cases_low) refl
+      rw (cases_typed site (scalar (int u8)) (kinds (transfers + slots)) found transfers slots is_x86 refl register refl
+            (refl, refl, refl) refl refl (refl, refl, refl) refl refl has_inputs cases 1 cases_low) refl
 
   abbrev tail_ : Body
   tail_ = lower transfers start loop_
 
+  abbrev last_ : Body
+  last_ = clear 17 (suc (transfers + slots)) tail_
+
   abbrev cleared_ : Body
-  cleared_ = clear 1 6 (clear 12 (transfers + slots) tail_)
+  cleared_ = clear 1 6 (clear 15 1 last_)
+
+  last_typed : (j : ℕ) → j < suc (transfers + slots) → found (17 + j) ≡ some W
+  last_typed zero _ = refl
+  last_typed (suc j) less = ap found {x = 17 + suc j} {y = 18 + j} omega ∙ late j (omega only less)
+
+  one_typed : (j : ℕ) → j < 1 → found (15 + j) ≡ some W
+  one_typed zero _ = refl
+  one_typed (suc _) never = absurd (omega only never)
 
   cleared_typed : Typed 0 cleared_
   cleared_typed =
-      clear_typed 6 1 0 (clear 12 (transfers + slots) tail_) first_typed
-        (clear_typed (transfers + slots) 12 0 tail_ late
-          (low_typed site (scalar (int u8)) (kinds (transfers + slots)) found transfers slots is_x86 refl register refl
-            (refl, refl, refl) start 0 loop_ start_low loop_typed))
+      clear_typed 6 1 0 (clear 15 1 last_) first_typed
+        (clear_typed 1 15 0 last_ one_typed
+          (clear_typed (suc (transfers + slots)) 17 0 tail_ last_typed
+            (low_typed site (scalar (int u8)) (kinds (transfers + slots)) found transfers slots is_x86 refl register refl
+              (refl, refl, refl) refl refl (refl, refl, refl) refl refl has_inputs start 0 loop_ start_low loop_typed)))
 
   cleared_reports : reports_ok cleared_ ≡ true
   cleared_reports =
-      clear_reports 6 1 (clear 12 (transfers + slots) tail_) (clear_reports (transfers + slots) 12 tail_
-        (low_reports transfers start loop_ (rw (cases_report transfers cases) refl)))
+      clear_reports 6 1 (clear 15 1 last_) (clear_reports 1 15 last_ (clear_reports (suc (transfers + slots)) 17 tail_
+        (low_reports transfers start loop_ (rw (cases_report transfers cases) refl))))
 
   pub main_typed : H.functions 0 ≡ some signature
       → function_ok D H 0 (function_of transfers slots capacity start cases) ≡ true
@@ -148,7 +161,6 @@ mod _ (D : Declarations) (H : Headers) (is_x86 : D.target ≡ x86_64) (transfers
       rw (own, all_checked (transfers + slots), cleared_typed, cleared_reports, is_x86, small) refl
 
 mod _ (transfers slots capacity : ℕ) (start : Low) (cases : Cases)
-    (two : ltb 0 transfers ≡ true)
     (small : ltb (8 * capacity) limit ≡ true)
     (start_low : is_low transfers slots start ≡ true)
     (cases_low : are_low transfers slots cases ≡ true) where
@@ -156,13 +168,13 @@ mod _ (transfers slots capacity : ℕ) (start : Low) (cases : Cases)
   code = crate_of (function_of transfers slots capacity start cases)
 
   abbrev headers : CrateHeaders
-  headers = record { type_kinds = []; impl_kinds = []; signatures = [ signature ]; traits = []; imported = [] }
+  headers = record { type_kinds = []; impl_kinds = []; signatures = [ signature ]; traits = []; imported = [ static_header input_bounds_id ] }
 
   is_typed : CrateIsTyped x86_64 limits code headers
   is_typed =
-      let index = header_index (own_headers code headers ++ []) in
+      let index = header_index (own_headers code headers ++ [ static_header input_bounds_id ]) in
       rw (main_typed (declarations_seen x86_64 limits index) (headers_seen index) refl transfers slots capacity start
-          cases two small start_low cases_low refl) refl
+          cases small start_low cases_low refl refl) refl
 
   pub program_typed : ProgramIsTyped x86_64 limits linux_loader.exports [ code ]
   program_typed = record { each = next_crate _ headers is_typed no_crates; agree = refl; }

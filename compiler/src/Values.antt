@@ -1,0 +1,144 @@
+-- The values that a whole program goes through, from one request to the next.
+
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from BendMir.Behaves use Reply, Replies, Request, Runs, asks, exit_term, exits, list_term, number_of, reply_term,
+    request_term, unit
+from BendMir.Bend use Book, Evaluates, Term, is_value, once, ref, tup
+from BendMir.Big use all_fit
+from BendMir.Code use all_usable
+from BendMir.Effects use with_base
+from BendMir.Env use Gives, One, Value, bare, both, label, number, unit_value
+from BendMir.Evaluation use gives_one, gives_value
+from BendMir.Numbers use u32_term
+from BendMir.Same use Same, alive_of, same_label, same_pair
+from BendMir.Simulate use beside, boxed, number_same, pair_same, same_number, same_unit, unit_same, word_is_value
+from RattleDenotation.Platform use Event
+from RattleLinuxInputs.Inputs use Inputs
+from std.Bool use true
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+abbrev pub list_value : List ℕ → Value
+list_value [] = both (label "Nil") unit_value
+list_value (n ∷ rest) = both (label "Con") (both (number n) (both (list_value rest) unit_value))
+
+abbrev pub request_value : Request → Value → Value
+request_value q K =
+    both (label "io.linux") (both (number (number_of q.job)) (both (number q.a) (both (number q.b)
+      (both (number q.c) (both (number q.d) (both (list_value q.bytes) (both K unit_value)))))))
+
+abbrev pub exit_value : ℕ → Value
+exit_value n = both (label "Exit") (both (number n) unit_value)
+
+abbrev pub reply_value : Reply → Value
+reply_value r = both (number r.error) (both (number r.value) (list_value r.bytes))
+
+mod _ (book : Book) where
+  number_is_value : (n : ℕ) → is_value book (u32_term n) ≡ true
+  number_is_value n = rw (word_is_value book (BendMir.Bits.bits n)) refl
+
+  list_is_value : (ns : List ℕ) → is_value book (list_term ns) ≡ true
+  list_is_value [] = refl
+  list_is_value (n ∷ rest) = rw (number_is_value n, list_is_value rest) refl
+
+  reply_is_value : (r : Reply) → is_value book (reply_term r) ≡ true
+  reply_is_value r = rw (number_is_value r.error, number_is_value r.value, list_is_value r.bytes) refl
+
+  exit_is_value : (n : ℕ) → is_value book (exit_term n) ≡ true
+  exit_is_value n = rw (number_is_value n) refl
+
+  request_is_value : (q : Request) (next : Term) → is_value book next ≡ true
+      → is_value book (request_term q next) ≡ true
+  request_is_value q next is =
+      rw (number_is_value (number_of q.job), number_is_value q.a, number_is_value q.b, number_is_value q.c,
+        number_is_value q.d, list_is_value q.bytes, is) refl
+
+  list_same : (ns : List ℕ) → Same book (list_value ns) (list_term ns)
+  list_same [] = pair_same book _ _ _ _ refl (Same.s_label "Nil") (unit_same book)
+  list_same (n ∷ rest) =
+      pair_same book _ _ _ _ refl (Same.s_label "Con")
+        (pair_same book _ _ _ _ (number_is_value n) (number_same book n)
+          (pair_same book _ _ _ _ (list_is_value rest) (list_same rest) (unit_same book)))
+
+  reply_same : (r : Reply) → Same book (reply_value r) (reply_term r)
+  reply_same r =
+      pair_same book _ _ _ _ (number_is_value r.error) (number_same book r.error)
+        (pair_same book _ _ _ _ (number_is_value r.value) (number_same book r.value) (list_same r.bytes))
+
+  same_list : (ns : List ℕ) (V : Value) → Same book V (list_term ns) → V ≡ list_value ns
+  same_list [] V it = boxed book "Nil" V unit unit_value (same_unit book) it
+  same_list (n ∷ rest) V it =
+      boxed book "Con" V _ _
+        (λ X it. beside book X _ _ _ _ (same_number book n)
+          (λ X it. beside book X _ _ _ _ (same_list rest) (same_unit book) it) it) it
+
+  same_exit : (n : ℕ) (V : Value) → Same book V (exit_term n) → V ≡ exit_value n
+  same_exit n V it =
+      boxed book "Exit" V _ _ (λ X it. beside book X _ _ _ _ (same_number book n) (same_unit book) it) it
+
+  -- A pair whose first part is known.
+  after : (V : Value) (a b : Term) (A : Value)
+      → ((X : Value) → Same book X a → X ≡ A)
+      → Same book V (tup once a b)
+      → (B : Value) × (V ≡ both A B) × Same book B b
+  after V a b A each it =
+      let own = same_pair book V once a b it in
+      (own.1, own.2 ∙ ap (λ X. both X own.1) (each own.0 (alive_of book once own.0 _ refl own.3).1), own.4)
+
+  same_request : (q : Request) (next : Term) (V : Value)
+      → Same book V (request_term q next)
+      → (K : Value) × (V ≡ request_value q K) × Same book K next
+  same_request q next V it =
+      let r0 = after V _ _ (label "io.linux") (λ X. same_label book X "io.linux") it in
+      let r1 = after r0.0 _ _ _ (same_number book (number_of q.job)) r0.2 in
+      let r2 = after r1.0 _ _ _ (same_number book q.a) r1.2 in
+      let r3 = after r2.0 _ _ _ (same_number book q.b) r2.2 in
+      let r4 = after r3.0 _ _ _ (same_number book q.c) r3.2 in
+      let r5 = after r4.0 _ _ _ (same_number book q.d) r4.2 in
+      let r6 = after r5.0 _ _ _ (same_list q.bytes) r5.2 in
+      let own = same_pair book r6.0 once next unit r6.2 in
+      (own.0,
+        r0.1 ∙ ap (both (label "io.linux")) (r1.1 ∙ ap (both (number (number_of q.job))) (
+          r2.1 ∙ ap (both (number q.a)) (r3.1 ∙ ap (both (number q.b)) (r4.1 ∙ ap (both (number q.c)) (
+            r5.1 ∙ ap (both (number q.d)) (r6.1 ∙ ap (both (list_value q.bytes)) (
+              own.2 ∙ ap (both own.0) (same_unit book own.1 own.4)))))))),
+        (alive_of book once own.0 _ refl own.3).1)
+
+mod _ (input : Inputs) (book : Book) where
+  -- A value that the program reaches, and what comes after it.
+  abbrev pub Valued : {t : Term} → Runs input book t → Value → Type 0
+  Valued (exits _ n _ _ _) V = V ≡ exit_value n
+  Valued (asks _ q _ _ _ _ _ each) V =
+      (K : Value) × (V ≡ request_value q K)
+      × ((r : Reply) (events : List Event) (it : Replies input q r events)
+        → (W : Value) × One book K (reply_value r) W × Valued (each r events it) W)
+
+mod _ (input : Inputs) (user : Book) (all : all_usable (with_base user) ≡ true) where
+  abbrev Evaluation : Term → (Value → Type 0) → Type 0
+  Evaluation t Is =
+      (v : Term) (it : Evaluates (with_base user) t v)
+      → all_fit it ≡ true
+      → is_value (with_base user) v ≡ true
+      → (V : Value) × Is V × Same (with_base user) V v
+
+  valued_from : {t : Term} (runs : Runs input (with_base user) t) (Is : Value → Type 0)
+      → Evaluation t Is
+      → (V : Value) × Is V × Valued input (with_base user) runs V
+  valued_from (exits _ n _ it fit) Is gives =
+      let own = gives (exit_term n) it fit (exit_is_value (with_base user) n) in
+      (own.0, own.1, same_exit (with_base user) n own.0 own.2)
+  valued_from (asks _ q next _ is it fit each) Is gives =
+      let book = with_base user in
+      let own = gives (request_term q next) it fit (request_is_value book q next is) in
+      let parts = same_request book q next own.0 own.2 in
+      (own.0, own.1, (parts.0, parts.1, λ r events answered.
+        valued_from (each r events answered) (One book parts.0 (reply_value r)) λ v it fit value.
+          gives_one user all parts.0 (reply_value r) next (reply_term r) it fit value is parts.2
+            (reply_is_value book r) (reply_same book r)))
+
+  pub program_valued : (main : String) (runs : Runs input (with_base user) (ref main))
+      → (V : Value) × Gives (with_base user) (ref main) bare V × Valued input (with_base user) runs V
+  program_valued main runs =
+      valued_from runs (Gives (with_base user) (ref main) bare) λ v it fit value.
+        gives_value user all it fit value refl

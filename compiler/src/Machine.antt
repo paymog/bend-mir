@@ -1,14 +1,14 @@
 -- What block code does, on a heap of words and a stack of frames.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌
 from Prim.Native.String use String
 from BendMir.Bend use is_quantity, meet as lower, same
 from BendMir.Code use
     Atom, Code, Operator, Packed, Slot, Target, Word, apart, bits, broken, call, cell, choose, close,
-    closure, code, compare, fields, function, give, in_a_cell, jump, label, minus, nat, nothing,
-    operate, pack, pair, plus, put, split, stuck, times, too_large, u32, unit_word, word
-from BendMir.Env use comparison
-from BendMir.Registers use modulus
+    closure, code, fields, function, give, in_a_cell, jump, label, meet, nat, nat_limit, nothing,
+    operate, pack, pair, put, split, stuck, too_large, u32, unit_word, word
+from BendMir.Operators use
+    Answer, Shape, a_nat, a_u32, gives_nat, gives_nothing, gives_order, gives_u32, left, result, right
 from native.Bool use eqb, ltb
 from native.List use length
 from std.Bool use Bool, cond, false, ◌&&◌
@@ -93,7 +93,7 @@ pub data State : Type 0 where
 
 pub data Next : Type 0 where
   goes : State → Next
-  finishes : Word → Next
+  finishes : Word → Heap → Next
   full : Next
   wrong : Next
 
@@ -121,14 +121,41 @@ abbrev pub is_the_label : String → Word → Bool
 is_the_label k (zero, label j) = same j k
 is_the_label _ _ = false
 
-abbrev pub calculate : Operator → Word → Word → Option Word
-calculate plus (zero, u32 a) (zero, u32 b) = some (0, u32 ((a + b) % modulus))
-calculate minus (zero, u32 a) (zero, u32 b) = some (0, u32 ((a + (modulus - b)) % modulus))
-calculate times (zero, u32 a) (zero, u32 b) = some (0, u32 ((a * b) % modulus))
-calculate compare (zero, u32 a) (zero, u32 b) = some (1, label (comparison a b))
-calculate Operator.meet (zero, label i) (zero, label j) =
-    cond (is_quantity i && is_quantity j) (some (0, label (lower i j))) none
-calculate _ _ _ = none
+-- ---- Operators
+
+pub data Made : Type 0 where
+  makes : Word → Made
+  too_many : Made  -- a natural number that has no word
+  untyped : Made
+
+-- The number in a word.
+abbrev pub taken : Shape → Word → Option ℕ
+taken a_u32 (zero, u32 n) = some n
+taken a_nat (zero, nat n) = some n
+taken a_nat (suc zero, label k) = cond (same k "Zero") (some 0) none
+taken _ _ = none
+
+abbrev pub nat_made : ℕ → Made
+nat_made zero = makes (1, label "Zero")
+nat_made (suc n) = cond (ltb n nat_limit) (makes (0, nat (suc n))) too_many
+
+abbrev pub made : Answer → Made
+made (gives_u32 n) = makes (0, u32 n)
+made (gives_nat n) = nat_made n
+made (gives_order k) = makes (1, label k)
+made gives_nothing = untyped
+
+abbrev pub made_from : Operator → Option ℕ → Option ℕ → Made
+made_from o (some a) (some b) = made (result o a b)
+made_from _ _ _ = untyped
+
+abbrev pub met : Word → Word → Made
+met (zero, label i) (zero, label j) = cond (is_quantity i && is_quantity j) (makes (0, label (lower i j))) untyped
+met _ _ = untyped
+
+abbrev pub calculate : Operator → Word → Word → Made
+calculate meet a b = met a b
+calculate o a b = made_from o (taken (left o) a) (taken (right o) b)
 
 abbrev pub first_of : List Word → Word
 first_of [] = nothing
@@ -139,7 +166,7 @@ abbrev pub in_closure : Heap → (at count : ℕ) → Word → Slots
 in_closure h at count x s = cond (ltb s count) (word_in (item h (at + suc s))) (cond (eqb s count) x nothing)
 
 abbrev pub back : Word → Heap → List Frame → Next
-back w _ [] = finishes w
+back w h [] = finishes w h
 back w h (frame d _ rest slots ∷ frames) = goes (state rest (set slots d w) h frames)
 
 abbrev pub pairs : Packed → (d : ℕ) → (a b : Word) → Code → Slots → Heap → List Frame → Next
@@ -167,9 +194,10 @@ fields_of h (zero, bits k n) = unpack (0, bits k n)
 fields_of h (zero, fields k n) = unpack (0, fields k n)
 fields_of h (suc depth, a) = unpack (suc depth, a)
 
-abbrev pub puts : Option Word → (d : ℕ) → Code → Slots → Heap → List Frame → Next
-puts (some w) d rest slots h frames = goes (state rest (set slots d w) h frames)
-puts none _ _ _ _ _ = wrong
+abbrev pub puts : Made → (d : ℕ) → Code → Slots → Heap → List Frame → Next
+puts (makes w) d rest slots h frames = goes (state rest (set slots d w) h frames)
+puts too_many _ _ _ _ _ = full
+puts untyped _ _ _ _ _ = wrong
 
 mod _ (code_for : String → ℕ → Code) where
   abbrev pub into : Option Item → (at : ℕ) → List Word → Heap → List Frame → Next
@@ -208,9 +236,9 @@ mod _ (code_for : String → ℕ → Code) where
       goes (state c (in_order (all_captures slots captures ++ all_arguments slots args)) h
         (frame d saved rest slots ∷ frames))
 
-  mod _ (last : Word) where
-    -- The state ends with this word, or it needs a larger memory.
+  mod _ (Good : Word → Heap → Type 0) where
+    -- The state ends with a word and a heap that are good, or it needs a larger memory.
     pub data Ends : State → Type 0 where
       moves : (now next : State) → step now ≡ goes next → Ends next → Ends now
-      stops : (now : State) → step now ≡ finishes last → Ends now
+      stops : (now : State) (w : Word) (h : Heap) → step now ≡ finishes w h → Good w h → Ends now
       fills : (now : State) → step now ≡ full → Ends now

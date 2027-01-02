@@ -1,0 +1,192 @@
+-- An evaluator that proves what it finds.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Prim.Native.String use String
+from BendMir.Bend use Argument, Book, Evaluates, Outcome, Quantity, Step, Term, accepts, ann, app, applies, are_values,
+    bound, calls, casts, done, erased, field, get, hits, in_argument, in_first, in_function, in_let, in_second,
+    is_value, lab, lam, lett, lets, live, many, mat, misses, needs_more, once, prj, reaches, ref, rfl, rwt, same, spine,
+    splits, step, stuck, substitute, tup, unannotate, walk
+from BendMir.Big use all_fit, fits, step_fits
+from BendMir.Calls use both
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub when : {A : Type 0} (b : Bool) → (b ≡ true → Option A) → Option A
+when {A} true then_ = then_ refl
+when {A} false _ = none
+
+-- What a call gives, if it is known from elsewhere.
+abbrev pub Claimed : Type 0
+Claimed = String × List Argument × Term
+
+mod _ (book : Book) where
+  -- An evaluation whose operators get values of their types.
+  abbrev pub Goes : Term → Term → Type 0
+  Goes t v = (it : Evaluates book t v) × (all_fit it ≡ true)
+
+  pub stays : (t : Term) → Goes t t
+  stays t = (done t, refl)
+
+  pub goes : {t u v : Term} (one : Step book t u) → step_fits one ≡ true → Goes u v → Goes t v
+  goes {t} {u} {v} one good (it, fit) = (step t u v one it, rw (good, fit) refl)
+
+  pub then_ : {t u v : Term} → Goes t u → Goes u v → Goes t v
+  then_ (it, fit) next = by it fit next
+    where
+      by : {t u v : Term} (it : Evaluates book t u) → all_fit it ≡ true → Goes u v → Goes t v
+      by (done _) _ next = next
+      by (step t u w one rest) fit next =
+          let own = both _ _ fit in goes one own.0 (by rest own.1 next)
+
+  within : (C : Term → Term)
+      → ((t u : Term) (one : Step book t u) → (up : Step book (C t) (C u)) × (step_fits up ≡ step_fits one))
+      → {t v : Term} → Goes t v → Goes (C t) (C v)
+  within C each (it, fit) = by it fit
+    where
+      by : {t v : Term} (it : Evaluates book t v) → all_fit it ≡ true → Goes (C t) (C v)
+      by (done t) _ = stays (C t)
+      by (step t u v one rest) fit =
+          let own = both _ _ fit in
+          let up = each t u one in
+          goes up.0 (up.1 ∙ own.0) (by rest own.1)
+
+  pub function_goes : (q : Quantity) (x : Term) {f g : Term} → Goes f g → Goes (app q f x) (app q g x)
+  function_goes q x = within (λ f. app q f x) λ t u one. (in_function q t u x one, refl)
+
+  pub argument_goes : (q : Quantity) (f : Term) → is_value book f ≡ true → live q ≡ true
+      → {x y : Term} → Goes x y → Goes (app q f x) (app q f y)
+  argument_goes q f value is_live = within (app q f) λ t u one. (in_argument q f t u value is_live one, refl)
+
+  abbrev pub Paid : List Claimed → Type 0
+  Paid [] = Unit
+  Paid (one ∷ rest) = Goes (spine (ref one.0) one.1) one.2 × Paid rest
+
+  pub paid_apart : (a b : List Claimed) → Paid (a ++ b) → Paid a × Paid b
+  paid_apart [] b it = (tt, it)
+  paid_apart (one ∷ a) b it = let rest = paid_apart a b it.1 in ((it.0, rest.0), rest.1)
+
+  abbrev pub Found : Term → Type 0
+  Found t = (v : Term) × (owed : List Claimed) × (Paid owed → Goes t v) × (is_value book v ≡ true)
+
+  abbrev pub from_ : {t u : Term} (before : List Claimed) → (Paid before → Goes t u) → Option (Found u) → Option (Found t)
+  from_ before it none = none
+  from_ before it (some (v, owed, more, value)) =
+      some (v, before ++ owed, (λ paid. let own = paid_apart before owed paid in then_ (it own.0) (more own.1)), value)
+
+  abbrev pub after : {t u : Term} (one : Step book t u) → step_fits one ≡ true → Option (Found u) → Option (Found t)
+  after one good = from_ [] λ _. goes one good (stays _)
+
+  abbrev pub Headed : Term → Type 0
+  Headed t = (k : String) × (xs : List Argument) × (t ≡ spine (ref k) xs)
+
+  abbrev pub headed : (t : Term) (xs : List Argument) → Option (Headed (spine t xs))
+  headed (app q f x) xs = headed f ((q, x) ∷ xs)
+  headed (ref k) xs = some (k, xs, refl)
+  headed _ _ = none
+
+  abbrev pub itself : (t : Term) → Option (Found t)
+  itself t = when (is_value book t) λ value. some (t, [], (λ _. stays t), value)
+
+  mod _ (says : String → List Argument → Option Term) (next : (t : Term) → Option (Found t)) where
+    abbrev pub called : {t : Term} → Option (Headed t) → Option (Found t)
+    called none = none
+    called {t} (some (k, xs, same_)) = elim (says k xs) [
+      | some v ↦ when (is_value book v) λ value. some (v, [ (k, xs, v) ], (λ paid. subst (λ t. Goes t v) (sym same_) paid.0), value)
+      | none ↦ by (get book k) refl
+    ]
+      where
+        reached : (body : Term) → get book k ≡ some body → (o : Outcome) → walk body [] xs ≡ o → Option (Found t)
+        reached body found needs_more is = itself t
+        reached body found stuck is = none
+        reached body found (reaches r) is =
+            when (are_values book xs) λ values. when (fits k xs) λ fit.
+              subst (λ t. Option (Found t)) (sym same_)
+                (after (calls k xs body r found values is) fit (next r))
+        by : (o : Option Term) → get book k ≡ o → Option (Found t)
+        by none _ = none
+        by (some body) found = reached body found (walk body [] xs) refl
+
+    abbrev pub meets_ : (q : Quantity) (g y : Term) → cond (live q) (is_value book y) true ≡ true → Option (Found (app q g y))
+    meets_ q (lam p f) y value =
+        when (accepts p q y) λ good. after (applies p q f y value good) refl (next (substitute (bound [ y ]) f))
+    meets_ q (prj h) (tup r a b) value =
+        when (live q) λ is_live. when (is_value book (tup r a b)) λ value.
+          after (splits q r h a b is_live value) refl (next (app q (app (field r q) h a) b))
+    meets_ q (mat k h m) (lab j) value = when (live q) λ is_live. by is_live (same j k) refl
+      where
+        by : live q ≡ true → (b : Bool) → same j k ≡ b → Option (Found (app q (mat k h m) (lab j)))
+        by is_live true is = after (hits q j k h m is_live is) refl (next h)
+        by is_live false is = after (misses q j k h m is_live is) refl (next (app q m (lab j)))
+    meets_ q g y value = called (headed (app q g y) [])
+
+    abbrev pub applied : (q : Quantity) (f x : Term) → Found f → Option (Found (app q f x))
+    applied q f x (g, owed, its, value) = from_ owed (λ paid. function_goes q x (its paid)) (by q)
+      where
+        by : (q : Quantity) → Option (Found (app q g x))
+        by erased = meets_ erased g x refl
+        by once = elim (next x) [
+          | none ↦ none
+          | some (y, owed, its, good) ↦ from_ owed (λ paid. argument_goes once g value refl (its paid)) (meets_ once g y good)
+        ]
+        by many = elim (next x) [
+          | none ↦ none
+          | some (y, owed, its, good) ↦ from_ owed (λ paid. argument_goes many g value refl (its paid)) (meets_ many g y good)
+        ]
+
+  pub second_goes : (q : Quantity) (a : Term) → cond (live q) (is_value book a) true ≡ true
+      → {b c : Term} → Goes b c → Goes (tup q a b) (tup q a c)
+  second_goes q a value = within (tup q a) λ t u one. (in_second q a t u value one, refl)
+
+  pub first_goes : (q : Quantity) (b : Term) → live q ≡ true → {a c : Term} → Goes a c → Goes (tup q a b) (tup q c b)
+  first_goes q b is_live = within (λ a. tup q a b) λ t u one. (in_first q t b u is_live one, refl)
+
+  abbrev pub paired : (q : Quantity) (a b : Term) → cond (live q) (is_value book a) true ≡ true → Option (Found b) → Option (Found (tup q a b))
+  paired q a b value none = none
+  paired q a b value (some (c, owed, its, good)) = some (tup q a c, owed, (λ paid. second_goes q a value (its paid)), rw (value, good) refl)
+
+  abbrev pub bound_in : (next : (t : Term) → Option (Found t)) (q : Quantity) (v f : Term)
+      → cond (live q) (is_value book v) true ≡ true → Option (Found (lett q v f))
+  bound_in next q v f value =
+      when (accepts q q v) λ good. after (lets q v f value good) refl (next (substitute (bound [ v ]) f))
+
+  pub value_goes : (q : Quantity) (f : Term) → live q ≡ true → {v w : Term} → Goes v w → Goes (lett q v f) (lett q w f)
+  value_goes q f is_live = within (λ v. lett q v f) λ t u one. (in_let q t u f is_live one, refl)
+
+  abbrev pub find : (says : String → List Argument → Option Term) → ℕ → (t : Term) → Option (Found t)
+  find says zero _ = none
+  find says (suc n) (ref k) = called says (find says n) (headed (ref k) [])
+  find says (suc n) (ann x t) = after (unannotate x t) refl (find says n x)
+  find says (suc n) (app q f x) = elim (find says n f) [ none ↦ none | some it ↦ applied says (find says n) q f x it ]
+  find says (suc n) (tup erased a b) = paired erased a b refl (find says n b)
+  find says (suc n) (tup once a b) = elim (find says n a) [
+    | none ↦ none
+    | some (c, owed, its, good) ↦ from_ owed (λ paid. first_goes once b refl (its paid)) (paired once c b good (find says n b))
+  ]
+  find says (suc n) (tup many a b) = elim (find says n a) [
+    | none ↦ none
+    | some (c, owed, its, good) ↦ from_ owed (λ paid. first_goes many b refl (its paid)) (paired many c b good (find says n b))
+  ]
+  find says (suc n) (lett erased v f) = bound_in (find says n) erased v f refl
+  find says (suc n) (lett once v f) = elim (find says n v) [
+    | none ↦ none
+    | some (w, owed, its, good) ↦ from_ owed (λ paid. value_goes once f refl (its paid)) (bound_in (find says n) once w f good)
+  ]
+  find says (suc n) (lett many v f) = elim (find says n v) [
+    | none ↦ none
+    | some (w, owed, its, good) ↦ from_ owed (λ paid. value_goes many f refl (its paid)) (bound_in (find says n) many w f good)
+  ]
+  find says (suc n) (rwt rfl p f) = after (casts p f) refl (find says n f)
+  find says (suc n) t = itself t
+
+  abbrev pub summary : {t : Term} → Option (Found t) → Option (Term × List Claimed)
+  summary none = none
+  summary (some it) = some (it.0, it.1)
+
+  pub settled : {t : Term} (it : Option (Found t)) (v : Term) (owed : List Claimed)
+      → summary it ≡ some (v, owed) → Paid owed → Goes t v
+  settled none v owed never _ = absurd (none-ne-some _ never)
+  settled {t} (some it) v owed is paid =
+      let same_ = some-injective _ _ is in
+      subst (Goes t) (ap (λ p. p.0) same_) (it.2 (subst Paid (sym (ap (λ p. p.1) same_)) paid))

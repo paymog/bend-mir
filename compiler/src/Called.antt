@@ -1,0 +1,431 @@
+-- What Linux's nine calls do to the machine's world, when their bytes are in the array.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from Prim.Native.String use String
+from BendMir.Acts use Filled, Gives, Takes, asked, bytes_from, first_of, room_for
+use BendMir.Calls
+from BendMir.Registers use Memory, Request, closes, gets_flags, gets_time, measures, opens, reads, reads_at, writes, writes_at
+from BendMir.Array use SeesAll, array_block, extended, recorded
+from BendMir.Behaves use are_octets
+from BendMir.Buffers use filled, holds_filled
+from RattleLanguage.Target use x86_64
+from RattleMachine.History use History
+use RattleMachine.World
+from RattleMachine.World use World, fill_buffers, send_buffers, start_call
+from RattleMemory.Memory use Block
+from RattleMemory.Result use Result as Outcome, done, impossible, require, required, ◌>>=◌, ◌>>◌
+from RattleLanguage.Value use uninit
+from RattleCallTable.Abi.Sysno use Sysno
+from RattleCallTable.Linux.External.Signature use Param, Result
+from RattleDenotation.Platform use Buffer, Event, Exchange, Footprint, OpenCall, SystemCall, SystemRequest, replied, requested
+from RattleIntegers.Integer use ℤ, negsuc, pos
+from RattleLanguage.Bytes use Bytes
+from BendMir.Registers use size
+from BendMir.Buffers use few_bytes, filled_small, filled_well, read_from, reads_run, run_loads, run_stores, sends_run
+from BendMir.Array use Holds
+from RattleLanguage.Bytes use range
+use RattleMachine.History
+from std.Logic use inl, inr, ◌⊎◌
+from BendMir.Buffers use are_bytes, as_bytes, as_long, given_bytes
+from RattleDenotation.Operations use await_reply
+from RattleLanguage.Bytes use overwrite
+from RattleLanguage.Layout.Scalars use is_byte
+from RattleLanguage.Options use all
+from RattleLanguage.Target use signed_word
+from RattleLanguage.Value use fits
+from RattleMachine.History use record_access
+from RattleMachine.World use perform
+from native.List use drop
+from RattleLanguage.Syntax use u32, u64
+from RattleLanguage.Value use Pointer, Value, int, ptr
+from RattleLinux.Proofs use call_table
+from RattleLinux.SystemCalls use by_row, linux_calls
+from RattleMemory.Memory use pointer_into
+use native.Bool
+from native.Bool use eqb, leb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub name_of : Request → String
+name_of writes = "write"
+name_of gets_time = "clock_gettime"
+name_of opens = "openat"
+name_of reads = "read"
+name_of reads_at = "pread64"
+name_of writes_at = "pwrite64"
+name_of measures = "fstat"
+name_of gets_flags = "fcntl_getfl"
+name_of closes = "close"
+
+abbrev pub row_at : Request → SystemCall
+row_at writes = by_row ("write", Sysno.write) Result.wide [ Param.int, Param.inCounted 2, Param.long ]
+row_at gets_time = by_row ("clock_gettime", Sysno.clock_gettime) Result.zero [ Param.flags 7, Param.outStruct 16 ]
+row_at opens = by_row ("openat", Sysno.openat) Result.small [ Param.int, Param.cString, Param.int, Param.int ]
+row_at reads = by_row ("read", Sysno.read) Result.wide [ Param.int, Param.outReceived 2, Param.long ]
+row_at reads_at = by_row ("pread64", Sysno.pread64) Result.wide [ Param.int, Param.outReceived 2, Param.long, Param.long ]
+row_at writes_at = by_row ("pwrite64", Sysno.pwrite64) Result.wide [ Param.int, Param.inCounted 2, Param.long, Param.long ]
+row_at measures = by_row ("fstat", Sysno.fstat) Result.zero [ Param.int, Param.outStruct 144 ]
+row_at gets_flags = by_row ("fcntl_getfl", Sysno.fcntl) Result.unsigned [ Param.int, Param.const 3 ]
+row_at closes = by_row ("close", Sysno.close) Result.zero [ Param.int ]
+
+pub found : (q : Request) → linux_calls (name_of q) ≡ some (row_at q)
+unfolding call_table
+found writes = refl
+found gets_time = refl
+found opens = refl
+found reads = refl
+found reads_at = refl
+found writes_at = refl
+found measures = refl
+found gets_flags = refl
+found closes = refl
+
+-- ---- What the calls take
+
+abbrev pub operands : Request → (a b c n : ℕ) → Pointer → List Value
+operands writes a b c n p = [ int u32 (pos a), ptr p, int u64 (pos n) ]
+operands gets_time a b c n p = [ int u32 (pos a), ptr p ]
+operands opens a b c n p = [ int u32 (pos 4294967196), ptr p, int u32 (pos a), int u32 (pos b), int u64 (pos n) ]
+operands reads a b c n p = [ int u32 (pos a), ptr p, int u64 (pos n) ]
+operands reads_at a b c n p = [ int u32 (pos a), ptr p, int u64 (pos n), int u64 (pos c) ]
+operands writes_at a b c n p = [ int u32 (pos a), ptr p, int u64 (pos n), int u64 (pos c) ]
+operands measures a b c n p = [ int u32 (pos a), ptr p ]
+operands gets_flags a b c n p = [ int u32 (pos a), int u32 (pos 3) ]
+operands closes a b c n p = [ int u32 (pos a) ]
+
+abbrev pub is_sent : Request → Bool
+is_sent writes = true
+is_sent opens = true
+is_sent writes_at = true
+is_sent _ = false
+
+abbrev pub is_given : Request → Bool
+is_given gets_time = true
+is_given reads = true
+is_given reads_at = true
+is_given measures = true
+is_given _ = false
+
+abbrev pub sends : Request → (n : ℕ) → Pointer → List Buffer
+sends q n p = cond (is_sent q) [ record { start = p; size = n } ] []
+
+abbrev pub fills : Request → (n : ℕ) → Pointer → List Buffer
+fills q n p = cond (is_given q) [ record { start = p; size = room_for q n } ] []
+
+one_each : (n : ℕ) → n * 1 ≡ n
+one_each n = omega
+
+some_ : (n : ℕ) → 0 < n → ltb 0 n ≡ true
+some_ n it = (native.Bool.ltb-eq-true_iff 0 n).1 it
+
+pub takes_it : (capacity : ℕ) (q : Request) (a b c at n : ℕ) (sent : List ℕ) (header list : Bytes) (p : Pointer)
+    → Takes capacity q a b at n sent
+    → (row_at q).footprint header list (operands q a b c n p)
+      ≡ some (record { arguments = (asked q a b c n sent).arguments; sent = sends q n p; filled = fills q n p })
+takes_it capacity writes a b c at n sent header list p it = rw (one_each n, some_ n it.0) refl
+takes_it capacity gets_time zero b c at n sent header list p it = refl
+takes_it capacity gets_time (suc zero) b c at n sent header list p it = refl
+takes_it capacity gets_time (suc (suc a)) b c at n sent header list p it = absurd (omega only (it.0))
+takes_it capacity opens a b c at n sent header list p it = rw (one_each n, some_ n it.0, it.2) refl
+takes_it capacity reads a b c at n sent header list p it = rw (one_each n, some_ n it.0) refl
+takes_it capacity reads_at a b c at n sent header list p it = rw (one_each n, some_ n it.0) refl
+takes_it capacity writes_at a b c at n sent header list p it = rw (one_each n, some_ n it.0) refl
+takes_it capacity measures a b c at n sent header list p it = refl
+takes_it capacity gets_flags a b c at n sent header list p it = refl
+takes_it capacity closes a b c at n sent header list p it = refl
+
+pub accepts_it : (capacity : ℕ) (q : Request) (a b c at n : ℕ) (sent : List ℕ)
+    → Takes capacity q a b at n sent
+    → (row_at q).accepts (asked q a b c n sent).sent ≡ true
+accepts_it capacity writes a b c at n sent it = refl
+accepts_it capacity gets_time a b c at n sent it = refl
+accepts_it capacity opens a b c at n sent it = rw it.3 refl
+accepts_it capacity reads a b c at n sent it = refl
+accepts_it capacity reads_at a b c at n sent it = refl
+accepts_it capacity writes_at a b c at n sent it = refl
+accepts_it capacity measures a b c at n sent it = refl
+accepts_it capacity gets_flags a b c at n sent it = refl
+accepts_it capacity closes a b c at n sent it = refl
+
+counted : (k l n : ℕ) (b : Bool) → (leb (k * 1) l && b) ≡ true → l ≤ n → k ≤ n
+counted k l n b it short =
+    let less = (native.Bool.leb-eq-true_iff (k * 1) l).0 (BendMir.Calls.both (leb (k * 1) l) b it).0 in
+    omega only (less, short)
+
+structured : (k room l : ℕ) → (ltb k 1 && (leb room l && true)) ≡ true → l ≤ room → (k ≡ 0) × (l ≡ room)
+structured k room l it short =
+    let parts = BendMir.Calls.both (ltb k 1) (leb room l && true) it in
+    let none_ = (native.Bool.ltb-eq-true_iff k 1).0 parts.0 in
+    let less = (native.Bool.leb-eq-true_iff room l).0 (BendMir.Calls.both (leb room l) true parts.1).0 in
+    (omega only none_, omega only (less, short))
+
+-- What Rattle's Linux may reply.
+pub allowed_it : (q : Request) (a b c n : ℕ) (sent : List ℕ) (trace : List Event) (received : List (List ℕ)) (result : ℤ)
+    → length sent ≡ n
+    → length (first_of received) ≤ room_for q n
+    → (row_at q).allows trace (record { request = asked q a b c n sent; received = received; result = result }) ≡ true
+    → Gives q n received result
+allowed_it writes a b c n sent trace received (pos k) long short it = counted k (length sent) n true it (omega only long)
+allowed_it gets_time a b c n sent trace received (pos k) long short it = structured k 16 (length (first_of received)) it short
+allowed_it opens a b c n sent trace received (pos k) long short it =
+    let less = (native.Bool.ltb-eq-true_iff k 2147483648).0 (BendMir.Calls.both (ltb k 2147483648) true it).0 in omega only less
+allowed_it reads a b c n sent trace received (pos k) long short it =
+    let less = counted k (length (first_of received)) n true it short in
+    (less, counted k (length (first_of received)) (length (first_of received)) true it (omega))
+allowed_it reads_at a b c n sent trace received (pos k) long short it =
+    let less = counted k (length (first_of received)) n true it short in
+    (less, counted k (length (first_of received)) (length (first_of received)) true it (omega))
+allowed_it writes_at a b c n sent trace received (pos k) long short it = counted k (length sent) n true it (omega only long)
+allowed_it measures a b c n sent trace received (pos k) long short it = structured k 144 (length (first_of received)) it short
+allowed_it gets_flags a b c n sent trace received (pos k) long short it =
+    let less = (native.Bool.ltb-eq-true_iff k 4294967296).0 (BendMir.Calls.both (ltb k 4294967296) true it).0 in omega only less
+allowed_it closes a b c n sent trace received (pos k) long short it =
+    let less = (native.Bool.ltb-eq-true_iff k 1).0 (BendMir.Calls.both (ltb k 1) true it).0 in omega only less
+allowed_it writes a b c n sent trace received (negsuc m) long short it = (native.Bool.ltb-eq-true_iff m 4095).0 it
+allowed_it gets_time a b c n sent trace received (negsuc m) long short it = (native.Bool.ltb-eq-true_iff m 4095).0 it
+allowed_it opens a b c n sent trace received (negsuc m) long short it = (native.Bool.ltb-eq-true_iff m 4095).0 it
+allowed_it reads a b c n sent trace received (negsuc m) long short it = (native.Bool.ltb-eq-true_iff m 4095).0 it
+allowed_it reads_at a b c n sent trace received (negsuc m) long short it = (native.Bool.ltb-eq-true_iff m 4095).0 it
+allowed_it writes_at a b c n sent trace received (negsuc m) long short it = (native.Bool.ltb-eq-true_iff m 4095).0 it
+allowed_it measures a b c n sent trace received (negsuc m) long short it = (native.Bool.ltb-eq-true_iff m 4095).0 it
+allowed_it gets_flags a b c n sent trace received (negsuc m) long short it = (native.Bool.ltb-eq-true_iff m 4095).0 it
+allowed_it closes a b c n sent trace received (negsuc m) long short it = (native.Bool.ltb-eq-true_iff m 4095).0 it
+
+-- ---- A call starts
+
+abbrev pub Sleepers : Type 0
+Sleepers = List RattleMachine.World.Sleeper
+
+abbrev pub the_world : (capacity start : ℕ) (statics : List Block) (contents : Bytes) → History → Sleepers → List Event → World
+the_world capacity start statics contents history sleepers trace = record {
+  memory = statics ++ [ array_block capacity start contents ];
+  history = history;
+  sleepers = sleepers;
+  trace = trace;
+}
+
+abbrev pub open_call : Request → (a b c n : ℕ) → List ℕ → Pointer → OpenCall
+open_call q a b c n sent p = record { row = row_at q; request = asked q a b c n sent; filled = fills q n p }
+
+abbrev with_footprint : (q : Request) (junk : ℕ → ℕ) (world : World) → Option Footprint → Outcome (OpenCall × World)
+with_footprint q junk world found = do
+  footprint ← required found
+  sent ← send_buffers x86_64 0 junk footprint.sent world
+  require ((row_at q).accepts sent.0)
+  let it : SystemRequest = record { name = name_of q; arguments = footprint.arguments; sent = sent.0 }
+  done (record { row = row_at q; request = it; filled = footprint.filled },
+      record sent.1 { trace = world.trace ++ [ requested 0 it ] })
+
+only_footprint : (q : Request) (a b c n : ℕ) (p : Pointer) (junk : ℕ → ℕ) (world : World)
+    → start_call x86_64 0 (some (row_at q)) (name_of q) (operands q a b c n p) junk world
+      ≡ with_footprint q junk world ((row_at q).footprint (λ _. uninit) (λ _. uninit) (operands q a b c n p))
+only_footprint writes a b c n p junk world = refl
+only_footprint gets_time a b c n p junk world = refl
+only_footprint opens a b c n p junk world = refl
+only_footprint reads a b c n p junk world = refl
+only_footprint reads_at a b c n p junk world = refl
+only_footprint writes_at a b c n p junk world = refl
+only_footprint measures a b c n p junk world = refl
+only_footprint gets_flags a b c n p junk world = refl
+only_footprint closes a b c n p junk world = refl
+
+more_than_none : {A : Type 0} (rest : List A) → eqb (suc (length rest)) 0 ≡ false
+more_than_none rest = (native.Bool.eqb-eq-false_iff (suc (length rest)) 0).1 (omega)
+
+mod _ (capacity start : ℕ) (statics : List Block) (sleepers : Sleepers) where
+  abbrev pub place : ℕ → Pointer
+  place at = pointer_into (length statics) (start + at)
+
+  sent_run : (at n : ℕ) (contents : Bytes) (m : Memory) (history : History) (junk : ℕ → ℕ) (trace : List Event)
+      → 0 < n → at + n ≤ 8 * capacity
+      → Holds capacity start contents m
+      → SeesAll history
+      → (h : History) × SeesAll h
+        × (send_buffers x86_64 0 junk [ record { start = place at; size = n } ] (the_world capacity start statics contents history sleepers trace)
+          ≡ done ([ bytes_from m at n ], the_world capacity start statics contents h sleepers trace))
+  sent_run at n contents m history junk trace some_ small holds sees =
+      let new : RattleMachine.History.Access = record {
+        location = record { block = length statics; addresses = range (start + at) n };
+        writes = false;
+        is_atomic = false;
+      } in
+      let it = recorded new history sees in
+      (extended new history, it.1,
+        rw (run_loads capacity start at n contents statics some_ small, it.0,
+          sends_run n at (read_from start at n contents) m (λ i. junk (start + at + i)) (reads_run capacity start at n contents m holds small))
+          refl)
+
+  pub begins : (q : Request) (a b c at n : ℕ) (contents : Bytes) (m : Memory) (history : History) (junk : ℕ → ℕ) (trace : List Event)
+      → Takes capacity q a b at n (bytes_from m at n)
+      → Holds capacity start contents m
+      → SeesAll history
+      → (h : History) × SeesAll h
+        × (start_call x86_64 0 (some (row_at q)) (name_of q) (operands q a b c n (place at)) junk (the_world capacity start statics contents history sleepers trace)
+          ≡ done (open_call q a b c n (bytes_from m at n) (place at),
+            the_world capacity start statics contents h sleepers (trace ++ [ requested 0 (asked q a b c n (bytes_from m at n)) ])))
+  begins q a b c at n contents m history junk trace takes holds sees = by q takes
+    where
+      w : World
+      w = the_world capacity start statics contents history sleepers trace
+      sent : List ℕ
+      sent = bytes_from m at n
+      first : (q : Request) → Takes capacity q a b at n sent
+          → start_call x86_64 0 (some (row_at q)) (name_of q) (operands q a b c n (place at)) junk w
+            ≡ with_footprint q junk w (some (record { arguments = (asked q a b c n sent).arguments; sent = sends q n (place at); filled = fills q n (place at) }))
+      first q takes = only_footprint q a b c n (place at) junk w ∙ ap (with_footprint q junk w) (takes_it capacity q a b c at n sent _ _ (place at) takes)
+      Goal : Request → Type 0
+      Goal q = (h : History) × SeesAll h
+        × (start_call x86_64 0 (some (row_at q)) (name_of q) (operands q a b c n (place at)) junk w
+          ≡ done (open_call q a b c n sent (place at), the_world capacity start statics contents h sleepers (trace ++ [ requested 0 (asked q a b c n sent) ])))
+      by : (q : Request) → Takes capacity q a b at n sent → Goal q
+      by writes takes =
+          let it = sent_run at n contents m history junk trace takes.0 takes.1 holds sees in
+          (it.0, it.1, first writes takes ∙ rw it.2 refl)
+      by opens takes =
+          let it = sent_run at n contents m history junk trace takes.0 takes.1 holds sees in
+          (it.0, it.1, first opens takes ∙ rw (it.2, takes.3) refl)
+      by writes_at takes =
+          let it = sent_run at n contents m history junk trace takes.0 takes.1 holds sees in
+          (it.0, it.1, first writes_at takes ∙ rw it.2 refl)
+      by gets_time takes = (history, sees, first gets_time takes)
+      by reads takes = (history, sees, first reads takes)
+      by reads_at takes = (history, sees, first reads_at takes)
+      by measures takes = (history, sees, first measures takes)
+      by gets_flags takes = (history, sees, first gets_flags takes)
+      by closes takes = (history, sees, first closes takes)
+
+  -- ---- Linux replies
+
+  abbrev Filling : (at room : ℕ) (m : Memory) (received : List (List ℕ)) (trace : List Event) → Outcome World → Type 0
+  Filling at room m received trace outcome =
+      (contents : Bytes) × (m' : Memory) × (h : History)
+      × SeesAll h
+      × Holds capacity start contents m'
+      × Filled m m' at room (first_of received)
+      × ((i : ℕ) → (m' i ≡ m i) ⊎ (m' i < size))
+      × (are_octets (first_of received) ≡ true)
+      × (length (first_of received) ≤ room)
+      × (outcome ≡ done (the_world capacity start statics contents h sleepers trace))
+
+  fills_none : (at : ℕ) (contents : Bytes) (m : Memory) (history : History) (received : List (List ℕ)) (trace : List Event)
+      → Holds capacity start contents m → SeesAll history
+      → (fill_buffers x86_64 0 [] received (the_world capacity start statics contents history sleepers trace) ≡ impossible)
+        ⊎ Filling at 0 m received trace (fill_buffers x86_64 0 [] received (the_world capacity start statics contents history sleepers trace))
+  fills_none at contents m history [] trace holds sees =
+      inr (contents, m, history, sees, holds, (λ _ _. refl, λ j less. absurd (omega only less)), λ _. inl refl, refl, omega, refl)
+  fills_none at contents m history (_ ∷ rest) trace holds sees = inl (rw (more_than_none rest) refl)
+
+  fills_run : (at room : ℕ) (contents : Bytes) (m : Memory) (history : History) (received : List (List ℕ)) (trace : List Event)
+      → 0 < room → at + room ≤ 8 * capacity
+      → Holds capacity start contents m → SeesAll history
+      → (fill_buffers x86_64 0 [ record { start = place at; size = room } ] received (the_world capacity start statics contents history sleepers trace) ≡ impossible)
+        ⊎ Filling at room m received trace
+          (fill_buffers x86_64 0 [ record { start = place at; size = room } ] received (the_world capacity start statics contents history sleepers trace))
+  fills_run at room contents m history received trace some_ small holds sees = checked (fitting && octets) refl
+    where
+      bytes : List ℕ
+      bytes = first_of received
+      fitting : Bool
+      fitting = leb (length (as_bytes bytes)) room
+      octets : Bool
+      octets = all is_byte (as_bytes bytes)
+      outcome : Outcome World
+      outcome = fill_buffers x86_64 0 [ record { start = place at; size = room } ] received (the_world capacity start statics contents history sleepers trace)
+      Goal : Type 0
+      Goal = (outcome ≡ impossible) ⊎ Filling at room m received trace outcome
+      changed : Bytes
+      changed = overwrite (range (start + at) room) (given_bytes start at room bytes contents) contents
+      new : RattleMachine.History.Access
+      new = record {
+        location = record { block = length statics; addresses = range (start + at) room };
+        writes = true;
+        is_atomic = false;
+      }
+      it : (record_access 0 new history ≡ done (extended new history)) × SeesAll (extended new history)
+      it = recorded new history sees
+      ended : (fitting && octets) ≡ true → (c : Bool) → eqb (length (drop 1 received)) 0 ≡ c → Goal
+      ended is false end =
+          inl (rw (is, run_loads capacity start at room contents statics some_ small,
+            run_stores capacity start at room contents (given_bytes start at room bytes contents) statics some_ small, it.0, end) refl)
+      ended is true end =
+          let parts = BendMir.Calls.both fitting octets is in
+          let few = few_bytes bytes (sym (are_bytes bytes) ∙ parts.1) in
+          let fits_ = (native.Bool.leb-eq-true_iff (length (as_bytes bytes)) room).0 parts.0 in
+          let long = as_long bytes in
+          let short : length bytes ≤ room = omega only (fits_, long) in
+          inr (changed, filled m at room bytes, extended new history, it.1,
+            holds_filled capacity start at room contents m bytes holds small few short,
+            filled_well m at room bytes some_ few short,
+            filled_small m at room bytes few,
+            sym (are_bytes bytes) ∙ parts.1,
+            short,
+            rw (is, run_loads capacity start at room contents statics some_ small,
+              run_stores capacity start at room contents (given_bytes start at room bytes contents) statics some_ small, it.0, end) refl)
+      checked : (b : Bool) → (fitting && octets) ≡ b → Goal
+      checked false is = inl (rw is refl)
+      checked true is = ended is (eqb (length (drop 1 received)) 0) refl
+
+  fills_it : (q : Request) (a b at n : ℕ) (sent : List ℕ) (contents : Bytes) (m : Memory) (history : History) (received : List (List ℕ)) (trace : List Event)
+      → Takes capacity q a b at n sent
+      → Holds capacity start contents m → SeesAll history
+      → (fill_buffers x86_64 0 (fills q n (place at)) received (the_world capacity start statics contents history sleepers trace) ≡ impossible)
+        ⊎ Filling at (room_for q n) m received trace
+          (fill_buffers x86_64 0 (fills q n (place at)) received (the_world capacity start statics contents history sleepers trace))
+  fills_it writes a b at n sent contents m history received trace takes = fills_none at contents m history received trace
+  fills_it gets_time a b at n sent contents m history received trace takes = fills_run at 16 contents m history received trace (omega) takes.1
+  fills_it opens a b at n sent contents m history received trace takes = fills_none at contents m history received trace
+  fills_it reads a b at n sent contents m history received trace takes = fills_run at n contents m history received trace takes.0 takes.1
+  fills_it reads_at a b at n sent contents m history received trace takes = fills_run at n contents m history received trace takes.0 takes.1
+  fills_it writes_at a b at n sent contents m history received trace takes = fills_none at contents m history received trace
+  fills_it measures a b at n sent contents m history received trace takes = fills_run at 144 contents m history received trace (omega) takes
+  fills_it gets_flags a b at n sent contents m history received trace takes = fills_none at contents m history received trace
+  fills_it closes a b at n sent contents m history received trace takes = fills_none at contents m history received trace
+
+  abbrev pub Answered : (q : Request) (a b c at n : ℕ) (sent : List ℕ) (m : Memory) (received : List (List ℕ)) (result : ℤ) (trace : List Event)
+      → Outcome (ℤ × World) → Type 0
+  Answered q a b c at n sent m received result trace outcome =
+      (contents : Bytes) × (m' : Memory) × (h : History)
+      × SeesAll h
+      × Holds capacity start contents m'
+      × Filled m m' at (room_for q n) (first_of received)
+      × ((i : ℕ) → (m' i ≡ m i) ⊎ (m' i < size))
+      × (are_octets (first_of received) ≡ true)
+      × Gives q n received result
+      × (fits (signed_word x86_64) result ≡ true)
+      × (outcome ≡ done (result, the_world capacity start statics contents h sleepers
+          (trace ++ [ replied 0 (record { request = asked q a b c n sent; received = received; result = result }) ])))
+
+  pub answers : (q : Request) (a b c at n : ℕ) (sent : List ℕ) (contents : Bytes) (m : Memory) (history : History) (received : List (List ℕ)) (result : ℤ) (trace : List Event)
+      → Takes capacity q a b at n sent
+      → length sent ≡ n
+      → Holds capacity start contents m → SeesAll history
+      → let outcome = perform x86_64 0 (await_reply (open_call q a b c n sent (place at))) (received, result) (the_world capacity start statics contents history sleepers trace) in
+        (outcome ≡ impossible) ⊎ Answered q a b c at n sent m received result trace outcome
+  answers q a b c at n sent contents m history received result trace takes long holds sees =
+      elim (fills_it q a b at n sent contents m history received trace takes holds sees) [
+        | inl never ↦ inl (rw never refl)
+        | inr f ↦ allowed f (fits_ && allows_) refl
+      ]
+    where
+      it : Exchange
+      it = record { request = asked q a b c n sent; received = received; result = result }
+      w : World
+      w = the_world capacity start statics contents history sleepers trace
+      fits_ : Bool
+      fits_ = fits (signed_word x86_64) result
+      allows_ : Bool
+      allows_ = (row_at q).allows trace it
+      outcome : Outcome (ℤ × World)
+      outcome = perform x86_64 0 (await_reply (open_call q a b c n sent (place at))) (received, result) w
+      allowed : Filling at (room_for q n) m received trace (fill_buffers x86_64 0 (fills q n (place at)) received w)
+          → (ok : Bool) → (fits_ && allows_) ≡ ok
+          → (outcome ≡ impossible) ⊎ Answered q a b c at n sent m received result trace outcome
+      allowed (contents', m', h, sees', holds', filled_, small_, octets, short, is) false not_ = inl (rw (is, not_) refl)
+      allowed (contents', m', h, sees', holds', filled_, small_, octets, short, is) true yes_ =
+          inr (contents', m', h, sees', holds', filled_, small_, octets,
+            allowed_it q a b c n sent trace received result long short (BendMir.Calls.both fits_ allows_ yes_).1,
+            (BendMir.Calls.both fits_ allows_ yes_).0,
+            rw (is, yes_) refl)

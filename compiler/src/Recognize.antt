@@ -1,19 +1,20 @@
--- Which terms are `U32` values.
+-- Which terms are values of `U32` and of `Nat`.
 
-from Prim.Native.Nat use ℕ, ◌%◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌<◌
 from Prim.Native.String use String
 from BendMir.Bend use
     Term, all, ann, app, efq, enu, eql, erased, lab, lam, lett, many, mat, min, once, prj, ref, rfl, rwt,
     same, sig, tup, typ, var
-from BendMir.Bits use bits, worth
+from BendMir.Bits use bits, worth, worth_of_bits
 from BendMir.Calls use both
 from BendMir.Numbers use u32_term
+from BendMir.Operators use Shape, a_nat, a_u32, in_range, same_is
+from BendMir.Results use term_of
 from BendMir.Registers use modulus
-from BendMir.Words use bit, word_of
-from native-text.TextEquality use path_by_compare
+from BendMir.Words use bit, width, word_of
 from std.Bool use Bool, false, false≢true, true, ◌&&◌
 from std.List use List, [], ◌∷◌
-from std.Path use ap, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 abbrev is_label : String → Term → Bool
 is_label k (lab j) = same j k
@@ -31,6 +32,10 @@ is_word [] = is_pair (is_label "WNil") (is_label "()")
 is_word (b ∷ rest) =
     is_pair (is_label "WCon") (is_pair (is_bit b) (is_pair (is_word rest) (is_label "()")))
 
+abbrev is_width : ℕ → Term → Bool
+is_width zero = is_pair (is_label "Zero") (is_label "()")
+is_width (suc n) = is_pair (is_label "Succ") (is_pair (is_width n) (is_label "()"))
+
 abbrev is_u32 : ℕ → Term → Bool
 is_u32 n = is_pair (is_label "U32") (is_pair (is_word (bits n)) (is_label "()"))
 
@@ -39,15 +44,23 @@ abbrev bits_of : Term → List Bool
 bits_of (tup _ _ (tup _ (tup _ (lab k) _) (tup _ rest _))) = same k "True" ∷ bits_of rest
 bits_of _ = []
 
-abbrev pub number_of : Term → ℕ
+abbrev size_of : Term → ℕ
+size_of (tup _ _ (tup _ t _)) = suc (size_of t)
+size_of _ = 0
+
+abbrev number_of : Term → ℕ
 number_of (tup _ _ (tup _ w _)) = worth (bits_of w) % modulus
 number_of _ = 0
 
-abbrev pub is_number : Term → Bool
-is_number t = is_u32 (number_of t % modulus) t
+-- The number of a term that looks like a value of this shape.
+abbrev pub amount : Shape → Term → ℕ
+amount a_u32 t = number_of t % modulus
+amount a_nat t = size_of t
 
-pub same_is : (s t : String) → same s t ≡ true → s ≡ t
-same_is s t is = path_by_compare s t (grind only is)
+-- Whether a term is a value of this shape.
+abbrev pub is_shape : Shape → Term → Bool
+is_shape a_u32 t = is_u32 (amount a_u32 t) t
+is_shape a_nat t = is_width (amount a_nat t) t
 
 label_is : (k : String) (t : Term) → is_label k t ≡ true → t ≡ lab k
 label_is c (var i) is = absurd (false≢true is)
@@ -109,7 +122,30 @@ word_is (b ∷ rest) =
     pair_is _ _ _ _ (label_is _)
       (pair_is _ _ _ _ (bit_is b) (pair_is _ _ _ _ (word_is rest) (label_is _)))
 
--- A term that looks like a `U32` value is one.
-pub number_is : (t : Term) → is_number t ≡ true → t ≡ u32_term (number_of t % modulus)
-number_is t =
-    pair_is _ _ _ _ (label_is _) (pair_is _ _ _ _ (word_is (bits (number_of t % modulus))) (label_is _)) t
+width_is : (n : ℕ) (t : Term) → is_width n t ≡ true → t ≡ width n
+width_is zero = pair_is _ _ _ _ (label_is _) (label_is _)
+width_is (suc n) = pair_is _ _ _ _ (label_is _) (pair_is _ _ _ _ (width_is n) (label_is _))
+
+-- A term that looks like a value is one.
+pub shape_is : (s : Shape) (t : Term) → is_shape s t ≡ true → (t ≡ term_of s (amount s t)) × in_range s (amount s t)
+shape_is a_u32 t is =
+    (pair_is _ _ _ _ (label_is _) (pair_is _ _ _ _ (word_is (bits (amount a_u32 t))) (label_is _)) t is, omega)
+shape_is a_nat t is = (width_is (amount a_nat t) t is, tt)
+
+reads_back : (xs : List Bool) → bits_of (word_of xs) ≡ xs
+reads_back [] = refl
+reads_back (true ∷ xs) = ap (λ rest. true ∷ rest) (reads_back xs)
+reads_back (false ∷ xs) = ap (λ rest. false ∷ rest) (reads_back xs)
+
+is_itself : (xs : List Bool) → is_word xs (word_of xs) ≡ true
+is_itself [] = refl
+is_itself (true ∷ xs) = rw (is_itself xs) refl
+is_itself (false ∷ xs) = rw (is_itself xs) refl
+
+-- Every number of a `U32` has the shape that the operators ask for.
+pub u32_has_shape : (n : ℕ) → n < modulus → is_shape a_u32 (u32_term n) ≡ true
+u32_has_shape n small =
+    let back : worth (bits_of (word_of (bits n))) % modulus % modulus ≡ n =
+      ap (λ xs. worth xs % modulus % modulus) (reads_back (bits n))
+        ∙ ap (λ m. m % modulus % modulus) (worth_of_bits 32 n small) ∙ omega only small in
+    subst (λ m. is_u32 m (u32_term n) ≡ true) (sym back) (rw (is_itself (bits n)) refl)

@@ -1,36 +1,48 @@
--- A program whose `main` works on one array ends well, whatever address the array gets.
+-- A program whose `main` works on one array and asks Linux keeps its claim, whatever address the array gets.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌
-from BendMir.Array use
-    Holds, Placed, SeesAll, array_block, array_loads, array_stores, bytes_of, extended, limit,
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from BendMir.Acts use Filled, Gives, Takes, asked, byte_of, bytes_from, first_of, marks, room_for
+from BendMir.Array use Holds, Placed, SeesAll, array_block, array_loads, array_stores, bytes_of, extended, limit,
     recorded, stored
+from BendMir.Behaves use are_octets, calls_return, is_interrupted
+from BendMir.Buffers use holds_byte, run_loads
+from BendMir.Called use answers, begins, found, name_of, open_call, operands, row_at, the_world
 from BendMir.Calls use both as split_and
-from BendMir.Registers use change
-from BendMir.Runs use AreStatic, IfDone, ends_with, is_static, starts_static
+from BendMir.Registers use Request, change, size
+from BendMir.Runs use AreStatic, IfDone, is_static, starts_static
 from RattleContracts.Link use Loads, may_start
-from RattleDenotation.Operations use abort, for_frame, on_memory, plain, reserve
-from RattleDenotation.Platform use Event, calls_in, map_refused
+from RattleDenotation.Operations use
+    Request as Asked, RequestAnswer, abort, await_reply, for_frame, on_memory, on_world, plain, reserve, system_call
+from RattleDenotation.Platform use Event, OpenCall, calls_in, map_refused, replied, requested
 from RattleDenotation.Program use Program, enter
-from RattleGuarantees.Guarantee use
-    Assumptions, IsCorrect, MayEndAs, main_call, may_block, usual_assumptions
-from RattleIntegers.Integer use pos
-from RattleLanguage.Bytes use Bytes, digits, overwrite, range
-from RattleLanguage.MemoryOp use load, map_pages, store
+from RattleGuarantees.Calls use calls_of, count
+from RattleGuarantees.Guarantee use Assumptions, Claim, IsCorrect, MayEndAs, calls_at, main_call, may_block
+from RattleIntegers.Integer use ℤ, pos
+from RattleLanguage.Bytes use Bytes, digits, in_range, overwrite, range
+from RattleLanguage.MemoryOp use find_static, load, map_pages, store
 from RattleLanguage.Options use all, any, bind
-from RattleLanguage.Syntax use heap_overflow, u8
-from RattleLanguage.Target use Target, x86_64
-from RattleLanguage.Value use Byte, Pointer, Value, byte, no_provenance
+from RattleLanguage.Syntax use StaticId, heap_overflow, i64, u8
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Value use Byte, Pointer, Value, byte, no_provenance, fits, uninit
+from RattleLinux.SystemCalls use linux_calls
 from RattleMachine.Fairness use HasTurn, IsFair, NeverHalts, Run, is_runnable, mover
 from RattleMachine.History use Access, empty_history
 from RattleMachine.Machine use
-    Outcome, Starts, State, Step, StepBy, Steps, aborted, cleans_up, exhausts, first_step, halted,
-    halts, moves, no_steps, pauses, performs, running, schedules, start, trace_of, violates,
+    Outcome, Starts, State, Step, StepBy, Steps, aborted, calls_platform, cleans_up, exhausts, first_step, halted,
+    halts, misuses_platform, moves, no_steps, pauses, performs, running, runs_out, schedules, start, trace_of, violates,
     wakes_up
 from RattleMachine.Statics use initial_memory
 from RattleMachine.Thread use Caller, Computation, Thread, at_node, calls, chooses, reserves, returns
-from RattleMachine.World use Sleeper, World, perform
-from RattleMemory.Memory use Block, pages, pointer_into
+from RattleMachine.World use RequestChoice, Sleeper, World, perform, start_call
+from RattleMemory.Memory use Block, find_block, holds_static, pages, pointer_into
 use RattleMemory.Memory
+use BendMir.Buffers
+use Prim.Native.String
+use RattleDenotation.Operations
+use RattleDenotation.Platform
+use RattleMachine.History
+use RattleMachine.Machine
+use RattleMachine.Statics
 from RattleMemory.Result use Result, done, impossible, undefined
 from RattleMemory.ThreadLocals use cleanup
 from RattleTrees.Node use Choice, choose, fin, op, ret
@@ -39,11 +51,11 @@ from RattleTrees.Tree use node, pure, root
 use native.Bool
 from native.Bool use eqb, ltb
 from native.List use get_elem?, length
-from std.Bool use Bool, false, false≢true, true, ◌&&◌
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, none-ne-some, some, some-injective
-from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, fun_ext, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
 abbrev pub Words : Type 0
 Words = ℕ → ℕ
@@ -52,152 +64,294 @@ Words = ℕ → ℕ
 abbrev pub Stage : Type 0
 Stage = Option (ℕ × Words)
 
-mod _ (capacity : ℕ) (last : Value) where
-  mod _ (id : ℕ) where
-    pub data Fine : Stage → Computation → Type 0 where
-      ends : (s : Stage) → Fine s (pure last)
-      overflows : (s : Stage) (next : ⊥ → Computation)
-          → Fine s (node (op (inl (abort heap_overflow)) next))
-      silent : (s : Stage) (next : Choice (fin 0) → Computation)
-          → ((choice : Choice (fin 0)) → Fine s (next choice))
-          → Fine s (node (choose (fin 0) next))
-      room : (s : Stage) (next : Unit {0} → Computation)
-          → Fine s (next tt)
-          → Fine s (node (op (inl (reserve for_frame)) next))
-      maps : (next : Option Pointer → Computation)
-          → Fine none (next none)
+abbrev pub one_byte : ℕ → Bytes
+one_byte n = overwrite (range 0 1) (λ _. byte n no_provenance) λ _. uninit
+
+-- What the process did, after this call and its reply.
+abbrev pub after_call : List Event → Request → (a b c at n : ℕ) → Words → List (List ℕ) → ℤ → List Event
+after_call h q a b c at n m received result =
+    let it = asked q a b c n (bytes_from m at n) in
+    h ++ [ requested 0 it, replied 0 (record { request = it; received = received; result = result }) ]
+
+mod _ (capacity : ℕ) (Whole : ℕ → List Event → Type 0) (most : ℕ) where
+  abbrev pub Open : List Event → Type 0
+  Open h = (status : ℕ) × (later : List Event) × Whole status (h ++ later)
+
+  mod _ (statics : List Block) where
+    pub data Fine : Stage → List Event → Computation → Type 0 where
+      ends : (s : Stage) (h : List Event) (status : ℕ) → status < 256 → Whole status h
+          → Fine s h (pure (Value.int u8 (pos status)))
+      overflows : (s : Stage) (h : List Event) (next : ⊥ → Computation)
+          → Fine s h (node (op (inl (abort heap_overflow)) next))
+      silent : (s : Stage) (h : List Event) (next : Choice (fin 0) → Computation)
+          → ((choice : Choice (fin 0)) → Fine s h (next choice))
+          → Fine s h (node (choose (fin 0) next))
+      room : (s : Stage) (h : List Event) (next : Unit {0} → Computation)
+          → Fine s h (next tt)
+          → Fine s h (node (op (inl (reserve for_frame)) next))
+      maps : (h : List Event) (next : Option Pointer → Computation)
+          → Fine none h (next none)
           → ((address : ℕ)
             → Placed capacity address
-            → Fine (some (address, λ _. 0)) (next (some (pointer_into id address))))
-          → Fine none (node (op (inl (on_memory (map_pages (8 * capacity)))) next))
-      loads : (address i : ℕ) (m : Words) (next : Bytes → Computation)
+            → Fine (some (address, λ _. 0)) h (next (some (pointer_into (length statics) address))))
+          → Fine none h (node (op (inl (on_memory (map_pages (8 * capacity)))) next))
+      loads : (h : List Event) (address i : ℕ) (m : Words) (next : Bytes → Computation)
           → i < capacity
-          → Fine (some (address, m)) (next (bytes_of (m i)))
-          → Fine (some (address, m))
-              (node (op (inl (on_memory (load (pointer_into id (address + 8 * i)) 8 8))) next))
-      stores : (address i n : ℕ) (m : Words) (next : Unit {0} → Computation)
+          → Fine (some (address, m)) h (next (bytes_of (m i)))
+          → Fine (some (address, m)) h
+              (node (op (inl (on_memory (load (pointer_into (length statics) (address + 8 * i)) 8 8))) next))
+      stores : (h : List Event) (address i n : ℕ) (m : Words) (next : Unit {0} → Computation)
           → i < capacity
-          → Fine (some (address, change m i n)) (next tt)
-          → Fine (some (address, m))
+          → Fine (some (address, change m i n)) h (next tt)
+          → Fine (some (address, m)) h
               (node (op (inl (on_memory
-                (store (pointer_into id (address + 8 * i)) 8 8 (digits n no_provenance)))) next))
+                (store (pointer_into (length statics) (address + 8 * i)) 8 8 (digits n no_provenance)))) next))
+      loads_byte : (h : List Event) (address at : ℕ) (m : Words) (next : Bytes → Computation)
+          → at < 8 * capacity
+          → Fine (some (address, m)) h (next (one_byte (byte_of m at)))
+          → Fine (some (address, m)) h
+              (node (op (inl (on_memory (load (pointer_into (length statics) (address + at)) 1 1))) next))
+      finds : (h : List Event) (address : ℕ) (m : Words) (id : StaticId) (index : ℕ) (block : Block) (next : Pointer → Computation)
+          → find_block (holds_static id) 0 statics ≡ some (index, block)
+          → Fine (some (address, m)) h (next (pointer_into index block.addresses.start))
+          → Fine (some (address, m)) h (node (op (inl (on_memory (find_static id))) next))
+      loads_static : (h : List Event) (address : ℕ) (m : Words) (index at size align : ℕ) (block : Block) (bytes : Bytes) (next : Bytes → Computation)
+          → get_elem? statics index ≡ some block
+          → RattleMemory.Memory.load_bytes statics (pointer_into index at) size align ≡ done bytes
+          → Fine (some (address, m)) h (next bytes)
+          → Fine (some (address, m)) h (node (op (inl (on_memory (load (pointer_into index at) size align))) next))
+      asks : (h : List Event) (address : ℕ) (m : Words) (q : Request) (a b c at n : ℕ) (next : ℤ → Computation)
+          → Takes capacity q a b at n (bytes_from m at n)
+          → Open (h ++ [ requested 0 (asked q a b c n (bytes_from m at n)) ])
+          → ((received : List (List ℕ)) (result : ℤ) (m' : Words)
+            → Gives q n received result
+            → are_octets (first_of received) ≡ true
+            → Filled m m' at (room_for q n) (first_of received)
+            → ((i : ℕ) → (m' i ≡ m i) ⊎ (m' i < size))
+            → marks (after_call h q a b c at n m received result) ≤ most
+            → Open (after_call h q a b c at n m received result))
+          → ((received : List (List ℕ)) (result : ℤ) (m' : Words)
+            → Gives q n received result
+            → are_octets (first_of received) ≡ true
+            → Filled m m' at (room_for q n) (first_of received)
+            → ((i : ℕ) → (m' i ≡ m i) ⊎ (m' i < size))
+            → marks (after_call h q a b c at n m received result) ≤ most
+            → fits i64 result ≡ true
+            → Fine (some (address, m')) (after_call h q a b c at n m received result) (next result))
+          → Fine (some (address, m)) h
+              (node (op (inl (system_call (name_of q) (operands q a b c n (pointer_into (length statics) (address + at))))) next))
 
     -- ---- The world
 
     abbrev pub MemoryHas : Stage → List Block → Type 0
-    MemoryHas none memory = AreStatic memory × (length memory ≡ id)
+    MemoryHas none memory = memory ≡ statics
     MemoryHas (some (address, m)) memory =
-        (statics : List Block) × (contents : ℕ → Byte)
-        × AreStatic statics
-        × (length statics ≡ id)
+        (contents : ℕ → Byte)
         × (memory ≡ statics ++ [ array_block capacity address contents ])
         × Placed capacity address
         × Holds capacity address contents m
 
-    pub record WorldHas (s : Stage) (world : World) : Type 0 where
+    pub record WorldHas (s : Stage) (h : List Event) (world : World) : Type 0 where
       pub memory : MemoryHas s world.memory
       pub sleepers : [] ≡ world.sleepers
-      pub trace : [] ≡ calls_in world.trace
+      pub trace : h ≡ calls_in world.trace
       pub sees : SeesAll world.history
+      pub opened : Open h
+
+-- ---- Counting interrupted calls
+
+no_others : (trace : List Event) → calls_of (calls_in trace) ≡ calls_of trace
+no_others [] = refl
+no_others (Event.requested a b ∷ rest) = no_others rest
+no_others (Event.replied a b ∷ rest) = ap (λ l. b ∷ l) (no_others rest)
+no_others (map_refused _ ∷ rest) = no_others rest
+no_others (Event.spawn_refused _ ∷ rest) = no_others rest
+
+abbrev marked : State → ℕ
+marked state = marks (calls_in (trace_of state))
+
+abbrev larger : ℕ → ℕ → ℕ
+larger a b = cond (ltb a b) b a
+
+left_larger : (a b : ℕ) → a ≤ larger a b
+left_larger a b = by (ltb a b) refl
+  where
+    by : (c : Bool) → ltb a b ≡ c → a ≤ cond c b a
+    by true is = let less = (native.Bool.ltb-eq-true_iff a b).0 is in omega only less
+    by false _ = omega
+
+right_larger : (a b : ℕ) → b ≤ larger a b
+right_larger a b = by (ltb a b) refl
+  where
+    by : (c : Bool) → ltb a b ≡ c → b ≤ cond c b a
+    by true _ = omega
+    by false is = let less = (native.Bool.ltb-eq-false_iff a b).0 is in omega only less
 
 -- ---- States from which every run ends well
 
-mod _ (program : Program) (Good : ℕ → Type 0) where
-  pub record Proper (state : State) : Type 0 where
-    pub silent : [] ≡ calls_in (trace_of state)
-    pub ends_well : (outcome : Outcome) (trace : List Event)
-        → state ≡ halted outcome trace
-        → MayEndAs (ends_with Good) outcome trace
-    pub goes_on : (threads : List Thread) (world : World)
-        → state ≡ running threads world
-        → is_runnable (may_block usual_assumptions) state 0 ≡ true
+-- `Each` holds of each moment and each end, if the process may run at all.
+mod _ (Possible : Type 0) (Each : Possible → ℕ → List Event → Type 0) where
+  abbrev pub Good : ℕ → List Event → Type 0
+  Good status events = (possible : Possible) → Each possible status events
 
-  abbrev pub Still : State → Type 0
-  Still state =
-      (before after : State) (step : Step program before after)
-      → state ≡ before
-      → mover step ≡ none
-      → state ≡ after
-
-  pub data Safe : State → Type 0 where
-    safe : (state : State)
-        → Proper state
-        → Still state
-        → ((before after : State) (step : Step program before after) (one : ℕ × Thread)
-          → state ≡ before
-          → mover step ≡ some one
-          → Safe after)
-        → Safe state
-
-  proper_of : {state : State} → Safe state → Proper state
-  proper_of (safe _ it _ _) = it
-
-  after_step : {before after : State} → Step program before after → Safe before → Safe after
-  after_step {before} {after} step (safe _ proper still goes) = by (mover step) refl
-    where
-      by : (it : Option (ℕ × Thread)) → mover step ≡ it → Safe after
-      by none is = subst Safe (still before after step refl is) (safe before proper still goes)
-      by (some one) is = goes before after step one refl is
-
-  after_steps : {before after : State} → Steps program before after → Safe before → Safe after
-  after_steps (no_steps _) holds = holds
-  after_steps (first_step step rest) holds = after_steps rest (after_step step holds)
-
-  mod _ (run : Run program) (fair : IsFair (may_block usual_assumptions) run)
-      (endless : NeverHalts run) where
-    waiting : (state : State)
-        → Proper state
-        → Still state
-        → ((time : ℕ) (one : ℕ × Thread) → state ≡ run.state time → mover (run.step time) ≡ some one → ⊥)
-        → (more now later : ℕ)
-        → more + now ≡ later
-        → HasTurn (may_block usual_assumptions) run 0 later
-        → state ≡ run.state now
-        → ⊥
-    waiting state proper still never zero now later same turn here =
-        let here_now : later ≡ now = omega only same in
-        let own = subst (λ t. HasTurn (may_block usual_assumptions) run 0 t) here_now turn in
-        let (threads, world, is) = endless now in
-        let runs = subst (λ it. is_runnable (may_block usual_assumptions) it 0 ≡ true) here
-          (proper.goes_on threads world (here ∙ is)) in
-        let (thread, moved) = own runs in
-        never now (0, thread) here moved
-    waiting state proper still never (suc more) now later same turn here =
-        by (mover (run.step now)) refl
-          (waiting state proper still never more (suc now) later (omega only same) turn)
-      where
-        by : (it : Option (ℕ × Thread)) → mover (run.step now) ≡ it
-            → (state ≡ run.state (suc now) → ⊥) → ⊥
-        by none is later = later (still _ _ (run.step now) here is)
-        by (some one) is _ = never now one here is
-
-    cannot_go_on : {state : State} → Safe state → (now : ℕ) → state ≡ run.state now → ⊥
-    cannot_go_on (safe state proper still goes) now here =
-        let (later, after, turn) = fair.to_threads 0 now in
-        waiting state proper still
-          (λ time one is moved. cannot_go_on (goes _ _ (run.step time) one is moved) (suc time) refl)
-          (later - now) now later (omega only after) turn here
-
-  pub safe_is_correct : (main : ℕ)
-      → Loads {0} program
-      → ((state : State) → Starts program (main_call main) state → Safe state)
-      → IsCorrect program main (ends_with Good)
-  safe_is_correct main may_load at_start = record {
-    starts = may_start {0} may_load (main_call main);
-    always = λ _ (first, final, starts, steps, same).
-        ∣ record {
-          lower = subst (λ it. [] ≡ calls_in it) same
-            (proper_of (after_steps steps (at_start first starts))).silent;
-        } ∣₁;
-    ends_well = λ outcome trace (first, starts, steps).
-        ∣ (proper_of (after_steps steps (at_start first starts))).ends_well outcome trace refl ∣₁;
-    terminates = λ it same run starts meets endless.
-        let own = subst (λ (a : Assumptions). IsFair (may_block a) run)
-          (sym (some-injective _ _ same)) meets.is_fair in
-        cannot_go_on run own endless (at_start (run.state 0) starts) 0 refl;
-    threads_return = λ _ _ never. absurd (cc only never);
-    keeps_limit = tt;
+  abbrev pub keeps : Claim {0, 0}
+  keeps = record {
+    always = λ events. (possible : Possible) → (status : ℕ) × (later : List Event) × Each possible status (events ++ later);
+    ensures = Good;
+    may_panic = false;
+    total = some calls_return;
+    detaches = true;
+    limit = none;
   }
+
+  mod _ (program : Program) (most : ℕ) where
+    abbrev Opens : List Event → Type 0
+    Opens h = (status : ℕ) × (later : List Event) × Good status (h ++ later)
+
+    pub record Proper (state : State) : Type 0 where
+      pub opened : Opens (calls_in (trace_of state))
+      pub ends_well : (outcome : Outcome) (trace : List Event)
+          → state ≡ halted outcome trace
+          → MayEndAs keeps outcome trace
+      pub goes_on : (threads : List Thread) (world : World)
+          → state ≡ running threads world
+          → is_runnable (may_block calls_return) state 0 ≡ true
+
+    abbrev pub Still : State → Type 0
+    Still state =
+        (before after : State) (step : Step program before after)
+        → state ≡ before
+        → mover step ≡ none
+        → state ≡ after
+
+    pub data Safe : State → Type 0 where
+      safe : (state : State)
+          → Proper state
+          → Still state
+          → ((before after : State) (step : Step program before after) (one : ℕ × Thread)
+            → state ≡ before
+            → mover step ≡ some one
+            → marked after ≤ most
+            → Safe after)
+          → Safe state
+
+    proper_of : {state : State} → Safe state → Proper state
+    proper_of (safe _ it _ _) = it
+
+    after_step : {before after : State} → Step program before after → marked after ≤ most → Safe before → Safe after
+    after_step {before} {after} step few (safe _ proper still goes) = by (mover step) refl
+      where
+        by : (it : Option (ℕ × Thread)) → mover step ≡ it → Safe after
+        by none is = subst Safe (still before after step refl is) (safe before proper still goes)
+        by (some one) is = goes before after step one refl is few
+
+  mod _ (program : Program) where
+    abbrev most_marks : {before after : State} → Steps program before after → ℕ
+    most_marks (no_steps _) = 0
+    most_marks (first_step {b = b} step rest) = larger (marked b) (most_marks rest)
+
+    after_steps : {before after : State} (most : ℕ) (steps : Steps program before after) → most_marks steps ≤ most
+        → Safe program most before → Safe program most after
+    after_steps most (no_steps _) few holds = holds
+    after_steps most (first_step {b = b} step rest) few holds =
+        let one_ = left_larger (marked b) (most_marks rest) in
+        let two_ = right_larger (marked b) (most_marks rest) in
+        after_steps most rest (omega only (few, two_)) (after_step program most step (omega only (few, one_)) holds)
+
+    mod _ (most : ℕ) (run : Run program) (fair : IsFair (may_block calls_return) run)
+        (few : (time : ℕ) → marked (run.state time) ≤ most)
+        (endless : NeverHalts run) where
+      waiting : (state : State)
+          → Proper program most state
+          → Still program most state
+          → ((time : ℕ) (one : ℕ × Thread) → state ≡ run.state time → mover (run.step time) ≡ some one → ⊥)
+          → (more now later : ℕ)
+          → more + now ≡ later
+          → HasTurn (may_block calls_return) run 0 later
+          → state ≡ run.state now
+          → ⊥
+      waiting state proper still never zero now later same turn here =
+          let here_now : later ≡ now = omega only same in
+          let own = subst (λ t. HasTurn (may_block calls_return) run 0 t) here_now turn in
+          let (threads, world, is) = endless now in
+          let runs = subst (λ it. is_runnable (may_block calls_return) it 0 ≡ true) here
+            (proper.goes_on threads world (here ∙ is)) in
+          let (thread, moved) = own runs in
+          never now (0, thread) here moved
+      waiting state proper still never (suc more) now later same turn here =
+          by (mover (run.step now)) refl
+            (waiting state proper still never more (suc now) later (omega only same) turn)
+        where
+          by : (it : Option (ℕ × Thread)) → mover (run.step now) ≡ it
+              → (state ≡ run.state (suc now) → ⊥) → ⊥
+          by none is later = later (still _ _ (run.step now) here is)
+          by (some one) is _ = never now one here is
+
+      cannot_go_on : {state : State} → Safe program most state → (now : ℕ) → state ≡ run.state now → ⊥
+      cannot_go_on (safe state proper still goes) now here =
+          let (later, after, turn) = fair.to_threads 0 now in
+          waiting state proper still
+            (λ time one is moved. cannot_go_on (goes _ _ (run.step time) one is moved (few (suc time))) (suc time) refl)
+            (later - now) now later (omega only after) turn here
+
+    -- The most interrupted calls at any moment up to `since`.
+    abbrev until : Run program → ℕ → ℕ
+    until run zero = marked (run.state 0)
+    until run (suc time) = larger (marked (run.state (suc time))) (until run time)
+
+    within_until : (run : Run program) (since time : ℕ) → time ≤ since → marked (run.state time) ≤ until run since
+    within_until run zero time early =
+        let is : time ≡ 0 = omega only early in rw is (omega)
+    within_until run (suc since) time early = by (ltb since time) refl (within_until run since time)
+      where
+        by : (c : Bool) → ltb since time ≡ c → (time ≤ since → marked (run.state time) ≤ until run since) → marked (run.state time) ≤ until run (suc since)
+        by true it _ =
+            let less = (native.Bool.ltb-eq-true_iff since time).0 it in
+            let is : time ≡ suc since = omega only (less, early) in
+            rw is (left_larger (marked (run.state (suc since))) (until run since))
+        by false it earlier =
+            let less = (native.Bool.ltb-eq-false_iff since time).0 it in
+            let first = earlier (omega only less) in
+            let more = right_larger (marked (run.state (suc since))) (until run since) in
+            omega only (first, more)
+
+    pub safe_is_correct : (main : ℕ)
+        → Loads {0} program
+        → ((most : ℕ) (state : State) → Starts program (main_call main) state → Safe program most state)
+        → IsCorrect program main keeps
+    safe_is_correct main may_load at_start = record {
+      starts = may_start {0} may_load (main_call main);
+      always = λ _ (first, final, starts, steps, same).
+          let o = subst (λ it. Opens program 0 (calls_in it)) same
+            (proper_of program (most_marks steps) (after_steps (most_marks steps) steps (omega) (at_start (most_marks steps) first starts))).opened in
+          ∣ (λ possible. (o.0, o.1, o.2 possible)) ∣₁;
+      ends_well = λ outcome trace (first, starts, steps).
+          ∣ (proper_of program (most_marks steps) (after_steps (most_marks steps) steps (omega) (at_start (most_marks steps) first starts))).ends_well outcome trace refl ∣₁;
+      terminates = λ it same run starts meets endless.
+          let same_ = sym (some-injective _ _ same) in
+          let own = subst (λ (a : Assumptions). IsFair (may_block a) run) same_ meets.is_fair in
+          let most = until run meets.since in
+          let few : (time : ℕ) → marked (run.state time) ≤ most = λ time. bounded run meets.since
+            (subst (λ (a : Assumptions). (time : ℕ) → meets.since ≤ time
+              → count a.finitely_many (calls_at run time) ≡ count a.finitely_many (calls_at run meets.since)) same_ meets.settles) time in
+          cannot_go_on most run own few endless (at_start most (run.state 0) starts) 0 refl;
+      threads_return = λ _ _ never. absurd (cc only never);
+      keeps_limit = tt;
+    }
+      where
+        bounded : (run : Run program) (since : ℕ)
+            → ((time : ℕ) → since ≤ time → count is_interrupted (calls_at run time) ≡ count is_interrupted (calls_at run since))
+            → (time : ℕ) → marked (run.state time) ≤ until run since
+        bounded run since settles time = by (ltb since time) refl
+          where
+            raw : (time : ℕ) → marked (run.state time) ≡ count is_interrupted (calls_at run time)
+            raw time = ap (count is_interrupted) (no_others (trace_of (run.state time)))
+            by : (c : Bool) → ltb since time ≡ c → marked (run.state time) ≤ until run since
+            by false it = let less = (native.Bool.ltb-eq-false_iff since time).0 it in within_until run since time (omega only less)
+            by true it =
+                let less = (native.Bool.ltb-eq-true_iff since time).0 it in
+                let same_ = raw time ∙ settles time (omega only less) ∙ sym (raw since) in
+                rw same_ (within_until run since since (omega))
 
 -- ---- Threads
 
@@ -246,12 +400,15 @@ static_stays (block ∷ rest) zero id quiet =
 static_stays (block ∷ rest) (suc index) id quiet =
     static_stays rest index id (split_and _ _ quiet).1
 
-mod _ (program : Program) (Good : ℕ → Type 0) where
+mod _ (Possible : Type 0) (Each : Possible → ℕ → List Event → Type 0) (program : Program) (most : ℕ) where
   abbrev OK : State → Type 0
-  OK = Safe program Good
+  OK = Safe Possible Each program most
+
+  abbrev Opens_ : List Event → Type 0
+  Opens_ h = (status : ℕ) × (later : List Event) × Good Possible Each status (h ++ later)
 
   abbrev EndsAs : State → Type 0
-  EndsAs (halted outcome trace) = MayEndAs (ends_with Good) outcome trace
+  EndsAs (halted outcome trace) = MayEndAs (keeps Possible Each) outcome trace
   EndsAs (running _ _) = Unit
 
   abbrev Leaves : ℕ → Thread → State → State → Type 0
@@ -260,19 +417,19 @@ mod _ (program : Program) (Good : ℕ → Type 0) where
   Leaves _ _ _ (halted _ _) = Unit
 
   over : (outcome : Outcome) (trace : List Event)
-      → [] ≡ calls_in trace
-      → MayEndAs (ends_with Good) outcome trace
+      → Opens_ (calls_in trace)
+      → MayEndAs (keeps Possible Each) outcome trace
       → OK (halted outcome trace)
-  over outcome trace quiet ending_well =
+  over outcome trace opened ending_well =
       safe (halted outcome trace)
         (record {
-          silent = quiet;
+          opened = opened;
           ends_well = λ _ _ is. subst EndsAs is ending_well;
           goes_on = λ _ _ never. absurd (cc only never);
         })
         still goes
     where
-      still : Still program Good (halted outcome trace)
+      still : Still Possible Each program most (halted outcome trace)
       still _ _ (pauses _) is _ = is
       still _ _ (schedules _ _ _ _ _ _ _) never _ = absurd (cc only never)
       still _ _ (wakes_up _ _ _ _) never _ = absurd (cc only never)
@@ -280,27 +437,28 @@ mod _ (program : Program) (Good : ℕ → Type 0) where
       goes : (before after : State) (step : Step program before after) (one : ℕ × Thread)
           → halted outcome trace ≡ before
           → mover step ≡ some one
+          → marked after ≤ most
           → OK after
-      goes _ _ (pauses _) one _ never = absurd (none-ne-some one never)
-      goes _ _ (schedules _ _ _ _ _ _ _) _ never _ = absurd (cc only never)
-      goes _ _ (wakes_up _ _ _ _) _ never _ = absurd (cc only never)
+      goes _ _ (pauses _) one _ never _ = absurd (none-ne-some one never)
+      goes _ _ (schedules _ _ _ _ _ _ _) _ never _ _ = absurd (cc only never)
+      goes _ _ (wakes_up _ _ _ _) _ never _ _ = absurd (cc only never)
 
   of_thread : (thread : Thread) (world : World)
       → [] ≡ world.sleepers
-      → [] ≡ calls_in world.trace
-      → is_runnable (may_block usual_assumptions) (running [ thread ] world) 0 ≡ true
-      → ((after : State) → StepBy program [ thread ] world 0 thread after → OK after)
+      → Opens_ (calls_in world.trace)
+      → is_runnable (may_block calls_return) (running [ thread ] world) 0 ≡ true
+      → ((after : State) → StepBy program [ thread ] world 0 thread after → marked after ≤ most → OK after)
       → OK (running [ thread ] world)
-  of_thread thread world sleepers quiet runs each =
+  of_thread thread world sleepers opened runs each =
       safe (running [ thread ] world)
         (record {
-          silent = quiet;
+          opened = opened;
           ends_well = λ _ _ never. absurd (cc only never);
           goes_on = λ _ _ _. runs;
         })
         still goes
     where
-      still : Still program Good (running [ thread ] world)
+      still : Still Possible Each program most (running [ thread ] world)
       still _ _ (pauses _) is _ = is
       still _ _ (schedules _ _ me it _ _ _) _ never = absurd (none-ne-some (me, it) (sym never))
       still _ _ (wakes_up threads other id asleep) is _ =
@@ -310,22 +468,24 @@ mod _ (program : Program) (Good : ℕ → Type 0) where
               ap (λ it. any (λ (one : Sleeper). eqb one.thread id) it) same ∙ asleep))
 
       own : (me : ℕ) (it : Thread) (after : State)
+          → marked after ≤ most
           → get_elem? [ thread ] me ≡ some it
           → StepBy program [ thread ] world me it after
           → OK after
-      own zero it after found move =
+      own zero it after few found move =
           each after (subst (λ t. StepBy program [ thread ] world 0 t after)
-            (sym (some-injective _ _ found)) move)
-      own (suc _) it _ never _ = absurd (none-ne-some it never)
+            (sym (some-injective _ _ found)) move) few
+      own (suc _) it _ _ never _ = absurd (none-ne-some it never)
 
       goes : (before after : State) (step : Step program before after) (one : ℕ × Thread)
           → running [ thread ] world ≡ before
           → mover step ≡ some one
+          → marked after ≤ most
           → OK after
-      goes _ after (schedules threads w me it found _ move) _ is _ =
-          subst (Leaves me it after) is (own me it after) found move
-      goes _ _ (pauses _) one _ never = absurd (none-ne-some one never)
-      goes _ _ (wakes_up _ _ _ _) one _ never = absurd (none-ne-some one never)
+      goes _ after (schedules threads w me it found _ move) _ is _ few =
+          subst (Leaves me it after) is (own me it after few) found move
+      goes _ _ (pauses _) one _ never _ = absurd (none-ne-some one never)
+      goes _ _ (wakes_up _ _ _ _) one _ never _ = absurd (none-ne-some one never)
 
 -- ---- What each operation does to the world
 
@@ -339,405 +499,579 @@ done_injective {A} a b is = ap by is
 fails_never : {A : Type 0} (a : A) (it : Result A) → it ≡ done a → ¬ (it ≡ undefined)
 fails_never _ _ is never = absurd (cc only (is, never))
 
+calls_more : (trace more : List Event) → calls_in (trace ++ more) ≡ calls_in trace ++ calls_in more
+calls_more [] more = refl
+calls_more (Event.requested a b ∷ rest) more = ap (λ l. Event.requested a b ∷ l) (calls_more rest more)
+calls_more (Event.replied a b ∷ rest) more = ap (λ l. Event.replied a b ∷ l) (calls_more rest more)
+calls_more (map_refused _ ∷ rest) more = calls_more rest more
+calls_more (Event.spawn_refused _ ∷ rest) more = calls_more rest more
+
+append_none : {A : Type 0} (l : List A) → l ++ [] ≡ l
+append_none [] = refl
+append_none (a ∷ rest) = ap (λ l. a ∷ l) (append_none rest)
+
+append_both : {A : Type 0} (l : List A) (a b : A) → (l ++ [ a ]) ++ [ b ] ≡ l ++ [ a, b ]
+append_both [] a b = refl
+append_both (c ∷ rest) a b = ap (λ l. c ∷ l) (append_both rest a b)
+
 no_calls : (trace : List Event) (n : ℕ) → calls_in (trace ++ [ map_refused n ]) ≡ calls_in trace
-no_calls [] n = refl
-no_calls (Event.requested a b ∷ rest) n = ap (λ l. Event.requested a b ∷ l) (no_calls rest n)
-no_calls (Event.replied a b ∷ rest) n = ap (λ l. Event.replied a b ∷ l) (no_calls rest n)
-no_calls (map_refused _ ∷ rest) n = no_calls rest n
-no_calls (Event.spawn_refused _ ∷ rest) n = no_calls rest n
+no_calls trace n = calls_more trace [ map_refused n ] ∙ append_none (calls_in trace)
 
-mod _ (capacity : ℕ) (last : Value) (id : ℕ) (target : Target) where
-  abbrev Has : Stage → World → Type 0
-  Has = WorldHas capacity last id
+found_more : {A : Type 0} (l more : List A) (i : ℕ) (a : A) → get_elem? l i ≡ some a → get_elem? (l ++ more) i ≡ some a
+found_more [] more i a never = absurd (none-ne-some a never)
+found_more (b ∷ rest) more zero a is = is
+found_more (b ∷ rest) more (suc i) a is = found_more rest more i a is
 
-  abbrev accessed : (address i : ℕ) (writes : Bool) → Access
-  accessed address i writes = record {
-    location = record { block = id; addresses = range (address + 8 * i) 8 };
-    writes = writes;
-    is_atomic = false;
-  }
+find_more : (test : Block → Bool) (first : ℕ) (l more : List Block) (it : ℕ × Block)
+    → find_block test first l ≡ some it → find_block test first (l ++ more) ≡ some it
+find_more test first [] more it never = absurd (none-ne-some it never)
+find_more test first (block ∷ rest) more it is = by (test block) is (find_more test (first + 1) rest more it)
+  where
+    by : (b : Bool) → cond b (some (first, block)) (find_block test (first + 1) rest) ≡ some it
+        → (find_block test (first + 1) rest ≡ some it → find_block test (first + 1) (rest ++ more) ≡ some it)
+        → cond b (some (first, block)) (find_block test (first + 1) (rest ++ more)) ≡ some it
+    by true is _ = is
+    by false is later = later is
 
-  performs_load : (address i : ℕ) (m : Words) (world : World)
-      → i < capacity
-      → Has (some (address, m)) world
-      → (after : World)
-        × (perform target 0 (plain (load (pointer_into id (address + 8 * i)) 8 8)) tt world
-          ≡ done (bytes_of (m i), after))
-        × Has (some (address, m)) after
-  performs_load address i m world small has =
-      let (statics, contents, are_static, long, is, placed, holds) = has.memory in
-      let loaded : RattleMemory.Memory.load_bytes world.memory (pointer_into id (address + 8 * i)) 8 8
-          ≡ done (bytes_of (m i)) =
-        rw (is, sym long) (array_loads capacity address i contents m statics placed small holds) in
-      let new = accessed address i false in
-      let (keeps, sees) = recorded new world.history has.sees in
-      (record world { history = extended new world.history },
-        rw (loaded, keeps) refl,
-        record { memory = has.memory; sleepers = has.sleepers; trace = has.trace; sees = sees })
+zeros : (n j : ℕ) → n ≡ 0 → digits n no_provenance j ≡ byte 0 no_provenance
+zeros n zero is = rw is refl
+zeros n (suc j) is = zeros (n / 256) j (rw is refl)
 
-  performs_store : (address i n : ℕ) (m : Words) (world : World)
-      → i < capacity
-      → Has (some (address, m)) world
-      → (after : World)
-        × (perform target 0
-            (plain (store (pointer_into id (address + 8 * i)) 8 8 (digits n no_provenance))) tt world
-          ≡ done (tt, after))
-        × Has (some (address, change m i n)) after
-  performs_store address i n m world small has =
-      let (statics, contents, are_static, long, is, placed, holds) = has.memory in
-      let bytes = digits n no_provenance in
-      let larger = overwrite (range (address + 8 * i) 8) bytes contents in
-      let memory = statics ++ [ array_block capacity address larger ] in
-      let stores_it : RattleMemory.Memory.store_bytes world.memory
-          (pointer_into id (address + 8 * i)) 8 8 bytes ≡ done memory =
-        rw (is, sym long) (array_stores capacity address i contents bytes statics placed small) in
-      let new = accessed address i true in
-      let (keeps, sees) = recorded new world.history has.sees in
-      (record world { memory = memory; history = extended new world.history },
-        rw (stores_it, keeps) refl,
-        record {
-          memory = (statics, larger, are_static, long, refl, placed,
-            stored capacity address contents m i n holds);
-          sleepers = has.sleepers;
-          trace = has.trace;
-          sees = sees;
-        })
-
-  zeros : (n j : ℕ) → n ≡ 0 → digits n no_provenance j ≡ byte 0 no_provenance
-  zeros n zero is = rw is refl
-  zeros n (suc j) is = zeros (n / 256) j (rw is refl)
-
-  refuses : (world : World)
-      → Has none world
-      → (after : World)
-        × (perform target 0 (plain (map_pages (8 * capacity))) none world ≡ done (none, after))
-        × Has none after
-  refuses world has =
-      (record world { trace = world.trace ++ [ map_refused (8 * capacity) ] }, refl,
-        record {
-          memory = has.memory;
-          sleepers = has.sleepers;
-          trace = has.trace ∙ sym (no_calls world.trace (8 * capacity));
-          sees = has.sees;
-        })
-
-  -- Whether an address will do is up to the machine.
-  abbrev Mapped : ℕ → World → Result (Option Pointer × World) → Type 0
-  Mapped address world result =
-      (result ≡ impossible)
-      ⊎ ((after : World)
-        × (result ≡ done (some (pointer_into id address), after))
-        × Placed capacity address
-        × Has (some (address, λ _. 0)) after)
-
-  performs_map : target ≡ x86_64
-      → (address : ℕ) (world : World)
-      → Has none world
-      → Mapped address world
-          (perform target 0 (plain (map_pages (8 * capacity))) (some address) world)
-  performs_map is_x86 address world has =
-      subst⁻¹ (λ t. Mapped address world
-          (perform t 0 (plain (map_pages (8 * capacity))) (some address) world)) is_x86
-        (by _ _ _ refl refl refl)
-    where
-      block : Block
-      block = array_block capacity address λ _. byte 0 no_provenance
-
-      by : (first second third : Bool)
-          → (ltb 0 address && eqb (address % 4096) 0) ≡ first
-          → ltb (address + 8 * capacity) limit ≡ second
-          → all (RattleMemory.Memory.is_clear_of (range address (8 * capacity))) world.memory ≡ third
-          → Mapped address world
-              (perform x86_64 0 (plain (map_pages (8 * capacity))) (some address) world)
-      by false _ _ first _ _ = inl (rw first refl)
-      by true false _ first second _ = inl (rw (first, second) refl)
-      by true true false first second third = inl (rw (first, second, third) refl)
-      by true true true first second third =
-          let (above, page) = split_and (ltb 0 address) (eqb (address % 4096) 0) first in
-          let new : Access = record {
-            location = record { block = id; addresses = range address (8 * capacity) };
-            writes = true;
-            is_atomic = false;
-          } in
-          let (keeps, sees) = recorded new world.history has.sees in
-          let placed : Placed capacity address = (
-            (native.Bool.ltb-eq-true_iff 0 address).0 above,
-            (native.Bool.eqb-eq-true_iff (address % 4096) 0).0 page,
-            (native.Bool.ltb-eq-true_iff (address + 8 * capacity) limit).0 second) in
-          inr (
-            record world { memory = world.memory ++ [ block ]; history = extended new world.history },
-            rw (first, second, third, has.memory.1, keeps) refl,
-            placed,
-            record {
-              memory = (world.memory, λ _. byte 0 no_provenance, has.memory.0, has.memory.1, refl,
-                placed, λ i j _ _. sym (zeros 0 j refl));
-              sleepers = has.sleepers;
-              trace = has.trace;
-              sees = sees;
-            })
+no_exit : (q : Request) → (row_at q).exits ≡ false
+no_exit Request.writes = refl
+no_exit Request.gets_time = refl
+no_exit Request.opens = refl
+no_exit Request.reads = refl
+no_exit Request.reads_at = refl
+no_exit Request.writes_at = refl
+no_exit Request.measures = refl
+no_exit Request.gets_flags = refl
+no_exit Request.closes = refl
 
 -- ---- Fine trees run safely
 
-mod _ (program : Program) (Good : ℕ → Type 0) (status : ℕ) (small : status < 256)
-    (good : Good status) (is_x86 : program.declarations.target ≡ x86_64) (capacity id : ℕ) where
-  abbrev result : Value
-  result = Value.int u8 (pos status)
+mod _ (Possible : Type 0) (Each : Possible → ℕ → List Event → Type 0) (program : Program)
+    (is_x86 : program.declarations.target ≡ x86_64) (is_linux : program.system_calls ≡ linux_calls)
+    (most capacity : ℕ) (statics : List Block) (are_static : AreStatic statics) where
+  abbrev OK_ : State → Type 0
+  OK_ = Safe Possible Each program most
 
-  abbrev Now : Stage → World → Type 0
-  Now = WorldHas capacity result id
+  abbrev Now : Stage → List Event → World → Type 0
+  Now = WorldHas capacity (Good Possible Each) most statics
+
+  abbrev id : ℕ
+  id = length statics
 
   abbrev Runs : (left : Computation) → (callers : List Caller) → World → Type 0
-  Runs left callers world = Safe program Good (running [ at_node (root left) callers ] world)
+  Runs left callers world = OK_ (running [ at_node (root left) callers ] world)
 
-  frees_nothing : (s : Stage) (world : World) (index : ℕ) (o : _)
-      → Now s world
+  opens_of : (s : Stage) (h : List Event) (world : World) → Now s h world → Opens_ Possible Each program most (calls_in world.trace)
+  opens_of s h world has = subst (Opens_ Possible Each program most) has.trace has.opened
+
+  frees_nothing : (s : Stage) (h : List Event) (world : World) (index : ℕ) (o : _)
+      → Now s h world
       → ¬ (bind (get_elem? world.memory index) (cleanup 0 index) ≡ some o)
-  frees_nothing none world index o has found =
-      none-ne-some o (sym (static_stays world.memory index index has.memory.0) ∙ found)
-  frees_nothing (some (address, m)) world index o has found =
-      let (statics, contents, are_static, _, is, _, _) = has.memory in
+  frees_nothing none h world index o has found_ =
+      none-ne-some o (sym (subst⁻¹ (λ memory. bind (get_elem? memory index) (cleanup 0 index) ≡ none) has.memory
+        (static_stays statics index index are_static)) ∙ found_)
+  frees_nothing (some (address, m)) h world index o has found_ =
+      let (contents, is, _, _) = has.memory in
       none-ne-some o (
         sym (subst⁻¹ (λ memory. bind (get_elem? memory index) (cleanup 0 index) ≡ none) is
           (none_to_free statics (array_block capacity address contents) index index are_static refl))
-        ∙ found)
+        ∙ found_)
 
-  finished : (s : Stage) (world : World) → Now s world → Runs (pure result) [] world
-  finished s world has =
-      subst⁻¹ (λ n. Safe program Good (running [ at_node n [] ] world)) (root-node (ret result))
-        (of_thread program Good (at_node (ret result) []) world has.sleepers has.trace
+  finished : (s : Stage) (h : List Event) (status : ℕ) → status < 256 → Good Possible Each status h
+      → (world : World) → Now s h world → Runs (pure (Value.int u8 (pos status))) [] world
+  finished s h status small good world has =
+      subst⁻¹ (λ n. OK_ (running [ at_node n [] ] world)) (root-node (ret (Value.int u8 (pos status))))
+        (of_thread Possible Each program most (at_node (ret (Value.int u8 (pos status))) []) world has.sleepers (opens_of s h world has)
           (rw (sym has.sleepers) refl) by)
     where
-      by : (after : State) → StepBy program [ at_node (ret result) [] ] world 0 (at_node (ret result) []) after
-          → Safe program Good after
-      by _ (moves move) = elim move [ ]
-      by _ (halts _ outcome is) =
-          over program Good outcome world.trace has.trace
-            (subst (λ it. MayEndAs (ends_with Good) it world.trace) (some-injective _ _ is)
-              (status, small, refl, good))
-      by _ (exhausts {kind} _ never) = absurd (none-ne-some kind never)
-      by _ (cleans_up _ index o found) = absurd (frees_nothing s world index o has found)
+      by : (after : State) → StepBy program [ at_node (ret (Value.int u8 (pos status))) [] ] world 0 (at_node (ret (Value.int u8 (pos status))) []) after
+          → marked after ≤ most
+          → OK_ after
+      by _ (moves move) _ = elim move [ ]
+      by _ (halts _ outcome is) _ =
+          over Possible Each program most outcome world.trace (opens_of s h world has)
+            (subst (λ it. MayEndAs (keeps Possible Each) it world.trace) (some-injective _ _ is)
+              (status, small, refl, subst (Good Possible Each status) has.trace good))
+      by _ (exhausts {kind} _ never) _ = absurd (none-ne-some kind never)
+      by _ (cleans_up _ index o found_) _ = absurd (frees_nothing s h world index o has found_)
 
-  at_end : (s : Stage)
-      → (world : World)
-      → Now s world
-      → Runs (node (ret result)) [ pure ] world
-  at_end s world has =
-      subst⁻¹ (λ n. Safe program Good (running [ at_node n [ pure ] ] world)) (root-node (ret result))
-        (of_thread program Good (at_node (ret result) [ pure ]) world has.sleepers has.trace
+  at_end : (s : Stage) (h : List Event) (status : ℕ) → status < 256 → Good Possible Each status h
+      → (world : World) → Now s h world → Runs (pure (Value.int u8 (pos status))) [ pure ] world
+  at_end s h status small good world has =
+      subst⁻¹ (λ n. OK_ (running [ at_node n [ pure ] ] world)) (root-node (ret (Value.int u8 (pos status))))
+        (of_thread Possible Each program most (at_node (ret (Value.int u8 (pos status))) [ pure ]) world has.sleepers (opens_of s h world has)
           (rw (sym has.sleepers) refl) by)
     where
       by : (after : State)
-          → StepBy program [ at_node (ret result) [ pure ] ] world 0 (at_node (ret result) [ pure ]) after
-          → Safe program Good after
-      by _ (moves (returns _ _ _)) = finished s world has
-      by _ (halts _ outcome never) = absurd (none-ne-some outcome never)
-      by _ (exhausts {kind} _ never) = absurd (none-ne-some kind never)
+          → StepBy program [ at_node (ret (Value.int u8 (pos status))) [ pure ] ] world 0 (at_node (ret (Value.int u8 (pos status))) [ pure ]) after
+          → marked after ≤ most
+          → OK_ after
+      by _ (moves (returns _ _ _)) _ = finished s h status small good world has
+      by _ (halts _ outcome never) _ = absurd (none-ne-some outcome never)
+      by _ (exhausts {kind} _ never) _ = absurd (none-ne-some kind never)
 
-  at_overflow : (s : Stage) (next : ⊥ → Computation)
+  at_overflow : (s : Stage) (h : List Event) (next : ⊥ → Computation)
       → (world : World)
-      → Now s world
+      → Now s h world
       → Runs (node (op (inl (abort heap_overflow)) next)) [ pure ] world
-  at_overflow s next world has =
-      subst⁻¹ (λ n. Safe program Good (running [ at_node n [ pure ] ] world)) (root-node (op (inl (abort heap_overflow)) next))
-        (of_thread program Good (at_node (op (inl (abort heap_overflow)) next) [ pure ]) world has.sleepers has.trace
+  at_overflow s h next world has =
+      subst⁻¹ (λ n. OK_ (running [ at_node n [ pure ] ] world)) (root-node (op (inl (abort heap_overflow)) next))
+        (of_thread Possible Each program most (at_node (op (inl (abort heap_overflow)) next) [ pure ]) world has.sleepers (opens_of s h world has)
           (rw (sym has.sleepers) refl) by)
     where
       by : (after : State)
           → StepBy program [ at_node (op (inl (abort heap_overflow)) next) [ pure ] ] world 0 (at_node (op (inl (abort heap_overflow)) next) [ pure ]) after
-          → Safe program Good after
-      by _ (moves move) = elim move [ ]
-      by _ (halts _ outcome is) =
-          over program Good outcome world.trace has.trace
-            (subst (λ it. MayEndAs (ends_with Good) it world.trace) (some-injective _ _ is) tt)
-      by _ (exhausts {kind} _ never) = absurd (none-ne-some kind never)
+          → marked after ≤ most
+          → OK_ after
+      by _ (moves move) _ = elim move [ ]
+      by _ (halts _ outcome is) _ =
+          over Possible Each program most outcome world.trace (opens_of s h world has)
+            (subst (λ it. MayEndAs (keeps Possible Each) it world.trace) (some-injective _ _ is) tt)
+      by _ (exhausts {kind} _ never) _ = absurd (none-ne-some kind never)
 
-  at_silent : (s : Stage) (next : Choice (fin 0) → Computation)
-      → ((choice : Choice (fin 0)) → ((world : World) → Now s world → Runs (next choice) [ pure ] world))
+  at_silent : (s : Stage) (h : List Event) (next : Choice (fin 0) → Computation)
+      → ((choice : Choice (fin 0)) → ((world : World) → Now s h world → Runs (next choice) [ pure ] world))
       → (world : World)
-      → Now s world
+      → Now s h world
       → Runs (node (choose (fin 0) next)) [ pure ] world
-  at_silent s next later world has =
-      subst⁻¹ (λ n. Safe program Good (running [ at_node n [ pure ] ] world)) (root-node (choose (fin 0) next))
-        (of_thread program Good (at_node (choose (fin 0) next) [ pure ]) world has.sleepers has.trace
+  at_silent s h next later world has =
+      subst⁻¹ (λ n. OK_ (running [ at_node n [ pure ] ] world)) (root-node (choose (fin 0) next))
+        (of_thread Possible Each program most (at_node (choose (fin 0) next) [ pure ]) world has.sleepers (opens_of s h world has)
           (rw (sym has.sleepers) refl) by)
     where
       by : (after : State)
           → StepBy program [ at_node (choose (fin 0) next) [ pure ] ] world 0 (at_node (choose (fin 0) next) [ pure ]) after
-          → Safe program Good after
-      by _ (moves (chooses _ _ _ choice)) = later choice world has
-      by _ (halts _ outcome never) = absurd (none-ne-some outcome never)
-      by _ (exhausts {kind} _ never) = absurd (none-ne-some kind never)
+          → marked after ≤ most
+          → OK_ after
+      by _ (moves (chooses _ _ _ choice)) _ = later choice world has
+      by _ (halts _ outcome never) _ = absurd (none-ne-some outcome never)
+      by _ (exhausts {kind} _ never) _ = absurd (none-ne-some kind never)
 
-  at_room : (s : Stage) (next : Unit {0} → Computation)
-      → ((world : World) → Now s world → Runs (next tt) [ pure ] world)
+  at_room : (s : Stage) (h : List Event) (next : Unit {0} → Computation)
+      → ((world : World) → Now s h world → Runs (next tt) [ pure ] world)
       → (world : World)
-      → Now s world
+      → Now s h world
       → Runs (node (op (inl (reserve for_frame)) next)) [ pure ] world
-  at_room s next later world has =
-      subst⁻¹ (λ n. Safe program Good (running [ at_node n [ pure ] ] world)) (root-node (op (inl (reserve for_frame)) next))
-        (of_thread program Good (at_node (op (inl (reserve for_frame)) next) [ pure ]) world has.sleepers has.trace
+  at_room s h next later world has =
+      subst⁻¹ (λ n. OK_ (running [ at_node n [ pure ] ] world)) (root-node (op (inl (reserve for_frame)) next))
+        (of_thread Possible Each program most (at_node (op (inl (reserve for_frame)) next) [ pure ]) world has.sleepers (opens_of s h world has)
           (rw (sym has.sleepers) refl) by)
     where
       by : (after : State)
           → StepBy program [ at_node (op (inl (reserve for_frame)) next) [ pure ] ] world 0 (at_node (op (inl (reserve for_frame)) next) [ pure ]) after
-          → Safe program Good after
-      by _ (moves (reserves _ _ _)) = later world has
-      by _ (halts _ outcome never) = absurd (none-ne-some outcome never)
-      by _ (exhausts _ same) =
-          over program Good _ world.trace has.trace
-            (subst (λ kind. MayEndAs (ends_with Good) (aborted kind) world.trace) (some-injective _ _ same) tt)
+          → marked after ≤ most
+          → OK_ after
+      by _ (moves (reserves _ _ _)) _ = later world has
+      by _ (halts _ outcome never) _ = absurd (none-ne-some outcome never)
+      by _ (exhausts _ same) _ =
+          over Possible Each program most _ world.trace (opens_of s h world has)
+            (subst (λ kind. MayEndAs (keeps Possible Each) (aborted kind) world.trace) (some-injective _ _ same) tt)
 
-  at_load : (address i : ℕ) (m : Words) (next : Bytes → Computation)
-      → i < capacity
-      → ((world : World) → Now (some (address, m)) world → Runs (next (bytes_of (m i))) [ pure ] world)
+  -- ---- Operations on the world
+
+  -- The machine cannot choose this, or the program goes on well.
+  abbrev Replies : (request : Asked) → (RequestAnswer request → Computation) → World → RequestChoice request → Type 0
+  Replies request next world choice =
+      (perform x86_64 0 request choice world ≡ impossible)
+      ⊎ ((answer : RequestAnswer request) × (after : World)
+        × (perform x86_64 0 request choice world ≡ done (answer, after))
+        × (marks (calls_in after.trace) ≤ most → Runs (next answer) [ pure ] after))
+
+  abbrev asking : (request : Asked) → (RequestAnswer request → Computation) → Thread
+  asking request next = at_node (op (inl (on_world request)) next) [ pure ]
+
+  waits_never : (request : Asked) (next : RequestAnswer request → Computation)
+      → may_block calls_return (asking request next) ≡ false
+  waits_never (Asked.plain _) next = refl
+  waits_never (Asked.remap_pages _ _ _) next = refl
+  waits_never (Asked.atomic _ _ _ _) next = refl
+  waits_never (Asked.find_thread_local _ _ _) next = refl
+  waits_never Asked.fence next = refl
+  waits_never (Asked.wait _ _ _) next = refl
+  waits_never (Asked.wake _ _) next = refl
+  waits_never (Asked.await_reply _) next = refl
+
+  asks_world : (s : Stage) (h : List Event) (request : Asked) (next : RequestAnswer request → Computation) (world : World)
+      → Now s h world
+      → runs_out (asking request next) ≡ none
+      → ((choice : RequestChoice request) → Replies request next world choice)
+      → OK_ (running [ asking request next ] world)
+  asks_world s h request next world has roomy each =
+      of_thread Possible Each program most (asking request next) world has.sleepers (opens_of s h world has)
+        (rw (sym has.sleepers, waits_never request next) refl) by
+    where
+      here : (choice : RequestChoice request) {it : Result (RequestAnswer request × World)}
+          → perform program.declarations.target 0 request choice world ≡ it
+          → perform x86_64 0 request choice world ≡ it
+      here choice is = subst (λ t. perform t 0 request choice world ≡ _) is_x86 is
+      by : (after : State) → StepBy program [ asking request next ] world 0 (asking request next) after
+          → marked after ≤ most
+          → OK_ after
+      by _ (moves move) _ = elim move [ ]
+      by _ (halts _ outcome never) _ = absurd (none-ne-some outcome never)
+      by _ (exhausts {kind} _ never) _ = absurd (none-ne-some kind (sym roomy ∙ never))
+      by _ (performs _ _ _ choice answer after is) few =
+          elim (each choice) [
+            | inl never ↦ absurd (cc only (never, here choice is))
+            | inr (answer', after', runs, later) ↦
+                let same = done_injective _ _ (sym runs ∙ here choice is) in
+                subst (λ (it : RequestAnswer request × World). marks (calls_in it.1.trace) ≤ most → Runs (next it.0) [ pure ] it.1) same later few
+          ]
+      by _ (violates _ _ _ choice never) _ =
+          elim (each choice) [
+            | inl other ↦ absurd (cc only (other, here choice never))
+            | inr (_, _, runs, _) ↦ absurd (fails_never _ _ runs (here choice never))
+          ]
+
+  asks_memory : (s : Stage) (h : List Event) (request : Asked) (next : RequestAnswer request → Computation) (world : World)
+      → Now s h world
+      → runs_out (asking request next) ≡ none
+      → ((choice : RequestChoice request) → Replies request next world choice)
+      → Runs (node (op (inl (on_world request)) next)) [ pure ] world
+  asks_memory s h request next world has roomy each =
+      subst⁻¹ (λ n. OK_ (running [ at_node n [ pure ] ] world)) (root-node (op (inl (on_world request)) next))
+        (asks_world s h request next world has roomy each)
+
+  abbrev accessed : (block start n : ℕ) (writes : Bool) → Access
+  accessed block start n writes = record {
+    location = record { block = block; addresses = range start n };
+    writes = writes;
+    is_atomic = false;
+  }
+
+  -- A load that gives these bytes changes only the history.
+  at_loads : (s : Stage) (h : List Event) (index address n align : ℕ) (bytes : Bytes) (next : Bytes → Computation)
+      → ((world : World) → Now s h world → Runs (next bytes) [ pure ] world)
       → (world : World)
-      → Now (some (address, m)) world
+      → Now s h world
+      → RattleMemory.Memory.load_bytes world.memory (pointer_into index address) n align ≡ done bytes
+      → Runs (node (op (inl (on_memory (load (pointer_into index address) n align))) next)) [ pure ] world
+  at_loads s h index address n align bytes next later world has loaded =
+      asks_memory s h (plain (load (pointer_into index address) n align)) next world has refl λ choice.
+        let new = accessed index address n false in
+        let (keeps_, sees) = recorded new world.history has.sees in
+        inr (bytes, record world { history = extended new world.history },
+          rw (loaded, keeps_) refl,
+          λ _. later _ (record { memory = has.memory; sleepers = has.sleepers; trace = has.trace; sees = sees; opened = has.opened }))
+
+  at_load : (h : List Event) (address i : ℕ) (m : Words) (next : Bytes → Computation)
+      → i < capacity
+      → ((world : World) → Now (some (address, m)) h world → Runs (next (bytes_of (m i))) [ pure ] world)
+      → (world : World)
+      → Now (some (address, m)) h world
       → Runs (node (op (inl (on_memory (load (pointer_into id (address + 8 * i)) 8 8))) next)) [ pure ] world
-  at_load address i m next inside later world has =
-      subst⁻¹ (λ n. Safe program Good (running [ at_node n [ pure ] ] world)) (root-node (op (inl (on_memory (load (pointer_into id (address + 8 * i)) 8 8))) next))
-        (of_thread program Good (at_node (op (inl (on_memory (load (pointer_into id (address + 8 * i)) 8 8))) next) [ pure ]) world has.sleepers has.trace
-          (rw (sym has.sleepers) refl) by)
-    where
-      by : (after : State)
-          → StepBy program [ at_node (op (inl (on_memory (load (pointer_into id (address + 8 * i)) 8 8))) next) [ pure ] ] world 0 (at_node (op (inl (on_memory (load (pointer_into id (address + 8 * i)) 8 8))) next) [ pure ]) after
-          → Safe program Good after
-      by _ (moves move) = elim move [ ]
-      by _ (halts _ outcome never) = absurd (none-ne-some outcome never)
-      by _ (exhausts {kind} _ never) = absurd (none-ne-some kind never)
-      by _ (performs _ _ _ tt answer after is) =
-          let (next_world, runs, holds) = performs_load capacity result id program.declarations.target address i m world inside has in
-          let same = done_injective _ _ (sym runs ∙ is) in
-          subst (λ (it : Bytes × World). Runs (next it.0) [ pure ] it.1) same (later next_world holds)
-      by _ (violates _ _ _ tt never) =
-          absurd (fails_never _ _ (performs_load capacity result id program.declarations.target address i m world inside has).1 never)
+  at_load h address i m next small later world has =
+      let (contents, is, placed, holds) = has.memory in
+      at_loads (some (address, m)) h id (address + 8 * i) 8 8 (bytes_of (m i)) next later world has
+        (rw is (array_loads capacity address i contents m statics placed small holds))
 
-  at_store : (address i n : ℕ) (m : Words) (next : Unit {0} → Computation)
-      → i < capacity
-      → ((world : World) → Now (some (address, change m i n)) world → Runs (next tt) [ pure ] world)
+  at_byte : (h : List Event) (address at : ℕ) (m : Words) (next : Bytes → Computation)
+      → at < 8 * capacity
+      → ((world : World) → Now (some (address, m)) h world → Runs (next (one_byte (byte_of m at))) [ pure ] world)
       → (world : World)
-      → Now (some (address, m)) world
-      → Runs (node (op (inl (on_memory (store (pointer_into id (address + 8 * i)) 8 8 (digits n no_provenance)))) next)) [ pure ] world
-  at_store address i n m next inside later world has =
-      subst⁻¹ (λ n. Safe program Good (running [ at_node n [ pure ] ] world)) (root-node (op (inl (on_memory (store (pointer_into id (address + 8 * i)) 8 8 (digits n no_provenance)))) next))
-        (of_thread program Good (at_node (op (inl (on_memory (store (pointer_into id (address + 8 * i)) 8 8 (digits n no_provenance)))) next) [ pure ]) world has.sleepers has.trace
-          (rw (sym has.sleepers) refl) by)
+      → Now (some (address, m)) h world
+      → Runs (node (op (inl (on_memory (load (pointer_into id (address + at)) 1 1))) next)) [ pure ] world
+  at_byte h address at m next small later world has =
+      let (contents, is, placed, holds) = has.memory in
+      at_loads (some (address, m)) h id (address + at) 1 1 (one_byte (byte_of m at)) next later world has
+        (rw is (run_loads capacity address at 1 contents statics (omega) (omega only small)
+          ∙ ap done (fun_ext λ i. same_ contents holds i (in_range (range 0 1) i) refl)))
     where
-      by : (after : State)
-          → StepBy program [ at_node (op (inl (on_memory (store (pointer_into id (address + 8 * i)) 8 8 (digits n no_provenance)))) next) [ pure ] ] world 0 (at_node (op (inl (on_memory (store (pointer_into id (address + 8 * i)) 8 8 (digits n no_provenance)))) next) [ pure ]) after
-          → Safe program Good after
-      by _ (moves move) = elim move [ ]
-      by _ (halts _ outcome never) = absurd (none-ne-some outcome never)
-      by _ (exhausts {kind} _ never) = absurd (none-ne-some kind never)
-      by _ (performs _ _ _ tt answer after is) =
-          let (next_world, runs, holds) = performs_store capacity result id program.declarations.target address i n m world inside has in
-          let same = done_injective _ _ (sym runs ∙ is) in
-          subst (λ (it : Unit × World). Runs (next it.0) [ pure ] it.1) same (later next_world holds)
-      by _ (violates _ _ _ tt never) =
-          absurd (fails_never _ _ (performs_store capacity result id program.declarations.target address i n m world inside has).1 never)
+      same_ : (contents : Bytes) → Holds capacity address contents m → (i : ℕ) (b : Bool) → in_range (range 0 1) i ≡ b
+          → BendMir.Buffers.read_from address at 1 contents i ≡ one_byte (byte_of m at) i
+      same_ contents holds i false is = rw is refl
+      same_ contents holds i true is =
+          let less = (native.Bool.ltb-eq-true_iff i (0 + 1)).0 (split_and (native.Bool.leb 0 i) (ltb i (0 + 1)) is).1 in
+          let here : address + at + (i - 0) ≡ address + at = omega only less in
+          rw is (ap contents here ∙ holds_byte capacity address contents m holds at small)
 
-  at_map : (next : Option Pointer → Computation)
-      → ((world : World) → Now none world → Runs (next none) [ pure ] world)
+  at_static : (h : List Event) (address : ℕ) (m : Words) (index at n align : ℕ) (block : Block) (bytes : Bytes) (next : Bytes → Computation)
+      → get_elem? statics index ≡ some block
+      → RattleMemory.Memory.load_bytes statics (pointer_into index at) n align ≡ done bytes
+      → ((world : World) → Now (some (address, m)) h world → Runs (next bytes) [ pure ] world)
+      → (world : World)
+      → Now (some (address, m)) h world
+      → Runs (node (op (inl (on_memory (load (pointer_into index at) n align))) next)) [ pure ] world
+  at_static h address m index at n align block bytes next there loaded later world has =
+      let (contents, is, _, _) = has.memory in
+      at_loads (some (address, m)) h index at n align bytes next later world has
+        (rw (is, found_more statics [ array_block capacity address contents ] index block there) (rw there at loaded))
+
+  at_find : (h : List Event) (address : ℕ) (m : Words) (own : StaticId) (index : ℕ) (block : Block) (next : Pointer → Computation)
+      → find_block (holds_static own) 0 statics ≡ some (index, block)
+      → ((world : World) → Now (some (address, m)) h world → Runs (next (pointer_into index block.addresses.start)) [ pure ] world)
+      → (world : World)
+      → Now (some (address, m)) h world
+      → Runs (node (op (inl (on_memory (find_static own))) next)) [ pure ] world
+  at_find h address m own index block next there later world has =
+      let (contents, is, _, _) = has.memory in
+      asks_memory (some (address, m)) h (plain (find_static own)) next world has refl λ choice.
+        inr (pointer_into index block.addresses.start, world,
+          rw (is, find_more (holds_static own) 0 statics [ array_block capacity address contents ] (index, block) there, sym is) refl,
+          λ _. later world has)
+
+  at_store : (h : List Event) (address i n : ℕ) (m : Words) (next : Unit {0} → Computation)
+      → i < capacity
+      → ((world : World) → Now (some (address, change m i n)) h world → Runs (next tt) [ pure ] world)
+      → (world : World)
+      → Now (some (address, m)) h world
+      → Runs (node (op (inl (on_memory (store (pointer_into id (address + 8 * i)) 8 8 (digits n no_provenance)))) next)) [ pure ] world
+  at_store h address i n m next small later world has =
+      let (contents, is, placed, holds) = has.memory in
+      let bytes = digits n no_provenance in
+      let bigger = overwrite (range (address + 8 * i) 8) bytes contents in
+      let memory = statics ++ [ array_block capacity address bigger ] in
+      let stores_it : RattleMemory.Memory.store_bytes world.memory (pointer_into id (address + 8 * i)) 8 8 bytes ≡ done memory =
+        rw is (array_stores capacity address i contents bytes statics placed small) in
+      let new = accessed id (address + 8 * i) 8 true in
+      let (keeps_, sees) = recorded new world.history has.sees in
+      asks_memory (some (address, m)) h (plain (store (pointer_into id (address + 8 * i)) 8 8 bytes)) next world has refl λ choice.
+        inr (tt, record world { memory = memory; history = extended new world.history },
+          rw (stores_it, keeps_) refl,
+          λ _. later _ (record {
+            memory = (bigger, refl, placed, stored capacity address contents m i n holds);
+            sleepers = has.sleepers;
+            trace = has.trace;
+            sees = sees;
+            opened = has.opened;
+          }))
+
+  at_map : (h : List Event) (next : Option Pointer → Computation)
+      → ((world : World) → Now none h world → Runs (next none) [ pure ] world)
       → ((address : ℕ)
         → Placed capacity address
-        → ((world : World) → Now (some (address, λ _. 0)) world → Runs (next (some (pointer_into id address))) [ pure ] world))
+        → ((world : World) → Now (some (address, λ _. 0)) h world → Runs (next (some (pointer_into id address))) [ pure ] world))
       → (world : World)
-      → Now none world
+      → Now none h world
       → Runs (node (op (inl (on_memory (map_pages (8 * capacity)))) next)) [ pure ] world
-  at_map next refused each world has =
-      subst⁻¹ (λ n. Safe program Good (running [ at_node n [ pure ] ] world)) (root-node (op (inl (on_memory (map_pages (8 * capacity)))) next))
-        (of_thread program Good (at_node (op (inl (on_memory (map_pages (8 * capacity)))) next) [ pure ]) world has.sleepers has.trace
+  at_map h next refused each world has =
+      asks_memory none h (plain (map_pages (8 * capacity))) next world has refl by_choice
+    where
+      by_choice : (choice : Option ℕ) → Replies (plain (map_pages (8 * capacity))) next world choice
+      by_choice none = inr (none, record world { trace = world.trace ++ [ map_refused (8 * capacity) ] }, refl,
+        λ _. refused _ (record {
+          memory = has.memory;
+          sleepers = has.sleepers;
+          trace = has.trace ∙ sym (no_calls world.trace (8 * capacity));
+          sees = has.sees;
+          opened = has.opened;
+        }))
+      by_choice (some address) = by _ _ _ refl refl refl
+        where
+          block : Block
+          block = array_block capacity address λ _. byte 0 no_provenance
+          by : (first second third : Bool)
+              → (ltb 0 address && eqb (address % 4096) 0) ≡ first
+              → ltb (address + 8 * capacity) limit ≡ second
+              → all (RattleMemory.Memory.is_clear_of (range address (8 * capacity))) world.memory ≡ third
+              → Replies (plain (map_pages (8 * capacity))) next world (some address)
+          by false _ _ first _ _ = inl (rw first refl)
+          by true false _ first second _ = inl (rw (first, second) refl)
+          by true true false first second third = inl (rw (first, second, third) refl)
+          by true true true first second third =
+              let (above, page) = split_and (ltb 0 address) (eqb (address % 4096) 0) first in
+              let new = accessed id address (8 * capacity) true in
+              let (keeps_, sees) = recorded new world.history has.sees in
+              let long : length world.memory ≡ id = ap length has.memory in
+              let placed : Placed capacity address = (
+                (native.Bool.ltb-eq-true_iff 0 address).0 above,
+                (native.Bool.eqb-eq-true_iff (address % 4096) 0).0 page,
+                (native.Bool.ltb-eq-true_iff (address + 8 * capacity) limit).0 second) in
+              inr (some (pointer_into id address),
+                record world { memory = world.memory ++ [ block ]; history = extended new world.history },
+                rw (first, second, third, long, keeps_) refl,
+                λ _. each address placed _ (record {
+                  memory = ((λ _. byte 0 no_provenance), ap (λ l. l ++ [ block ]) has.memory,
+                    placed, λ i j _ _. sym (zeros 0 j refl));
+                  sleepers = has.sleepers;
+                  trace = has.trace;
+                  sees = sees;
+                  opened = has.opened;
+                }))
+
+  -- ---- Calls to Linux
+
+  at_ask : (h : List Event) (address : ℕ) (m : Words) (q : Request) (a b c at n : ℕ) (next : ℤ → Computation)
+      → Takes capacity q a b at n (bytes_from m at n)
+      → Opens_ Possible Each program most (h ++ [ requested 0 (asked q a b c n (bytes_from m at n)) ])
+      → ((received : List (List ℕ)) (result : ℤ) (m' : Words)
+        → Gives q n received result
+        → are_octets (first_of received) ≡ true
+        → Filled m m' at (room_for q n) (first_of received)
+        → ((i : ℕ) → (m' i ≡ m i) ⊎ (m' i < size))
+        → marks (after_call h q a b c at n m received result) ≤ most
+        → fits i64 result ≡ true
+        → Opens_ Possible Each program most (after_call h q a b c at n m received result)
+          × ((world : World) → Now (some (address, m')) (after_call h q a b c at n m received result) world → Runs (next result) [ pure ] world))
+      → (world : World)
+      → Now (some (address, m)) h world
+      → Runs (node (op (inl (system_call (name_of q) (operands q a b c n (pointer_into id (address + at))))) next)) [ pure ] world
+  at_ask h address m q a b c at n next takes opened later world has =
+      subst⁻¹ (λ n. OK_ (running [ at_node n [ pure ] ] world)) (root-node (op (inl called) next))
+        (of_thread Possible Each program most (at_node (op (inl called) next) [ pure ]) world has.sleepers (opens_of (some (address, m)) h world has)
           (rw (sym has.sleepers) refl) by)
     where
+      called : RattleDenotation.Operations.Builtin
+      called = system_call (name_of q) (operands q a b c n (pointer_into id (address + at)))
+      contents : Bytes
+      contents = has.memory.0
+      holds : Holds capacity address contents m
+      holds = has.memory.3
+      sent : List ℕ
+      sent = bytes_from m at n
+      call : OpenCall
+      call = open_call q a b c n sent (pointer_into id (address + at))
+      world_is : world ≡ the_world capacity address statics contents world.history world.sleepers world.trace
+      world_is = ap (λ memory. record world { memory = memory }) has.memory.1
+      Begun : (ℕ → ℕ) → Type 0
+      Begun junk = (new : RattleMachine.History.History) × SeesAll new
+          × (start_call program.declarations.target 0 (program.system_calls (name_of q)) (name_of q) (operands q a b c n (pointer_into id (address + at))) junk world
+            ≡ done (call, the_world capacity address statics contents new world.sleepers (world.trace ++ [ requested 0 (asked q a b c n sent) ])))
+      begun : (junk : ℕ → ℕ) → Begun junk
+      begun junk =
+          let it = begins capacity address statics world.sleepers q a b c at n contents m world.history junk world.trace takes holds has.sees in
+          (it.0, it.1,
+            subst⁻¹ (λ t. start_call t 0 (program.system_calls (name_of q)) (name_of q) (operands q a b c n (pointer_into id (address + at))) junk world ≡ _) is_x86
+              (subst⁻¹ (λ (calls : Prim.Native.String.String → Option RattleDenotation.Platform.SystemCall).
+                  start_call x86_64 0 (calls (name_of q)) (name_of q) (operands q a b c n (pointer_into id (address + at))) junk world ≡ _) is_linux
+                (ap (λ row. start_call x86_64 0 row (name_of q) (operands q a b c n (pointer_into id (address + at))) junk world) (found q)
+                  ∙ ap (start_call x86_64 0 (some (row_at q)) (name_of q) (operands q a b c n (pointer_into id (address + at))) junk) world_is
+                  ∙ it.2)))
+      long_sent : (n at : ℕ) → length (bytes_from m at n) ≡ n
+      long_sent zero at = refl
+      long_sent (suc n) at = ap suc (long_sent n (suc at))
+      waits : (new : RattleMachine.History.History) → SeesAll new
+          → OK_ (running [ asking (await_reply call) next ] (the_world capacity address statics contents new world.sleepers (world.trace ++ [ requested 0 (asked q a b c n sent) ])))
+      waits new sees =
+          asks_world (some (address, m)) (h ++ [ requested 0 (asked q a b c n sent) ]) (await_reply call) next _
+            (record {
+              memory = (contents, refl, has.memory.2, holds);
+              sleepers = has.sleepers;
+              trace = ap (λ l. l ++ [ requested 0 (asked q a b c n sent) ]) has.trace ∙ sym (calls_more world.trace [ requested 0 (asked q a b c n sent) ]);
+              sees = sees;
+              opened = opened;
+            }) refl replies
+        where
+          w : World
+          w = the_world capacity address statics contents new world.sleepers (world.trace ++ [ requested 0 (asked q a b c n sent) ])
+          replies : (choice : RequestChoice (await_reply call)) → Replies (await_reply call) next w choice
+          replies (received, result) =
+              elim (answers capacity address statics world.sleepers q a b c at n sent contents m new received result
+                  (world.trace ++ [ requested 0 (asked q a b c n sent) ]) takes (long_sent n at) holds sees) [
+                | inl never ↦ inl never
+                | inr (contents', m', new', sees', holds', filled_, small_, octets, gives, fitting, is) ↦
+                    inr (result, _, is, λ few.
+                      let same_ : after_call h q a b c at n m received result
+                          ≡ calls_in ((world.trace ++ [ requested 0 (asked q a b c n sent) ])
+                            ++ [ replied 0 (record { request = asked q a b c n sent; received = received; result = result }) ]) =
+                        ap (λ l. l ++ [ requested 0 (asked q a b c n sent), replied 0 (record { request = asked q a b c n sent; received = received; result = result }) ]) has.trace
+                          ∙ sym (ap calls_in (append_both world.trace _ _) ∙ calls_more world.trace _) in
+                      let it = later received result m' gives octets filled_ small_ (subst⁻¹ (λ l. marks l ≤ most) same_ few) fitting in
+                      it.1 _ (record {
+                        memory = (contents', refl, has.memory.2, holds');
+                        sleepers = has.sleepers;
+                        trace = same_;
+                        sees = sees';
+                        opened = it.0;
+                      }))
+              ]
       by : (after : State)
-          → StepBy program [ at_node (op (inl (on_memory (map_pages (8 * capacity)))) next) [ pure ] ] world 0 (at_node (op (inl (on_memory (map_pages (8 * capacity)))) next) [ pure ]) after
-          → Safe program Good after
-      by _ (moves move) = elim move [ ]
-      by _ (halts _ outcome never) = absurd (none-ne-some outcome never)
-      by _ (exhausts {kind} _ never) = absurd (none-ne-some kind never)
-      by _ (performs _ _ _ none answer after is) =
-          let (next_world, runs, holds) = refuses capacity result id program.declarations.target world has in
-          let same = done_injective _ _ (sym runs ∙ is) in
-          subst (λ (it : Option Pointer × World). Runs (next it.0) [ pure ] it.1) same
-            (refused next_world holds)
-      by _ (performs _ _ _ (some address) answer after is) =
-          elim (performs_map capacity result id program.declarations.target is_x86 address world has) [
-            | inl never ↦ absurd (cc only (never, is))
-            | inr (next_world, runs, placed, holds) ↦
-                let same = done_injective _ _ (sym runs ∙ is) in
-                subst (λ (it : Option Pointer × World). Runs (next it.0) [ pure ] it.1) same
-                  (each address placed next_world holds)
-          ]
-      by _ (violates _ _ _ none never) =
-          absurd (fails_never _ _ (refuses capacity result id program.declarations.target world has).1 never)
-      by _ (violates _ _ _ (some address) never) =
-          elim (performs_map capacity result id program.declarations.target is_x86 address world has) [
-            | inl other ↦ absurd (cc only (other, never))
-            | inr (_, runs, _, _) ↦ absurd (fails_never _ _ runs never)
-          ]
+          → StepBy program [ at_node (op (inl called) next) [ pure ] ] world 0 (at_node (op (inl called) next) [ pure ]) after
+          → marked after ≤ most
+          → OK_ after
+      by _ (moves move) _ = elim move [ ]
+      by _ (halts _ outcome never) _ = absurd (none-ne-some outcome never)
+      by _ (exhausts {kind} _ never) _ = absurd (none-ne-some kind never)
+      by _ (calls_platform _ _ _ _ junk it after is) _ =
+          let (new, sees, starts_) = begun junk in
+          let same = done_injective _ _ (sym starts_ ∙ is) in
+          subst (λ (it : OpenCall × World). OK_ (cond it.0.row.exits (halted RattleMachine.Machine.stopped it.1.trace)
+              (running [ asking (await_reply it.0) next ] it.1))) same
+            (subst⁻¹ (λ (exits : Bool). OK_ (cond exits (halted RattleMachine.Machine.stopped (world.trace ++ [ requested 0 (asked q a b c n sent) ]))
+                (running [ asking (await_reply call) next ] (the_world capacity address statics contents new world.sleepers (world.trace ++ [ requested 0 (asked q a b c n sent) ])))))
+              (no_exit q) (waits new sees))
+      by _ (misuses_platform _ _ _ _ junk never) _ =
+          absurd (fails_never _ _ (begun junk).2 never)
 
-  pub fine_runs : (s : Stage) (left : Computation)
-      → Fine capacity result id s left
+  pub fine_runs : (s : Stage) (h : List Event) (left : Computation)
+      → Fine capacity (Good Possible Each) most statics s h left
       → (world : World)
-      → Now s world
+      → Now s h world
       → Runs left [ pure ] world
-  fine_runs _ _ (ends s) = at_end s
-  fine_runs _ _ (overflows s next) = at_overflow s next
-  fine_runs _ _ (silent s next each) = at_silent s next λ choice. fine_runs _ _ (each choice)
-  fine_runs _ _ (room s next rest) = at_room s next (fine_runs _ _ rest)
-  fine_runs _ _ (maps next refused each) =
-      at_map next (fine_runs _ _ refused) λ address placed. fine_runs _ _ (each address placed)
-  fine_runs _ _ (loads address i m next inside rest) = at_load address i m next inside (fine_runs _ _ rest)
-  fine_runs _ _ (stores address i n m next inside rest) =
-      at_store address i n m next inside (fine_runs _ _ rest)
+  fine_runs _ _ _ (ends s h status small good) = at_end s h status small good
+  fine_runs _ _ _ (overflows s h next) = at_overflow s h next
+  fine_runs _ _ _ (silent s h next each) = at_silent s h next λ choice. fine_runs _ _ _ (each choice)
+  fine_runs _ _ _ (room s h next rest) = at_room s h next (fine_runs _ _ _ rest)
+  fine_runs _ _ _ (maps h next refused each) =
+      at_map h next (fine_runs _ _ _ refused) λ address placed. fine_runs _ _ _ (each address placed)
+  fine_runs _ _ _ (loads h address i m next small rest) = at_load h address i m next small (fine_runs _ _ _ rest)
+  fine_runs _ _ _ (stores h address i n m next small rest) = at_store h address i n m next small (fine_runs _ _ _ rest)
+  fine_runs _ _ _ (loads_byte h address at m next small rest) = at_byte h address at m next small (fine_runs _ _ _ rest)
+  fine_runs _ _ _ (finds h address m own index block next there rest) = at_find h address m own index block next there (fine_runs _ _ _ rest)
+  fine_runs _ _ _ (loads_static h address m index at n align block bytes next there loaded rest) =
+      at_static h address m index at n align block bytes next there loaded (fine_runs _ _ _ rest)
+  fine_runs _ _ _ (asks h address m q a b c at n next takes opened opens_ rest) =
+      at_ask h address m q a b c at n next takes opened λ received result m' gives octets filled_ small_ few fitting.
+        (opens_ received result m' gives octets filled_ small_ few, fine_runs _ _ _ (rest received result m' gives octets filled_ small_ few fitting))
 
 -- ---- The theorem
 
-mod _ (program : Program) (Good : ℕ → Type 0) (status : ℕ) (small : status < 256)
-    (good : Good status) (is_x86 : program.declarations.target ≡ x86_64) (capacity main : ℕ)
+mod _ (Possible : Type 0) (Each : Possible → ℕ → List Event → Type 0) (program : Program)
+    (is_x86 : program.declarations.target ≡ x86_64) (is_linux : program.system_calls ≡ linux_calls)
+    (capacity main : ℕ)
     (may_load : Loads {0} program)
-    (fine : (id : ℕ)
-      → Fine capacity (Value.int u8 (pos status)) id none (enter program (main_call main))) where
-  first_call : (memory : List Block)
-      → AreStatic memory
-      → Safe program Good
+    (can_end : (status : ℕ) × (later : List Event) × Good Possible Each status later)
+    (fine : (most : ℕ) (placement : RattleMachine.Statics.Placement program.declarations.target) (statics : List Block)
+      → initial_memory program placement ≡ done statics
+      → Fine capacity (Good Possible Each) most statics none [] (enter program (main_call main))) where
+  first_call : (most : ℕ) (statics : List Block)
+      → AreStatic statics
+      → Fine capacity (Good Possible Each) most statics none [] (enter program (main_call main))
+      → Safe Possible Each program most
           (running [ at_node (op (inr (main_call main)) pure) [] ]
-            (record { memory = memory; history = empty_history; sleepers = []; trace = [] }))
-  first_call memory are_static =
-      of_thread program Good (at_node (op (inr (main_call main)) pure) []) world refl refl refl by
+            (record { memory = statics; history = empty_history; sleepers = []; trace = [] }))
+  first_call most statics are_static fine_ =
+      of_thread Possible Each program most (at_node (op (inr (main_call main)) pure) []) world refl can_end refl by
     where
       world : World
-      world = record { memory = memory; history = empty_history; sleepers = []; trace = [] }
+      world = record { memory = statics; history = empty_history; sleepers = []; trace = [] }
 
       by : (after : State)
           → StepBy program [ at_node (op (inr (main_call main)) pure) [] ] world 0
               (at_node (op (inr (main_call main)) pure) []) after
-          → Safe program Good after
-      by _ (moves (calls _ _ _)) =
-          fine_runs program Good status small good is_x86 capacity (length memory) _ _
-            (fine (length memory)) world
+          → marked after ≤ most
+          → Safe Possible Each program most after
+      by _ (moves (calls _ _ _)) _ =
+          fine_runs Possible Each program is_x86 is_linux most capacity statics are_static none [] _ fine_ world
             (record {
-              memory = (are_static, refl);
+              memory = refl;
               sleepers = refl;
               trace = refl;
               sees = λ _ never. absurd (omega only never);
+              opened = can_end;
             })
-      by _ (halts _ outcome never) = absurd (none-ne-some outcome never)
-      by _ (exhausts {kind} _ never) = absurd (none-ne-some kind never)
+      by _ (halts _ outcome never) _ = absurd (none-ne-some outcome never)
+      by _ (exhausts {kind} _ never) _ = absurd (none-ne-some kind never)
 
-  at_start : (state : State) → Starts program (main_call main) state → Safe program Good state
-  at_start state (placement, started) =
-      by_memory (initial_memory program placement) (starts_static program placement)
+  at_start : (most : ℕ) (state : State) → Starts program (main_call main) state → Safe Possible Each program most state
+  at_start most state (placement, started) =
+      by_memory (initial_memory program placement) refl (starts_static program placement)
         (may_load.never_fails placement) started
     where
-      by_memory : (found : Result (List Block))
-          → IfDone AreStatic found
-          → ¬ (found ≡ undefined)
-          → start (main_call main) found ≡ some state
-          → Safe program Good state
-      by_memory (done memory) are_static _ is_first =
-          subst (Safe program Good) (some-injective _ _ is_first) (first_call memory are_static)
-      by_memory undefined _ never _ = absurd (never refl)
-      by_memory impossible _ _ never = absurd (none-ne-some state never)
+      by_memory : (found_ : Result (List Block))
+          → initial_memory program placement ≡ found_
+          → IfDone AreStatic found_
+          → ¬ (found_ ≡ undefined)
+          → start (main_call main) found_ ≡ some state
+          → Safe Possible Each program most state
+      by_memory (done memory) is are_static _ is_first =
+          subst (Safe Possible Each program most) (some-injective _ _ is_first) (first_call most memory are_static (fine most placement memory is))
+      by_memory undefined _ _ never _ = absurd (never refl)
+      by_memory impossible _ _ _ never = absurd (none-ne-some state never)
 
-  pub fine_is_correct : IsCorrect program main (ends_with Good)
-  fine_is_correct = safe_is_correct program Good main may_load at_start
+  pub fine_is_correct : IsCorrect program main (keeps Possible Each)
+  fine_is_correct = safe_is_correct Possible Each program main may_load at_start

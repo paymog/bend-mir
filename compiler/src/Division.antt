@@ -1,0 +1,340 @@
+-- Bend's division of `U32`, which is long division from the highest bit.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌
+from Prim.Native.String use String
+from BendMir.Base use base
+from BendMir.Bend use Book, Evaluates, Quantity, Term, app, done, erased, get, is_value, lab, lett, lets, live, bound,
+    is_data, step, substitute, under, var, many, once, ref, tup, unannotate, in_let
+from BendMir.Bits use bits, is_bits, one_if, small_32, worth, worth_of_bits
+from BendMir.Calls use Arguments, and_then, another, argument, by_step, called, first, no_more, second, unused
+from BendMir.Compared use cmp_u32
+from BendMir.Naturals use couple, coupled, quotient_is
+from BendMir.Numbers use same_number, sub_u32, u32_argument, u32_term, word_is, wrapped, zero_u32
+from BendMir.Operations use dropped, out_word, put_worth
+from BendMir.Operators use above_named, below_named, comparison, even_named
+from BendMir.Registers use modulus
+from BendMir.Words use
+    bit, data_word, one_bit, or_gives, put_bit, put_length, unit, value_word, width, width_argument, word_argument, word_of
+from BendMir.Substitution use one_after
+from native.List use length
+from std.Bool use Bool, false, false≢true, true, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+data Compare (a b : ℕ) : Type 0 where
+  below : a < b → Compare a b
+  even : a ≡ b → Compare a b
+  above : b < a → Compare a b
+
+compared : (a b : ℕ) → Compare a b
+compared zero zero = even refl
+compared zero (suc b) = below (omega)
+compared (suc a) zero = above (omega)
+compared (suc a) (suc b) = elim (compared a b) [
+  | below it ↦ below (omega only it)
+  | even it ↦ even (omega only it)
+  | above it ↦ above (omega only it)
+]
+
+doubled : (a : Bool) (r b s : ℕ) → r < b → s ≡ 2 * r + one_if a → s < 2 * b
+doubled true r b s less is = omega only (less, is)
+doubled false r b s less is = omega only (less, is)
+
+joins : (c q b r s x a : ℕ) → q * b + r ≡ x → c * b + s ≡ 2 * r + a → (c + 2 * q) * b + s ≡ a + 2 * x
+joins c q b r s x a one two =
+    let split : (c + 2 * q) * b ≡ c * b + 2 * (q * b) = grind in
+    omega only (split, one, two)
+
+mod _ (book : Book)
+    (has : (k : String) (body : Term) → get base k ≡ some body → get book k ≡ some body) where
+  abbrev order_term : String → Term
+  order_term k = tup once (lab k) unit
+
+  same_order : {t : Term} {j k : String} → j ≡ k → Evaluates book t (order_term k) → Evaluates book t (order_term j)
+  same_order {t} is it = subst (λ k. Evaluates book t (order_term k)) (sym is) it
+
+  at_least : (a b : ℕ) {x y : Term}
+      → a < modulus
+      → b < modulus
+      → Evaluates book x (u32_term a)
+      → Evaluates book y (u32_term b)
+      → (is : Bool) × (is ≡ true → b ≤ a) × (is ≡ false → a < b)
+        × Evaluates book (app once (app once (ref "U32.is__ge") x) y) (bit is)
+  at_least a b {x} {y} small_a small_b is_x is_y = by (compared a b)
+    where
+      order : Evaluates book (app once (app once (ref "U32.cmp") (u32_term a)) (u32_term b)) (order_term (comparison a b))
+      order = cmp_u32 book has once once a b refl refl small_a small_b (done _) (done _)
+      named : {k : String} {v : Term}
+          → k ≡ comparison a b
+          → Evaluates book (app once (ref "Cmp.is__ge") (order_term k)) v
+          → Evaluates book (app once (app once (ref "U32.is__ge") x) y) v
+      named {k} is it =
+          called book "U32.is__ge" _ (has "U32.is__ge" _ refl)
+            (u32_argument book has once a refl is_x (u32_argument book has once b refl is_y no_more))
+            refl refl
+            (and_then book (argument book once (ref "Cmp.is__ge") (rw (has "Cmp.is__ge" _ refl) refl) refl (same_order is order)) it)
+      by : Compare a b
+          → (is : Bool) × (is ≡ true → b ≤ a) × (is ≡ false → a < b)
+            × Evaluates book (app once (app once (ref "U32.is__ge") x) y) (bit is)
+      by (below it) =
+          (false, λ never. absurd (false≢true never), λ _. it, named (below_named a b it)
+            (called book "Cmp.is__ge" _ (has "Cmp.is__ge" _ refl)
+              (another once _ (order_term "LT") _ _ refl refl (done _) no_more)
+              refl refl
+              (done _)))
+      by (even it) =
+          (true, λ _. (omega only it), λ never. absurd (false≢true (sym never)), named (even_named a b it)
+            (called book "Cmp.is__ge" _ (has "Cmp.is__ge" _ refl)
+              (another once _ (order_term "EQ") _ _ refl refl (done _) no_more)
+              refl refl
+              (done _)))
+      by (above it) =
+          (true, λ _. (omega only it), λ never. absurd (false≢true (sym never)), named (above_named a b it)
+            (called book "Cmp.is__ge" _ (has "Cmp.is__ge" _ refl)
+              (another once _ (order_term "GT") _ _ refl refl (done _) no_more)
+              refl refl
+              (done _)))
+
+  is_zero : (a : ℕ)
+      → a < modulus
+      → (is : Bool) × (is ≡ true → a ≡ 0) × (is ≡ false → 0 < a)
+        × Evaluates book (app once (ref "U32.is__zero") (u32_term a)) (bit is)
+  is_zero a small = by (compared a 0)
+    where
+      zero_small : 0 < modulus
+      zero_small = omega
+      named : {k : String} {v : Term}
+          → k ≡ comparison a 0
+          → Evaluates book (app once (ref "Cmp.is__eq") (order_term k)) v
+          → Evaluates book (app once (ref "U32.is__zero") (u32_term a)) v
+      named {k} is it =
+          called book "U32.is__zero" _ (has "U32.is__zero" _ refl)
+            (u32_argument book has once a refl (done _) no_more)
+            refl refl
+            (called book "U32.is__eq" _ (has "U32.is__eq" _ refl)
+              (u32_argument book has once a refl (done _) (u32_argument book has once 0 refl (zero_u32 book has) no_more)) refl refl
+              (and_then book (argument book once (ref "Cmp.is__eq") (rw (has "Cmp.is__eq" _ refl) refl) refl
+                (same_order is (cmp_u32 book has once once a 0 refl refl small zero_small (done _) (done _)))) it))
+      by : Compare a 0
+          → (is : Bool) × (is ≡ true → a ≡ 0) × (is ≡ false → 0 < a)
+            × Evaluates book (app once (ref "U32.is__zero") (u32_term a)) (bit is)
+      by (below never) = absurd (omega only never)
+      by (even it) =
+          (true, λ _. it, λ never. absurd (false≢true (sym never)), named (even_named a 0 it)
+            (called book "Cmp.is__eq" _ (has "Cmp.is__eq" _ refl)
+              (another once _ (order_term "EQ") _ _ refl refl (done _) no_more)
+              refl refl
+              (done _)))
+      by (above it) =
+          (false, λ never. absurd (false≢true never), λ _. it, named (above_named a 0 it)
+            (called book "Cmp.is__eq" _ (has "Cmp.is__eq" _ refl)
+              (another once _ (order_term "GT") _ _ refl refl (done _) no_more)
+              refl refl
+              (done _)))
+
+  let_gives : {v x w : Term} (e : List Term) (f : Term)
+      → is_value book v ≡ true
+      → is_data v ≡ true
+      → Evaluates book x v
+      → Evaluates book (substitute (bound (v ∷ e)) f) w
+      → Evaluates book (lett many x (substitute (under (bound e)) f)) w
+  let_gives {v} {w = w} e f value copied it rest =
+      let last : Evaluates book (substitute (bound [ v ]) (substitute (under (bound e)) f)) w =
+        subst (λ t. Evaluates book t w) (sym (one_after v e f)) rest in
+      go _ it last
+    where
+      go : (x : Term)
+          → Evaluates book x v
+          → Evaluates book (substitute (bound [ v ]) (substitute (under (bound e)) f)) w
+          → Evaluates book (lett many x (substitute (under (bound e)) f)) w
+      go _ (done _) last = by_step book (lets many v _ value copied) last
+      go x (step _ u _ one it) last = by_step book (in_let many x u _ refl one) (go u it last)
+
+  -- The body of `U32.divmod.go.shl`'s `let`.
+  abbrev after_shift : Term
+  after_shift =
+      app once (app once (app once (app once (app erased (ref "U32.divmod.go.fin") (var 5)) (var 4)) (var 0)) (var 3))
+        (app once (app once (ref "Bool.or") (var 2)) (app once (app once (ref "U32.is__ge") (var 0)) (var 3)))
+
+  -- What one bit of the quotient must satisfy, for twice the remainder and the next bit.
+  abbrev Next : (q : List Bool) (whole b : ℕ) (t : Term) → Type 0
+  Next q whole b t =
+      (c : Bool) × (r : ℕ) × (one_if c * b + r ≡ whole) × (r < b)
+      × Evaluates book t (couple (word_of (c ∷ q)) (u32_term r))
+
+  fin_gives : (p : Term) (q : List Bool) (s b : ℕ) (out is : Bool) {z : Term}
+      → s < modulus
+      → b < modulus
+      → s + one_if out * modulus < 2 * b
+      → (is ≡ true → b ≤ s)
+      → (is ≡ false → s < b)
+      → Evaluates book z (bit (out || is))
+      → Next q (s + one_if out * modulus) b
+          (app once (app once (app once (app once (app erased (ref "U32.divmod.go.fin") p) (word_of q))
+            (u32_term s)) (u32_term b)) z)
+  fin_gives p q s b true is small_s small_b less _ _ z =
+      (true, (s + (modulus - b)) % modulus, omega only (small_s, small_b, less), omega only (small_s, small_b, less),
+        called book "U32.divmod.go.fin" _ (has "U32.divmod.go.fin" _ refl)
+          (unused _ _ _ (word_argument book has once q refl (done _) (u32_argument book has once s refl (done _) (u32_argument book has once b refl (done _) (one_bit book has once true refl z no_more)))))
+          (rw (data_word q) refl) (rw (data_word q) refl)
+          (rw (data_word q) (coupled book has (word_of (true ∷ q)) (u32_term ((s + (modulus - b)) % modulus)) (rw (value_word book has q) refl) (done _) (sub_u32 book has once once s b refl refl small_s small_b (done _) (done _)))))
+  fin_gives p q s b false true small_s small_b less more _ z =
+      let most = more refl in
+      (true, (s + (modulus - b)) % modulus, omega only (small_s, small_b, less, most), omega only (small_s, small_b, less, most),
+        called book "U32.divmod.go.fin" _ (has "U32.divmod.go.fin" _ refl)
+          (unused _ _ _ (word_argument book has once q refl (done _) (u32_argument book has once s refl (done _) (u32_argument book has once b refl (done _) (one_bit book has once true refl z no_more)))))
+          (rw (data_word q) refl) (rw (data_word q) refl)
+          (rw (data_word q) (coupled book has (word_of (true ∷ q)) (u32_term ((s + (modulus - b)) % modulus)) (rw (value_word book has q) refl) (done _) (sub_u32 book has once once s b refl refl small_s small_b (done _) (done _)))))
+  fin_gives p q s b false false small_s small_b less _ few z =
+      (false, s, omega, few refl,
+        called book "U32.divmod.go.fin" _ (has "U32.divmod.go.fin" _ refl)
+          (unused _ _ _ (word_argument book has once q refl (done _) (u32_argument book has once s refl (done _) (u32_argument book has once b refl (done _) (one_bit book has once false refl z no_more)))))
+          (rw (data_word q) refl) (rw (data_word q) refl)
+          (rw (data_word q) (done _)))
+
+  next_gives : (p : Term) (a : Bool) (q : List Bool) (r b : ℕ) {z : Term}
+      → b < modulus
+      → r < b
+      → Evaluates book z (couple (word_of q) (u32_term r))
+      → Next q (2 * r + one_if a) b
+          (app once (app many (app once (app erased (ref "U32.divmod.go.rec") p) (bit a)) (u32_term b)) z)
+  next_gives p a q r b small_b less z =
+      let shifted = put_bit a (bits r) in
+      let out = dropped a (bits r) in
+      let s = worth shifted in
+      let long : length shifted ≡ 32 = put_length a (bits r) in
+      let small_s = small_32 shifted long in
+      let now = worth_of_bits 32 r (omega only (less, small_b)) in
+      let is : s + one_if out * modulus ≡ 2 * worth (bits r) + one_if a = put_worth a (bits r) in
+      let whole : s + one_if out * modulus ≡ 2 * r + one_if a = omega only (is, now) in
+      let bound : s + one_if out * modulus < 2 * b = doubled a r b _ less whole in
+      let test = at_least s b small_s small_b (done _) (done _) in
+      let last = fin_gives p q s b out test.0 small_s small_b bound test.1 test.2
+        (or_gives book has out test.0 (done _) test.3) in
+      (last.0, last.1, last.2 ∙ whole, last.3,
+        called book "U32.divmod.go.rec" _ (has "U32.divmod.go.rec" _ refl)
+          (unused _ _ _ (one_bit book has once a refl (done _) (u32_argument book has many b refl (done _) (another once _ (couple (word_of q) (u32_term r)) _ _ refl (rw (value_word book has q) refl) z no_more))))
+          refl refl
+          (called book "U32.divmod.go.shl" _ (has "U32.divmod.go.shl" _ refl)
+            (unused _ _ _ (word_argument book has once q refl (done _) (u32_argument book has many b refl (done _)
+              (another once _ (couple (bit out) (word_of (bits s))) _ _ refl refl
+                (subst (λ w. Evaluates book (app once (app once (app once (ref "Word.shl.out") (width 32)) (bit a)) (word_of (bits r))) (couple (bit out) (word_of w)))
+                  (is_bits 32 s shifted long refl) (out_word book has a (bits r) (done _) (done _))) no_more))))
+            refl refl
+            (let_gives (word_of (bits s) ∷ bit out ∷ u32_term b ∷ word_of q ∷ p ∷ []) after_shift refl refl
+              (by_step book (unannotate _ _) (done _)) last.4)))
+
+  go_gives : (xs : List Bool) (b : ℕ) {x : Term}
+      → 0 < b
+      → b < modulus
+      → Evaluates book x (word_of xs)
+      → (q : List Bool) × (r : ℕ) × (length q ≡ length xs) × (worth q * b + r ≡ worth xs) × (r < b)
+        × Evaluates book (app many (app once (app once (ref "U32.divmod.go") (width (length xs))) x) (u32_term b))
+            (couple (word_of q) (u32_term r))
+  go_gives [] b some_b small_b x =
+      ([], 0, refl, omega, some_b,
+        called book "U32.divmod.go" _ (has "U32.divmod.go" _ refl)
+          (width_argument book has once 0 refl (word_argument book has once [] refl x (u32_argument book has many b refl (done _) no_more)))
+          refl refl
+          (second book once (lab "Tuple") refl (second book once (word_of []) refl (first book once unit refl (zero_u32 book has)))))
+  go_gives (a ∷ xs) b some_b small_b x =
+      let rest = go_gives xs b some_b small_b (done _) in
+      let last = next_gives (width (length xs)) a rest.0 rest.1 b small_b rest.4 rest.5 in
+      (last.0 ∷ rest.0, last.1, ap suc rest.2, joins (one_if last.0) (worth rest.0) b rest.1 last.1 _ _ rest.3 last.2, last.3,
+        called book "U32.divmod.go" _ (has "U32.divmod.go" _ refl)
+          (width_argument book has once (suc (length xs)) refl (word_argument book has once (a ∷ xs) refl x (u32_argument book has many b refl (done _) no_more)))
+          refl refl
+          last.4)
+
+  pub div_u32 : (p q : Quantity) (a b : ℕ) {x y : Term}
+      → live p ≡ true
+      → live q ≡ true
+      → a < modulus
+      → b < modulus
+      → Evaluates book x (u32_term a)
+      → Evaluates book y (u32_term b)
+      → Evaluates book (app q (app p (ref "U32.div") x) y) (u32_term (a / b))
+  div_u32 p q a b {x} {y} l m small_a small_b is_x is_y = by zero.0 zero.1 zero.2 zero.3
+    where
+      zero : (is : Bool) × (is ≡ true → b ≡ 0) × (is ≡ false → 0 < b)
+        × Evaluates book (app once (ref "U32.is__zero") (u32_term b)) (bit is)
+      zero = is_zero b small_b
+      named : {v : Term}
+          → Evaluates book (app once (app once (app once (ref "U32.div.if") (word_of (bits a))) (u32_term b))
+              (app once (ref "U32.is__zero") (u32_term b))) v
+          → Evaluates book (app q (app p (ref "U32.div") x) y) v
+      named it =
+          called book "U32.div" _ (has "U32.div" _ refl)
+            (u32_argument book has p a l is_x (u32_argument book has q b m is_y no_more))
+            (rw (l) refl) (rw (l, m) refl)
+            (rw (l, m) it)
+      given : (is : Bool)
+          → Evaluates book (app once (ref "U32.is__zero") (u32_term b)) (bit is)
+          → Arguments book
+              ((once, word_of (bits a)) ∷ (once, u32_term b) ∷ (once, app once (ref "U32.is__zero") (u32_term b)) ∷ [])
+              ((once, word_of (bits a)) ∷ (once, u32_term b) ∷ (once, bit is) ∷ [])
+      given is it =
+          word_argument book has once (bits a) refl (done _) (u32_argument book has once b refl (done _) (one_bit book has once is refl it no_more))
+      by : (is : Bool)
+          → (is ≡ true → b ≡ 0)
+          → (is ≡ false → 0 < b)
+          → Evaluates book (app once (ref "U32.is__zero") (u32_term b)) (bit is)
+          → Evaluates book (app q (app p (ref "U32.div") x) y) (u32_term (a / b))
+      by true none _ it =
+          let is_none = none refl in
+          named (called book "U32.div.if" _ (has "U32.div.if" _ refl) (given true it) refl refl
+            (same_number book has {m = 0} (subst (λ k. 0 ≡ a / k) (sym is_none) (omega)) (zero_u32 book has)))
+      by false _ above_0 it =
+          let work = go_gives (bits a) b (above_0 refl) small_b (done _) in
+          let is = quotient_is a b (worth work.0) work.1 (work.3 ∙ worth_of_bits 32 a small_a) work.4 in
+          named (called book "U32.div.if" _ (has "U32.div.if" _ refl) (given false it) refl refl
+            (called book "U32.div.fin" _ (has "U32.div.fin" _ refl)
+              (another once _ (couple (word_of work.0) (u32_term work.1)) _ _ refl (rw (value_word book has work.0) refl) work.5 no_more)
+              refl refl (wrapped book has (a / b) (word_is book has work.0 (a / b) work.2 is.0 (done _)))))
+
+  pub mod_u32 : (p q : Quantity) (a b : ℕ) {x y : Term}
+      → live p ≡ true
+      → live q ≡ true
+      → a < modulus
+      → b < modulus
+      → Evaluates book x (u32_term a)
+      → Evaluates book y (u32_term b)
+      → Evaluates book (app q (app p (ref "U32.mod") x) y) (u32_term (a % b))
+  mod_u32 p q a b {x} {y} l m small_a small_b is_x is_y = by zero.0 zero.1 zero.2 zero.3
+    where
+      zero : (is : Bool) × (is ≡ true → b ≡ 0) × (is ≡ false → 0 < b)
+        × Evaluates book (app once (ref "U32.is__zero") (u32_term b)) (bit is)
+      zero = is_zero b small_b
+      named : {v : Term}
+          → Evaluates book (app once (app once (app once (ref "U32.mod.if") (word_of (bits a))) (u32_term b))
+              (app once (ref "U32.is__zero") (u32_term b))) v
+          → Evaluates book (app q (app p (ref "U32.mod") x) y) v
+      named it =
+          called book "U32.mod" _ (has "U32.mod" _ refl)
+            (u32_argument book has p a l is_x (u32_argument book has q b m is_y no_more))
+            (rw (l) refl) (rw (l, m) refl)
+            (rw (l, m) it)
+      given : (is : Bool)
+          → Evaluates book (app once (ref "U32.is__zero") (u32_term b)) (bit is)
+          → Arguments book
+              ((once, word_of (bits a)) ∷ (once, u32_term b) ∷ (once, app once (ref "U32.is__zero") (u32_term b)) ∷ [])
+              ((once, word_of (bits a)) ∷ (once, u32_term b) ∷ (once, bit is) ∷ [])
+      given is it =
+          word_argument book has once (bits a) refl (done _) (u32_argument book has once b refl (done _) (one_bit book has once is refl it no_more))
+      by : (is : Bool)
+          → (is ≡ true → b ≡ 0)
+          → (is ≡ false → 0 < b)
+          → Evaluates book (app once (ref "U32.is__zero") (u32_term b)) (bit is)
+          → Evaluates book (app q (app p (ref "U32.mod") x) y) (u32_term (a % b))
+      by true none _ it =
+          let is_none = none refl in
+          named (called book "U32.mod.if" _ (has "U32.mod.if" _ refl) (given true it) refl refl
+            (same_number book has (omega only is_none) (done _)))
+      by false _ above_0 it =
+          let work = go_gives (bits a) b (above_0 refl) small_b (done _) in
+          let is = quotient_is a b (worth work.0) work.1 (work.3 ∙ worth_of_bits 32 a small_a) work.4 in
+          named (called book "U32.mod.if" _ (has "U32.mod.if" _ refl) (given false it) refl refl
+            (called book "U32.mod.fin" _ (has "U32.mod.fin" _ refl)
+              (another once _ (couple (word_of work.0) (u32_term work.1)) _ _ refl (rw (value_word book has work.0) refl) work.5 no_more)
+              refl refl (same_number book has is.1 (done _))))

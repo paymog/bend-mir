@@ -6,7 +6,7 @@ from BendMir.Bend use same
 from BendMir.Calls use both
 from BendMir.Code use Atom, Word, bits, cell, code, fields, label, nat, nat_limit, u32
 from BendMir.Emit use begins_with, index_from, is_label, is_valid, is_valid_atom, two_to_32
-from BendMir.Recognize use same_is
+from BendMir.Operators use same_is
 from BendMir.Registers use kind
 from native-text.TextPositions use compare_refl
 use native.Bits

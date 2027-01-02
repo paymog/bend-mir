@@ -3,24 +3,23 @@
 from Prim.Native.Nat use ℕ
 from Prim.Native.String use String
 from BendMir.Base use base
-from BendMir.Bend use Book, Evaluates, Term, get, is_value, same
+from BendMir.Bend use Book, Evaluates, Term, app, get, is_value, once, same, var
 from BendMir.Big use all_fit, in_one
 from BendMir.Calls use both
 from BendMir.Code use all_usable, is_usable
-from BendMir.Env use Gives, Value, bare, number
+from BendMir.Effects use effects, with_base
+from BendMir.Env use Env, Feeds, Gives, Head, Heads, Invokes, One, PartGives, Value, bare, held, number, push
 from BendMir.Low use low
-from BendMir.Natives use early, early_one, enough, number_value, right
+from BendMir.Natives use early, early_one, enough, enough_one, right_one, right_two
 from BendMir.Numbers use u32_term
+from BendMir.Operators use a_u32
+from BendMir.Results use value_of
 from BendMir.Same use Same
-from BendMir.Simulate use same_number, simulates
-from std.Bool use cond, false, true
-from std.List use [], ◌++◌, ◌∷◌
+from BendMir.Simulate use same_number, simulates, simulates_one
+from std.Bool use cond, false, false≢true, true
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use none-ne-some, some, some-injective
-from std.Path use subst, ◌≡◌
-
--- A user's definitions beside Bend's arithmetic, which they cannot replace.
-abbrev pub with_base : Book → Book
-with_base user = base ++ user
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 found_first : (front back : Book) (k : String) (body : Term)
     → get front k ≡ some body
@@ -49,9 +48,45 @@ usable_body ((name, t) ∷ rest) all k body is =
           | false ↦ λ later. usable_body rest parts.1 k body later
         ]) is
 
+-- What a variable's value gives when it is applied to another's.
+applied_one : (book : Book) (K X V : Value)
+    → Gives book (app once (var 1) (var 0)) (push X (push K bare)) V
+    → One book K X V
+applied_one book K X V (Gives.g_node _ _ never) = absurd (false≢true never)
+applied_one book K X V (Gives.g_type _ _ never) = absurd (false≢true never)
+applied_one book K X V (Gives.g_app _ _ _ _ h xs _ heads it) = of_heads h xs heads it
+  where
+    E : Env
+    E = push X (push K bare)
+    first : (h : Head) (ys : List Value) → Heads book (var 1) E h ys → (h ≡ held K) × (ys ≡ [])
+    first _ _ (Heads.h_node _ _ never) = absurd (false≢true never)
+    first _ _ (Heads.h_other _ _ _ _ (Gives.g_var _ _)) = (refl, refl)
+    first _ _ (Heads.h_other _ _ _ _ (Gives.g_node _ _ never)) = absurd (false≢true never)
+    first _ _ (Heads.h_other _ _ _ _ (Gives.g_type _ _ never)) = absurd (false≢true never)
+    second : (Y : Value) → PartGives book once (var 0) E Y → Y ≡ X
+    second _ (PartGives.p_live _ _ _ _ _ (Gives.g_var _ _)) = refl
+    second _ (PartGives.p_live _ _ _ _ _ (Gives.g_node _ _ never)) = absurd (false≢true never)
+    second _ (PartGives.p_live _ _ _ _ _ (Gives.g_type _ _ never)) = absurd (false≢true never)
+    second _ (PartGives.p_dead _ _ _ never) = absurd (false≢true (sym never))
+    fed : (F : Value) → Feeds book F [ X ] V → One book F X V
+    fed _ (Feeds.f_some t e _ _ _ _ enter (Feeds.f_none _)) = enter
+    invoked : Invokes book (held K) [ X ] V → One book K X V
+    invoked (Invokes.i_held _ _ _ it) = fed K it
+    of_heads : (h : Head) (xs : List Value)
+        → Heads book (app once (var 1) (var 0)) E h xs
+        → Invokes book h xs V
+        → One book K X V
+    of_heads _ _ (Heads.h_node _ _ never) _ = absurd (false≢true never)
+    of_heads _ _ (Heads.h_other _ _ _ never _) _ = absurd (false≢true never)
+    of_heads h xs (Heads.h_app _ _ _ _ _ ys Y _ function_ argument is) it =
+        let own = first h ys function_ in
+        let all_ : xs ≡ [ X ] =
+          is ∙ ap (λ ys. ys ++ [ Y ]) own.1 ∙ ap (λ Y. [ Y ]) (second Y argument) in
+        invoked (subst (λ h. Invokes book h [ X ] V) own.0 (subst (λ xs. Invokes book h xs V) all_ it))
+
 mod _ (user : Book) (all : all_usable (with_base user) ≡ true) where
   has : (k : String) (body : Term) → get base k ≡ some body → get (with_base user) k ≡ some body
-  has = found_first base user
+  has = found_first base (effects ++ user)
 
   pub gives_value : {t v : Term} (it : Evaluates (with_base user) t v)
       → all_fit it ≡ true
@@ -62,7 +97,23 @@ mod _ (user : Book) (all : all_usable (with_base user) ≡ true) where
       let book = with_base user in
       let found = low book true (in_one book true it fit value) in
       simulates book (usable_body book all) (early book has) (early_one book has) (enough book has)
-        (right book has) found.0 t v usable found.1
+        (enough_one book has) (right_two book has) (right_one book has) found.0 t v usable found.1
+
+  -- A function's value on a value.
+  pub gives_one : (K X : Value) (k x : Term) {v : Term} (it : Evaluates (with_base user) (app once k x) v)
+      → all_fit it ≡ true
+      → is_value (with_base user) v ≡ true
+      → is_value (with_base user) k ≡ true
+      → Same (with_base user) K k
+      → is_value (with_base user) x ≡ true
+      → Same (with_base user) X x
+      → (V : Value) × One (with_base user) K X V × Same (with_base user) V v
+  gives_one K X k x {v = v} it fit value is_k same_k is_x same_x =
+      let book = with_base user in
+      let low_ = low book true (in_one book true it fit value) in
+      let found = simulates_one book (usable_body book all) (early book has) (early_one book has) (enough book has)
+        (enough_one book has) (right_two book has) (right_one book has) low_.0 K X k x v is_k same_k is_x same_x low_.1 in
+      (found.0, applied_one book K X found.0 found.1, found.2)
 
   pub gives_number : {t : Term} (n : ℕ) (it : Evaluates (with_base user) t (u32_term n))
       → all_fit it ≡ true
@@ -70,5 +121,5 @@ mod _ (user : Book) (all : all_usable (with_base user) ≡ true) where
       → Gives (with_base user) t bare (number n)
   gives_number {t = t} n it fit usable =
       let book = with_base user in
-      let found = gives_value it fit (number_value book has n) usable in
+      let found = gives_value it fit (value_of book has a_u32 n) usable in
       subst (Gives book t bare) (same_number book n found.0 found.2) found.1

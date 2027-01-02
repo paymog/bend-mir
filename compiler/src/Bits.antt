@@ -217,7 +217,7 @@ part_32 : (b : Bool) → (k : ℕ) × (part b (power 32) ≡ k * 4294967296)
 part_32 true = (1, refl)
 part_32 false = (0, refl)
 
-small_32 : (xs : List Bool) → length xs ≡ 32 → worth xs < 4294967296
+pub small_32 : (xs : List Bool) → length xs ≡ 32 → worth xs < 4294967296
 small_32 xs long = subst (λ n. worth xs < power n) long (worth_small xs)
 
 pub add_32 : (a b : ℕ)

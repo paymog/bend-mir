@@ -3,16 +3,18 @@
 -- `Leads` says what a piece of it does, by computation.
 
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+use Prim.Native.Nat as Nat
 from RattleLanguage.Syntax use
-    Arms, BinaryOp, Body, Local, Operand, Place, Rvalue, Statement, abort, add, arm, assign, binary,
-    bit_and, cast, constant, copy, deref, eq, further, heap_overflow, int, load, lt, mul, operand,
-    otherwise, shr, skip, store, sub, truncating_cast, u32, user_abort, usize, wrapping, ◌⨾◌
+    Arms, BinaryOp, Body, Local, Operand, Place, Rvalue, Statement, abort, add, addr, address_of, arm, assign,
+    binary, bit_and, bit_or, bit_xor, cast, div, rem, constant, copy, deref, eq, further, heap_overflow, int, intrinsic, isize, load,
+    lt, mul, operand, otherwise, raw_pointer, return, shl, shr, skip, static_pointer, store, sub, system_call, truncating_cast, u32, u64,
+    u8, user_abort, usize, wrapping, ◌⨾◌
 from native.Bool use eqb, ltb
-from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
 from std.List use [], ◌∷◌
 
 pub data Reg : Type 0 where
-  block top stack x y z : Reg
+  block top stack limit x y z : Reg
   transfer slot : ℕ → Reg
 
 pub data Source : Type 0 where
@@ -23,12 +25,19 @@ pub data Expr : Type 0 where
   value : Source → Expr
   sum difference : (a b : Source) → Expr
   low_bits high_bits : (k : ℕ) → Reg → Expr  -- below bit `k`, and from it on
+  shifted : (k : ℕ) → Reg → Expr
+  product : (a b : Reg) → Expr
+  power : Reg → Expr  -- of two
 
 pub data Test : Type 0 where
   equal under : (a b : Source) → Test
 
 pub data Arithmetic : Type 0 where
-  adds subtracts multiplies : Arithmetic
+  adds subtracts multiplies ands ors xors : Arithmetic
+
+-- Linux's calls. `a`, `b` and `c` are numbers, and `at` is the address of the bytes.
+pub data Request : Type 0 where
+  writes gets_time opens reads reads_at writes_at measures gets_flags closes : Request
 
 mutual
   pub data Low : Type 0 where
@@ -39,7 +48,16 @@ mutual
     when : Test → (hit miss rest : Low) → Low
     inside : (first rest : Low) → Low
     calculate : Arithmetic → (d a b : Reg) → Low → Low
+    -- The quotient and the remainder. `b` is not 0, and `d` is neither `a` nor `b`.
+    divide : (d e a b : Reg) → Low → Low
     select : Reg → Cases → Low → Low
+    leave : Reg → Low  -- ends the program with this low byte as its status
+    -- These take the address of a byte, and give Linux's result.
+    ask : Request → (d a b c at count : Reg) → Low → Low
+    -- How many bytes the arguments or the environment take, and one of them.
+    input_size : (d part : Reg) → Low → Low
+    input_byte : (d part index : Reg) → Low → Low
+    byte : (d at : Reg) → Low → Low
 
   pub data Cases : Type 0 where
     others : Low → Cases
@@ -66,6 +84,7 @@ abbrev pub same_reg : Reg → Reg → Bool
 same_reg block block = true
 same_reg top top = true
 same_reg stack stack = true
+same_reg limit limit = true
 same_reg x x = true
 same_reg y y = true
 same_reg z z = true
@@ -89,6 +108,9 @@ result r (sum a b) = (worth r a + worth r b) % size
 result r (difference a b) = (worth r a + (size - worth r b)) % size
 result r (low_bits k a) = r a % 2 ^ k
 result r (high_bits k a) = r a / 2 ^ k
+result r (shifted k a) = r a * 2 ^ k % size
+result r (product a b) = r a * r b % size
+result r (power a) = 2 ^ (r a % 64)
 
 abbrev pub holds : Regs → Test → Bool
 holds r (equal a b) = eqb (worth r a) (worth r b)
@@ -98,6 +120,9 @@ abbrev pub computed : Arithmetic → (a b : ℕ) → ℕ
 computed adds a b = (a + b) % modulus
 computed subtracts a b = (a + (modulus - b)) % modulus
 computed multiplies a b = a * b % modulus
+computed ands a b = Nat.bit_and a b
+computed ors a b = Nat.bit_or a b
+computed xors a b = Nat.bit_xor a b
 
 abbrev pub Post : Type 1
 Post = Regs → Memory → Type 0
@@ -116,7 +141,14 @@ mod _ (capacity : ℕ) where
     Leads (inside first rest) r m Q = Leads first r m λ r m. Leads rest r m Q
     Leads (calculate o d a b rest) r m Q =
         Leads rest (put d (kind + computed o (r a % modulus) (r b % modulus)) r) m Q
+    Leads (divide d e a b rest) r m Q =
+        (0 < r b) × Leads rest (put e (r a % r b) (put d (r a / r b) r)) m Q
     Leads (select a cases rest) r m Q = LeadsCase cases (r a) r m λ r m. Leads rest r m Q
+    Leads (leave _) _ _ _ = ⊥
+    Leads (ask _ _ _ _ _ _ _ _) _ _ _ = ⊥
+    Leads (input_size _ _ _) _ _ _ = ⊥
+    Leads (input_byte _ _ _ _) _ _ _ = ⊥
+    Leads (byte _ _ _) _ _ _ = ⊥
 
     pub LeadsCase : Cases → ℕ → Regs → Memory → Post → Type 0
     LeadsCase (others c) n r m Q = Leads c r m Q
@@ -124,7 +156,8 @@ mod _ (capacity : ℕ) where
 
 -- ---- Its MIR
 
--- A pointer to the array is in local 0. Local 7 is a Boolean, 8 to 10 are `u32`s, and 11 is a `u8`.
+-- A pointer to the array is in local 0. Local 7 is a Boolean, 8 to 10 are `u32`s, and 11 is a `u8`. The
+-- others are for system calls: a pointer in 12, `u64`s in 13 and 16, an `isize` in 14, and a `usize` in 17.
 mod _ (transfers : ℕ) where
   abbrev pub local : Reg → Local
   local block = 1
@@ -133,8 +166,9 @@ mod _ (transfers : ℕ) where
   local x = 4
   local y = 5
   local z = 6
-  local (transfer i) = 12 + i
-  local (slot i) = 12 + (transfers + i)
+  local limit = 15
+  local (transfer i) = 18 + i
+  local (slot i) = 18 + (transfers + i)
 
   abbrev pub from : Source → Operand
   from (reg a) = copy (local a)
@@ -143,12 +177,18 @@ mod _ (transfers : ℕ) where
   abbrev pub at : Reg → Place
   at a = further (deref (copy 0) usize) (copy (local a))
 
+  abbrev pub byte_at : Reg → Place
+  byte_at a = further (deref (copy 0) (int u8)) (copy (local a))
+
   abbrev pub rvalue : Expr → Rvalue
   rvalue (value a) = operand (from a)
   rvalue (sum a b) = binary (add wrapping) usize (from a) (from b)
   rvalue (difference a b) = binary (sub wrapping) usize (from a) (from b)
   rvalue (low_bits k a) = binary bit_and usize (copy (local a)) (constant usize (2 ^ k - 1))
   rvalue (high_bits k a) = binary (shr wrapping) usize (copy (local a)) (constant usize k)
+  rvalue (shifted k a) = binary (shl wrapping) usize (copy (local a)) (constant usize k)
+  rvalue (product a b) = binary (mul wrapping) usize (copy (local a)) (copy (local b))
+  rvalue (power a) = binary (shl wrapping) usize (constant usize 1) (copy (local a))
 
   abbrev pub tested : Test → Rvalue
   tested (equal a b) = binary eq usize (from a) (from b)
@@ -158,6 +198,30 @@ mod _ (transfers : ℕ) where
   operator adds = add wrapping
   operator subtracts = sub wrapping
   operator multiplies = mul wrapping
+  operator ands = bit_and
+  operator ors = bit_or
+  operator xors = bit_xor
+
+  abbrev pub call_of : Request → Rvalue
+  call_of writes = intrinsic (system_call "write") [ copy 8, copy 12, copy 13 ]
+  call_of gets_time = intrinsic (system_call "clock_gettime") [ copy 8, copy 12 ]
+  -- From the current folder.
+  call_of opens =
+      intrinsic (system_call "openat") [ constant (int u32) 4294967196, copy 12, copy 8, copy 9, copy 13 ]
+  call_of reads = intrinsic (system_call "read") [ copy 8, copy 12, copy 13 ]
+  call_of reads_at = intrinsic (system_call "pread64") [ copy 8, copy 12, copy 13, copy 16 ]
+  call_of writes_at = intrinsic (system_call "pwrite64") [ copy 8, copy 12, copy 13, copy 16 ]
+  call_of measures = intrinsic (system_call "fstat") [ copy 8, copy 12 ]
+  call_of gets_flags = intrinsic (system_call "fcntl_getfl") [ copy 8, constant (int u32) 3 ]
+  call_of closes = intrinsic (system_call "close") [ copy 8 ]
+
+  -- The loader's static 2001 points to the arguments, to the environment after them, and to the end.
+  abbrev pub bound : (after : ℕ) → (part : Reg) → Body → Body
+  bound after part tail =
+      assign 17 (binary (add wrapping) usize (copy (local part)) (constant usize after))
+      ⨾ assign 12 (static_pointer 2001)
+      ⨾ assign 12 (load (further (deref (copy 12) raw_pointer) (copy 17)))
+      ⨾ tail
 
   abbrev mutual
     pub lower : Low → (tail : Body) → Body
@@ -177,8 +241,38 @@ mod _ (transfers : ℕ) where
         ⨾ assign (local d) (cast (int u32) usize (copy 10))
         ⨾ assign (local d) (binary (add wrapping) usize (copy (local d)) (constant usize kind))
         ⨾ lower rest tail
+    lower (divide d e a b rest) tail =
+        assign (local d) (binary (div wrapping) usize (copy (local a)) (copy (local b)))
+        ⨾ assign (local e) (binary (rem wrapping) usize (copy (local a)) (copy (local b)))
+        ⨾ lower rest tail
     lower (select a cases rest) tail =
         Statement.switch (copy (local a)) (lower_cases cases) ⨾ lower rest tail
+    lower (leave a) _ =
+        assign 11 (truncating_cast usize (int u8) (copy (local a))) ⨾ return (copy 11) ⨾ skip
+    lower (ask request d a b c place count rest) tail =
+        assign 8 (truncating_cast usize (int u32) (copy (local a)))
+        ⨾ assign 9 (truncating_cast usize (int u32) (copy (local b)))
+        ⨾ assign 10 (truncating_cast usize (int u32) (copy (local c)))
+        ⨾ assign 12 (address_of (byte_at place))
+        ⨾ assign 13 (truncating_cast usize (int u64) (copy (local count)))
+        ⨾ assign 16 (truncating_cast usize (int u64) (copy (local c)))
+        ⨾ assign 14 (call_of request)
+        ⨾ assign (local d) (truncating_cast isize usize (copy 14))
+        ⨾ lower rest tail
+    lower (input_size d part rest) tail =
+        bound 0 part (
+          assign (local d) (intrinsic addr [ copy 12 ])
+          ⨾ bound 1 part (
+            assign 17 (intrinsic addr [ copy 12 ])
+            ⨾ assign (local d) (binary (sub wrapping) usize (copy 17) (copy (local d)))
+            ⨾ lower rest tail))
+    lower (input_byte d part index rest) tail =
+        bound 0 part (
+          assign 11 (load (further (deref (copy 12) (int u8)) (copy (local index))))
+          ⨾ assign (local d) (cast (int u8) usize (copy 11))
+          ⨾ lower rest tail)
+    lower (byte d place rest) tail =
+        assign 11 (load (byte_at place)) ⨾ assign (local d) (cast (int u8) usize (copy 11)) ⨾ lower rest tail
 
     pub lower_cases : Cases → Arms
     lower_cases (others c) = otherwise (lower c skip)
@@ -202,6 +296,9 @@ mod _ (transfers slots : ℕ) where
   is_expr (difference a b) = is_source a && is_source b
   is_expr (low_bits k a) = ltb k 64 && is_reg a
   is_expr (high_bits k a) = ltb k 64 && is_reg a
+  is_expr (shifted k a) = ltb k 64 && is_reg a
+  is_expr (product a b) = is_reg a && is_reg b
+  is_expr (power a) = is_reg a
 
   abbrev pub is_test : Test → Bool
   is_test (equal a b) = is_source a && is_source b
@@ -218,7 +315,16 @@ mod _ (transfers slots : ℕ) where
     is_low (when t hit miss rest) = is_test t && ((is_low hit && is_low miss) && is_low rest)
     is_low (inside first rest) = is_low first && is_low rest
     is_low (calculate o d a b rest) = (is_reg d && (is_reg a && is_reg b)) && is_low rest
+    is_low (divide d e a b rest) =
+        (((is_reg d && is_reg e) && (is_reg a && is_reg b)) && (not (same_reg a d) && not (same_reg b d)))
+        && is_low rest
     is_low (select a cases rest) = is_reg a && (are_low cases && is_low rest)
+    is_low (leave a) = is_reg a
+    is_low (ask _ d a b c place count rest) =
+        ((is_reg d && (is_reg a && is_reg b)) && (is_reg c && (is_reg place && is_reg count))) && is_low rest
+    is_low (input_size d part rest) = ((is_reg d && is_reg part) && not (same_reg part d)) && is_low rest
+    is_low (input_byte d part index rest) = (is_reg d && (is_reg part && is_reg index)) && is_low rest
+    is_low (byte d place rest) = (is_reg d && is_reg place) && is_low rest
 
     pub are_low : Cases → Bool
     are_low (others c) = is_low c

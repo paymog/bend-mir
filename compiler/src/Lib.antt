@@ -1,4 +1,6 @@
 pub mod Code
+pub mod Index
+pub mod Effects
 pub mod Emit
 pub mod Registers
 pub mod Runs
@@ -9,7 +11,11 @@ pub mod Base
 pub mod Calls
 pub mod Words
 pub mod Bits
+pub mod Operators
+pub mod Near
 pub mod Numbers
+pub mod Naturals
+pub mod Operations
 pub mod Mir
 pub mod Big
 pub mod Env
@@ -18,6 +24,8 @@ pub mod Low
 pub mod Same
 pub mod Simulate
 pub mod Compared
+pub mod Division
+pub mod Results
 pub mod Natives
 pub mod Recognize
 pub mod Evaluation
@@ -26,6 +34,12 @@ pub mod Packing
 pub mod Represents
 pub mod Follow
 pub mod Blocks
+pub mod Behaves
+pub mod Values
+pub mod Acts
+pub mod Buffers
+pub mod Called
+pub mod Inputs
 pub mod Array
 pub mod Paths
 pub mod Wide
@@ -34,12 +48,27 @@ pub mod Encoded
 pub mod Paired
 pub mod Pieces
 pub mod Kinds
+pub mod Moves
+pub mod Filled
+pub mod World
+pub mod Loops
+pub mod Copied
+pub mod Collected
+pub mod Scanned
 pub mod Halves
+pub mod Arithmetic
 pub mod Simulation
+pub mod Collector
 pub mod Table
+pub mod Given
+pub mod Traces
+pub mod Driver
 pub mod Loop
 pub mod Start
 pub mod Entry
+pub mod Loaded
 pub mod Correct
 pub mod Checks
 pub mod Accepted
+mod Evaluator
+mod Example

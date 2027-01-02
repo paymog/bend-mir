@@ -1,0 +1,140 @@
+-- The slots that are set in a block, as ranges.
+
+from Prim.Native.Nat use suc, ℕ, ◌<◌, ◌≤◌
+from BendMir.Calls use both
+from BendMir.Code use Ranges, add, all_in, has, is_new, is_set, ranges
+use native.Bool
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Path use refl, subst, sym, ◌≡◌
+
+-- No range ends before it begins.
+abbrev pub Tidy : Ranges → Type 0
+Tidy [] = Unit
+Tidy ((first, after) ∷ rest) = (first ≤ after) × Tidy rest
+
+inside_ : (first after s : ℕ) → first ≤ s → s < after → leb first s && ltb s after ≡ true
+inside_ first after s low high =
+    rw ((native.Bool.leb-eq-true_iff first s).1 low, (native.Bool.ltb-eq-true_iff s after).1 high) refl
+
+between : (first after s : ℕ) → leb first s && ltb s after ≡ true → (first ≤ s) × (s < after)
+between first after s is =
+    let halves = both (leb first s) _ is in
+    ((native.Bool.leb-eq-true_iff first s).0 halves.0, (native.Bool.ltb-eq-true_iff s after).0 halves.1)
+
+pub tidy_add : (d : ℕ) (set_ : Ranges) → Tidy set_ → Tidy (add d set_)
+tidy_add d [] _ = (omega, tt)
+tidy_add d ((first, after) ∷ rest) (here, later) = by (eqb d after)
+  where
+    by : (b : Bool) → Tidy (cond b ((first, suc after) ∷ rest) ((d, suc d) ∷ (first, after) ∷ rest))
+    by true = (omega only here, later)
+    by false = (omega, (here, later))
+
+pub tidy_ranges : (slots : List ℕ) → Tidy (ranges slots)
+tidy_ranges [] = tt
+tidy_ranges (s ∷ rest) = tidy_add s (ranges rest) (tidy_ranges rest)
+
+pub add_old : (d s : ℕ) (set_ : Ranges) → is_set s set_ ≡ true → is_set s (add d set_) ≡ true
+add_old d s [] never = absurd (false≢true never)
+add_old d s ((first, after) ∷ rest) is = by (eqb d after)
+  where
+    wider : (b : Bool) → (leb first s && ltb s after) ≡ b → cond b true (is_set s rest) ≡ true
+        → cond (leb first s && ltb s (suc after)) true (is_set s rest) ≡ true
+    wider true here _ =
+        let two = between first after s here in
+        rw (inside_ first (suc after) s two.0 (let less = two.1 in omega only less)) refl
+    wider false _ there = always (leb first s && ltb s (suc after)) there
+      where
+        always : (b : Bool) → is_set s rest ≡ true → cond b true (is_set s rest) ≡ true
+        always true _ = refl
+        always false it = it
+    by : (b : Bool) → is_set s (cond b ((first, suc after) ∷ rest) ((d, suc d) ∷ (first, after) ∷ rest)) ≡ true
+    by true = wider (leb first s && ltb s after) refl is
+    by false = later (leb d s && ltb s (suc d))
+      where
+        later : (b : Bool) → cond b true (is_set s ((first, after) ∷ rest)) ≡ true
+        later true = refl
+        later false = is
+
+pub add_new : (d : ℕ) (set_ : Ranges) → Tidy set_ → is_set d (add d set_) ≡ true
+add_new d [] _ = rw (inside_ d (suc d) d omega omega) refl
+add_new d ((first, after) ∷ rest) (tidy, _) = by (eqb d after) refl
+  where
+    by : (b : Bool) → eqb d after ≡ b
+        → is_set d (cond b ((first, suc after) ∷ rest) ((d, suc d) ∷ (first, after) ∷ rest)) ≡ true
+    by true is =
+        let same_ = (native.Bool.eqb-eq-true_iff d after).0 is in
+        rw (inside_ first (suc after) d (omega only (same_, tidy)) (omega only same_)) refl
+    by false _ = rw (inside_ d (suc d) d omega omega) refl
+
+pub add_one : (d s : ℕ) (set_ : Ranges) → is_set s (add d set_) ≡ true → eqb s d ≡ false → is_set s set_ ≡ true
+add_one d s [] is differs = one (leb d s && ltb s (suc d)) refl is
+  where
+    one : (b : Bool) → (leb d s && ltb s (suc d)) ≡ b → cond b true false ≡ true → false ≡ true
+    one true here _ =
+        let two = between d (suc d) s here in
+        let low = two.0 in let high = two.1 in
+        absurd ((native.Bool.eqb-eq-false_iff s d).0 differs (omega only (low, high)))
+    one false _ never = never
+add_one d s ((first, after) ∷ rest) is differs = by (eqb d after) refl is
+  where
+    apart_ : ¬ (s ≡ d)
+    apart_ = (native.Bool.eqb-eq-false_iff s d).0 differs
+    Goal : Type 0
+    Goal = cond (leb first s && ltb s after) true (is_set s rest) ≡ true
+    narrow : (b : Bool) → (leb first s && ltb s (suc after)) ≡ b → d ≡ after → cond b true (is_set s rest) ≡ true → Goal
+    narrow true here at_ _ =
+        let two = between first (suc after) s here in
+        let low = two.0 in let high = two.1 in
+        rw (inside_ first after s low (omega only (high, at_, apart_))) refl
+    narrow false _ _ there = always (leb first s && ltb s after)
+      where
+        always : (b : Bool) → cond b true (is_set s rest) ≡ true
+        always true = refl
+        always false = there
+    past_ : (b : Bool) → (leb d s && ltb s (suc d)) ≡ b → cond b true (is_set s ((first, after) ∷ rest)) ≡ true → Goal
+    past_ true here _ =
+        let two = between d (suc d) s here in
+        let low = two.0 in let high = two.1 in
+        absurd (apart_ (omega only (low, high)))
+    past_ false _ there = there
+    by : (b : Bool) → eqb d after ≡ b
+        → is_set s (cond b ((first, suc after) ∷ rest) ((d, suc d) ∷ (first, after) ∷ rest)) ≡ true → Goal
+    by true at_ = narrow (leb first s && ltb s (suc after)) refl ((native.Bool.eqb-eq-true_iff d after).0 at_)
+    by false _ = past_ (leb d s && ltb s (suc d)) refl
+
+pub ranges_has : (slots : List ℕ) (s : ℕ) → is_set s (ranges slots) ≡ true → has s slots ≡ true
+ranges_has [] s never = never
+ranges_has (d ∷ rest) s is = by (eqb s d) refl (ranges_has rest s)
+  where
+    by : (b : Bool) → eqb s d ≡ b → (is_set s (ranges rest) ≡ true → has s rest ≡ true) → cond b true (has s rest) ≡ true
+    by true _ _ = refl
+    by false differs later = later (add_one d s (ranges rest) is differs)
+
+pub all_has : (some_ : List ℕ) (set_ : Ranges) (s : ℕ) → all_in some_ set_ ≡ true → has s some_ ≡ true → is_set s set_ ≡ true
+all_has [] set_ s _ never = absurd (false≢true never)
+all_has (d ∷ rest) set_ s all_ there =
+    let halves = both (is_set d set_) _ all_ in by (eqb s d) refl halves.0 (all_has rest set_ s halves.1) there
+  where
+    by : (b : Bool) → eqb s d ≡ b → is_set d set_ ≡ true → (has s rest ≡ true → is_set s set_ ≡ true)
+        → cond b true (has s rest) ≡ true → is_set s set_ ≡ true
+    by true is here _ _ = subst (λ d. is_set d set_ ≡ true) (sym ((native.Bool.eqb-eq-true_iff s d).0 is)) here
+    by false _ _ later there = later there
+
+-- The slots below a number.
+pub up_to : (count s : ℕ) → is_set s [ (0, count) ] ≡ true → s < count
+up_to count s = one (leb 0 s && ltb s count) refl
+  where
+    one : (b : Bool) → (leb 0 s && ltb s count) ≡ b → cond b true false ≡ true → s < count
+    one true here _ = (between 0 count s here).1
+    one false _ never = absurd (false≢true never)
+
+pub new_differs : (d s : ℕ) (set_ : Ranges) → is_set s set_ ≡ true → is_new d set_ ≡ true → eqb s d ≡ false
+new_differs d s set_ there new = by (eqb s d) refl
+  where
+    by : (b : Bool) → eqb s d ≡ b → b ≡ false
+    by true is =
+        let here : is_set d set_ ≡ true = subst (λ s. is_set s set_ ≡ true) ((native.Bool.eqb-eq-true_iff s d).0 is) there in
+        absurd (false≢true (subst (λ b. cond b false true ≡ true) here new))
+    by false _ = refl
