@@ -242,3 +242,4 @@ pub mod Replay
 pub mod Fields
 pub mod MissingRow
 pub mod Stamp
+pub mod Residual

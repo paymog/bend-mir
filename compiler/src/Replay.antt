@@ -14,7 +14,7 @@ from std.Bool use true, false, Bool, false≢true
 from std.Path use refl, ap, sym, subst, ◌≡◌
 from std.Option use Option, none, some, some-injective
 
-abbrev linux : Term → Bool
+abbrev pub linux : Term → Bool
 linux (tup _ _ (tup _ _ (tup _ _ _))) = true
 linux _ = false
 

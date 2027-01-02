@@ -12,7 +12,7 @@ from BendMir.Typing use Typed
 from BendMir.Utf8 use book
 from RattleLinuxInputs.Inputs use Inputs
 from RattleDenotation.Platform use Event
-from std.List use List, []
+from std.List use List, [], ◌++◌
 
 mod _ (user : Book) (input : Inputs) where
   pub data History : Term → Type 0 where
@@ -21,6 +21,11 @@ mod _ (user : Book) (input : Inputs) where
     reply : {source : Term} (q : Request) (cb : Term) (r : Reply) (events : List Event) → History source →
         (are_words q && is_supported q.job q) ≡ true → is_value (book user) cb ≡ true →
         Evaluates (book user) source (request_term q cb) → Replies input q r events → History (app once cb (reply_term r))
+
+  abbrev pub events : {t : Term} → History t → List Event → List Event
+  events initial tail = tail
+  events (advance h _) tail = events h tail
+  events (reply _ _ _ es h _ _ _ _) tail = events h (es ++ tail)
 
   pub typed : (rt : Runtime (book user)) {t : Term} → History t → Typed rt.full rt.types [] t op
   typed rt initial = rt.entry

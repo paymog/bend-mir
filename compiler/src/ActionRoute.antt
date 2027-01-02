@@ -11,13 +11,13 @@ from BendMir.Bend use is_value, Book, Term, Evaluates, all, lab, once, ref, tup
 from BendMir.Callback use op
 from BendMir.Close use list, valid_list
 from BendMir.Dispatch use shared_queue
-from BendMir.Events use Follow
+from BendMir.Events use Delivery, callback
 from BendMir.JobCode use Decoded, known, unknown, decode, Route, route, sleep, poll, regular
 from BendMir.Mailboxes use Cell, table
 from BendMir.Prefix use At
 from BendMir.ProcessHistory use History
 from BendMir.RequestTurn use Selected, action, selected, launch, issued, active_task
-from BendMir.Semantics use Trace, perform, Implements
+from BendMir.Semantics use Trace
 from BendMir.Source use Runtime
 from BendMir.IdleScan use Slot
 from BendMir.IdleTurn use queue_of
@@ -33,9 +33,6 @@ mod _ (user : Book) (rt : Runtime (book user)) (input : Inputs) (source : Term) 
   f = queue_of user front0
   abbrev b : List (BendMir.TimerScan.Task user)
   b = queue_of user back0
-  abbrev Regular : Request → Term → Type 1
-  Regular q cb = (model : Reply → Trace) → Follow user input source f b n w k xs q cb model → Implements input (book user) source (perform input q model)
-
   abbrev Poll : Request → Term → Type 1
   Poll q cb = (v : is_value (book user) cb ≡ true) × ((success : Reply → Trace) (retry : Reply → Reply → Trace) →
     BendMir.ParkHistory.Poll user input xs k cb v front0 back0 source n q success retry)
@@ -48,7 +45,7 @@ mod _ (user : Book) (rt : Runtime (book user)) (input : Inputs) (source : Term) 
         Evaluates (book user) source (request_term BendMir.Monotonic.read next) → Sleep q cb
 
   pub data Disposition (q : Request) (cb : Term) : Type 1 where
-    run : is_supported q.job q ≡ true → Regular q cb → Disposition q cb
+    run : is_supported q.job q ≡ true → Delivery user input source f b n w k xs q cb → Disposition q cb
     defer : shared_queue (list user f) (list user b) ≡ true → q.job ≡ Job.sleeps → Sleep q cb → Disposition q cb
     check : shared_queue (list user f) (list user b) ≡ true → q.job ≡ Job.poll_one → Poll q cb → Disposition q cb
 
@@ -58,18 +55,17 @@ mod _ (user : Book) (rt : Runtime (book user)) (input : Inputs) (source : Term) 
   mod _ (h : At user source xs (selected user w ∷ f) b n k) (hist : History user input source) (run0 : BendMir.Replay.Execution user input) where
     submitted : (p : BendMir.Fields.Fields) (cb : Term) → is_value (book user) cb ≡ true →
         Evaluates (book user) (action user w) (BendMir.Fields.message p cb) → BendMir.RequestTurn.regular_job (list user f) (list user b) p →
-        (k0 : Term) × (is_value (book user) k0 ≡ true) × Evaluates (book user) source (BendMir.Fields.message p k0)
+        Evaluates (book user) source (BendMir.Fields.message p (callback user f b n k xs p cb))
     submitted p cb v e g = let a = list user f in let z = list user b in let rows = table user xs in
       let vf = valid_list user f in let vb = valid_list user b in
       let path = launch user n w a z rows k p cb v vf vb (BendMir.AlarmTurn.cells user xs) h.1 e in
-      let actual = and_then (book user) h.3 (issued user n (active_task user w) a z rows k p cb vf vb v path g) in
-      (_,refl,actual)
+      and_then (book user) h.3 (issued user n (active_task user w) a z rows k p cb vf vb v path g)
 
     choose : (q : Request) (cb : Term) → are_words q ≡ true → Has (book user) rt cb (all once (ref "io.Raw") op) →
       Evaluates (book user) (action user w) (request_term q cb) → Route (list user f) (list user b) q → Disposition q cb
     choose q cb ok v e (regular g) = let sent = submitted (fields q) cb v.0 e g in
-      let allowed = BendMir.Replay.permitted user input q sent.0 hist run0 ok sent.1 sent.2 in
-      run allowed (λ model. BendMir.Events.request user input source f b n w k hist xs h q cb model v.0 e (rw (ok,allowed) refl) g)
+      let allowed = BendMir.Replay.permitted user input q (callback user f b n k xs (fields q) cb) hist run0 ok refl sent in
+      run allowed (BendMir.Events.request user input source f b n w k xs h q cb (rw (ok,allowed) refl) sent)
     choose q cb _ v e (sleep g id) = defer g id (by_stamp (BendMir.Stamp.classify q.bytes))
       where
         by_stamp : BendMir.Stamp.Form q.bytes → Sleep q cb
@@ -87,7 +83,7 @@ mod _ (user : Book) (rt : Runtime (book user)) (input : Inputs) (source : Term) 
     reject : (p : BendMir.Fields.Fields) (cb : Term) → 25 ≤ p.code → is_value (book user) cb ≡ true →
         Evaluates (book user) (action user w) (BendMir.Fields.message p cb) → ⊥
     reject p cb bad v e = let sent = submitted p cb v e (λ _. (not_equal 11 omega,not_equal 23 omega)) in
-      omega only (bad,BendMir.Replay.known user input p sent.0 hist run0 sent.1 sent.2)
+      omega only (bad,BendMir.Replay.known user input p (callback user f b n k xs p cb) hist run0 refl sent)
       where
         not_equal : (m : ℕ) → m < 25 → native.Bool.eqb p.code m ≡ std.Bool.false
         not_equal m small = (native.Bool.eqb-eq-false_iff p.code m).1 (λ eq. omega only (eq,bad,small))

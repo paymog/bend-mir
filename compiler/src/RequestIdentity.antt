@@ -56,3 +56,6 @@ same q r cb k h g p = let a = small q.a (q.b ∷ q.c ∷ q.d ∷ q.bytes) h in l
     combine : (x y : Request) → x.job ≡ y.job → x.a ≡ y.a → x.b ≡ y.b → x.c ≡ y.c → x.d ≡ y.d → x.bytes ≡ y.bytes → x ≡ y
     combine x y f a b c d e = let u : x ≡ record { job = x.job; a = x.a; b = x.b; c = x.c; d = x.d; bytes = x.bytes; } = refl in
       u ∙ (rw (f,a,b,c,d,e) refl)
+
+pub exit : (m n : ℕ) → m < modulus → n < modulus → BendMir.Behaves.exit_term m ≡ BendMir.Behaves.exit_term n → m ≡ n
+exit m n h g p = number m n h g (ap left (ap right p))

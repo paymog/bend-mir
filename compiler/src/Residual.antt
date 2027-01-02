@@ -1,0 +1,94 @@
+from Prim.Native.Nat use ℕ, ◌%◌, ◌<◌
+from BendMir.Bend use Book, Term, Evaluates, ref, done, app, once
+from BendMir.Behaves use Replies, exit_term, reply_term, RunsFor, Did, paused, exits, asks
+from BendMir.Calls use both, and_then
+from BendMir.Determined use result_unique
+from BendMir.ProcessHistory use History, initial, advance, reply
+from BendMir.ProcessHistory use events
+from BendMir.Registers use modulus
+from BendMir.Semantics use Trace, Implements, source, sound as explains, complete as realizes
+from BendMir.Source use Runtime, executions
+from std.Option use none, some, none-ne-some, Option
+from BendMir.Utf8 use book, list_value
+from RattleLinuxInputs.Inputs use Inputs
+from RattleDenotation.Platform use Event
+from BendMir.Observations use Observed, finished, exchanged, initial as empty
+from std.List use List, [], ◌++◌
+from std.Bool use false≢true
+from std.Path use refl, subst, sym, ap, ◌≡◌, ◌∙◌
+
+mod _ (user : Book) (input : Inputs) where
+  abbrev pub Ends : ℕ → List Event → Type 0
+  Ends n es = (m : ℕ) × (p : History user input (exit_term m)) × (m < modulus) × (n ≡ m % 256) × (es ≡ events user input p [])
+
+  abbrev pub Stops : Option ℕ → List Event → Type 0
+  Stops none es = (x : Term) × (h : History user input x) × (es ≡ events user input h [])
+  Stops (some n) es = Ends n es
+
+  pub forward : {x : Term} {s : Option ℕ} {es : List Event} (h : History user input x) → Observed input (book user) x s es → Stops s (events user input h es)
+  forward h (empty t) = (t,h,refl)
+  forward h (finished _ m b e) = (m,advance h e,b,refl,refl)
+  forward h (exchanged _ q cb r first tail s ok v e p t) = forward (reply q cb r first h ok v e p) t
+
+  prepend : {x y : Term} {s : Option ℕ} {es : List Event} → Evaluates (book user) x y → Observed input (book user) y s es → Observed input (book user) x s es
+  prepend e (empty _) = empty _
+  prepend e (finished _ m b p) = finished _ m b (and_then (book user) e p)
+  prepend e (exchanged _ q cb r first tail s ok v p a t) = exchanged _ q cb r first tail s ok v (and_then (book user) e p) a t
+
+  pub backward : {x : Term} {s : Option ℕ} {es : List Event} (h : History user input x) → Observed input (book user) x s es →
+      Observed input (book user) (ref "io.start") s (events user input h es)
+  backward initial t = t
+  backward (advance h e) t = backward h (prepend e t)
+  backward (reply q cb r first h ok v e p) t = backward h (exchanged _ q cb r first _ _ ok v e p t)
+
+  pub observed : (s : Option ℕ) (es : List Event) → Stops s es → Observed input (book user) (ref "io.start") s es
+  observed none es (x,h,e) = subst (Observed input (book user) (ref "io.start") none) (sym e) (backward h (empty x))
+  observed (some n) es (m,h,b,c,e) = rw (c,e) (backward h (finished _ m b (done _)))
+
+  pub complete : {d : Option ℕ} {x : Term} (run : RunsFor input (book user) d x) → d ≡ none →
+      (h : History user input x) → (n : ℕ) (es : List Event) → Did input (book user) run n es → Ends n (events user input h es)
+  complete (paused _ _ c _ _ _) e _ _ _ _ = absurd (none-ne-some _ (sym e ∙ c))
+  complete (exits _ m b e _) _ h n es t = (m,advance h e,b,t.0,ap (events user input h) t.1)
+  complete (asks _ q cb ok v e _ rest) eq h n es (r,first,tail,a,p,t) =
+    let g = complete (rest r first a) (rw (eq) refl) (reply q cb r first h ok v e a) n tail t in
+    (g.0,g.1,g.2,g.3,ap (events user input h) p ∙ g.4)
+
+  mod _ (root : RunsFor input (book user) none (ref "io.start")) where
+    abbrev pub Cursor : {x : Term} → History user input x → Type 0
+    Cursor {x} h = (y : Term) × (run : RunsFor input (book user) none y) × Evaluates (book user) y x ×
+      ((n : ℕ) (tail : List Event) → Did input (book user) run n tail → Did input (book user) root n (events user input h tail))
+
+    pub residual : {x : Term} (h : History user input x) → Cursor h
+    residual initial = (_,root,done _,λ _ _ t. t)
+    residual (advance h e) = let g = residual h in (g.0,g.1,and_then (book user) g.2 e,g.3)
+    residual (reply q cb r es h ok v e a) = consume (residual h)
+      where
+        consume : Cursor h → Cursor (reply q cb r es h ok v e a)
+        consume (_,paused _ _ c _ _ _,_,_) = absurd (none-ne-some _ c)
+        consume (_,exits _ _ _ p _,u,_) = absurd (false≢true (ap BendMir.Replay.linux
+          (result_unique (book user) p refl (and_then (book user) u e) (rw (list_value user q.bytes,v) refl))))
+        consume (_,asks _ j k valid live p _ next,u,rest) =
+          let eq = result_unique (book user) p (rw (list_value user j.bytes,live) refl)
+            (and_then (book user) u e) (rw (list_value user q.bytes,v) refl) in
+          let g = BendMir.RequestIdentity.same j q k cb (both _ _ valid).0 (both _ _ ok).0 eq in
+          let b = subst (λ job. Replies input job r es) (sym g.0) a in
+          (_,next r es b,subst (λ f. Evaluates (book user) (app once k (reply_term r)) (app once f (reply_term r))) g.1 (done _),
+            λ n tail t. rest n (es ++ tail) (r,es,tail,b,refl,t))
+
+    pub sound : (n : ℕ) (es : List Event) → Ends n es → Did input (book user) root n es
+    sound n es (m,h,b,code,eq) = subst (Did input (book user) root n) (sym eq) (finish (residual h))
+      where
+        finish : Cursor h → Did input (book user) root n (events user input h [])
+        finish (_,paused _ _ c _ _ _,_,_) = absurd (none-ne-some _ c)
+        finish (_,exits _ j small p _,u,rest) = let e = BendMir.RequestIdentity.exit m j b small (result_unique (book user) u refl p refl) in
+          rest n [] (code ∙ ap (λ x. x % 256) e,refl)
+        finish (_,asks _ q cb _ v p _ _,u,_) = absurd (false≢true (ap BendMir.Replay.linux
+          (result_unique (book user) u refl p (rw (list_value user q.bytes,v) refl))))
+
+  abbrev pub Equivalent : Trace → Type 0
+  Equivalent s = (n : ℕ) (es : List Event) → (s n es → Ends n es) × (Ends n es → s n es)
+
+  pub equivalent : (rt : Runtime (book user)) {s : Trace} → Implements input (book user) (ref "io.start") s → Equivalent s
+  equivalent rt p n es = let run = executions input (book user) rt (source input (book user) p) in
+    (λ t. complete run refl initial n es (realizes input (book user) rt p rt.entry n es t),
+      λ h. explains input (book user) rt p rt.entry n es (sound run n es h))

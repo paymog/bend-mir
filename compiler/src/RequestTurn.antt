@@ -2,7 +2,7 @@ from BendMir.Fields use fields, Fields, message
 from Prim.Native.Nat use ℕ
 from BendMir.AlarmTurn use cells
 from BendMir.Allocation use quantum, front_value, back_value
-from BendMir.Behaves use Request, Reply, request_term, reply_term, list_term, are_words, is_supported, Replies
+from BendMir.Behaves use Request, Reply, reply_term, list_term, are_words, is_supported, Replies
 from BendMir.Bend use Book, Term, Evaluates, app, done, is_value, once, ref, tup, lab
 from BendMir.Calls use and_then, argument, another, called, no_more, unused
 from BendMir.Close use list, valid_list
@@ -130,7 +130,7 @@ regular_job f b q = shared_queue f b ≡ true → (eqb q.code 11 ≡ false) × (
 abbrev pub remaining : List Term → List Term → ℕ → Fields → ℕ
 remaining f b n q = cond (shared_queue f b && yields q) 0 n
 
-abbrev cont : List Term → List Term → Term → Term → Term
+abbrev pub cont : List Term → List Term → Term → Term → Term
 cont f b rows k = cond (shared_queue f b) (eta (eta (handler rows k))) (eta (handler rows k))
 
 mod _ (user : Book) where
@@ -147,7 +147,7 @@ mod _ (user : Book) where
     and_then (book user) (regular user n z q (saved cb) (eta (handler rows k)) vz (rw (v) refl) refl p.0 p.1)
       (BendMir.RunCall.start user (cond (yields q) 0 n) z q (saved cb) (eta (eta (handler rows k))) vz (rw (v) refl) refl)
 
-  restore : (d : Bool) (s rows k : Term) → is_value (book user) s ≡ true → Evaluates (book user)
+  pub restore : (d : Bool) (s rows k : Term) → is_value (book user) s ≡ true → Evaluates (book user)
       (app once (cond d (eta (eta (handler rows k))) (eta (handler rows k))) s) (app once (prepared rows (eta (callback k))) s)
   restore false s rows k h = and_then (book user) (unwrap user (handler rows k) s h) (unwrap user (prepared rows (eta (callback k))) s h)
   restore true s rows k h = and_then (book user) (unwrap user (eta (handler rows k)) s h)
@@ -226,15 +226,3 @@ mod _ (user : Book) where
       regular_turn input n w a z (table user xs) k q cb model (valid_list user f) (valid_list user b) (cells user xs) v e ok standard
         (λ r events p lift. let m = remaining a z n (fields q) in let g = resume user xs f b m (task (saved cb) (boxed r)) h in
           rw (← g.1,← g.2) (cont0 r events p g.0 (rw (g.1,g.2) lift)))
-
-    pub turn : (input : Inputs) (n : ℕ) (w : Selected user) (q : Request) (cb : Term) (model : Reply → Trace)
-        → Valid user xs f b → is_value (book user) k ≡ true → is_value (book user) cb ≡ true
-        → Evaluates (book user) (action user w) (request_term q cb) → (are_words q && is_supported q.job q) ≡ true → regular_job (list user f) (list user b) (fields q)
-        → ((r : Reply) (events : List Event) → Replies input q r events → let m = remaining (list user f) (list user b) n (fields q) in let t = task (saved cb) (boxed r) in
-            Valid user xs (front user m f t) (back user m b t) →
-            (History user input (finish (execute (app once (ref "io.drive") (active n (active_task user w) (queue (items (list user f)) (items (list user b))) (table user xs))) k)) → History user input (next xs (quantum m) (front user m f t) (back user m b t) k)) → Implements input (book user) (next xs (quantum m) (front user m f t) (back user m b t) k) (model r))
-        → Implements input (book user) (finish (execute (app once (ref "io.drive") (active n (active_task user w)
-            (queue (items (list user f)) (items (list user b))) (table user xs))) k)) (perform input q model)
-    turn input n w q cb model h vk v e ok standard cont0 =
-      route_turn input n (active_task user w) q cb model h v (launch user n w (list user f) (list user b) (table user xs) k (fields q) cb v
-        (valid_list user f) (valid_list user b) (cells user xs) vk e) ok standard cont0

@@ -1,7 +1,8 @@
 from Prim.Native.Nat use ℕ, suc, ◌%◌, ◌-◌, ◌<◌, ◌≤◌
-from BendMir.Behaves use Did, Replies, Reply, Request, RunsFor, asks, exit_term, exits, paused, reply_term, request_term
+from BendMir.Behaves use Did, are_words, is_supported, Replies, Reply, Request, RunsFor, asks, exit_term, exits, paused, reply_term, request_term
 from BendMir.Paths use Safe, Proper, after_steps, horizon, keeps, most_marks
-from BendMir.Bend use Book, Evaluates, Term, app, once
+from BendMir.Bend use Book, Evaluates, Term, app, once, is_value
+from BendMir.Registers use modulus
 from RattleContracts.Link use Loads, may_start
 from RattleDenotation.Platform use Event, calls_in
 from RattleDenotation.Program use Program
@@ -11,7 +12,7 @@ from RattleLanguage.Syntax use heap_overflow, stack_overflow, type_overflow, tab
 from RattleLinuxInputs.Inputs use Inputs, are_possible
 from native.Bool use ltb, ltb-eq-true_iff
 from native.List use length, length-append
-from std.Bool use cond, false, true
+from std.Bool use cond, false, true, ◌&&◌
 from std.List use List, [], ◌++◌
 from std.Option use Option, none, none-ne-some, some, some-injective
 from std.Path use refl, subst, sym, ◌≡◌
@@ -26,8 +27,9 @@ mod _ (input : Inputs) (book : Book) where
   -- A finite observation can stop before the continuation runs, even if it never returns.
   pub data Observed : Term → Option ℕ → List Event → Type 0 where
     initial : (t : Term) → Observed t none []
-    finished : (t : Term) (n : ℕ) → Evaluates book t (exit_term n) → Observed t (some (n % 256)) []
+    finished : (t : Term) (n : ℕ) → n < modulus → Evaluates book t (exit_term n) → Observed t (some (n % 256)) []
     exchanged : (t : Term) (q : Request) (next : Term) (r : Reply) (first rest : List Event) (status : Option ℕ)
+        → (are_words q && is_supported q.job q) ≡ true → is_value book next ≡ true
         → Evaluates book t (request_term q next)
         → Replies input q r first
         → Observed (app once next (reply_term r)) status rest
@@ -39,11 +41,11 @@ mod _ (input : Inputs) (book : Book) where
   observed : {d : Option ℕ} {t : Term} (runs : RunsFor input book d t) (status : ℕ) (events : List Event)
       → Did input book runs status events → Observed t (outcome_of status) events
   observed (paused t _ _ _ _ _) status events did = rw (did.0, did.1) (initial t)
-  observed (exits t n _ it _) status events did =
-      rw (did.0, did.1, byte (n % 256) (omega)) (finished t n it)
-  observed (asks t q next _ _ it _ each) status events did =
+  observed (exits t n b it _) status events did =
+      rw (did.0, did.1, byte (n % 256) (omega)) (finished t n b it)
+  observed (asks t q next ok v it _ each) status events did =
       subst (Observed t (outcome_of status)) (sym did.4)
-        (exchanged t q next did.0 did.1 did.2 (outcome_of status) it did.3
+        (exchanged t q next did.0 did.1 did.2 (outcome_of status) ok v it did.3
           (observed (each did.0 did.1 did.3) status did.2 did.5))
 
   past : {t : Term} (d : ℕ) (runs : RunsFor input book (some d) t) (h : List Event)
