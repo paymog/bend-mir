@@ -1,0 +1,84 @@
+from Prim.Native.Nat use bit_and, ℕ, ◌%◌, ◌<◌
+from Prim.Native.String use String
+from BendMir.Base use base
+from BendMir.Bend use Book, Evaluates, Term, app, done, get, lab, once, ref, same, tup
+from BendMir.Calls use another, called, no_more
+from BendMir.Compared use cmp_u32
+from BendMir.Effects use effects, with_base
+from BendMir.Numbers use u32_argument, u32_term
+from BendMir.Operators use above_named, below_named, comparison, even_named
+from BendMir.Registers use modulus
+from BendMir.Wide use masks
+from BendMir.Words use bit, unit
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff, ltb, ltb-eq-false_iff, ltb-eq-true_iff
+from std.Bool use Bool, cond, false, true
+from std.List use [], ◌++◌, ◌∷◌
+from std.Option use none-ne-some, some
+from std.Path use refl, subst, ◌≡◌
+
+pub mask16 : (a : ℕ) → bit_and a 65535 ≡ a % 65536
+mask16 = masks 16
+
+prefix : (front back : Book) (k : String) (body : Term)
+    → get front k ≡ some body → get (front ++ back) k ≡ some body
+prefix [] back k body is = absurd (none-ne-some _ is)
+prefix ((name, t) ∷ front) back k body is =
+    (elim (same name k) as (λ b. cond b (some t) (get front k) ≡ some body
+        → cond b (some t) (get (front ++ back) k) ≡ some body) [
+      | true ↦ λ here. here
+      | false ↦ prefix front back k body
+    ]) is
+
+cases : (a b : ℕ) (P : String → Bool → Bool → Type 0)
+    → P "LT" true false → P "EQ" false true → P "GT" false false
+    → P (comparison a b) (ltb a b) (eqb a b)
+cases a b P lt eq gt = by (ltb a b) (eqb a b) refl refl
+  where
+    by : (l e : Bool) → ltb a b ≡ l → eqb a b ≡ e → P (comparison a b) l e
+    by true true l e = absurd (omega only ((ltb-eq-true_iff a b).0 l, (eqb-eq-true_iff a b).0 e))
+    by true false l _ = subst (λ k. P k true false) (below_named a b ((ltb-eq-true_iff a b).0 l)) lt
+    by false true _ e = subst (λ k. P k false true) (even_named a b ((eqb-eq-true_iff a b).0 e)) eq
+    by false false l e =
+        let ge = (ltb-eq-false_iff a b).0 l in
+        let ne = (eqb-eq-false_iff a b).0 e in
+        subst (λ k. P k false false) (above_named a b (omega only (ge, ne))) gt
+
+mod _ (book : Book)
+    (has : (k : String) (body : Term) → get (with_base []) k ≡ some body → get book k ≡ some body) where
+  pub basic : (k : String) (body : Term) → get base k ≡ some body → get book k ≡ some body
+  basic k body is = has k body (prefix base (effects ++ []) k body is)
+
+  abbrev Test : String → Term → String → Bool → Type 0
+  Test f t k v = Evaluates book t (tup once (lab k) unit) → Evaluates book (app once (ref f) t) (bit v)
+
+  pub lt_u32 : (a b : ℕ) {x y : Term}
+      → a < modulus → b < modulus
+      → Evaluates book x (u32_term a) → Evaluates book y (u32_term b)
+      → Evaluates book (app once (app once (ref "U32.is__lt") x) y) (bit (ltb a b))
+  lt_u32 a b small_a small_b x y =
+      called book "U32.is__lt" _ (has "U32.is__lt" _ refl)
+        (u32_argument book basic once a refl x (u32_argument book basic once b refl y no_more)) refl refl
+        (cases a b (λ k l e. Test "Cmp.is__lt" (app once (app once (ref "U32.cmp") (u32_term a)) (u32_term b)) k l)
+          (λ it. called book "Cmp.is__lt" _ (has "Cmp.is__lt" _ refl)
+            (another once _ (tup once (lab "LT") unit) _ _ refl refl it no_more) refl refl (done _))
+          (λ it. called book "Cmp.is__lt" _ (has "Cmp.is__lt" _ refl)
+            (another once _ (tup once (lab "EQ") unit) _ _ refl refl it no_more) refl refl (done _))
+          (λ it. called book "Cmp.is__lt" _ (has "Cmp.is__lt" _ refl)
+            (another once _ (tup once (lab "GT") unit) _ _ refl refl it no_more) refl refl (done _))
+          (cmp_u32 book basic once once a b refl refl small_a small_b (done _) (done _)))
+
+  pub eq_u32 : (a b : ℕ) {x y : Term}
+      → a < modulus → b < modulus
+      → Evaluates book x (u32_term a) → Evaluates book y (u32_term b)
+      → Evaluates book (app once (app once (ref "U32.is__eq") x) y) (bit (eqb a b))
+  eq_u32 a b small_a small_b x y =
+      called book "U32.is__eq" _ (basic "U32.is__eq" _ refl)
+        (u32_argument book basic once a refl x (u32_argument book basic once b refl y no_more)) refl refl
+        (cases a b (λ k l e. Test "Cmp.is__eq" (app once (app once (ref "U32.cmp") (u32_term a)) (u32_term b)) k e)
+          (λ it. called book "Cmp.is__eq" _ (basic "Cmp.is__eq" _ refl)
+            (another once _ (tup once (lab "LT") unit) _ _ refl refl it no_more) refl refl (done _))
+          (λ it. called book "Cmp.is__eq" _ (basic "Cmp.is__eq" _ refl)
+            (another once _ (tup once (lab "EQ") unit) _ _ refl refl it no_more) refl refl (done _))
+          (λ it. called book "Cmp.is__eq" _ (basic "Cmp.is__eq" _ refl)
+            (another once _ (tup once (lab "GT") unit) _ _ refl refl it no_more) refl refl (done _))
+          (cmp_u32 book basic once once a b refl refl small_a small_b (done _) (done _)))

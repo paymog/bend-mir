@@ -2,7 +2,7 @@ import Pool
 import Channels
 import Projection
 
-import Encoding
+import Lower
 
 open Term Quan Numeric Encoding
 
@@ -85,6 +85,7 @@ def exportBook (path : String) : IO Unit := do
       for d in selected.defs, i in [:selected.defs.length] do
         out.putStrLn s!"pub lookup_{i} : get book {reprStr d.k} ≡ some {emit d.v}"
         out.putStrLn s!"lookup_{i} = refl"
+      out.putStrLn (Lower.compile selected)
 
 #eval show IO Unit from do
   let some path ← IO.getEnv "BENDTT_EXPORT" | throw (IO.userError "missing BENDTT_EXPORT")

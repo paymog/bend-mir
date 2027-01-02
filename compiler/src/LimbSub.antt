@@ -1,0 +1,137 @@
+from Prim.Native.Nat use ℕ, suc, zero, ◌<◌, ◌≤◌, ◌%◌, ◌+◌, ◌-◌, ◌/◌
+from Prim.Native.String use String
+from BendMir.LimbOrder use compare
+from BendMir.Naturals use order_term
+from BendMir.Bend use Book, Evaluates, Term, app, bound, done, get, once, ref
+from BendMir.Calls use another, called, no_more
+from BendMir.Carry use binding, stable
+from BendMir.Effects use with_base
+from BendMir.Extension use Extends
+from BendMir.LimbBook use body
+from BendMir.LimbCalls use build, limb_body, masked, small_body, upper
+from BendMir.LimbValues use arg, copyable, encode
+from BendMir.Numbers use add_u32, same_number, sub_u32, u32_argument, u32_term, zero_u32
+from BendMir.Radix use Canonical, magnitude
+from BendMir.RadixBorrow use borrow, borrow_bounds, cmp, cmp_exact, compare_cases, difference, sub, dec_word, decrement
+from BendMir.Registers use modulus
+from BendMir.WordTests use basic, eq_u32
+from BendMir.Words use bit
+from native.Bool use eqb-eq-false_iff
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use refl, subst, ◌≡◌
+
+mod _ (book : Book) (has : Extends (with_base []) book) where
+  smaller : (a b : ℕ) {x y : Term} → b ≤ a → a < modulus → Evaluates book x (u32_term a) → Evaluates book y (u32_term b)
+      → Evaluates book (app once (app once (ref "U32.sub") x) y) (u32_term (a - b))
+  smaller a b le h x y = same_number book (basic book has) {m = (a + (modulus - b)) % modulus} omega
+      (sub_u32 book (basic book has) once once a b refl refl h omega x y)
+
+  one : Evaluates book (ref "U32.lit1") (u32_term 1)
+  one = called book "U32.lit1" _ (has "U32.lit1" _ refl) no_more refl refl (done _)
+
+  mod _ (mask : get book "U32.lit65535" ≡ some (u32_term 65535))
+      (small : get book "big.small" ≡ some small_body)
+      (make : get book "big.limb" ≡ some limb_body)
+      (dec : get book "big.decrement" ≡ some (body "big.decrement")) where
+    pub down : (xs : List ℕ) (needed : Bool) {x y : Term} → Canonical xs
+        → Evaluates book x (encode xs) → Evaluates book y (bit needed)
+        → Evaluates book (app once (app once (ref "big.decrement") x) y) (encode (cond needed (decrement xs) xs))
+    down [] false _ x y = called book "big.decrement" _ dec
+        (arg book [] x (another once _ (bit false) _ _ refl refl y no_more)) refl refl (done _)
+    down [] true _ x y = called book "big.decrement" _ dec
+        (arg book [] x (another once _ (bit true) _ _ refl refl y no_more)) refl refl (done _)
+    down (a ∷ xs) false _ x y = called book "big.decrement" _ dec
+        (arg book (a ∷ xs) x (another once _ (bit false) _ _ refl refl y no_more))
+        (rw (copyable xs) refl) (rw (copyable xs) refl) (rw (copyable xs) (done _))
+    down (zero ∷ xs) true (ha, hx, _) x y = called book "big.decrement" _ dec
+        (arg book (0 ∷ xs) x (another once _ (bit true) _ _ refl refl y no_more))
+        (rw (copyable xs) refl) (rw (copyable xs) refl) (rw (copyable xs)
+          (build book has small make (dec_word 0 % 65536) (decrement xs) omega
+            (masked book has mask (dec_word 0) omega
+              (sub_u32 book (basic book has) once once 0 1 refl refl omega omega (done _) one))
+            (down xs true hx (done _)
+              (eq_u32 book has 0 0 omega omega (done _) (zero_u32 book (basic book has))))))
+    down (suc a ∷ xs) true (ha, hx, _) x y = called book "big.decrement" _ dec
+        (arg book ((suc a) ∷ xs) x (another once _ (bit true) _ _ refl refl y no_more))
+        (rw (copyable xs) refl) (rw (copyable xs) refl) (rw (copyable xs)
+          (build book has small make (dec_word (suc a) % 65536) xs omega
+            (masked book has mask (dec_word (suc a)) omega
+              (sub_u32 book (basic book has) once once (suc a) 1 refl refl omega omega (done _) one))
+            (down xs false hx (done _)
+              (subst (λ b. Evaluates book (app once (app once (ref "U32.is__eq") (u32_term (suc a))) (ref "U32.lit0")) (bit b))
+                ((eqb-eq-false_iff (suc a) 0).1 (λ e. absurd (omega only e))) (eq_u32 book has (suc a) 0 omega omega (done _) (zero_u32 book (basic book has)))))))
+
+    pub pred : get book "big.pred" ≡ some (body "big.pred") → (xs : List ℕ) {x : Term} → Canonical xs
+        → Evaluates book x (encode xs) → Evaluates book (app once (ref "big.pred") x) (encode (decrement xs))
+    pred found xs hx x = called book "big.pred" _ found (arg book xs x no_more) refl refl (down xs true hx (done _) (done _))
+
+    mod _ (found : get book "big.borrow" ≡ some (body "big.borrow")) where
+      pub minus : (xs ys : List ℕ) (c : ℕ) {x y z : Term} → Canonical xs → Canonical ys → c ≤ 1
+          → Evaluates book x (encode xs) → Evaluates book y (encode ys) → Evaluates book z (u32_term c)
+          → Evaluates book (app once (app once (app once (ref "big.borrow") x) y) z) (encode (borrow xs ys c))
+      minus _ [] (suc (suc c)) _ _ h _ _ _ = absurd (omega only h)
+      minus [] [] zero hx _ _ x y z = called book "big.borrow" _ found
+          (arg book [] x (arg book [] y (u32_argument book (basic book has) once 0 refl z no_more)))
+          refl refl
+          (down [] false hx (done _) (eq_u32 book has 0 1 omega omega (done _) one))
+      minus [] [] (suc zero) hx _ _ x y z = called book "big.borrow" _ found
+          (arg book [] x (arg book [] y (u32_argument book (basic book has) once 1 refl z no_more)))
+          refl refl
+          (down [] true hx (done _) (eq_u32 book has 1 1 omega omega (done _) one))
+      minus (a ∷ xs) [] zero hx _ _ x y z = called book "big.borrow" _ found
+          (arg book (a ∷ xs) x (arg book [] y (u32_argument book (basic book has) once 0 refl z no_more)))
+          (rw (copyable xs) refl) (rw (copyable xs) refl)
+          (rw (copyable xs) (down (a ∷ xs) false hx (done _) (eq_u32 book has 0 1 omega omega (done _) one)))
+      minus (a ∷ xs) [] (suc zero) hx _ _ x y z = called book "big.borrow" _ found
+          (arg book (a ∷ xs) x (arg book [] y (u32_argument book (basic book has) once 1 refl z no_more)))
+          (rw (copyable xs) refl) (rw (copyable xs) refl)
+          (rw (copyable xs) (down (a ∷ xs) true hx (done _) (eq_u32 book has 1 1 omega omega (done _) one)))
+      minus [] (b ∷ ys) c _ _ _ x y z = called book "big.borrow" _ found
+          (arg book [] x (arg book (b ∷ ys) y (u32_argument book (basic book has) once c refl z no_more))) refl refl (done _)
+      minus (a ∷ xs) (b ∷ ys) c (ha, hx, _) (hb, hy, _) hc x y z =
+        let d = 65536 + a - b - c in
+        let h = borrow_bounds a b c ha hb hc in
+        called book "big.borrow" _ found
+          (arg book (a ∷ xs) x (arg book (b ∷ ys) y (u32_argument book (basic book has) once c refl z no_more)))
+          (rw (copyable xs) refl) (rw (copyable xs) refl)
+          (rw (copyable xs) (binding book _ d
+            (smaller (65536 + a - b) c h.3 h.2
+              (smaller (65536 + a) b h.1 h.0
+                (same_number book (basic book has) {m = (65536 + a) % modulus} omega
+                  (add_u32 book (basic book has) once once 65536 a refl refl omega omega
+                    (called book "U32.lit65536" _ (has "U32.lit65536" _ refl) no_more refl refl (done _)) (done _))) (done _)) (done _))
+            (rw (stable xs (bound [ u32_term d ]), stable ys (bound [ u32_term d ]))
+              (build book has small make (d % 65536) (borrow xs ys (1 - d / 65536)) omega
+                (masked book has mask d h.4 (done _))
+                (minus xs ys (1 - d / 65536) hx hy h.6 (done _) (done _)
+                  (smaller 1 (d / 65536) h.5 omega one (upper book has d h.4 (done _))))))))
+
+      abbrev Subtract : Term → List ℕ → List ℕ → String → Type 0
+      Subtract t xs ys k = Evaluates book t (order_term k) →
+          Evaluates book (app once (app once (app once (ref "big.difference") t) (encode xs)) (encode ys))
+            (encode (difference k xs ys))
+
+      pub subtract : get book "big.compare__low" ≡ some (body "big.compare__low")
+          → get book "big.cmp" ≡ some (body "big.cmp") → get book "big.difference" ≡ some (body "big.difference")
+          → get book "big.sub" ≡ some (body "big.sub")
+          → (xs ys : List ℕ) {x y : Term} → Canonical xs → Canonical ys
+          → Evaluates book x (encode xs) → Evaluates book y (encode ys)
+          → Evaluates book (app once (app once (ref "big.sub") x) y) (encode (sub xs ys))
+      subtract low order diff g xs ys hx hy x y =
+        let t = app once (app once (ref "big.cmp") (encode xs)) (encode ys) in
+        let finish : Subtract t xs ys (cmp xs ys) = rw (cmp_exact xs ys hx hy)
+          (compare_cases (magnitude xs) (magnitude ys) (Subtract t xs ys)
+            (λ _ it. called book "big.difference" _ diff (another once _ (order_term "LT") _ _ refl refl it
+              (arg book xs (done _) (arg book ys (done _) no_more))) refl refl
+              (done _))
+            (λ _ it. called book "big.difference" _ diff (another once _ (order_term "EQ") _ _ refl refl it
+              (arg book xs (done _) (arg book ys (done _) no_more))) refl refl
+              (done _))
+            (λ _ it. called book "big.difference" _ diff (another once _ (order_term "GT") _ _ refl refl it
+              (arg book xs (done _) (arg book ys (done _) no_more))) refl refl
+              (minus xs ys 0 hx hy omega (done _) (done _) (zero_u32 book (basic book has))))) in
+        called book "big.sub" _ g (arg book xs x (arg book ys y no_more))
+          (rw (copyable xs) refl) (rw (copyable xs, copyable ys) refl)
+          (rw (copyable xs, copyable ys) (finish (compare book has low order xs ys hx hy (done _) (done _))))

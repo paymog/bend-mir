@@ -11,6 +11,9 @@ lean -R build/kernel -o build/kernel/BendTT.olean build/kernel/BendTT.lean
 lean -R kernel -o build/kernel/Encoding.olean kernel/Encoding.lean
 lean -R kernel -o build/kernel/Operators.olean kernel/Operators.lean
 lean -R kernel -o build/kernel/Evaluation.olean kernel/Evaluation.lean
+lean -R kernel -o build/kernel/Limbs.olean kernel/Limbs.lean
+lean -R kernel -o build/kernel/LimbTerms.olean kernel/LimbTerms.lean
+lean -R kernel -o build/kernel/Lower.olean kernel/Lower.lean
 lean -R kernel -o build/kernel/Responses.olean kernel/Responses.lean
 lean -R kernel -o build/kernel/Projection.olean kernel/Projection.lean
 lean -R kernel -o build/kernel/Protocol.olean kernel/Protocol.lean
@@ -25,3 +28,5 @@ lean -R kernel -o build/kernel/Pool.olean kernel/Pool.lean
 bend bend/effects.bend -o build/kernel/effects.bendtt
 bend bend/f32.bend -o build/kernel/f32.bendtt
 cp kernel/Adapters.bendtt build/kernel/
+bend bend/bignat.bend -o build/kernel/bignat.bendtt
+python3 tools/limbs.py build/kernel/bignat.bendtt | cmp - compiler/src/LimbBook.antt

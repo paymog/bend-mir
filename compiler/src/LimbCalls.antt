@@ -1,0 +1,76 @@
+from Prim.Native.Nat use ℕ, suc, zero, ◌%◌, ◌/◌, ◌<◌
+from BendMir.Bend use Book, Term, Evaluates, app, done, get, many, once, ref
+from BendMir.LimbBook use body
+from BendMir.Calls use another, called, no_more
+from BendMir.Division use div_u32
+from BendMir.Effects use with_base
+from BendMir.Extension use Extends
+from BendMir.LimbValues use arg, encode
+from BendMir.Numbers use and_u32, same_number, u32_argument, u32_term, zero_u32
+from BendMir.Radix use Represents, limb, limb_exact
+from BendMir.Registers use modulus
+from BendMir.WordTests use basic, eq_u32, mask16
+from BendMir.Words use bit
+from native.Bool use eqb-eq-false_iff
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use refl, subst, ◌≡◌
+
+abbrev pub small_body : Term
+small_body = body "big.small"
+
+abbrev pub limb_body : Term
+limb_body = body "big.limb"
+
+abbrev pub from_body : Term
+from_body = body "big.from__word"
+
+abbrev pub from_word : ℕ → List ℕ
+from_word n = limb (n % 65536) (limb (n / 65536) [])
+
+pub exact : (n : ℕ) → n < modulus → Represents (from_word n) n
+exact n h =
+    let high = limb_exact (n / 65536) [] omega tt in
+    let low = limb_exact (n % 65536) (limb (n / 65536) []) omega high.0 in
+    (low.0, omega only (low.1, high.1))
+
+mod _ (book : Book) (has : Extends (with_base []) book) where
+  pub masked : (mask : get book "U32.lit65535" ≡ some (u32_term 65535))
+      → (a : ℕ) {x : Term} → a < modulus → Evaluates book x (u32_term a)
+      → Evaluates book (app once (app once (ref "U32.and") x) (ref "U32.lit65535")) (u32_term (a % 65536))
+  masked mask a h x = same_number book (basic book has) (mask16 a)
+      (and_u32 book (basic book has) once once a 65535 refl refl h omega x
+        (called book "U32.lit65535" _ mask no_more refl refl (done _)))
+
+  pub upper : (a : ℕ) {x : Term} → a < modulus → Evaluates book x (u32_term a)
+      → Evaluates book (app once (app once (ref "U32.div") x) (ref "U32.lit65536")) (u32_term (a / 65536))
+  upper a h x = div_u32 book (basic book has) once once a 65536 refl refl h omega x
+      (called book "U32.lit65536" _ (has "U32.lit65536" _ refl) no_more refl refl (done _))
+
+  mod _ (small : get book "big.small" ≡ some small_body)
+      (make : get book "big.limb" ≡ some limb_body) where
+    tiny : (a : ℕ) → a < modulus → Evaluates book
+        (app once (app once (ref "big.small") (app once (app once (ref "U32.is__eq") (u32_term a)) (ref "U32.lit0"))) (u32_term a))
+        (encode (limb a []))
+    tiny zero h = called book "big.small" _ small
+        (another once _ (bit std.Bool.true) _ _ refl refl (eq_u32 book has 0 0 h omega (done _) (zero_u32 book (basic book has)))
+          (u32_argument book (basic book has) once 0 refl (done _) no_more)) refl refl (done _)
+    tiny (suc a) h = called book "big.small" _ small
+        (another once _ (bit std.Bool.false) _ _ refl refl (subst (λ b. Evaluates book (app once (app once (ref "U32.is__eq") (u32_term (suc a))) (ref "U32.lit0")) (bit b)) ((eqb-eq-false_iff (suc a) 0).1 (λ e. absurd (omega only e))) (eq_u32 book has (suc a) 0 h omega (done _) (zero_u32 book (basic book has))))
+          (u32_argument book (basic book has) once (suc a) refl (done _) no_more)) refl refl (done _)
+
+    pub build : (a : ℕ) (xs : List ℕ) {x y : Term} → a < modulus
+        → Evaluates book x (u32_term a) → Evaluates book y (encode xs)
+        → Evaluates book (app once (app many (ref "big.limb") x) y) (encode (limb a xs))
+    build a [] h x y = called book "big.limb" _ make
+        (u32_argument book (basic book has) many a refl x (arg book [] y no_more)) refl refl (tiny a h)
+    build a (b ∷ xs) h x y = called book "big.limb" _ make
+        (u32_argument book (basic book has) many a refl x (arg book (b ∷ xs) y no_more)) refl refl (done _)
+
+    pub convert : get book "big.from__word" ≡ some from_body → get book "U32.lit65535" ≡ some (u32_term 65535)
+        → (n : ℕ) {x : Term} → n < modulus → Evaluates book x (u32_term n)
+        → Evaluates book (app once (ref "big.from__word") x) (encode (from_word n))
+    convert found mask n h x = called book "big.from__word" _ found
+        (u32_argument book (basic book has) once n refl x no_more) refl refl
+        (build (n % 65536) (limb (n / 65536) []) omega (masked mask n h (done _))
+          (build (n / 65536) [] omega (upper n h (done _)) (done _)))

@@ -1,0 +1,74 @@
+from Prim.Native.Nat use ℕ, suc, zero, ◌<◌, ◌+◌, ◌%◌
+from BendMir.Bend use Book, Evaluates, Term, app, bound, done, get, in_let, lab, lets, lett, many, once, ref, rename, step, substitute, tup
+from BendMir.LimbBook use body
+from BendMir.Calls use and_then, another, called, first, no_more, second
+from BendMir.Effects use with_base
+from BendMir.Extension use Extends
+from BendMir.LimbCalls use masked
+from BendMir.LimbValues use arg, cell, copyable, encode
+from BendMir.Numbers use add_u32, same_number, u32_argument, u32_term
+from BendMir.Radix use Canonical, carry, propagate, propagate_fits
+from BendMir.Registers use modulus
+from BendMir.WordTests use basic, lt_u32
+from BendMir.Words use bit, unit
+from native.Bool use ltb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+abbrev pub carry_body : Term
+carry_body = body "big.propagate"
+
+abbrev pub run_carry : Term → Term → Term → Term
+run_carry x b c = app once (app once (app once (ref "big.propagate") x) b) c
+
+pub stable : (xs : List ℕ) (s : ℕ → Term) → substitute s (rename suc (encode xs)) ≡ encode xs
+stable [] s = refl
+stable (x ∷ xs) s = rw (stable xs s) refl
+
+mod _ (book : Book) where
+  in_binding : (body : Term) {x y : Term} → Evaluates book x y → Evaluates book (lett many x body) (lett many y body)
+  in_binding body (done _) = done _
+  in_binding body (step x z _ h rest) = step _ _ _ (in_let many x z body refl h) (in_binding body rest)
+
+  pub binding : (body : Term) (a : ℕ) {x y : Term}
+      → Evaluates book x (u32_term a)
+      → Evaluates book (substitute (bound [ u32_term a ]) body) y
+      → Evaluates book (lett many x body) y
+  binding body a h next = and_then book (in_binding body h) (step _ _ _ (lets many (u32_term a) body refl refl) next)
+
+  pub cons : (a : ℕ) (xs : List ℕ) {x y : Term} → Evaluates book x (u32_term a) → Evaluates book y (encode xs)
+      → Evaluates book (cell x y) (encode (a ∷ xs))
+  cons a xs {y = y} h rest = second book once (lab "Limb") refl
+      (and_then book (first book once (tup once y unit) refl h)
+        (second book once (u32_term a) refl (first book once unit refl rest)))
+
+  mod _ (has : Extends (with_base []) book) (mask : get book "U32.lit65535" ≡ some (u32_term 65535))
+      (found : get book "big.propagate" ≡ some carry_body) where
+    pub propagate_run : (xs : List ℕ) (stop : Bool) (c : ℕ) {x b z : Term}
+        → Canonical xs → (stop ≡ false → 0 < c) → c < 65536
+        → Evaluates book x (encode xs) → Evaluates book b (bit stop) → Evaluates book z (u32_term c)
+        → Evaluates book (run_carry x b z) (encode (propagate xs (cond stop 0 c)))
+    propagate_run [] true c _ _ _ x b z = called book "big.propagate" _ found
+        (arg book [] x (another once _ (bit true) _ _ refl refl b (u32_argument book (basic book has) once c refl z no_more))) refl refl (done _)
+    propagate_run [] false zero _ p _ _ _ _ = absurd (omega only (p refl))
+    propagate_run [] false (suc c) _ _ _ x b z = called book "big.propagate" _ found
+        (arg book [] x (another once _ (bit false) _ _ refl refl b (u32_argument book (basic book has) once (suc c) refl z no_more))) refl refl (done _)
+    propagate_run (a ∷ xs) true c _ _ _ x b z = called book "big.propagate" _ found
+        (arg book (a ∷ xs) x (another once _ (bit true) _ _ refl refl b (u32_argument book (basic book has) once c refl z no_more)))
+        (rw (copyable xs) refl) (rw (copyable xs) refl) (rw (copyable xs) (done _))
+    propagate_run (a ∷ xs) false zero _ p _ _ _ _ = absurd (omega only (p refl))
+    propagate_run (a ∷ xs) false (suc c) (ha, hx, _) _ hc x b z =
+        let s = a + suc c in
+        let fits = propagate_fits a (suc c) ha hc in
+        called book "big.propagate" _ found
+          (arg book (a ∷ xs) x (another once _ (bit false) _ _ refl refl b (u32_argument book (basic book has) once (suc c) refl z no_more)))
+          (rw (copyable xs) refl) (rw (copyable xs) refl)
+          (rw (copyable xs) (binding _ s
+            (same_number book (basic book has) {m = s % modulus} omega
+              (add_u32 book (basic book has) once once a (suc c) refl refl omega omega (done _) (done _)))
+            (rw (stable xs (bound [ u32_term s ]))
+              (cons (s % 65536) (propagate xs (carry s)) (masked book has mask s fits (done _))
+                (propagate_run xs (ltb s 65536) 1 hx (λ _. omega) omega (done _)
+                  (lt_u32 book has s 65536 fits omega (done _) (called book "U32.lit65536" _ (has "U32.lit65536" _ refl) no_more refl refl (done _))) (done _))))))

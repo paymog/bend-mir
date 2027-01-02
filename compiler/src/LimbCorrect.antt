@@ -1,0 +1,62 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌, ◌%◌, ◌-◌
+from BendMir.Bend use Book, Evaluates, Term, app, many, once, ref
+from BendMir.Effects use with_base
+from BendMir.Extension use extended
+from BendMir.LimbBook use limbs
+from BendMir.LimbCalls use convert, exact, from_word
+from BendMir.LimbSub use pred, subtract
+from BendMir.RadixBorrow use sub, sub_exact, decrement, pred_exact
+from BendMir.LimbMul use multiply
+from BendMir.LimbScale use add_run, double_run, succ_run
+from BendMir.LimbValues use encode, to_word
+from BendMir.Numbers use u32_term
+from BendMir.Radix use Represents, add, add_exact, double, double_exact, mul, mul_exact, succ, succ_exact
+from BendMir.Registers use modulus
+from BendMir.WordTests use basic
+from std.List use List, [], ◌++◌
+from std.Path use refl, subst
+
+mod _ (user : Book) where
+  abbrev pub linked : Book
+  linked = with_base (limbs ++ user)
+
+  abbrev pub Gives : Term → ℕ → Type 0
+  Gives t n = (xs : List ℕ) × Represents xs n × Evaluates linked t (encode xs)
+
+  pub of_u32 : (n : ℕ) {x : Term} → n < modulus → Evaluates linked x (u32_term n)
+      → Gives (app once (ref "big.from__word") x) n
+  of_u32 n h x = (from_word n, exact n h, convert linked (extended [] (limbs ++ user)) refl refl refl refl n h x)
+
+  pub low : (n : ℕ) {x : Term} → Gives x n → Evaluates linked (app once (ref "big.to__word") x) (u32_term (n % modulus))
+  low n {x} (xs, (h, e), v) = subst (λ m. Evaluates linked (app once (ref "big.to__word") x) (u32_term (m % modulus))) e
+      (to_word linked (basic linked (extended [] (limbs ++ user))) refl refl xs h v)
+
+  pub next : (n : ℕ) {x : Term} → Gives x n → Gives (app once (ref "big.succ") x) (n + 1)
+  next n {x} (xs, (h, e), v) = (succ xs, subst (λ m. Represents (succ xs) (m + 1)) e (succ_exact xs h),
+      succ_run linked (extended [] (limbs ++ user)) refl refl refl refl xs h v)
+
+  pub twice : (n : ℕ) {x : Term} → Gives x n → Gives (app once (ref "big.double") x) (2 * n)
+  twice n {x} (xs, (h, e), v) = (double xs, subst (λ m. Represents (double xs) (2 * m)) e (double_exact xs h),
+      double_run linked (extended [] (limbs ++ user)) refl refl refl refl xs h v)
+
+  pub sum : (m n : ℕ) {x y : Term} → Gives x m → Gives y n
+      → Gives (app once (app once (ref "big.add") x) y) (m + n)
+  sum m n (xs, (hx, ex), x) (ys, (hy, ey), y) =
+      (add xs ys, (rw (std.Path.sym ex, std.Path.sym ey) (add_exact xs ys hx hy)),
+        add_run linked (extended [] (limbs ++ user)) refl refl refl refl xs ys hx hy x y)
+
+  pub product : (m n : ℕ) {x y : Term} → Gives x m → Gives y n
+      → Gives (app many (app once (ref "big.mul") x) y) (m * n)
+  product m n (xs, (hx, ex), x) (ys, (hy, ey), y) =
+      (mul xs ys, (rw (std.Path.sym ex, std.Path.sym ey) (mul_exact xs ys hx hy)),
+        multiply linked (extended [] (limbs ++ user)) refl refl refl refl refl refl refl xs ys hx hy x y)
+
+  pub previous : (n : ℕ) {x : Term} → Gives x n → Gives (app once (ref "big.pred") x) (n - 1)
+  previous n (xs, (h, e), v) = (decrement xs, subst (λ m. Represents (decrement xs) (m - 1)) e (pred_exact xs h),
+      pred linked (extended [] (limbs ++ user)) refl refl refl refl refl xs h v)
+
+  pub difference : (m n : ℕ) {x y : Term} → Gives x m → Gives y n
+      → Gives (app once (app once (ref "big.sub") x) y) (m - n)
+  difference m n (xs, (hx, ex), x) (ys, (hy, ey), y) =
+      (sub xs ys, (rw (std.Path.sym ex, std.Path.sym ey) (sub_exact xs ys hx hy)),
+        subtract linked (extended [] (limbs ++ user)) refl refl refl refl refl refl refl refl refl xs ys hx hy x y)

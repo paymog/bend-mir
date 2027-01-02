@@ -1,0 +1,113 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Prim.Native.String use String
+from BendMir.Bend use same
+from BendMir.Operators use above_named, below_named, comparison, even_named
+from BendMir.Radix use Canonical, Represents, limb, limb_exact, magnitude
+from native.Bool use ltb, ltb-eq-true_iff, ltb-eq-false_iff
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+abbrev pub compare_low : String → ℕ → ℕ → String
+compare_low order a b = cond (same order "EQ") (comparison a b) order
+
+abbrev pub cmp : List ℕ → List ℕ → String
+cmp [] [] = "EQ"
+cmp [] (_ ∷ _) = "LT"
+cmp (_ ∷ _) [] = "GT"
+cmp (a ∷ xs) (b ∷ ys) = compare_low (cmp xs ys) a b
+
+pub compare_cases : (x y : ℕ) (P : String → Type 0) → (x < y → P "LT") → (x ≡ y → P "EQ")
+    → (y < x → P "GT") → P (comparison x y)
+compare_cases x y P lt eq gt = by (ltb x y) (ltb y x) refl refl
+  where
+    by : (l g : Bool) → ltb x y ≡ l → ltb y x ≡ g → P (cond l "LT" (cond g "GT" "EQ"))
+    by true _ e _ = lt ((ltb-eq-true_iff x y).0 e)
+    by false true _ e = gt ((ltb-eq-true_iff y x).0 e)
+    by false false e f = eq (omega only ((ltb-eq-false_iff x y).0 e, (ltb-eq-false_iff y x).0 f))
+
+low_exact : (a b x y : ℕ) → a < 65536 → b < 65536
+    → compare_low (comparison x y) a b ≡ comparison (a + 65536 * x) (b + 65536 * y)
+low_exact a b x y ha hb =
+    compare_cases x y (λ o. compare_low o a b ≡ comparison (a + 65536 * x) (b + 65536 * y))
+      (λ h. below_named (a + 65536 * x) (b + 65536 * y) (omega only (ha, h))) mid
+      (λ h. above_named (a + 65536 * x) (b + 65536 * y) (omega only (hb, h)))
+  where
+    mid : x ≡ y → comparison a b ≡ comparison (a + 65536 * x) (b + 65536 * y)
+    mid h = compare_cases a b (λ o. o ≡ comparison (a + 65536 * x) (b + 65536 * y))
+      (λ e. below_named (a + 65536 * x) (b + 65536 * y) (omega only (e, h)))
+      (λ e. even_named (a + 65536 * x) (b + 65536 * y) (omega only (e, h)))
+      (λ e. above_named (a + 65536 * x) (b + 65536 * y) (omega only (e, h)))
+
+pub cmp_exact : (x y : List ℕ) → Canonical x → Canonical y → cmp x y ≡ comparison (magnitude x) (magnitude y)
+cmp_exact [] [] _ _ = refl
+cmp_exact [] (b ∷ ys) _ (_, _, p) = below_named _ _ p
+cmp_exact (a ∷ xs) [] (_, _, p) _ = above_named _ _ p
+cmp_exact (a ∷ xs) (b ∷ ys) (ha, hx, _) (hb, hy, _) =
+    rw (cmp_exact xs ys hx hy) (low_exact a b (magnitude xs) (magnitude ys) ha hb)
+
+abbrev pub dec_word : ℕ → ℕ
+dec_word a = (a + (4294967296 - 1)) % 4294967296
+
+pub decrement_zero : (dec_word 0 ≡ 4294967295) × (dec_word 0 % 65536 ≡ 65535)
+decrement_zero = (refl, refl)
+
+pub decrement_bounds : (a : ℕ) → a < 65536 → (dec_word a < 4294967296)
+    × (dec_word a % 65536 < 65536) × (dec_word a % 65536 ≡ (a + 65535) % 65536)
+decrement_bounds zero _ = omega
+decrement_bounds (suc a) ha = omega
+
+abbrev pub decrement : List ℕ → List ℕ
+decrement [] = []
+decrement (zero ∷ xs) = limb (dec_word 0 % 65536) (decrement xs)
+decrement (suc a ∷ xs) = limb (dec_word (suc a) % 65536) xs
+
+pub pred_exact : (x : List ℕ) → Canonical x → Represents (decrement x) (magnitude x - 1)
+pred_exact [] _ = (tt, refl)
+pred_exact (zero ∷ xs) (_, hx, p) =
+    let t = pred_exact xs hx in
+    let r = limb_exact 65535 (decrement xs) omega t.0 in
+    (r.0, omega only (p, t.1, r.1))
+pred_exact (suc a ∷ xs) (ha, hx, _) =
+    let bounds = decrement_bounds (suc a) ha in
+    let r = limb_exact (dec_word (suc a) % 65536) xs bounds.1 hx in
+    (r.0, omega only (ha, bounds.2, r.1))
+
+abbrev pub borrow : List ℕ → List ℕ → ℕ → List ℕ
+borrow x [] zero = x
+borrow x [] (suc zero) = decrement x
+borrow x [] (suc (suc _)) = x
+borrow [] (_ ∷ _) _ = []
+borrow (a ∷ xs) (b ∷ ys) c =
+    let d = 65536 + a - b - c in limb (d % 65536) (borrow xs ys (1 - d / 65536))
+
+pub borrow_bounds : (a b c : ℕ) → a < 65536 → b < 65536 → c ≤ 1
+    → (65536 + a < 4294967296) × (b ≤ 65536 + a) × (65536 + a - b < 4294967296)
+      × (c ≤ 65536 + a - b) × (65536 + a - b - c < 4294967296)
+      × ((65536 + a - b - c) / 65536 ≤ 1) × (1 - (65536 + a - b - c) / 65536 ≤ 1)
+borrow_bounds a b c ha hb hc = omega
+
+pub borrow_exact : (x y : List ℕ) (c : ℕ) → Canonical x → Canonical y → c ≤ 1
+    → magnitude y + c ≤ magnitude x → Represents (borrow x y c) (magnitude x - (magnitude y + c))
+borrow_exact x [] zero hx _ _ _ = (hx, omega)
+borrow_exact x [] (suc zero) hx _ _ _ = pred_exact x hx
+borrow_exact x [] (suc (suc c)) _ _ hc _ = absurd (omega only hc)
+borrow_exact [] (b ∷ ys) c _ (_, _, p) _ le = absurd (omega only (p, le))
+borrow_exact (a ∷ xs) (b ∷ ys) c (ha, hx, _) (hb, hy, _) hc le =
+    let d = 65536 + a - b - c in
+    let t = borrow_exact xs ys (1 - d / 65536) hx hy omega (omega only (ha, hb, hc, le)) in
+    let r = limb_exact (d % 65536) _ omega t.0 in
+    (r.0, omega only (ha, hb, hc, le, t.1, r.1))
+
+abbrev pub difference : String → List ℕ → List ℕ → List ℕ
+difference order x y = cond (same order "GT") (borrow x y 0) []
+
+abbrev pub sub : List ℕ → List ℕ → List ℕ
+sub x y = difference (cmp x y) x y
+
+pub sub_exact : (x y : List ℕ) → Canonical x → Canonical y → Represents (sub x y) (magnitude x - magnitude y)
+sub_exact x y hx hy = rw (cmp_exact x y hx hy)
+    (compare_cases (magnitude x) (magnitude y)
+      (λ o. Represents (difference o x y) (magnitude x - magnitude y))
+      (λ h. (tt, omega only h)) (λ h. (tt, omega only h))
+      (λ h. let r = borrow_exact x y 0 hx hy omega (omega only h) in (r.0, omega only r.1)))

@@ -1,11 +1,13 @@
 from Build.CheckedLayout use value as hints
 from Build.Image use computed, image, pieces, reconstructed
-from Build.Whole use book, capacity, extra, is_compiled, main, types, user
-from Prim.Native.Nat use ℕ
-from BendMir.Behaves use does
+from Build.Whole use book as original, capacity, compiled_book as book, compiled_extra as extra,
+    compiled_types as types, compiled_user as user, is_compiled, main, transfer
+from Prim.Native.Nat use ℕ, ◌<◌
+from BendMir.Registers use modulus
+from BendMir.Behaves use does, exit_term
 from BendMir.Declarations use evidence, extract
 from BendMir.Effects use with_base
-from BendMir.Source use Runtime, Source, executions, runtime
+from BendMir.Source use Runtime, Source, exit, executions, runtime
 from BendMir.Observations use observable
 from BendMir.Bend use Evaluates, Term, ref
 from BendMir.Canonical use Plain, unique
@@ -47,6 +49,11 @@ correct runs = subst
     (λ bytes. MeetsClaim usual_config (link x86_64 limits linux_calls [ crate_of main ]) 0
       (does book (ref "io.start") (λ input p. executions input book typed (runs input p))) (file_of bytes)) reconstructed
     (executable_is_right user "io.start" capacity main is_compiled (λ input p. executions input book typed (runs input p)) hints pieces computed)
+
+pub pure : (n : ℕ) (small : n < modulus) (p : Evaluates original (ref "io.start") (exit_term n))
+    → MeetsClaim usual_config (link x86_64 limits linux_calls [ crate_of main ]) 0
+        (does book (ref "io.start") (λ input _. executions input book typed (exit _ n small (transfer n p)))) (file_of image)
+pure n small p = correct (λ _ _. exit _ n small (transfer n p))
 
 pub observes : ((d : ℕ) (input : Inputs) → are_possible input ≡ true → Source input book (some d) (ref "io.start"))
     → MeetsClaim usual_config (link x86_64 limits linux_calls [ crate_of main ]) 0

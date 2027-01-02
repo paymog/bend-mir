@@ -1,0 +1,154 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from native.Bool use ltb, ltb-eq-true_iff, ltb-eq-false_iff
+from native.Nat use mul-le-mul, mul-pos
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+abbrev pub magnitude : List ℕ → ℕ
+magnitude [] = 0
+magnitude (a ∷ xs) = a + 65536 * magnitude xs
+
+abbrev pub Canonical : List ℕ → Type 0
+Canonical [] = Unit
+Canonical (a ∷ xs) = (a < 65536) × Canonical xs × (0 < magnitude (a ∷ xs))
+
+abbrev pub Represents : List ℕ → ℕ → Type 0
+Represents xs n = Canonical xs × (magnitude xs ≡ n)
+
+pub unique : (x y : List ℕ) → Canonical x → Canonical y → magnitude x ≡ magnitude y → x ≡ y
+unique [] [] _ _ _ = refl
+unique [] (b ∷ ys) _ (_, _, p) e = absurd (omega only (p, e))
+unique (a ∷ xs) [] (_, _, p) _ e = absurd (omega only (p, e))
+unique (a ∷ xs) (b ∷ ys) (ha, hx, _) (hb, hy, _) e =
+    let same : a + 65536 * magnitude xs ≡ b + 65536 * magnitude ys = e in
+    let low : a ≡ b = omega only (ha, hb, same) in
+    rw (low, unique xs ys hx hy (omega only (ha, hb, same))) refl
+
+abbrev pub limb : ℕ → List ℕ → List ℕ
+limb zero [] = []
+limb (suc a) [] = [ suc a ]
+limb a (b ∷ xs) = a ∷ b ∷ xs
+
+pub limb_exact : (a : ℕ) (xs : List ℕ) → a < 65536 → Canonical xs
+    → Represents (limb a xs) (a + 65536 * magnitude xs)
+limb_exact zero [] _ _ = (tt, refl)
+limb_exact (suc a) [] h _ = ((h, tt, omega), refl)
+limb_exact a (b ∷ xs) h hx = ((h, hx, omega only hx.2), refl)
+
+-- A zero carry includes the case where propagation has already stopped.
+abbrev pub carry : ℕ → ℕ
+carry s = cond (ltb s 65536) 0 1
+
+abbrev pub propagate : List ℕ → ℕ → List ℕ
+propagate xs zero = xs
+propagate [] (suc c) = [ suc c ]
+propagate (a ∷ xs) (suc c) = (a + suc c) % 65536 ∷ propagate xs (carry (a + suc c))
+
+pub propagate_fits : (a c : ℕ) → a < 65536 → c < 65536 → a + c < 4294967296
+propagate_fits a c ha hc = omega
+
+pub carry_exact : (a c : ℕ) → a < 65536 → c < 65536 → carry (a + c) ≡ (a + c) / 65536
+carry_exact a c ha hc = by (ltb (a + c) 65536) refl
+  where
+    by : (b : Bool) → ltb (a + c) 65536 ≡ b → cond b 0 1 ≡ (a + c) / 65536
+    by true e = omega ((ltb-eq-true_iff (a + c) 65536).0 e)
+    by false e = omega ((ltb-eq-false_iff (a + c) 65536).0 e)
+
+cons_exact : (s : ℕ) (xs : List ℕ) (n : ℕ) → Canonical xs → 0 < n
+    → s % 65536 + 65536 * magnitude xs ≡ n → Represents (s % 65536 ∷ xs) n
+cons_exact s xs n hx p e = ((omega, hx, rw e p), e)
+
+pub propagate_exact : (x : List ℕ) (c : ℕ) → Canonical x → c < 65536
+    → Represents (propagate x c) (magnitude x + c)
+propagate_exact xs zero hx _ = (hx, omega)
+propagate_exact [] (suc c) _ hc = ((hc, tt, omega), omega)
+propagate_exact (a ∷ xs) (suc c) (ha, hx, _) hc =
+    let next = carry_exact a (suc c) ha hc in
+    let tail = propagate_exact xs (carry (a + suc c)) hx (omega only (ha, hc, next)) in
+    cons_exact (a + suc c) _ (a + 65536 * magnitude xs + suc c) tail.0 omega (omega only (next, tail.1))
+
+abbrev pub low : List ℕ → ℕ
+low [] = 0
+low (a ∷ xs) = a
+
+abbrev pub high : List ℕ → List ℕ
+high [] = []
+high (a ∷ xs) = xs
+
+parts : (y : List ℕ) → Canonical y → (low y < 65536) × Canonical (high y)
+    × (magnitude y ≡ low y + 65536 * magnitude (high y))
+parts [] _ = (omega, tt, refl)
+parts (b ∷ ys) (hb, hy, _) = (hb, hy, refl)
+
+abbrev pub scale_add : List ℕ → List ℕ → ℕ → ℕ → List ℕ
+scale_add [] y k c = propagate y c
+scale_add (a ∷ xs) y k c =
+    let s = k * a + low y + c in s % 65536 ∷ scale_add xs (high y) k (s / 65536)
+
+pub scale_fits : (k a b c : ℕ) → k < 65536 → a < 65536 → b < 65536 → c < 65536
+    → k * a + b + c < 4294967296
+scale_fits k a b c hk ha hb hc =
+    let x : k ≤ 65535 = omega in
+    let y : a ≤ 65535 = omega in
+    omega (mul-le-mul x y)
+
+pub scale_bounds : (k a b c : ℕ) → k < 65536 → a < 65536 → b < 65536 → c < 65536
+    → (k * a < 4294967296) × (k * a + b < 4294967296) × (k * a + b + c < 4294967296)
+      × ((k * a + b + c) / 65536 < 65536)
+scale_bounds k a b c hk ha hb hc = omega (scale_fits k a b c hk ha hb hc)
+
+pub scale_add_exact : (x y : List ℕ) (k c : ℕ) → Canonical x → Canonical y
+    → 0 < k → k < 65536 → c < 65536 → Represents (scale_add x y k c) (k * magnitude x + magnitude y + c)
+scale_add_exact [] y k c _ hy _ _ hc =
+    let tail = propagate_exact y c hy hc in (tail.0, omega only tail.1)
+scale_add_exact (a ∷ xs) y k c (ha, hx, p) hy hp hk hc =
+    let ys = parts y hy in
+    let s = k * a + low y + c in
+    let bounds = scale_bounds k a (low y) c hk ha ys.0 hc in
+    let tail = scale_add_exact xs (high y) k (s / 65536) hx ys.1 hp hk bounds.3 in
+    let pos : 0 < k * (a + 65536 * magnitude xs) = mul-pos hp p in
+    cons_exact s _ (k * (a + 65536 * magnitude xs) + magnitude y + c) tail.0
+      (omega only pos) (omega only (ys.2, tail.1))
+
+abbrev pub add : List ℕ → List ℕ → List ℕ
+add x y = scale_add x y 1 0
+
+abbrev pub double : List ℕ → List ℕ
+double x = scale_add x [] 2 0
+
+abbrev pub succ : List ℕ → List ℕ
+succ x = propagate x 1
+
+pub add_exact : (x y : List ℕ) → Canonical x → Canonical y → Represents (add x y) (magnitude x + magnitude y)
+add_exact x y hx hy =
+    let r = scale_add_exact x y 1 0 hx hy omega omega omega in (r.0, omega only r.1)
+
+pub double_exact : (x : List ℕ) → Canonical x → Represents (double x) (2 * magnitude x)
+double_exact x hx =
+    let r = scale_add_exact x [] 2 0 hx tt omega omega omega in (r.0, omega only r.1)
+
+pub succ_exact : (x : List ℕ) → Canonical x → Represents (succ x) (magnitude x + 1)
+succ_exact x hx = propagate_exact x 1 hx omega
+
+abbrev pub mul_step : ℕ → List ℕ → List ℕ → List ℕ
+mul_step zero y z = z
+mul_step (suc a) y z = scale_add y z (suc a) 0
+
+abbrev pub mul : List ℕ → List ℕ → List ℕ
+mul [] y = []
+mul (a ∷ xs) y = mul_step a y (limb 0 (mul xs y))
+
+mul_step_exact : (a : ℕ) (y z : List ℕ) → a < 65536 → Canonical y → Canonical z
+    → Represents (mul_step a y z) (a * magnitude y + magnitude z)
+mul_step_exact zero y z _ _ hz = (hz, omega)
+mul_step_exact (suc a) y z ha hy hz =
+    let r = scale_add_exact y z (suc a) 0 hy hz omega ha omega in (r.0, omega only r.1)
+
+pub mul_exact : (x y : List ℕ) → Canonical x → Canonical y → Represents (mul x y) (magnitude x * magnitude y)
+mul_exact [] y _ _ = (tt, omega)
+mul_exact (a ∷ xs) y (ha, hx, _) hy =
+    let tail = mul_exact xs y hx hy in
+    let shifted = limb_exact 0 (mul xs y) omega tail.0 in
+    let r = mul_step_exact a y (limb 0 (mul xs y)) ha hy shifted.0 in
+    (r.0, omega only (tail.1, shifted.1, r.1))

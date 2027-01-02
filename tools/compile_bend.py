@@ -80,16 +80,22 @@ def reachable(export, call, source=None):
 
 def module(terms, projection, only_mir):
     entries = "".join(f'("{name}", {term}) ∷\n    ' for name, term in terms.items())
-    return f"""from Prim.Native.Nat use ℕ
+    return f"""from BendMir.LimbProgram use Expr, entry, literal, minus, more, number, preserve, program, times, total, twice_nat, word
+from BendMir.LimbBook use limbs
+from BendMir.Behaves use exit_term
+from BendMir.Callback use op
+from BendMir.Registers use modulus
+from BendMir.Scope use closed
+from Prim.Native.Nat use ℕ, ◌%◌
 from RattleLanguage.Syntax use Function
 from RattleMini.Source use Source
 from BendMir.Bend use
-    Book, all, ann, app, efq, enu, eql, erased, get, lab, lam, lett, many, mat, min, once, prj, ref, rfl,
+    Book, Evaluates, all, ann, app, efq, enu, eql, erased, get, lab, lam, lett, many, mat, min, once, prj, ref, rfl,
     rwt, sig, tup, typ, var
 from BendMir.Effects use with_base
 from BendMir.Emit use crate_of, main_from, main_of, routines_of, source_of
 from BendMir.Mir use paged, payload
-from std.List use List, [], ◌∷◌
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use none, some
 from std.Path use refl, ◌≡◌
 
@@ -101,6 +107,9 @@ abbrev pub book : Book
 book = with_base user
 
 {projection}
+abbrev pub compiled_book : Book
+compiled_book = with_base compiled_user
+
 {MIR if only_mir else MACHINE_CODE}"""
 
 
@@ -109,12 +118,12 @@ MACHINE_CODE = f"""abbrev pub capacity : ℕ
 capacity = {CAPACITY}
 
 abbrev pub main : Function
-main = elim (main_from book (routines_of book "io.start") capacity) [
+main = elim (main_from compiled_book (routines_of compiled_book "io.start") capacity) [
   | some f ↦ f
   | none ↦ main_of [] [] 0
 ]
 
-pub is_compiled : main_from book (routines_of book "io.start") capacity ≡ some main
+pub is_compiled : main_from compiled_book (routines_of compiled_book "io.start") capacity ≡ some main
 is_compiled = refl
 
 abbrev pub value : Source
@@ -123,7 +132,7 @@ value = source_of main
 
 # No numbers if the compiler refuses the program.
 MIR = f"""abbrev pub mir : List ℕ
-mir = elim (main_from book (routines_of book "io.start") {CAPACITY}) [
+mir = elim (main_from compiled_book (routines_of compiled_book "io.start") {CAPACITY}) [
   | some f ↦ paged (payload (crate_of f))
   | none ↦ []
 ]
