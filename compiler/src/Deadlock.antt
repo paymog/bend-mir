@@ -68,7 +68,7 @@ mod _ (user : Book) (fuel cap : ℕ) where
       let g = allocate user (ref "io.start") [] [] [] 63 (BendMir.RequestTurn.fresh (box main) refl) k (begin user entry) x.accept cap small cb h.0 first in
       let r = pop [ x ] [] [] (BendMir.Ownership.runnable user (assignment cb 0)) tt g.0 in
       let z = queue (items []) (items []) in
-      let parked0 = block [] [] x y [] [] peer refl (rw (no_peers user _ (count_peers user x.ok)) refl) r in
+      let parked0 = block [] [] x y [] [] peer refl (rw (no_peers user _ (count_peers user x.ok)) refl) (refl,refl) r in
       let live : At user (ref "io.start") [ y ] [] [] 63 (resume t) = (parked0,refl,extend user t g.2,and_then bk g.3
         (argument bk once (ref "io.finish") refl refl (BendMir.Mail.turn user 62 (one "RunTask" w) msg z (table user [ x ]) t (running 63 [] [] (table user [ y ]))
           refl (rw (h.2) refl) refl (BendMir.AlarmTurn.cells user [ x ]) refl (BendMir.AlarmTurn.value user [ y ] [] [] refl refl) (BendMir.RequestTurn.observed user (BendMir.RequestTurn.fresh w refl) second)

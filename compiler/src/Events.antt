@@ -63,7 +63,7 @@ mod _ (user : Book) (input : Inputs) (source : Term) (f b : List (Task user)) (n
       → ((r : Reply) (events : List Event) (ok : Replies input read r events) →
           let p = BendMir.Mailboxes.resume user xs ys x f b n (active_task user w) k (live user w) h.1 put item cb ms input r events small request0.0 request0.2 ok in
           let cells = xs ++ (p.0 ∷ ys) in
-          let g = change user xs ys x f b p.0 p.8 refl (pop (xs ++ (x ∷ ys)) f b (selected user w) (ordinary user w) h.0) in
+          let g = change user xs ys x f b p.0 p.8 refl (p.4,p.5) (pop (xs ++ (x ∷ ys)) f b (selected user w) (ordinary user w) h.0) in
           let target = state user cells g.0 g.1 p.3 (resume k) in
           At user target cells g.0 g.1 p.3 (resume k) → Implements input (book user) target (model r))
       → Implements input (book user) source (perform input read model)
@@ -71,5 +71,5 @@ mod _ (user : Book) (input : Inputs) (source : Term) (f b : List (Task user)) (n
     prepend input (book user) h.3 (rw (repr user f,repr user b)
       (BendMir.Mailboxes.timed user xs ys x f b n (active_task user w) k (live user w) h.1 put item cb ms input model pos small request0.0 request0.1 request0.2 (observed user w request0.3)
         (λ r events ok. let p = BendMir.Mailboxes.resume user xs ys x f b n (active_task user w) k (live user w) h.1 put item cb ms input r events small request0.0 request0.2 ok in
-          let g = change user xs ys x f b p.0 p.8 refl (pop (xs ++ (x ∷ ys)) f b (selected user w) (ordinary user w) h.0) in
+          let g = change user xs ys x f b p.0 p.8 refl (p.4,p.5) (pop (xs ++ (x ∷ ys)) f b (selected user w) (ordinary user w) h.0) in
           rw (← g.3,← g.4) (rest r events ok (g.2,refl,extend user k h.2,done _)))))

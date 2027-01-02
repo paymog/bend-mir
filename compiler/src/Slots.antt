@@ -97,9 +97,9 @@ mod _ (user : Book) where
   shapes (scan _ f b r) = let h = shapes r in (restored f h.0,restored b h.1)
   shapes (scan_front _ f _ r) = let h = shapes r in (restored f h.0,h.1)
   shapes (create _ _ _ _ _ r) = shapes r
-  shapes (update _ _ _ _ _ _ u z n t step r) = scheduled n t u z (shifted step (shapes r))
-  shapes (block _ _ _ _ _ b w _ _ r) = let h = shapes r in (h.0,added w.id w.end b h.1)
-  shapes (expire _ _ _ _ _ _ _ _ _ r) = let h = shapes r in (h.0.1,h.1)
+  shapes (update _ _ _ _ _ _ u z n t step _ r) = scheduled n t u z (shifted step (shapes r))
+  shapes (block _ _ _ _ _ b w _ _ _ r) = let h = shapes r in (h.0,added w.id w.end b h.1)
+  shapes (expire _ _ _ _ _ _ _ _ _ _ r) = let h = shapes r in (h.0.1,h.1)
 
   decode : (xs : List (Task user)) → Shape xs → (ss : List (Slot user)) × (xs ≡ queue_of user ss)
   decode [] _ = ([],refl)

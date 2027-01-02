@@ -24,7 +24,7 @@ mod _ (user : Book) where
   release xs f b (resumed t) h = push xs f b (BendMir.Reachable.work (BendMir.RequestTurn.fresh (BendMir.ExpireRow.box t) refl)) tt h
 
   fired : (xs ys : List (Cell user)) (f b z : List (Task user)) (a : Alarm) → Change user a xs b ys z → Reach user xs (timer a ∷ f) b → Reach user ys f z
-  fired xs ys f b z a g h = release ys f b g.8 (rw (g.5) (expire g.0 g.1 g.2 g.3 f b a g.6 g.7 (rw (← g.4) h)))
+  fired xs ys f b z a g h = release ys f b g.8 (rw (g.5) (expire g.0 g.1 g.2 g.3 f b a g.6 g.7 (g.9,g.10) (rw (← g.4) h)))
 
   early : (xs : List (Cell user)) (f b : List (Slot user)) (a : Alarm) (d : Option Alarm)
       → Reach user xs (timer a ∷ queue_of user f) (queue_of user b) → Reach user xs (scanned user f) (timer a ∷ back user d b)

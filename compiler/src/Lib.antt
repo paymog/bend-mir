@@ -209,3 +209,4 @@ pub mod Solo
 pub mod MailAdapter
 pub mod TimedAdapter
 pub mod PollAnswer
+pub mod Origins

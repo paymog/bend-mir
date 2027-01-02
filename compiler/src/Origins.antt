@@ -1,0 +1,130 @@
+from Prim.Native.Nat use ℕ, zero, suc, ◌<◌
+from Prim.Native.String use String
+from BendMir.Bend use Book, Term, Evaluates, app, erased, once, ref, is_value
+from BendMir.Mailboxes use Cell, rows, new, Preserved
+from BendMir.Reachable use Reach, Same, entry, pop, push, run, flip_back, defer, scan, scan_front, create, update, block, expire
+from BendMir.Tags use accepts, Selects
+from BendMir.TimerScan use Task
+from native.List use length
+from std.Bool use Bool, true, false
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use Option, some, none, some-injective
+from BendMir.Expiry use one
+from BendMir.Packets use available
+from BendMir.PollAnswer use queued, buffered
+from BendMir.Capacity use Row
+from std.Path use refl, ap, sym, ◌∙◌, ◌≡◌
+from BendMir.Allocation use assignment, answer, quantum, request, deliver
+from BendMir.Calls use and_then
+from BendMir.ExpireRow use box
+from BendMir.Numbers use u32_term
+from BendMir.Ownership use front, back
+from BendMir.Parallel use Closed
+from BendMir.Prefix use At, resume, allocate
+from BendMir.Print use execute
+from BendMir.Registers use modulus
+from BendMir.RequestTurn use Selected, selected, action, live, active_task
+from BendMir.Utf8 use book
+from BendMir.Words use width
+from BendMir.MailAdapter use send, resumed
+from BendMir.TimedAdapter use Checked, name
+
+pub record Kind : Type 0 where
+  pub capacity : ℕ
+  pub accepts_item : Term → Bool
+
+abbrev pub channel : ℕ → String → Kind
+channel cap tag = record { capacity = cap; accepts_item = accepts tag; }
+
+abbrev pub lookup : List Kind → ℕ → Option Kind
+lookup [] _ = none
+lookup (x ∷ _) zero = some x
+lookup (_ ∷ xs) (suc i) = lookup xs i
+
+mod _ (user : Book) where
+  abbrev kind : Cell user → Kind
+  kind x = record { capacity = x.capacity; accepts_item = x.accept; }
+
+  abbrev layout : List (Cell user) → List Kind
+  layout [] = []
+  layout (x ∷ xs) = kind x ∷ layout xs
+
+  append : (xs : List (Cell user)) (x : Cell user) → layout (xs ++ [ x ]) ≡ layout xs ++ [ kind x ]
+  append [] x = refl
+  append (y ∷ ys) x = ap (λ zs. kind y ∷ zs) (append ys x)
+
+  replace : (xs ys : List (Cell user)) (x y : Cell user) → Same user x y → layout (xs ++ (x ∷ ys)) ≡ layout (xs ++ (y ∷ ys))
+  replace [] ys x y h = rw (h.0,h.1) refl
+  replace (z ∷ zs) ys x y h = ap (λ ws. kind z ∷ ws) (replace zs ys x y h)
+
+  abbrev pub allocations : {xs : List (Cell user)} {f b : List (Task user)} → Reach user xs f b → List Kind
+  allocations entry = []
+  allocations (pop _ _ _ _ _ r) = allocations r
+  allocations (push _ _ _ _ _ r) = allocations r
+  allocations (run _ _ _ _ _ r) = allocations r
+  allocations (flip_back _ _ r) = allocations r
+  allocations (defer _ _ _ _ r) = allocations r
+  allocations (scan _ _ _ r) = allocations r
+  allocations (scan_front _ _ _ r) = allocations r
+  allocations (create _ _ _ x _ r) = allocations r ++ [ kind x ]
+  allocations (update _ _ _ _ _ _ _ _ _ _ _ _ r) = allocations r
+  allocations (block _ _ _ _ _ _ _ _ _ _ r) = allocations r
+  allocations (expire _ _ _ _ _ _ _ _ _ _ r) = allocations r
+
+  pub stable : {xs : List (Cell user)} {f b : List (Task user)} (h : Reach user xs f b) → allocations h ≡ layout xs
+  stable entry = refl
+  stable (pop _ _ _ _ _ r) = stable r
+  stable (push _ _ _ _ _ r) = stable r
+  stable (run _ _ _ _ _ r) = stable r
+  stable (flip_back _ _ r) = stable r
+  stable (defer _ _ _ _ r) = stable r
+  stable (scan _ _ _ r) = stable r
+  stable (scan_front _ _ _ r) = stable r
+  stable (create xs _ _ x _ r) = ap (λ zs. zs ++ [ kind x ]) (stable r) ∙ sym (append xs x)
+  stable (update xs ys x y _ _ _ _ _ _ _ h r) = stable r ∙ replace xs ys x y h
+  stable (block xs ys x y _ _ _ _ _ h r) = stable r ∙ replace xs ys x y h
+  stable (expire xs ys x y _ _ _ _ _ h r) = stable r ∙ replace xs ys x y h
+
+  index : (xs ys : List (Cell user)) (x : Cell user) → lookup (layout (xs ++ (x ∷ ys))) (length (rows user xs)) ≡ some (kind x)
+  index [] ys x = refl
+  index (_ ∷ xs) ys x = index xs ys x
+
+  pub original : (xs ys : List (Cell user)) (x : Cell user) {f b : List (Task user)} (h : Reach user (xs ++ (x ∷ ys)) f b) (cap : ℕ) (tag : String)
+      → lookup (allocations h) (length (rows user xs)) ≡ some (channel cap tag) → (x.capacity ≡ cap) × (x.accept ≡ accepts tag)
+  original xs ys x h cap tag p = let e : kind x ≡ channel cap tag = some-injective _ _
+      (sym (index xs ys x) ∙ ap (λ l. lookup l (length (rows user xs))) (sym (stable h)) ∙ p) in
+    (ap (λ k. k.capacity) e,ap (λ k. k.accepts_item) e)
+
+  pub allocate_channel : (source : Term) (xs : List (Cell user)) (f b : List (Task user)) (n : ℕ) (w : Selected user) (k : Term)
+      (h : At user source xs (selected user w ∷ f) b n k) (tag : String) (a cb : Term) (cap : ℕ) (small : cap < modulus)
+      → is_value (book user) cb ≡ true → Closed cb
+      → Evaluates (book user) (action user w) (execute (app once (app erased (ref "io.allocate") a) (u32_term cap)) cb)
+      → let id = length (rows user xs) in let t = assignment (answer cb) id in
+        (next : At user source (xs ++ [ new user (accepts tag) cap small ]) (front user n f t) (back user n b t) (quantum n) (resume k)) ×
+        (lookup (allocations next.0) id ≡ some (channel cap tag)) ×
+        ((u : Term) → is_value (book user) u ≡ true → Evaluates (book user) (execute (box t) u) (app once cb (width id)))
+  allocate_channel source xs f b n w k h tag a cb cap small v c e = let id = length (rows user xs) in
+    let p = allocate user source xs f b n w k h (accepts tag) cap small (answer cb) refl (and_then (book user) e (request user a cap cb v c)) in
+    (p,ap (λ l. lookup l id) (stable p.0) ∙ index xs [] (new user (accepts tag) cap small),λ u. deliver user cb u id c)
+
+  mod _ (xs ys : List (Cell user)) (x : Cell user) (f b : List (Task user)) (w : Selected user)
+      (h : Reach user (xs ++ (x ∷ ys)) (selected user w ∷ f) b) (cap : ℕ) (tag : String)
+      (origin : lookup (allocations h) (length (rows user xs)) ≡ some (channel cap tag)) where
+    pub sending : (n : ℕ) (loop : Term) (vl : is_value (book user) loop ≡ true) (a arms k item : Term)
+        → is_value (book user) item ≡ true → is_value (book user) k ≡ true
+        → Evaluates (book user) (action user w) (execute (send a tag arms (width (length (rows user xs))) item) k)
+        → Preserved user xs ys x f b n (active_task user w) loop (live user w) vl
+    sending n loop vl a arms k item = BendMir.MailAdapter.sending user xs ys x f b n w loop vl tag a arms k item (original xs ys x h cap tag origin).1
+
+    pub timed : (a arms k item : Term) (ms : ℕ) → is_value (book user) item ≡ true → is_value (book user) k ≡ true
+        → Evaluates (book user) (action user w) (execute (BendMir.TimedAdapter.send a tag arms (length (rows user xs)) item ms) k)
+        → Checked user xs x w true (one tag item) (resumed (name true) a arms k) ms
+    timed a arms k item ms = BendMir.TimedAdapter.sending user xs x w tag a arms k item ms (original xs ys x h cap tag origin).1
+
+    abbrev pub typed : Row user (accepts tag) x.capacity x.row x.waits
+    typed = rw (← (original xs ys x h cap tag origin).1) x.ok
+
+    pub receive : (a arms k u item : Term) → available user tag typed ≡ some item → Selects tag a arms → Closed a → is_value (book user) u ≡ true
+        → (v : Term) × (item ≡ one tag v) × Evaluates (book user) (execute (queued user false a arms k (one "Some" item)) u)
+            (app once k (one "Ready" (one "Some" v)))
+    receive a arms k u item = buffered user tag a arms k u item typed

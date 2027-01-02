@@ -103,7 +103,7 @@ mod _ (user : Book) where
 
   abbrev pub Change : Alarm → List (Cell user) → List (Task user) → List (Cell user) → List (Task user) → Type 0
   Change a before b after z = (xs ys : List (Cell user)) × (x y : Cell user) × (before ≡ xs ++ (x ∷ ys)) × (after ≡ xs ++ (y ∷ ys)) ×
-    (a.id ≡ length (rows user xs)) × (peers user y.ok ≡ keep user a (peers user x.ok)) × Released user b z
+    (a.id ≡ length (rows user xs)) × (peers user y.ok ≡ keep user a (peers user x.ok)) × Released user b z × (y.capacity ≡ x.capacity) × (y.accept ≡ x.accept)
 
   pub fire : (a : Alarm) (xs : List (Cell user)) (f b : List (Task user)) (k : Term) → Valid user xs (alarm a ∷ f) b
       → (ys : List (Cell user)) × (z : List (Task user)) × Valid user ys f z ×
@@ -112,7 +112,7 @@ mod _ (user : Book) where
     let p = fire_selected user a f b (eta (eta (eta (eta (callback k))))) xs h refl in
     let ys = p.0 ++ (p.3 ∷ p.1) in let s = slice (list user f) (list user p.4) (table user ys) in
     (ys,p.4,p.9,argument bk once (ref "io.finish") refl refl (and_then bk p.12
-      (restart k s (value ys (list user f) (list user p.4) (valid_list user f) (valid_list user p.4)))),(p.0,p.1,p.2,p.3,p.5,refl,p.6,p.10,p.11))
+      (restart k s (value ys (list user f) (list user p.4) (valid_list user f) (valid_list user p.4)))),(p.0,p.1,p.2,p.3,p.5,refl,p.6,p.10,p.11,p.7,p.8))
 
   pub timed : (input : Inputs) (a : Alarm) (n : ℕ) (xs : List (Cell user)) (f b : List (Task user)) (k : Term) (model : Reply → Trace)
       → (h : Valid user xs (alarm a ∷ f) b) → is_value (book user) k ≡ true
