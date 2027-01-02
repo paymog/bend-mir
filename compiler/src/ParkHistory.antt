@@ -17,15 +17,16 @@ from BendMir.Reachable use Reach, ordinary, invariant, pop, push, run, scan, sca
 from BendMir.Registers use modulus
 from BendMir.RequestTurn use next, saved, Selected, selected, action
 from BendMir.RunCall use task
-from BendMir.Semantics use Trace, perform
-from BendMir.ProcessHistory use Tracked, prefix
+from BendMir.Segment use Plan, perform
+from BendMir.Segment use Segment, prefix, arrive, reached
+from BendMir.Arrival use Turn, All, choose_all, delay_all
 from BendMir.SharedPoll use poll, waiting
 from BendMir.TimerScan use Alarm, Task
 from BendMir.Utf8 use book
 from BendMir.WriteReply use boxed
 from RattleDenotation.Platform use Event
 from RattleLinuxInputs.Inputs use Inputs
-from std.Bool use true, false
+from std.Bool use true
 from std.List use List, [], ◌∷◌
 from std.Option use Option, none, some
 from std.Path use refl, ◌≡◌
@@ -34,14 +35,20 @@ mod _ (user : Book) (input : Inputs) (xs : List (Cell user)) (k : Term) (cb : Te
   abbrev pause : Alarm → Task user
   pause a = slot user (BendMir.Reachable.decode user (BendMir.Reachable.sleeper a cb v))
 
-  abbrev Continue : ℕ → List (Task user) → List (Task user) → Trace → Type 1
-  Continue n f b s = let t = next user xs n f b k in At user t xs f b n (resume k) → Tracked user input t s
+  abbrev target : ℕ → List (Task user) → List (Task user) → Plan
+  target n f b = let t = next user xs n f b k in arrive t (At user t xs f b n (resume k))
 
-  proceed : (n : ℕ) (f b : List (Task user)) (s : Trace) → Reach user xs f b → Emit user k → Continue n f b s → Tracked user input (next user xs n f b k) s
-  proceed n f b s r e rest = rest (r,refl,extend user k e,done _)
+  available : (n : ℕ) (f b : List (Task user)) → All user (target n f b)
+  available n f b h = (xs,f,b,n,resume k,h)
 
-  abbrev Answer : ℕ → List (Task user) → List (Task user) → Reply → Trace → Type 1
-  Answer n f b r s = let t = task (saved cb) (boxed r) in Continue (quantum n) (front user n f t) (later user n b t) s
+  proceed : (n : ℕ) (f b : List (Task user)) → Reach user xs f b → Emit user k → Segment user input (next user xs n f b k) (target n f b)
+  proceed n f b r e = reached (done _) (r,refl,extend user k e,done _)
+
+  abbrev answer : ℕ → List (Task user) → List (Task user) → Reply → Plan
+  answer n f b r = let t = task (saved cb) (boxed r) in target (quantum n) (front user n f t) (later user n b t)
+
+  answered : (n : ℕ) (f b : List (Task user)) (r : Reply) → All user (answer n f b r)
+  answered n f b r = let t = task (saved cb) (boxed r) in available (quantum n) (front user n f t) (later user n b t)
 
   abbrev pub Alone : Term → Alarm → ℕ → Type 0
   Alone source a n = BendMir.Events.Delivery user input source [] [] n k xs (sleep a) cb
@@ -70,64 +77,72 @@ mod _ (user : Book) (input : Inputs) (xs : List (Cell user)) (k : Term) (cb : Te
     abbrev busy : Type 0
     busy = shared_queue (list user u) (list user z) ≡ true
 
-    mod _ (a : Alarm) (late : Reply → Trace) (early : Trace) where
-      abbrev Late : Type 1
-      Late = (r : Reply) (events : List Event) → Replies input (sleep a) r events → Answer 0 u z r (late r)
-      abbrev Early : Type 1
-      Early = Continue 63 (scanned user f) (pause a ∷ pending a) early
-      abbrev sleeping : Trace
-      sleeping = perform input read (λ r. choose (due a r.bytes) (perform input (sleep a) late) (delay input (wait_for user (first user f a) b) early))
+    mod _ (a : Alarm) where
+      abbrev late : Reply → Plan
+      late = answer 0 u z
+      abbrev early : Plan
+      early = target 63 (scanned user f) (pause a ∷ pending a)
+      abbrev sleeping : Plan
+      sleeping = perform read (λ r. choose (due a r.bytes) (perform (sleep a) late) (delay (wait_for user (first user f a) b) early))
 
-      wake : Reach user xs u z → Emit user k → Late → (r : Reply) (events : List Event) → Replies input (sleep a) r events →
-          let t = task (saved cb) (boxed r) in Tracked user input (next user xs 63 u (later user 0 z t) k) (late r)
-      wake g e rest r events p = let t = task (saved cb) (boxed r) in
-        proceed 63 u (later user 0 z t) (late r) (run xs u z 0 t g) e (rest r events p)
+      wake : Reach user xs u z → Emit user k → (r : Reply) (events : List Event) → Replies input (sleep a) r events →
+          let t = task (saved cb) (boxed r) in Segment user input (next user xs 63 u (later user 0 z t) k) (late r)
+      wake g e r events p = let t = task (saved cb) (boxed r) in
+        proceed 63 u (later user 0 z t) (run xs u z 0 t g) e
 
-      defer : Reach user xs u z → Emit user k → Early → Tracked user input (next user xs 63 (scanned user f) (pause a ∷ pending a) k) early
-      defer g e rest = proceed 63 (scanned user f) (pause a ∷ pending a) early
-        (push xs (scanned user f) (pending a) (BendMir.Reachable.sleeper a cb v) tt (scanned_queue (first user f a) g)) e rest
+      defer : Reach user xs u z → Emit user k → Segment user input (next user xs 63 (scanned user f) (pause a ∷ pending a) k) early
+      defer g e = proceed 63 (scanned user f) (pause a ∷ pending a)
+        (push xs (scanned user f) (pending a) (BendMir.Reachable.sleeper a cb v) tt (scanned_queue (first user f a) g)) e
+
+      resumes : All user sleeping
+      resumes r = choose_all user (due a r.bytes) (perform (sleep a) late) (delay (wait_for user (first user f a) b) early)
+        (answered 0 u z) (delay_all user (wait_for user (first user f a) b) early (available 63 (scanned user f) (pause a ∷ pending a)))
 
       abbrev pub Sleep : Term → Type 1
-      Sleep source = Late → Early → Tracked user input source sleeping
+      Sleep source = Turn user input source sleeping
 
       pub start : (source : Term) (n : ℕ) (w : Selected user) (q : Request) → q.job ≡ BendMir.Behaves.sleeps → q.bytes ≡ (sleep a).bytes → At user source xs (selected user w ∷ u) z n k
           → Evaluates (book user) (action user w) (request_term q cb) → busy → Sleep source
-      start source n w q job bytes h e shared l p = let g = pop xs u z (selected user w) (ordinary user w) h.0 in
-        prefix user input h.3 (BendMir.SleepTurn.turn user input xs f b k a cb v n w q job bytes late early (invariant user g) h.1 e shared
-          (λ r events ok _. wake g h.2 l r events ok) (λ _. defer g h.2 p))
+      start source n w q job bytes h e shared = let g = pop xs u z (selected user w) (ordinary user w) h.0 in
+        (resumes,prefix user input h.3 (BendMir.SleepTurn.turn user input xs f b k a cb v n w q job bytes late early (invariant user g) h.1 e shared
+          (λ r events ok _. wake g h.2 r events ok) (λ _. defer g h.2)))
 
       pub retry : (source : Term) (n : ℕ) → At user source xs (pause a ∷ u) z n k → busy → Sleep source
-      retry source n h shared l p = let g = pop xs u z (pause a) tt h.0 in
-        prefix user input h.3 (BendMir.SleepTurn.retry user input xs f b k a cb v n late early (invariant user g) h.1 shared
-          (λ r events ok _. wake g h.2 l r events ok) (λ _. defer g h.2 p))
+      retry source n h shared = let g = pop xs u z (pause a) tt h.0 in
+        (resumes,prefix user input h.3 (BendMir.SleepTurn.retry user input xs f b k a cb v n late early (invariant user g) h.1 shared
+          (λ r events ok _. wake g h.2 r events ok) (λ _. defer g h.2)))
 
     abbrev held : Alarm → Reply → Task user
     held a r = selected user (BendMir.RequestTurn.deferred a r cb v)
 
-    abbrev pub Poll : Term → ℕ → Request → (Reply → Trace) → (Reply → Reply → Trace) → Type 1
-    Poll source n q success retrying = ((r : Reply) (events : List Event) → Replies input (poll q.b q.c) r events → waiting r ≡ false → Answer n u z r (success r))
-        → ((r : Reply) (events : List Event) → Replies input (poll q.b q.c) r events → waiting r ≡ true → (now : Reply) (ev : List Event) → Replies input read now ev →
-            let a = BendMir.Timed.due 0 1 now.bytes in Continue 63 (scanned user f) (held a r ∷ pending a) (retrying r now))
-        → Tracked user input source (perform input (poll q.b q.c) (λ r. choose (waiting r)
-            (perform input read (λ now. let a = BendMir.Timed.due 0 1 now.bytes in delay input (wait_for user (first user f a) b) (retrying r now))) (success r)))
+    abbrev retrying : Reply → Reply → Plan
+    retrying r now = let a = BendMir.Timed.due 0 1 now.bytes in target 63 (scanned user f) (held a r ∷ pending a)
 
-    pub check : (source : Term) (n : ℕ) (w : Selected user) (q : Request) (success : Reply → Trace) (retrying : Reply → Reply → Trace)
+    abbrev pub Poll : Term → ℕ → Request → Type 1
+    Poll source n q = Turn user input source (perform (poll q.b q.c) (λ r. choose (waiting r)
+            (perform read (λ now. let a = BendMir.Timed.due 0 1 now.bytes in delay (wait_for user (first user f a) b) (retrying r now))) (answer n u z r)))
+
+    pub check : (source : Term) (n : ℕ) (w : Selected user) (q : Request)
         (h : At user source xs (selected user w ∷ u) z n k) → Evaluates (book user) (action user w) (request_term q cb)
         → busy → q.job ≡ poll_one → q.b < modulus → q.c < modulus
-        → Poll source n q success retrying
-    check source n w q success retrying h e shared job fd flags yes0 no0 = let g = pop xs u z (selected user w) (ordinary user w) h.0 in
-      prefix user input h.3 (BendMir.PollTurn.turn user input xs f b k cb v n q (invariant user g) success retrying w h.1 e shared job fd flags
-        (λ r events p ready _. let t = task (saved cb) (boxed r) in proceed (quantum n) (front user n u t) (later user n z t) (success r)
-          (run xs u z n t g) h.2 (yes0 r events p ready))
+        → Poll source n q
+    check source n w q h e shared job fd flags = let g = pop xs u z (selected user w) (ordinary user w) h.0 in
+      ((λ r. choose_all user (waiting r)
+        (perform read (λ now. let a = BendMir.Timed.due 0 1 now.bytes in delay (wait_for user (first user f a) b) (retrying r now))) (answer n u z r)
+        (λ now. let a = BendMir.Timed.due 0 1 now.bytes in delay_all user (wait_for user (first user f a) b) (retrying r now)
+          (available 63 (scanned user f) (held a r ∷ pending a))) (answered n u z r)),
+      prefix user input h.3 (BendMir.PollTurn.turn user input xs f b k cb v n q (invariant user g) (answer n u z) retrying w h.1 e shared job fd flags
+        (λ r events p ready _. let t = task (saved cb) (boxed r) in proceed (quantum n) (front user n u t) (later user n z t)
+          (run xs u z n t g) h.2)
         (λ r events p wait now ev ok _. let a = BendMir.Timed.due 0 1 now.bytes in
-          proceed 63 (scanned user f) (held a r ∷ pending a) (retrying r now)
-            (push xs (scanned user f) (pending a) (BendMir.Reachable.work (BendMir.RequestTurn.deferred a r cb v)) tt (scanned_queue (first user f a) g)) h.2 (no0 r events p wait now ev ok)))
+          proceed 63 (scanned user f) (held a r ∷ pending a)
+            (push xs (scanned user f) (pending a) (BendMir.Reachable.work (BendMir.RequestTurn.deferred a r cb v)) tt (scanned_queue (first user f a) g)) h.2)))
 
   pub data Resume (source : Term) (a : Alarm) (n : ℕ) : List (Slot user) → List (Slot user) → Type 1 where
     isolated : Alone source a n → Resume source a n [] []
-    shared : (f b : List (Slot user)) → busy f b → ((late : Reply → Trace) (early : Trace) → Sleep f b a late early source) → Resume source a n f b
+    shared : (f b : List (Slot user)) → busy f b → Sleep f b a source → Resume source a n f b
 
   pub parked : (source : Term) (a : Alarm) (n : ℕ) (f b : List (Slot user)) → At user source xs (pause a ∷ queue_of user f) (queue_of user b) n k → Resume source a n f b
   parked source a n [] [] h = isolated (alone source a n h)
-  parked source a n [] (x ∷ xs0) h = shared [] (x ∷ xs0) refl (λ late early. retry [] (x ∷ xs0) a late early source n h refl)
-  parked source a n (x ∷ xs0) b h = shared (x ∷ xs0) b refl (λ late early. retry (x ∷ xs0) b a late early source n h refl)
+  parked source a n [] (x ∷ xs0) h = shared [] (x ∷ xs0) refl (retry [] (x ∷ xs0) a source n h refl)
+  parked source a n (x ∷ xs0) b h = shared (x ∷ xs0) b refl (retry (x ∷ xs0) b a source n h refl)

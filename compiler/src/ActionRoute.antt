@@ -17,7 +17,6 @@ from BendMir.Mailboxes use Cell, table
 from BendMir.Prefix use At
 from BendMir.ProcessHistory use History
 from BendMir.RequestTurn use Selected, action, selected, launch, issued, active_task
-from BendMir.Semantics use Trace
 from BendMir.Source use Runtime
 from BendMir.IdleScan use Slot
 from BendMir.IdleTurn use queue_of
@@ -34,13 +33,13 @@ mod _ (user : Book) (rt : Runtime (book user)) (input : Inputs) (source : Term) 
   abbrev b : List (BendMir.TimerScan.Task user)
   b = queue_of user back0
   abbrev Poll : Request → Term → Type 1
-  Poll q cb = (v : is_value (book user) cb ≡ true) × ((success : Reply → Trace) (retry : Reply → Reply → Trace) →
-    BendMir.ParkHistory.Poll user input xs k cb v front0 back0 source n q success retry)
+  Poll q cb = (v : is_value (book user) cb ≡ true) ×
+    BendMir.ParkHistory.Poll user input xs k cb v front0 back0 source n q
 
   pub data Sleep (q : Request) (cb : Term) : Type 1 where
     normalized : (a : Alarm) → q.bytes ≡ BendMir.Stamp.bytes a → is_supported q.job q ≡ true →
-        (v : is_value (book user) cb ≡ true) → ((late : Reply → Trace) (early : Trace) →
-          BendMir.ParkHistory.Sleep user input xs k cb v front0 back0 a late early source) → Sleep q cb
+        (v : is_value (book user) cb ≡ true) →
+          BendMir.ParkHistory.Sleep user input xs k cb v front0 back0 a source → Sleep q cb
     malformed : ((a : Alarm) → q.bytes ≡ BendMir.Stamp.bytes a → ⊥) → (next : Term) → is_value (book user) next ≡ true →
         Evaluates (book user) source (request_term BendMir.Monotonic.read next) → Sleep q cb
 
@@ -71,14 +70,14 @@ mod _ (user : Book) (rt : Runtime (book user)) (input : Inputs) (source : Term) 
       where
         by_stamp : BendMir.Stamp.Form q.bytes → Sleep q cb
         by_stamp (BendMir.Stamp.canonical a eq) = normalized a eq (rw (id,eq) refl) v.0
-          (λ late early. BendMir.ParkHistory.start user input xs k cb v.0 front0 back0 a late early source n w q id eq h e g)
+          (BendMir.ParkHistory.start user input xs k cb v.0 front0 back0 a source n w q id eq h e g)
         by_stamp (BendMir.Stamp.malformed bad) =
           let path = launch user n w (list user f) (list user b) (table user xs) k (fields q) cb v.0
             (valid_list user f) (valid_list user b) (BendMir.AlarmTurn.cells user xs) h.1 e in
           let clock = BendMir.SleepTurn.sample user input xs front0 back0 k n (active_task user w) q cb v.0 id path g in
           malformed bad _ refl (and_then (book user) h.3 clock)
     choose q cb bounds v e (poll g id) = let t = (both _ _ bounds).1 in let p = both _ _ t in
-      check g id (v.0,λ success retry. BendMir.ParkHistory.check user input xs k cb v.0 front0 back0 source n w q success retry h e g id
+      check g id (v.0,BendMir.ParkHistory.check user input xs k cb v.0 front0 back0 source n w q h e g id
         ((ltb-eq-true_iff q.b modulus).0 p.0) ((ltb-eq-true_iff q.c modulus).0 (both _ _ p.1).0))
 
     reject : (p : BendMir.Fields.Fields) (cb : Term) → 25 ≤ p.code → is_value (book user) cb ≡ true →

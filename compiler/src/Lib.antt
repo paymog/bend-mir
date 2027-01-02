@@ -243,3 +243,5 @@ pub mod Fields
 pub mod MissingRow
 pub mod Stamp
 pub mod Residual
+pub mod Segment
+pub mod Arrival

@@ -1,0 +1,43 @@
+from Prim.Native.Nat use ℕ
+from BendMir.Bend use Book, Term
+from BendMir.IdleTurn use delay, choose
+from BendMir.Mailboxes use Cell
+from BendMir.Prefix use At
+from BendMir.ProcessHistory use History, events
+from BendMir.Segment use Plan, arrive, perform, Segment, Path, destination, fact, append, follow
+from BendMir.TimerScan use Task, Alarm
+from RattleDenotation.Platform use Event
+from RattleLinuxInputs.Inputs use Inputs
+from std.Bool use Bool, true, false
+from std.List use List
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+mod _ (user : Book) where
+  abbrev pub Ready : Term → Type 0
+  Ready t = (xs : List (Cell user)) × (f b : List (Task user)) × (n : ℕ) × (k : Term) × At user t xs f b n k
+
+  abbrev pub All : Plan → Type 0
+  All (arrive t p) = p → Ready t
+  All (perform _ next) = (r : BendMir.Behaves.Reply) → All (next r)
+
+  pub choose_all : (d : Bool) (s t : Plan) → All s → All t → All (choose d s t)
+  choose_all true s t a _ = a
+  choose_all false s t _ b = b
+
+  pub delay_all : (d : Option Alarm) (s : Plan) → All s → All (delay d s)
+  delay_all none s h = h
+  delay_all (some _) s h = λ _. h
+
+  mod _ (input : Inputs) where
+    abbrev pub Turn : Term → Plan → Type 1
+    Turn t s = All s × Segment user input t s
+
+    ready : (s : Plan) (p : Path user input s) → All s → fact user input s p → Ready (destination user input s p)
+    ready (arrive _ _) _ g = g
+    ready (perform _ next) p g = ready (next p.0) p.3 (g p.0)
+
+    pub resume : {t : Term} {s : Plan} → Turn t s → (h : History user input t) (p : Path user input s) →
+        let y = destination user input s p in fact user input s p × Ready y × (g : History user input y) ×
+        ((tail : List Event) → events user input g tail ≡ events user input h (append user input s p tail))
+    resume {s = s} turn h p = let g = follow user input turn.1 h p in (g.0,ready s p turn.0 g.0,g.1,g.2)

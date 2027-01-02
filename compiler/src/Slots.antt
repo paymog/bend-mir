@@ -1,6 +1,6 @@
 from Prim.Native.Nat use ℕ, zero, suc
 from BendMir.Bend use Book, Term, Evaluates, is_value, ref, get
-from BendMir.Semantics use Trace, Implements
+from BendMir.Semantics use Implements
 from std.Option use some, none, Option
 from BendMir.Source use Runtime
 from BendMir.Replay use Execution, current
@@ -132,7 +132,7 @@ mod _ (user : Book) where
           (x : Term) → Evaluates (book user) (BendMir.RequestTurn.action user s) x → is_value (book user) x ≡ true →
           Outcome user rt input source xs u z n s k x → Selection (BendMir.RequestTurn.selected user s ∷ queue_of user u) (queue_of user z)
       timer : (a : Alarm) (u z : List (Slot user)) (h : Head (BendMir.TimerScan.timer a) u z) →
-          ((expired parked : Trace) → BendMir.AlarmHistory.Transition user input source xs a u z n k expired parked h) →
+          BendMir.AlarmHistory.Transition user input source xs a u z n k h →
           Selection (BendMir.TimerScan.timer a ∷ queue_of user u) (queue_of user z)
       sleeping : (a : Alarm) (cb : Term) (v : is_value (book user) cb ≡ true) (u z : List (Slot user)) →
           Head (slot user (BendMir.IdleScan.park a (BendMir.RequestTurn.saved cb) (rw (v) refl))) u z →
@@ -155,7 +155,7 @@ mod _ (user : Book) where
       dispatch : (s : Queued user) (u z : List (Slot user)) → Head (slot user (BendMir.Reachable.decode user s)) u z →
           Selection (slot user (BendMir.Reachable.decode user s) ∷ queue_of user u) (queue_of user z)
       dispatch (work s) u z g = let p = evaluate s u z g in worker s u z g p.0 p.1 p.2 p.3
-      dispatch (clock a) u z g = timer a u z g (λ expired parked. BendMir.AlarmHistory.alarm user input source xs a u z n k expired parked g)
+      dispatch (clock a) u z g = timer a u z g (BendMir.AlarmHistory.alarm user input source xs a u z n k g)
       dispatch (sleeper a cb v) u z g = sleeping a cb v u z g (BendMir.ParkHistory.parked user input xs k cb v source a n u z g)
 
       cases : {t : Task user} {f b : List (Task user)} → At user source xs (t ∷ f) b n k → Selection (t ∷ f) b
@@ -175,6 +175,13 @@ mod _ (user : Book) where
 
   pub coverage : (rt : Runtime (book user)) (input : Inputs) → Execution user input → Coverage rt input
   coverage rt input run0 source xs n k hist = select rt input source xs n k hist run0
+
+  pub resume : (rt : Runtime (book user)) (input : Inputs) → Execution user input →
+      {t : Term} {s : BendMir.Segment.Plan} → BendMir.Arrival.Turn user input t s → History user input t →
+      (p : BendMir.Segment.Path user input s) → let y = BendMir.Segment.destination user input s p in
+      (a : BendMir.Arrival.Ready user y) × Next rt input y a.0 a.3 a.4 a.1 a.2
+  resume rt input run0 turn0 hist p = let g = BendMir.Arrival.resume user input turn0 hist p in let a = g.1 in
+    (a,coverage rt input run0 _ a.0 a.3 a.4 g.2 a.1 a.2 a.5)
 
   abbrev expected : Option Term → Option Term
   expected none = get (book user) "io.start"
