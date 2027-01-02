@@ -103,18 +103,18 @@ mod _ (user : Book) where
         (unused (ref "Unit") _ _ (another once _ (eta k) _ _ refl refl (done _) no_more)))) refl refl
         (step _ _ _ (applies once once _ _ refl refl) (rw (cancel user t k) (done _))))
 
-  mod _ (others n : ℕ) (f b : List (Task user)) where
-    pub preserve : {cap m : ℕ} {row : Term} → Row user cap row m → cap < modulus → (now put : Bool) (w : Blocked user)
-        → Preserves user cap others (timed (std.Bool.cond put (one "Some" w.item) nothing) row (request user now w) (others + m) n (queue user f b))
-    preserve {cap} {m} {row} h small now true w = let bk = book user in let a = deliver user others n f b h small now w in
+  mod _ (accept : Term → Bool) (others n : ℕ) (f b : List (Task user)) where
+    pub preserve : {cap m : ℕ} {row : Term} → Row user accept cap row m → cap < modulus → (now put : Bool) (w : Blocked user)
+        → (put ≡ true → accept w.item ≡ true) → Preserves user accept cap others (timed (std.Bool.cond put (one "Some" w.item) nothing) row (request user accept now w) (others + m) n (queue user f b))
+    preserve {cap} {m} {row} h small now true w tag = let bk = book user in let a = deliver user accept others n f b h small now w (tag refl) in
       (a.0,a.1,a.2,a.3,called bk "io.timed__row" _ refl (another once _ (one "Some" w.item) _ _ refl (rw (w.payload) refl) (done _)
-        (another once _ row _ _ refl (valid user h) (done _) (another once _ (request user now w) _ _ refl (BendMir.Capacity.value user now w) (done _)
+        (another once _ row _ _ refl (valid user accept h) (done _) (another once _ (request user accept now w) _ _ refl (BendMir.Capacity.value user accept now w) (done _)
           (another once _ (width (others + m)) _ _ refl (value_width bk (core user) (others + m)) (done _)
             (another once _ (width n) _ _ refl (value_width bk (core user) n) (done _)
               (another once _ (queue user f b) _ _ refl (rw (values user f,values user b) refl) (done _) no_more)))))) refl refl a.4)
-    preserve {cap} {m} {row} h small now false w = let bk = book user in let a = receive user others n f b h small now w in
+    preserve {cap} {m} {row} h small now false w _ = let bk = book user in let a = receive user accept others n f b h small now w in
       (a.0,a.1,a.2,a.3,called bk "io.timed__row" _ refl (another once _ nothing _ _ refl refl (done _)
-        (another once _ row _ _ refl (valid user h) (done _) (another once _ (request user now w) _ _ refl (BendMir.Capacity.value user now w) (done _)
+        (another once _ row _ _ refl (valid user accept h) (done _) (another once _ (request user accept now w) _ _ refl (BendMir.Capacity.value user accept now w) (done _)
           (another once _ (width (others + m)) _ _ refl (value_width bk (core user) (others + m)) (done _)
             (another once _ (width n) _ _ refl (value_width bk (core user) n) (done _)
               (another once _ (queue user f b) _ _ refl (rw (values user f,values user b) refl) (done _) no_more)))))) refl refl a.4)

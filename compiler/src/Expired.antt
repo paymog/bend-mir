@@ -37,33 +37,41 @@ mod _ (user : Book) (a : Alarm) where
       step true _ = (refl,omega)
       step false ih = (rw (ih.0) refl,omega only (ih.1))
 
-  mod _ (f b : List Term) (vf : All user f) (vb : All user b) (xs ys : List Term) (count others : ℕ)
+  pub retained : (accept : Term → Bool) (ws : List (Blocked user)) → BendMir.Capacity.Sending user accept ws → BendMir.Capacity.Sending user accept (keep ws)
+  retained _ [] _ = tt
+  retained accept (w ∷ ws) h = split (due a w.end) (retained accept ws h.1)
+    where
+      split : (b : Bool) → BendMir.Capacity.Sending user accept (keep ws) → BendMir.Capacity.Sending user accept (cond b ws (w ∷ keep ws))
+      split true _ = h.1
+      split false p = (h.0,p)
+
+  mod _ (accept : Term → Bool) (f b : List Term) (vf : All user f) (vb : All user b) (xs ys : List Term) (count others : ℕ)
       (k : Term) (l : All user xs) (g : All user ys) (vk : is_value (book user) k ≡ true) where
     abbrev pub Result : ℕ → Term → ℕ → Type 0
-    Result cap row m = (r : Change user) × (n : ℕ) × Row user cap r.row n × (r.waits ≡ others + n) ×
+    Result cap row m = (r : Change user) × (n : ℕ) × Row user accept cap r.row n × (r.waits ≡ others + n) ×
         Runs user f b vf vb xs ys count (others + m) a k l g vk row r
 
     finish : (cap m n : ℕ) (old row : Term) (s : Bool) (o : Option (Waiter user)) (h : is_value (book user) row ≡ true)
-        → Row user cap row n → m ≡ n + removed o
+        → Row user accept cap row n → m ≡ n + removed o
         → Runs user f b vf vb xs ys count (others + m) a k l g vk old (outcome user f b vf vb s o row h (others + m))
         → Result cap old m
     finish cap m n old row s none h r eq p = (outcome user f b vf vb s none row h (others + m),n,r,omega,p)
     finish cap m n old row s (some w) h r eq p = (outcome user f b vf vb s (some w) row h (others + m),n,r,omega,p)
 
-    pub expire : {cap m : ℕ} {row : Term} → Row user cap row m → Result cap row m
-    expire (space room xs0 h) = let t = buffered user (suc room) (items xs0) [] in
-      finish (suc room + length xs0) 0 0 t t true none (rw (h) refl) (space room xs0 h) refl
+    pub expire : {cap m : ℕ} {row : Term} → Row user accept cap row m → Result cap row m
+    expire (space room xs0 h tags) = let t = buffered user (suc room) (items xs0) [] in
+      finish (suc room + length xs0) 0 0 t t true none (rw (h) refl) (space room xs0 h tags) refl
         (send user f b vf vb xs ys count (others + 0) a k l g vk (suc room) (items xs0) [] h)
-    expire (full xs0 ws h) = let p = first user a (waiters user ws) in
+    expire (full xs0 ws h tags sent) = let p = first user a (waiters user ws) in
       finish (length xs0) (length ws) (length (keep ws)) (buffered user 0 (items xs0) (waiters user ws))
         (buffered user 0 (items xs0) p.0) true p.1 (rw (h,BendMir.Expiry.values user true p.0) refl)
-        (rw ((scan ws).0) (full xs0 (keep ws) h)) (scan ws).1
+        (rw ((scan ws).0) (full xs0 (keep ws) h tags (retained accept ws sent))) (scan ws).1
         (send user f b vf vb xs ys count (others + length ws) a k l g vk 0 (items xs0) (waiters user ws) h)
     expire (waiting cap ws) = let p = first user a (waiters user ws) in
       finish cap (length ws) (length (keep ws)) (listening user cap (waiters user ws))
         (BendMir.ExpireRow.listen user cap p.0) false p.1 (BendMir.ExpireRow.live user cap p.0)
-        (rw ((scan ws).0) (listen user cap (keep ws))) (scan ws).1
+        (rw ((scan ws).0) (listen user accept cap (keep ws))) (scan ws).1
         (receive user f b vf vb xs ys count (others + length ws) a k l g vk cap (waiters user ws))
-    expire (closed cap xs0 h bound) = let t = one "ClosedRow" (items xs0) in
-      finish cap 0 0 t t false none (rw (h) refl) (closed cap xs0 h bound) refl
+    expire (closed cap xs0 h tags bound) = let t = one "ClosedRow" (items xs0) in
+      finish cap 0 0 t t false none (rw (h) refl) (closed cap xs0 h tags bound) refl
         (BendMir.AlarmRow.closed user f b vf vb xs ys count (others + 0) a k l g vk (items xs0) h)

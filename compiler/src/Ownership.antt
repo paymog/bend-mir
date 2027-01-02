@@ -14,11 +14,11 @@ from std.List use List, [], ◌∷◌, ◌++◌
 from std.Path use refl, ◌≡◌
 
 mod _ (user : Book) where
-  abbrev pub peers : {cap n : ℕ} {row : Term} → Row user cap row n → List (Blocked user)
-  peers (space _ _ _) = []
-  peers (full _ ws _) = ws
+  abbrev pub peers : {accept : Term → Bool} {cap n : ℕ} {row : Term} → Row user accept cap row n → List (Blocked user)
+  peers (space _ _ _ _) = []
+  peers (full _ ws _ _ _) = ws
   peers (waiting _ ws) = ws
-  peers (closed _ _ _ _) = []
+  peers (closed _ _ _ _ _) = []
 
   abbrev pub due : List (Cell user) → Alarm → ℕ
   due [] _ = 0
