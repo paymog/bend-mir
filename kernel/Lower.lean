@@ -1,5 +1,6 @@
 import Encoding
 import Evaluation
+import Projection
 
 namespace Lower
 open Term Quan Evaluation Encoding Numeric
@@ -57,6 +58,12 @@ structure Arithmetic where
   left : Nat
 
 -- Limit certificate search, not the program's recursion or the size of a limb value.
+def constantBranch (bk : Book) (out : Bool) (fuel : Nat) (t : Term) : Option Arithmetic := do
+  guard out
+  let Ref k := t | none
+  let v ← word bk k
+  return ⟨s!"(BendMir.LimbProgram.constant {reprStr k} {v})", "refl", fuel⟩
+
 def arithmetic (bk : Book) (env : List String) (out : Bool) (fuel : Nat) (t : Term) : Option Arithmetic := do
   let n+1 := fuel | none
   match out, t with
@@ -65,7 +72,7 @@ def arithmetic (bk : Book) (env : List String) (out : Bool) (fuel : Nat) (t : Te
       if let some a := arithmetic bk env false n x then
         let name := s!"saved{env.length}"
         let op := if out then "local_nat" else "local_value_nat"
-        let b ← arithmetic bk (name :: env) out (min n a.left) body
+        let b ← arithmetic bk (s!"(BendMir.LimbProgram.number {name})" :: env) out (min n a.left) body
         return ⟨s!"(let {name} = {a.expr} in BendMir.LimbProgram.{op} {quantity q} {name} {b.expr})",
           s!"(refl,{a.valid},{b.valid})", b.left⟩
   | false, Var i =>
@@ -125,6 +132,20 @@ def arithmetic (bk : Book) (env : List String) (out : Bool) (fuel : Nat) (t : Te
     return {a with expr := s!"(more {a.expr})"}
   | false, Tup Q1 (Lab "Zero") (Lab "()") => return ⟨"(literal 0)", "tt", n⟩
   | _, _ => pure ()
+  let matched : Option Arithmetic := do
+    let App Q1 (Ref k) x := t | none
+    let d ← bk.get k
+    let Prj (Mat "Zero" (Mat "()" z Efq) (Mat "Succ" (Prj (Lam q (Mat "()" s Efq))) Efq)) := d.v | none
+    guard (q.live && !(Projection.refs d.v).contains k)
+    let a ← arithmetic bk env false n x
+    let name := s!"saved{env.length}"
+    let b ← constantBranch bk out (min n a.left) z <|> arithmetic bk env out (min n a.left) z
+    let pred := s!"(BendMir.LimbCase.previous (BendMir.LimbProgram.number {name}))"
+    let c ← constantBranch bk out (min n b.left) s <|> arithmetic bk (pred :: env) out (min n b.left) s
+    let op := if out then "inspect_word" else "inspect_nat"
+    return ⟨s!"(let {name} = {a.expr} in BendMir.LimbProgram.{op} {reprStr k} {name} {b.expr} {c.expr})",
+      s!"(({quantity q},{emit z},{emit s},refl,refl,refl,refl),{a.valid},{b.valid},{c.valid})", c.left⟩
+  if let some a := matched then return a
   let (r,x,h) ← reduction bk t
   let a ← arithmetic bk env out n x
   let op := if out then "invoke" else "call"

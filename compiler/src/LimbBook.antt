@@ -50,6 +50,7 @@ limbs =
     ("big.pick", (prj (mat "GT" (mat "()" (lam once (lam once (var 0))) efq) (lam once (lam once (lam once (lam once (var 1)))))))) ∷
     ("big.smaller", (lam many (lam many (app once (app once (app once (ref "big.pick") (app once (app once (ref "big.cmp") (var 1)) (var 0))) (var 1)) (var 0))))) ∷
     ("big.larger", (lam many (lam many (app once (app once (app once (ref "big.pick") (app once (app once (ref "big.cmp") (var 1)) (var 0))) (var 0)) (var 1))))) ∷
+    ("big.inspect", (lam erased (prj (mat "End" (mat "()" (lam once (lam once (app once (var 1) (tup once (lab "Unit") (lab "()"))))) efq) (mat "Limb" (prj (lam once (prj (lam once (mat "()" (lam once (lam once (app once (var 0) (app once (ref "big.pred") (tup once (lab "Limb") (tup once (var 3) (tup once (var 2) (lab "()")))))))) efq))))) efq))))) ∷
     ("Cmp.arms", (mat "LT" (enu ["()"]) (mat "EQ" (enu ["()"]) (mat "GT" (enu ["()"]) efq)))) ∷
     ("Cmp", (sig once (enu ["LT", "EQ", "GT"]) (app once (ref "Cmp.arms") (var 0)))) ∷
     []
@@ -157,6 +158,9 @@ types =
     ("big.pick", (all once (ref "Cmp") (all once (ref "big.Big") (all once (ref "big.Big") (ref "big.Big"))))) ∷
     ("big.smaller", (all many (ref "big.Big") (all many (ref "big.Big") (ref "big.Big")))) ∷
     ("big.larger", (all many (ref "big.Big") (all many (ref "big.Big") (ref "big.Big")))) ∷
+    ("big.inspect", (all erased (typ (lab "Q2")) (all once (ref "big.Big") (all once (all once (ref "Unit") (var 2)) (all once (all once (ref "big.Big") (var 3)) (var 3)))))) ∷
+    ("Unit.arms", (all once (enu ["Unit"]) (typ (lab "Q2")))) ∷
+    ("Unit", (typ (lab "Q2"))) ∷
     ("Sigma.arms", (all erased (enu ["Q0", "Q1", "Q2"]) (all erased (enu ["Q0", "Q1", "Q2"]) (all erased (typ (var 1)) (all erased (all erased (var 0) (typ (var 2))) (all once (enu ["Tuple"]) (typ (min (var 4) (var 3))))))))) ∷
     ("Sigma", (all erased (enu ["Q0", "Q1", "Q2"]) (all erased (enu ["Q0", "Q1", "Q2"]) (all erased (typ (var 1)) (all erased (all erased (var 0) (typ (var 2))) (typ (min (var 3) (var 2)))))))) ∷
     ("Pair", (all erased (typ (lab "Q1")) (all erased (typ (lab "Q1")) (typ (lab "Q1"))))) ∷

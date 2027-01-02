@@ -13,9 +13,9 @@ lean -R kernel -o build/kernel/Operators.olean kernel/Operators.lean
 lean -R kernel -o build/kernel/Evaluation.olean kernel/Evaluation.lean
 lean -R kernel -o build/kernel/Limbs.olean kernel/Limbs.lean
 lean -R kernel -o build/kernel/LimbTerms.olean kernel/LimbTerms.lean
-lean -R kernel -o build/kernel/Lower.olean kernel/Lower.lean
 lean -R kernel -o build/kernel/Responses.olean kernel/Responses.lean
 lean -R kernel -o build/kernel/Projection.olean kernel/Projection.lean
+lean -R kernel -o build/kernel/Lower.olean kernel/Lower.lean
 lean -R kernel -o build/kernel/Protocol.olean kernel/Protocol.lean
 lean -R kernel -o build/kernel/TextEncoding.olean kernel/TextEncoding.lean
 lean -R kernel -o build/kernel/Primitives.olean kernel/Primitives.lean

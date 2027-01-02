@@ -202,3 +202,8 @@ def smaller(+x: Big, +y: Big) -> Big:
 
 def larger(+x: Big, +y: Big) -> Big:
   pick(cmp(x, y), y, x)
+
+def inspect(-A: Data, x: Big, z: Unit -> A, s: Big -> A) -> A:
+  match x:
+    case End{}: z(Unit{})
+    case Limb{a, xs}: s(pred(Limb{a, xs}))
