@@ -18,7 +18,7 @@ from BendMir.Repark use timer as selected, callback as prepare
 from BendMir.Semantics use Trace, Implements, perform, prepend, invoke
 from BendMir.Timed use unwrap
 from BendMir.TimerQueue use queue
-from BendMir.TimerScan use Alarm, Task, timer as alarm, other, time
+from BendMir.TimerScan use Alarm, task, Task, timer as alarm, other, time
 from BendMir.UpdateRow use slice
 from BendMir.Utf8 use book, core
 from BendMir.Words use unit, value_width
@@ -32,7 +32,7 @@ from std.Path use refl, ◌≡◌
 abbrev loop : Term → Term
 loop k = eta (eta (eta (eta (callback k))))
 
-abbrev delay : Inputs → Option Alarm → Trace → Trace
+abbrev pub delay : Inputs → Option Alarm → Trace → Trace
 delay _ none s = s
 delay input (some a) s = perform input (sleep a) (λ _. s)
 
@@ -41,7 +41,7 @@ choose true due0 _ = due0
 choose false _ early0 = early0
 
 mod _ (user : Book) where
-  abbrev slot : Slot user → Task user
+  abbrev pub slot : Slot user → Task user
   slot (run k v) = other "RunTask" (tup once k unit) refl (rw (v) refl)
   slot (timer a) = alarm a
   slot (park a k v) = other "Parked" (tup once (time a) (tup once k unit)) refl (rw (v) refl)
@@ -62,7 +62,7 @@ mod _ (user : Book) where
   encode (park _ _ _) = refl
   encode (poll _ _ _ _ _) = refl
 
-  physical : (xs : List (Slot user)) → list user (queue_of xs) ≡ tasks user xs
+  pub physical : (xs : List (Slot user)) → list user (queue_of xs) ≡ tasks user xs
   physical [] = refl
   physical (x ∷ xs) = rw (encode x,physical xs) refl
 
@@ -73,7 +73,7 @@ mod _ (user : Book) where
   restored (park _ _ _ ∷ xs) = rw (restored xs) refl
   restored (poll _ _ _ _ _ ∷ xs) = rw (restored xs) refl
 
-  counts : (xs : List (Slot user)) (a : Alarm) → count user a (scanned xs) ≡ count user a (queue_of xs)
+  pub counts : (xs : List (Slot user)) (a : Alarm) → count user a (scanned xs) ≡ count user a (queue_of xs)
   counts [] a = refl
   counts (run _ _ ∷ xs) a = refl
   counts (timer _ ∷ xs) a = rw (counts xs a) refl
@@ -102,28 +102,23 @@ mod _ (user : Book) where
       (called (book user) "io.finish" _ refl (another once _ (request_term (sleep a) (resume s k)) _ _ refl refl (done _) no_more) refl refl (done _))
       (λ r _ _. prepend input (book user) (wake user s k r v) h)
 
-    resume_task : (xs : List (Cell user)) (a : Alarm) (f b : List (Task user)) (k : Term) →
-        Evaluates (book user) (app once (eta (eta (prepare (table user xs) (loop k)))) (saved (list user f) (list user b) (selected a)))
-          (execute (app once (ref "io.drive") (slice (list user f) (list user (alarm a ∷ b)) (table user xs))) (eta (eta (eta k))))
-    resume_task xs a f b k = let bk = book user in let c = prepare (table user xs) (loop k) in
-      let s = saved (list user f) (list user b) (selected a) in let v = valid_list user f in let w = valid_list user b in
-      let t : is_value bk (selected a) ≡ true = rw (value_width bk (core user) a.id) refl in
-      let h : is_value bk s ≡ true = rw (v,t,w) refl in
-      and_then bk (unwrap user (eta c) s h) (and_then bk (unwrap user c s h)
-        (and_then bk (BendMir.Repark.resume user 63 (list user f) (list user (alarm a ∷ b)) (table user xs) (loop k) v (valid_list user (alarm a ∷ b)) (cells user xs))
-          (restart user k _ (value user xs (list user f) (list user (alarm a ∷ b)) v (valid_list user (alarm a ∷ b))))))
+    mod _ (xs : List (Cell user)) (t : Task user) (v : is_value (book user) (task user t) ≡ true) (c k : Term)
+        (un : (s : Term) → is_value (book user) s ≡ true → Evaluates (book user) (app once c s) (app once (prepare (table user xs) k) s)) where
+      resume_task : (f b : List (Task user)) → Evaluates (book user) (app once c (saved (list user f) (list user b) (task user t)))
+          (app once k (slice (list user f) (list user (t ∷ b)) (table user xs)))
+      resume_task f b = let s = saved (list user f) (list user b) (task user t) in
+        and_then (book user) (un s (rw (valid_list user f,v,valid_list user b) refl))
+          (BendMir.Repark.resume user 63 (list user f) (list user (t ∷ b)) (table user xs) k (valid_list user f) (valid_list user (t ∷ b)) (cells user xs))
 
-    parked : (xs : List (Cell user)) (a : Alarm) (f b : List (Slot user)) (k : Term) (d : Option Alarm) (model : Trace)
-        → Implements input (book user) (next user xs (scanned f) (alarm a ∷ back d b) k) model
-        → Implements input (book user) (finish (BendMir.Parking.finish user d (restore user f) b (selected a)
-            (eta (eta (prepare (table user xs) (loop k)))))) (delay input (wait_for d b) model)
-    parked xs a f b k none model h = prepend input (book user) (argument (book user) once (ref "io.finish") refl refl
-        (rw (← restored f,← physical b) (resume_task xs a (scanned f) (queue_of b) k))) h
-    parked xs a f b k (some d) model h = let s = saved (restore user f) (restore user b) (selected a) in
-      let c = eta (eta (prepare (table user xs) (loop k))) in
-      let v : is_value (book user) s ≡ true = rw (BendMir.IdleScan.restored user f,value_width (book user) (core user) a.id,BendMir.IdleScan.restored user b) refl in
-      sleep_if (first user b d) s (eta c) model v (prepend input (book user) (argument (book user) once (ref "io.finish") refl refl
-        (and_then (book user) (unwrap user c s v) (rw (← restored f,← restored b) (resume_task xs a (scanned f) (scanned b) k)))) h)
+      pub parked : (f b : List (Slot user)) (d : Option Alarm) (model : Trace)
+          → Implements input (book user) (finish (app once k (slice (list user (scanned f)) (list user (t ∷ back d b)) (table user xs)))) model
+          → Implements input (book user) (finish (BendMir.Parking.finish user d (restore user f) b (task user t) c)) (delay input (wait_for d b) model)
+      parked f b none model h = prepend input (book user) (argument (book user) once (ref "io.finish") refl refl
+          (rw (← restored f,← physical b) (resume_task (scanned f) (queue_of b)))) h
+      parked f b (some d) model h = let s = saved (restore user f) (restore user b) (task user t) in
+        let vs : is_value (book user) s ≡ true = rw (BendMir.IdleScan.restored user f,v,BendMir.IdleScan.restored user b) refl in
+        sleep_if (first user b d) s (eta c) model vs (prepend input (book user) (argument (book user) once (ref "io.finish") refl refl
+          (and_then (book user) (unwrap user c s vs) (rw (← restored f,← restored b) (resume_task (scanned f) (scanned b))))) h)
 
     pub early : (xs : List (Cell user)) (a : Alarm) (f b : List (Slot user)) (k : Term) (model : Trace)
         → Valid user xs (alarm a ∷ queue_of f) (queue_of b)
@@ -134,7 +129,11 @@ mod _ (user : Book) where
       (argument (book user) once (ref "io.finish") refl refl
         (rw (← repr user (queue_of f),← repr user (queue_of b),physical f,physical b)
           (BendMir.Repark.check user f b (table user xs) (loop k) a (cells user xs) refl)))
-      (parked xs a f b k (first user f a) model (cont (owns xs a f b (first user f a) h)))
+      (let c = prepare (table user xs) (loop k) in let z = alarm a ∷ back (first user f a) b in
+        parked xs (alarm a) (rw (value_width (book user) (core user) a.id) refl) (eta (eta c)) (loop k)
+          (λ s v. and_then (book user) (unwrap user (eta c) s v) (unwrap user c s v)) f b (first user f a) model
+          (prepend input (book user) (argument (book user) once (ref "io.finish") refl refl
+            (restart user k _ (value user xs (list user (scanned f)) (list user z) (valid_list user (scanned f)) (valid_list user z)))) (cont (owns xs a f b (first user f a) h))))
 
     pub turn : (xs : List (Cell user)) (a : Alarm) (n : ℕ) (f b : List (Slot user)) (k : Term) (done0 parked0 : Trace)
         → is_value (book user) k ≡ true → (h : Valid user xs (alarm a ∷ queue_of f) (queue_of b))

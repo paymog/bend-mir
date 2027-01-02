@@ -41,7 +41,7 @@ abbrev body : ℕ → Term → Request → Term → Term
 body n z q next = (app once (app once (app once (app once (app once (app once (app once (app once (app once (ref "io.run__call") (pick (var 0) (raise 1 (width n)))) (raise 1 z)) (u32_term (number_of q.job))) (u32_term q.a)) (u32_term q.b)) (u32_term q.c)) (u32_term q.d)) (raise 1 (list_term q.bytes))) (raise 1 next))
 
 mod _ (user : Book) where
-  check : (q : Request) (key : String) (m : ℕ) → m < modulus → get (book user) key ≡ some (u32_term m)
+  pub check : (q : Request) (key : String) (m : ℕ) → m < modulus → get (book user) key ≡ some (u32_term m)
       → Evaluates (book user) (test q key) (bit (eqb (number_of q.job) m))
   check q key m small h = eq_u32 (book user) (extended [] user) (number_of q.job) m (omega only (few_jobs q.job)) small (done _) (literal user key m h)
 

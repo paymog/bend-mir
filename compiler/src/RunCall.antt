@@ -17,8 +17,11 @@ from std.Bool use true
 from std.List use List
 from std.Path use refl, ◌≡◌
 
+abbrev pub raw : ℕ → Term → Term → Term → Term → Term → Term → List ℕ → Term → Term
+raw n z j a b c d xs next = (app once (app once (app once (app once (app once (app once (app once (app once (app once (ref "io.run__call") (width n)) z) j) a) b) c) d) (list_term xs)) next)
+
 abbrev pub call : ℕ → Term → Request → Term → Term
-call n z q next = (app once (app once (app once (app once (app once (app once (app once (app once (app once (ref "io.run__call") (width n)) z) (u32_term (number_of q.job))) (u32_term q.a)) (u32_term q.b)) (u32_term q.c)) (u32_term q.d)) (list_term q.bytes)) next)
+call n z q next = raw n z (u32_term (number_of q.job)) (u32_term q.a) (u32_term q.b) (u32_term q.c) (u32_term q.d) q.bytes next
 
 abbrev linux : Request → Term
 linux q = (app once (app once (app once (app once (app once (app once (ref "io.linux") (u32_term (number_of q.job))) (u32_term q.a)) (u32_term q.b)) (u32_term q.c)) (u32_term q.d)) (list_term q.bytes))
@@ -38,15 +41,21 @@ abbrev pub state : ℕ → List Term → List Term → Term → Term
 state n f b t = two "Tuple" (width (quantum n)) (queue (items (front n f t)) (items (back n b t)))
 
 mod _ (user : Book) where
-  pub start : (n : ℕ) (z : Term) (q : Request) (next k : Term) → is_value (book user) z ≡ true → is_value (book user) next ≡ true
-      → is_value (book user) k ≡ true → Evaluates (book user) (execute (call n z q next) k) (request_term q (reply n z next k))
-  start n z q next k vz v vk = let bk = book user in let base = core user in
+  pub submit : (n : ℕ) (z : Term) (q : Request) (next k j a b c d : Term)
+      → Evaluates (book user) j (u32_term (number_of q.job))
+      → Evaluates (book user) a (u32_term q.a)
+      → Evaluates (book user) b (u32_term q.b)
+      → Evaluates (book user) c (u32_term q.c)
+      → Evaluates (book user) d (u32_term q.d)
+      → is_value (book user) z ≡ true → is_value (book user) next ≡ true
+      → is_value (book user) k ≡ true → Evaluates (book user) (execute (raw n z j a b c d q.bytes next) k) (request_term q (reply n z next k))
+  submit n z q next k j a b c d ej ea eb ec ed vz v vk = let bk = book user in let base = core user in
     called bk "io.run__call" _ refl (another once _ (width n) _ _ refl (value_width bk base n) (done _)
-      (another once _ z _ _ refl vz (done _) (u32_argument bk base once (number_of q.job) refl (done _)
-        (u32_argument bk base once q.a refl (done _)
-        (u32_argument bk base once q.b refl (done _)
-        (u32_argument bk base once q.c refl (done _)
-        (u32_argument bk base once q.d refl (done _)
+      (another once _ z _ _ refl vz (done _) (u32_argument bk base once (number_of q.job) refl ej
+        (u32_argument bk base once q.a refl ea
+        (u32_argument bk base once q.b refl eb
+        (u32_argument bk base once q.c refl ec
+        (u32_argument bk base once q.d refl ed
         (another once _ (list_term q.bytes) _ _ refl (list_value user q.bytes) (done _) (another once _ next _ _ refl v (done _) (unused (ref "Unit") _ _ (another once _ k _ _ refl vk (done _) no_more))))))))))) refl refl
       (called bk "IO.bind" _ refl (unused (ref "Reply") _ _ (unused pair _ _
         (another once _ (box (linux q)) _ _ refl refl (done _) (another once _ (later n z next) _ _ refl refl (done _)
@@ -58,6 +67,10 @@ mod _ (user : Book) where
         (u32_argument bk base once q.c refl (done _)
         (u32_argument bk base once q.d refl (done _)
         (another once _ (list_term q.bytes) _ _ refl (list_value user q.bytes) (done _) (unused (ref "Unit") _ _ (another once _ _ _ _ refl refl (done _) no_more)))))))) refl refl (done _))))
+
+  pub start : (n : ℕ) (z : Term) (q : Request) (next k : Term) → is_value (book user) z ≡ true → is_value (book user) next ≡ true
+      → is_value (book user) k ≡ true → Evaluates (book user) (execute (call n z q next) k) (request_term q (reply n z next k))
+  start n z q next k vz v vk = submit n z q next k (u32_term (number_of q.job)) (u32_term q.a) (u32_term q.b) (u32_term q.c) (u32_term q.d) (done _) (done _) (done _) (done _) (done _) vz v vk
 
   pub after : (n : ℕ) (f b : List Term) (next k : Term) (r : Reply) → All user f → All user b → Evaluates (book user)
       (app once (reply n (queue (items f) (items b)) next k) (reply_term r)) (finish (app once k (state n f b (task next (boxed r)))))

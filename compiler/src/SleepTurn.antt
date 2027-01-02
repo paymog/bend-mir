@@ -1,0 +1,131 @@
+from Prim.Native.Nat use ℕ
+from BendMir.AlarmTurn use cells, due, value
+from BendMir.Behaves use Reply, Replies, request_term
+from BendMir.Bend use Book, Term, Evaluates, app, done, is_value, once, ref
+from BendMir.Calls use and_then, argument, another, called, no_more
+from BendMir.ClockWord use valid
+from BendMir.Close use list, valid_list
+from BendMir.Dispatch use path, shared, shared_queue
+from BendMir.DriverTurn use active, callback, stop
+from BendMir.ExpireRow use queue
+from BendMir.Expiry use one
+from BendMir.IdleScan use Slot, first
+from BendMir.IdleTurn use back, counts, delay, parked, physical, queue_of, scanned, slot, wait_for
+from BendMir.Mailboxes use Cell, table
+from BendMir.Monotonic use read, octets
+from BendMir.Ownership use Valid, runnable
+from BendMir.Parking use sleep
+from BendMir.Print use eta, execute
+from BendMir.QueueOrder use items
+from BendMir.Repark use callback as prepared
+from BendMir.RequestTurn use handler, launch, next, saved
+from BendMir.RunCall use task
+from BendMir.Semantics use Trace, Implements, invoke, prepend, perform
+from BendMir.SharedSleep use again, wrap, strip, paused, action, start, after
+from BendMir.Sleep use bounded
+from BendMir.TimerScan use Alarm, Task, time, two
+from BendMir.Utf8 use book
+from BendMir.WriteReply use finish, boxed
+from RattleLinuxInputs.Inputs use Inputs
+from RattleDenotation.Platform use Event
+from std.Bool use true, false, Bool
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
+
+abbrev mode : Bool → Trace → Trace → Trace
+mode true d _ = d
+mode false _ e = e
+
+mod _ (user : Book) where
+  pub share : (f b : List Term) (n : ℕ) (q : BendMir.Behaves.Request) (cb : Term) → shared_queue f b ≡ true →
+      path f b n q cb ≡ shared n (queue (items f) (items b)) q cb
+  share [] [] n q cb h = absurd (std.Bool.false≢true h)
+  share [] (_ ∷ _) n q cb _ = refl
+  share (_ ∷ _) b n q cb _ = refl
+
+  mod _ (input : Inputs) (xs : List (Cell user)) (f b : List (Slot user)) (k : Term) where
+    abbrev rows : Term
+    rows = table user xs
+    abbrev base : Term
+    base = prepared rows (eta (callback k))
+    abbrev front : List (Task user)
+    front = queue_of user f
+    abbrev tail : List (Task user)
+    tail = queue_of user b
+    abbrev z : Term
+    z = queue (items (list user front)) (items (list user tail))
+
+    pub park : (a : Alarm) (t : Task user) (depth : ℕ) (model : Trace) → is_value (book user) (BendMir.TimerScan.task user t) ≡ true
+        → Valid user xs (scanned user f) (t ∷ back user (first user f a) b)
+        → (let r = t ∷ back user (first user f a) b in Valid user xs (scanned user f) r → Implements input (book user) (next user xs 63 (scanned user f) r k) model)
+        → Implements input (book user) (finish (execute (app once (app once (app once (ref "io.park__task") z) (BendMir.TimerScan.task user t)) (time a)) (eta (wrap depth base))))
+            (delay input (wait_for user (first user f a) b) model)
+    park a t depth model v h cont = let bk = book user in let r = t ∷ back user (first user f a) b in
+      prepend input bk (argument bk once (ref "io.finish") refl refl
+        (rw (physical user f,physical user b) (BendMir.Parking.parked user f b (BendMir.TimerScan.task user t) (eta (wrap depth base)) a v refl)))
+        (parked user input xs t v (wrap (Prim.Native.Nat.suc (Prim.Native.Nat.suc depth)) base) (eta (callback k))
+          (strip user (Prim.Native.Nat.suc (Prim.Native.Nat.suc depth)) base) f b (first user f a) model
+          (prepend input bk (argument bk once (ref "io.finish") refl refl (BendMir.DriverTurn.resume user k _
+            (value user xs (list user (scanned user f)) (list user r) (valid_list user (scanned user f)) (valid_list user r)))) (cont h)))
+
+    mod _ (a : Alarm) (cb : Term) (v : is_value (book user) cb ≡ true) where
+      abbrev t : Task user
+      t = slot user (BendMir.IdleScan.park a (saved cb) (rw (v) refl))
+
+      owns : (d : Option Alarm) → Valid user xs front tail → Valid user xs (scanned user f) (t ∷ back user d b)
+      owns none h = (h.0,λ p. omega only (h.1 p,counts user f p))
+      owns (some _) h = (h.0,λ p. omega only (h.1 p,counts user f p,counts user b p))
+
+      shared_turn : (n : ℕ) (w : Term) (late : Reply → Trace) (early : Trace) → Valid user xs front tail → Evaluates (book user) (execute (app once (ref "io.drive") (active n w z rows)) k)
+              (execute (path (list user front) (list user tail) n (sleep a) (saved cb)) (eta (handler rows k))) → shared_queue (list user front) (list user tail) ≡ true
+          → ((r : Reply) (events : List Event) → Replies input (sleep a) r events → let out = runnable user (task (saved cb) (boxed r)) ∷ tail in Valid user xs front out → Implements input (book user) (next user xs 63 front out k) (late r))
+          → (let out = t ∷ back user (first user f a) b in Valid user xs (scanned user f) out → Implements input (book user) (next user xs 63 (scanned user f) out k) early)
+          → Implements input (book user) (finish (execute (app once (ref "io.drive") (active n w z rows)) k))
+              (perform input read (λ r. mode (due a r.bytes) (perform input (sleep a) late) (delay input (wait_for user (first user f a) b) early)))
+      shared_turn n w late early h e busy on_late on_early = let bk = book user in let s = wrap 2 base in
+        invoke _ read (paused a z (saved cb) s) refl refl (called bk "io.finish" _ refl
+          (another once _ (request_term read (paused a z (saved cb) s)) _ _ refl refl
+            (and_then bk e
+              (rw (share (list user front) (list user tail) n (sleep a) (saved cb) busy)
+                (start user a n z (saved cb) s (rw (valid_list user front,valid_list user tail) refl) (rw (v) refl) refl))) no_more) refl refl (done _))
+          (λ r _ p. prepend input bk (after user a z (saved cb) s r (rw (valid_list user front,valid_list user tail) refl) (rw (v) refl) (octets input p refl)) (choose (due a r.bytes)))
+        where
+          choose : (d : Bool) → Implements input (book user) (finish (action d a z (saved cb) (wrap 2 base)))
+              (mode d (perform input (sleep a) late) (delay input (wait_for user (first user f a) b) early))
+          choose false = park a t 6 early (rw (v) refl) (owns (first user f a) h) on_early
+          choose true = let bk = book user in let c = BendMir.RunCall.reply 0 z (saved cb) (wrap 7 base) in
+            invoke _ (sleep a) c (rw (bounded (sleep a).bytes (valid a.hi a.lo a.ns)) refl) refl
+              (called bk "io.finish" _ refl (another once _ (request_term (sleep a) c) _ _ refl refl (done _) no_more) refl refl (done _))
+              (λ r events p. let g = BendMir.RequestTurn.after user xs front tail k 0 cb (wrap 7 base) r h (strip user 7 base) in prepend input bk g.1 (on_late r events p g.0))
+
+      pub turn : (n : ℕ) (w : Term) (late : Reply → Trace) (early : Trace) → Valid user xs front tail → is_value (book user) k ≡ true → is_value (book user) w ≡ true
+          → Evaluates (book user) (execute w (eta stop)) (request_term (sleep a) cb) → shared_queue (list user front) (list user tail) ≡ true
+          → ((r : Reply) (events : List Event) → Replies input (sleep a) r events → let out = runnable user (task (saved cb) (boxed r)) ∷ tail in Valid user xs front out → Implements input (book user) (next user xs 63 front out k) (late r))
+          → (let out = t ∷ back user (first user f a) b in Valid user xs (scanned user f) out → Implements input (book user) (next user xs 63 (scanned user f) out k) early)
+          → Implements input (book user) (finish (execute (app once (ref "io.drive") (active n (one "RunTask" w) z rows)) k))
+              (perform input read (λ r. mode (due a r.bytes) (perform input (sleep a) late) (delay input (wait_for user (first user f a) b) early)))
+      turn n w late early h vk vw e busy on_late on_early =
+        shared_turn n (one "RunTask" w) late early h (launch user n w (list user front) (list user tail) rows k (sleep a) cb vw v
+          (valid_list user front) (valid_list user tail) (cells user xs) vk e) busy on_late on_early
+
+      pub retry : (n : ℕ) (late : Reply → Trace) (early : Trace) → Valid user xs front tail → is_value (book user) k ≡ true
+          → shared_queue (list user front) (list user tail) ≡ true
+          → ((r : Reply) (events : List Event) → Replies input (sleep a) r events → let out = runnable user (task (saved cb) (boxed r)) ∷ tail in Valid user xs front out → Implements input (book user) (next user xs 63 front out k) (late r))
+          → (let out = t ∷ back user (first user f a) b in Valid user xs (scanned user f) out → Implements input (book user) (next user xs 63 (scanned user f) out k) early)
+          → Implements input (book user) (finish (execute (app once (ref "io.drive") (active n (two "Parked" (time a) (saved cb)) z rows)) k))
+              (perform input read (λ r. mode (due a r.bytes) (perform input (sleep a) late) (delay input (wait_for user (first user f a) b) early)))
+      retry n late early h vk busy on_late on_early =
+        shared_turn n (two "Parked" (time a) (saved cb)) late early h (again user a n (list user front) (list user tail) rows cb k
+          (valid_list user front) (valid_list user tail) (cells user xs) v vk) busy on_late on_early
+
+  pub alone : (input : Inputs) (xs : List (Cell user)) (k : Term) (a : Alarm) (n : ℕ) (cb : Term) (model : Reply → Trace)
+      → Valid user xs [] [] → is_value (book user) k ≡ true → is_value (book user) cb ≡ true
+      → ((r : Reply) (events : List Event) → Replies input (sleep a) r events → let t = task (saved cb) (boxed r) in
+          let u = BendMir.Ownership.front user n [] t in let z = BendMir.Ownership.back user n [] t in
+          Valid user xs u z → Implements input (book user) (next user xs (BendMir.Allocation.quantum n) u z k) (model r))
+      → Implements input (book user) (finish (execute (app once (ref "io.drive") (active n (two "Parked" (time a) (saved cb))
+          (queue (items []) (items [])) (table user xs))) k)) (perform input (sleep a) model)
+  alone input xs k a n cb model h vk v cont = BendMir.RequestTurn.route_turn user xs [] [] k input n (two "Parked" (time a) (saved cb))
+    (sleep a) cb model h v (again user a n [] [] (table user xs) cb k refl refl (cells user xs) v vk)
+    (rw (bounded (sleep a).bytes (valid a.hi a.lo a.ns)) refl) (λ bad. absurd (std.Bool.false≢true bad)) cont
