@@ -36,8 +36,9 @@ def typeDependencies (bk selected : Book) : Except String (List Def) := do
 
 def exportBook (path : String) : IO Unit := do
   let input ← IO.FS.readFile path
-  let bk ← IO.ofExcept (Book.parse input)
-  IO.ofExcept bk.check
+  let source ← IO.ofExcept (Book.parse input)
+  IO.ofExcept source.check
+  let bk := source
   let bk ← match ← IO.getEnv "BENDTT_ADAPTERS" with
     | none => pure bk
     | some file => do
@@ -74,6 +75,15 @@ def exportBook (path : String) : IO Unit := do
   if linked then
     let extra ← IO.ofExcept (typeDependencies bk selected)
     IO.FS.withFile (path ++ ".projection") .write fun out => do
+      out.putStrLn "abbrev pub input_book : Book\ninput_book ="
+      for d in source.defs do
+        unless Encoding.safe d.k && supported d.T && (d.o || supported d.v) do
+          throw (IO.userError s!"cannot encode source definition: {d.k}")
+        unless d.o do out.putStrLn s!"    ({reprStr d.k}, {emit d.v}) ∷"
+      out.putStrLn "    []\n\nabbrev pub input_types : Book\ninput_types ="
+      for d in source.defs do
+        out.putStrLn s!"    ({reprStr d.k}, {emit d.T}) ∷"
+      out.putStrLn "    []\n"
       out.putStrLn "abbrev pub types : Book\ntypes ="
       for d in selected.defs do
         out.putStrLn s!"    ({reprStr d.k}, {emit d.T}) ∷"

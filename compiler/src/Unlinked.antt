@@ -1,0 +1,34 @@
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from BendMir.Bend use Book, Term, get, is_value
+from BendMir.Declarations use rows
+from BendMir.Preservation use Definitions, preserved
+from BendMir.Reduces use ClosedBook
+from BendMir.Signatures use row
+from BendMir.TypeCheck use check, take
+from BendMir.Typing use Typed
+from BendMir.Parallel use Pars
+from BendMir.Opaque use chan, no_data
+from std.List use List, []
+from std.Bool use true
+from std.Option use Option, none, some, some-injective
+from std.Path use subst, sym, refl, ◌∙◌, ◌≡◌
+
+mod _ (book types : Book) (c : ClosedBook book) (fuel : ℕ) where
+  abbrev Body : String → Term → Type 0
+  Body k v = (a : Term) × (get types k ≡ some a) × Typed book types [] v a
+
+  abbrev found : (k : String) (v : Term) (o : Option Term) → get types k ≡ o → Option (Body k v)
+  found k v none _ = none
+  found k v (some a) e = take (check book c types fuel [] v a) λ h. some (a,e,h)
+
+  abbrev pub evidence : Option (Definitions book types)
+  evidence = take (rows Body (λ k v. found k v (get types k) refl) book) λ checked.
+    some (λ k v t g f. let p = row Body book checked k v g in
+      subst (Typed book types [] v) (some-injective _ _ (sym p.1 ∙ f)) p.2)
+
+abbrev pub Abstract : Book → Book → Type 0
+Abstract book types = (ctx : List Term) (x y a : Term) → Typed book types ctx x (chan a) → Pars book x y → is_value book y ≡ true → ⊥
+
+pub abstract : (book types : Book) → get book "Chan" ≡ none → ClosedBook book → Definitions book types → Abstract book types
+abstract book types hidden closed defs ctx x y a h p v = no_data book hidden types closed defs (preserved book types defs h p) v

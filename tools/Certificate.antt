@@ -1,6 +1,6 @@
 from Build.CheckedLayout use value as hints
 from Build.Image use computed, image, pieces, reconstructed
-from Build.Whole use book as original, capacity, compiled_book as book, compiled_extra as extra,
+from Build.Whole use book as original, input_book, input_types, capacity, compiled_book as book, compiled_extra as extra,
     compiled_types as types, compiled_user as user, is_compiled, main, transfer
 from Prim.Native.Nat use ℕ, ◌<◌
 from BendMir.Registers use modulus
@@ -29,6 +29,12 @@ from std.Bool use true
 from std.List use [], ◌∷◌, ◌++◌
 from std.Option use none, some
 from std.Path use refl, subst, ◌≡◌
+
+pub original_typed : BendMir.Preservation.Definitions input_book input_types
+original_typed = extract (BendMir.Unlinked.evidence input_book input_types (closed input_book refl) 400000000) refl
+
+pub abstract_channel : BendMir.Unlinked.Abstract input_book input_types
+abstract_channel = BendMir.Unlinked.abstract input_book input_types refl (closed input_book refl) original_typed
 
 pub source_closed : ClosedBook book
 source_closed = closed book refl
