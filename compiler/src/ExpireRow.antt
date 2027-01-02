@@ -58,7 +58,7 @@ mod _ (user : Book) where
   listen room [] = buffered room (list_term []) []
   listen room (x ∷ xs) = listening room (x ∷ xs)
 
-  live : (room : ℕ) (xs : List (Waiter user)) → is_value (book user) (listen room xs) ≡ true
+  pub live : (room : ℕ) (xs : List (Waiter user)) → is_value (book user) (listen room xs) ≡ true
   live room [] = refl
   live room (x ∷ xs) = rw (values user false (x ∷ xs)) refl
 

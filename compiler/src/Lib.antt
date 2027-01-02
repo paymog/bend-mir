@@ -143,3 +143,7 @@ pub mod TimerScan
 pub mod TimerQueue
 pub mod Expiry
 pub mod ExpireRow
+pub mod QueueOrder
+pub mod UpdateRow
+pub mod AlarmRow
+pub mod Idle

@@ -1,0 +1,53 @@
+from Prim.Native.Nat use ℕ, ◌-◌
+from BendMir.Bend use Book, Evaluates, Term, app, is_value, many, once, ref
+from BendMir.Expiry use Waiter, first, values, one, wake, returned
+from BendMir.ExpireRow use after, box, buffered, listening, listen, live, receivers, senders, queue, shut
+from BendMir.Print use execute
+from BendMir.QueueOrder use All, cons, items
+from BendMir.TimerScan use Alarm, time
+from BendMir.UpdateRow use Change, alarm, boxes, slice, update
+from BendMir.Utf8 use book
+from BendMir.Words use bit, width
+from native.List use length
+from std.Bool use Bool, true, false
+from std.List use List, ◌∷◌, ◌++◌
+from std.Option use Option, some, none
+from std.Path use refl, ◌≡◌
+
+mod _ (user : Book) (f b : List Term) (vf : All user f) (vb : All user b) where
+  abbrev pub outcome : Bool → Option (Waiter user) → (row : Term) → is_value (book user) row ≡ true → ℕ → Change user
+  outcome _ none row h n = record { row = row; waits = n; f = f; b = b; vr = h; vf = vf; vb = vb; }
+  outcome send (some w) row h n =
+      let task = one "RunTask" (box (box (wake w.k (returned user send w)))) in
+      record { row = row; waits = n - 1; f = f; b = task ∷ b; vr = h; vf = vf; vb = cons user task b refl vb; }
+
+  linked : (send : Bool) (r : Option (Waiter user)) (row : Term) (h : is_value (book user) row ≡ true) (n : ℕ)
+      → after user send r row n (items f) (items b) ≡ update user (outcome send r row h n)
+  linked _ none _ _ _ = refl
+  linked _ (some _) _ _ _ = refl
+
+  mod _ (xs ys : List Term) (count n : ℕ) (a : Alarm) (k : Term) (l : All user xs) (g : All user ys) (vk : is_value (book user) k ≡ true) where
+    abbrev pub Runs : Term → Change user → Type 0
+    Runs old r = Evaluates (book user) (execute (app once (app many (app once (app once (app once (ref "io.check__alarm") (bit true))
+        (boxes count (xs ++ (old ∷ ys)) n)) (width (length xs))) (time a)) (queue (items f) (items b))) k)
+          (app once k (slice r.f r.b (boxes count (xs ++ (r.row ∷ ys)) r.waits)))
+
+    pub send : (room : ℕ) (data0 : Term) (ws : List (Waiter user)) (v : is_value (book user) data0 ≡ true)
+        → Runs (buffered user room data0 ws) (outcome true (first user a ws).1 (buffered user room data0 (first user a ws).0)
+            (rw (v,values user true (first user a ws).0) refl) n)
+    send room data0 ws v = let r = first user a ws in
+      let old = buffered user room data0 ws in let row = buffered user room data0 r.0 in
+      let h : is_value (book user) row ≡ true = rw (v,values user true r.0) refl in
+      alarm user (outcome true r.1 row h n) xs old ys count n a (items f) (items b) k vf vb l (rw (v,values user true ws) refl) g vk
+        (rw (std.Path.sym (linked true r.1 row h n)) (senders user (items f) (items b) vf vb a room n data0 ws v))
+
+    pub receive : (room : ℕ) (ws : List (Waiter user)) → Runs (listening user room ws)
+        (outcome false (first user a ws).1 (listen user room (first user a ws).0) (live user room (first user a ws).0) n)
+    receive room ws = let r = first user a ws in let row = listen user room r.0 in let h = live user room r.0 in
+      alarm user (outcome false r.1 row h n) xs (listening user room ws) ys count n a (items f) (items b) k vf vb l (rw (values user false ws) refl) g vk
+        (rw (std.Path.sym (linked false r.1 row h n)) (receivers user (items f) (items b) vf vb a room n ws))
+
+    pub closed : (payload : Term) (v : is_value (book user) payload ≡ true)
+        → Runs (one "ClosedRow" payload) (outcome false none (one "ClosedRow" payload) (rw (v) refl) n)
+    closed payload v = alarm user (outcome false none (one "ClosedRow" payload) (rw (v) refl) n) xs (one "ClosedRow" payload) ys count n a
+        (items f) (items b) k vf vb l (rw (v) refl) g vk (shut user (items f) (items b) vf vb a payload n v)

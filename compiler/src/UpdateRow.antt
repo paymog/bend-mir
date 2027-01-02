@@ -1,0 +1,189 @@
+from Prim.Native.Nat use ℕ, suc, zero, ◌≤◌
+from native.List use length
+from BendMir.Bend use Book, Evaluates, Term, app, applies, done, lam, many, rename, var, erased, is_value, lab, lets, once, ref, step, tup, unannotate
+from BendMir.Calls use another, called, no_more, and_then, first, second, unused, function
+from BendMir.ClockWord use inside
+from BendMir.Diagnostic use die, read, halt, complete, report
+from BendMir.Semantics use Implements
+from RattleLinuxInputs.Inputs use Inputs
+from BendMir.ExpireRow use changed, queue, expire
+from BendMir.Print use eta, execute
+from BendMir.QueueOrder use All, cons, head, tail, dequeue, go, items, next, next_value, reverse, reversed
+from BendMir.TimerScan use Alarm, time, two, cancel
+from BendMir.Utf8 use book, core, literal
+from BendMir.Words use bit, width, value_width, unit
+from std.Bool use true
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use refl, ◌≡◌
+
+abbrev pub three : Prim.Native.String.String → Term → Term → Term → Term
+three k x y z = tup once (lab k) (tup once x (tup once y (tup once z unit)))
+
+abbrev pub boxes : ℕ → List Term → ℕ → Term
+boxes count xs n = three "Boxes" (width count) (items xs) (width n)
+
+abbrev pub slice : List Term → List Term → Term → Term
+slice f b rows = three "DriverSlice" (width 63) (next f b) rows
+
+abbrev pub change : Term → List Term → List Term → ℕ → Term
+change action left right count = app once (app once (app once (app once (ref "io.change__row") action) (items left)) (items right)) (width count)
+
+abbrev pub at_row : List Term → ℕ → List Term → ℕ → Term → Term
+at_row xs id prev count f = app once (app once (app once (app once (app once (ref "io.change__at") (items xs)) (width id)) (items prev)) (width count)) f
+
+reverse_twice : (xs prev ys : List Term) → reverse (reverse xs prev) ys ≡ reverse prev (xs ++ ys)
+reverse_twice [] prev ys = refl
+reverse_twice (x ∷ xs) prev ys = reverse_twice xs (x ∷ prev) ys
+
+abbrev pub invalid : List ℕ
+invalid = [ 105, 110, 118, 97, 108, 105, 100, 32, 99, 104, 97, 110, 110, 101, 108 ]
+
+mod _ (user : Book) where
+  pub both : (xs ys : List Term) → All user xs → All user ys → All user (xs ++ ys)
+  both [] ys _ h = h
+  both (x ∷ xs) ys v h = cons user x (xs ++ ys) (head user x xs v) (both xs ys (tail user x xs v) h)
+
+  pub boxes_value : (count : ℕ) (xs : List Term) (n : ℕ) → All user xs → is_value (book user) (boxes count xs n) ≡ true
+  boxes_value count xs n h = rw (value_width (book user) (core user) count, h, value_width (book user) (core user) n) refl
+
+  down : (x : Term) (xs prev : List Term) (n count : ℕ) (f k : Term) {t : Term}
+      → All user (x ∷ xs) → All user prev → is_value (book user) f ≡ true → is_value (book user) k ≡ true
+      → Evaluates (book user) (execute (at_row xs n (x ∷ prev) count f) k) t
+      → Evaluates (book user) (execute (at_row (x ∷ xs) (suc n) prev count f) k) t
+  down x xs prev n count f k full l vf vk p =
+      let bk = book user in
+      called bk "io.change__at" _ refl
+        (another once _ (items (x ∷ xs)) _ _ refl full (done _)
+          (another once _ (width (suc n)) _ _ refl (value_width bk (core user) (suc n)) (done _)
+            (another once _ (items prev) _ _ refl l (done _)
+              (another once _ (width count) _ _ refl (value_width bk (core user) count) (done _)
+                (another once _ f _ _ refl vf (done _) (unused (ref "Unit") _ _ (another once _ k _ _ refl vk (done _) no_more))))))) refl refl
+        p
+
+  absent : (xs prev : List Term) (n count : ℕ) (f k : Term) → length xs ≤ n
+      → All user xs → All user prev → is_value (book user) f ≡ true → is_value (book user) k ≡ true
+      → Evaluates (book user) (execute (at_row xs n prev count f) k) (halt 1 invalid)
+  absent [] prev n count f k _ full l vf vk =
+      let bk = book user in
+      called bk "io.change__at" _ refl
+        (another once _ (items []) _ _ refl full (done _)
+          (another once _ (width n) _ _ refl (value_width bk (core user) n) (done _)
+            (another once _ (items prev) _ _ refl l (done _)
+              (another once _ (width count) _ _ refl (value_width bk (core user) count) (done _)
+                (another once _ f _ _ refl vf (done _) (unused (ref "Unit") _ _ (another once _ k _ _ refl vk (done _) no_more))))))) refl refl
+        (die user (ref "DriverSlice") (ref "Unit") 1 invalid (literal user "U32.lit1" 1 refl)
+          (read user [ "U32.lit105", "U32.lit110", "U32.lit118", "U32.lit97", "U32.lit108", "U32.lit105", "U32.lit100", "U32.lit32", "U32.lit99", "U32.lit104", "U32.lit97", "U32.lit110", "U32.lit110", "U32.lit101", "U32.lit108" ] invalid (refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,tt)))))))))))))))) refl)
+  absent (x ∷ xs) prev zero count f k h _ _ _ _ = absurd (omega only h)
+  absent (x ∷ xs) prev (suc n) count f k h full l vf vk = down x xs prev n count f k full l vf vk
+      (absent xs (x ∷ prev) n count f k (omega only h) (tail user x xs full) (cons user x prev (head user x xs full) l) vf vk)
+
+  pub invalid_index : (input : Inputs) (xs : List Term) (n count : ℕ) (f k : Term) → length xs ≤ n
+      → All user xs → is_value (book user) f ≡ true → is_value (book user) k ≡ true
+      → Implements input (book user) (app once (ref "io.finish") (execute (at_row xs n [] count f) k)) (report input 1 invalid)
+  invalid_index input xs n count f k h v vf vk = complete user input 1 invalid omega (omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,tt)))))))))))))))
+      (absent xs [] n count f k h v refl vf vk)
+
+  pub record Change : Type 0 where
+    pub row : Term
+    pub waits : ℕ
+    pub f : List Term
+    pub b : List Term
+    pub vr : is_value (book user) row ≡ true
+    pub vf : All user f
+    pub vb : All user b
+
+  mod _ (r : Change) where
+    abbrev pub update : Term
+    update = changed r.row (width r.waits) (queue (items r.f) (items r.b))
+
+    pub value : is_value (book user) update ≡ true
+    value = rw (r.vr, value_width (book user) (core user) r.waits, r.vf, r.vb) refl
+
+    pub prepare : (rows : Term) → is_value (book user) rows ≡ true → Evaluates (book user)
+        (app once (app once (ref "io.prepared") (two "Tuple" (width 63) (queue (items r.f) (items r.b)))) rows) (slice r.f r.b rows)
+    prepare rows v = called (book user) "io.prepared" _ refl
+        (another once _ (two "Tuple" (width 63) (queue (items r.f) (items r.b))) _ _ refl (rw (r.vf,r.vb) refl) (done _)
+          (another once _ rows _ _ refl v (done _) no_more)) refl refl
+        (second (book user) once (lab "DriverSlice") refl (second (book user) once (width 63) refl
+          (first (book user) once _ refl (dequeue user r.f r.b r.vf r.vb))))
+
+    abbrev pub state : List Term → List Term → ℕ → Term
+    state left right count = slice r.f r.b (boxes count (reverse left (r.row ∷ right)) r.waits)
+
+    pub changed_row : (left right : List Term) (count : ℕ) (k : Term) {x : Term}
+        → All user left → All user right → is_value (book user) k ≡ true → Evaluates (book user) x update
+        → Evaluates (book user) (execute (change x left right count) k) (app once k (state left right count))
+    changed_row left right count k l h v p =
+      let rows = reverse left (r.row ∷ right) in
+      let ok = cons user r.row right r.vr h in
+      let good = reversed user left (r.row ∷ right) l ok in
+      let valid = boxes_value count rows r.waits good in
+      let bk = book user in
+      called bk "io.change__row" _ refl (another once _ update _ _ refl value p
+        (another once _ (items left) _ _ refl l (done _) (another once _ (items right) _ _ refl h (done _)
+          (another once _ (width count) _ _ refl (value_width bk (core user) count) (done _)
+            (unused (ref "Unit") _ _ (another once _ k _ _ refl v (done _) no_more)))))) refl refl
+        (and_then bk (function bk once (eta k) (function bk erased (ref "Unit")
+          (step _ _ _ (unannotate _ _) (and_then bk (inside user once _ (go user "DriverRow" left (r.row ∷ right) l ok) refl)
+            (step _ _ _ (lets once (items rows) _ good refl) (done _))))))
+          (rw (cancel user (items rows) (items r.f), cancel user (items rows) (items r.b), cancel user (items rows) (width count), cancel user (items rows) (width r.waits))
+          (called bk "IO.pure" _ refl (unused (ref "DriverSlice") _ _
+            (another once _ (state left right count) _ _ refl (rw (next_value user r.f r.b r.vf r.vb,valid) refl)
+              (prepare (boxes count rows r.waits) valid) (unused (ref "Unit") _ _ (another once _ (eta k) _ _ refl refl (done _) no_more)))) refl refl
+            (step _ _ _ (applies once once _ _ (rw (next_value user r.f r.b r.vf r.vb,valid) refl) refl)
+              (rw (BendMir.TimerScan.cancel user (state left right count) k) (done _))))))
+
+    locate : (xs prev : List Term) (old : Term) (ys : List Term) (count : ℕ) (f k : Term)
+        → All user (xs ++ (old ∷ ys)) → All user prev → is_value (book user) f ≡ true → is_value (book user) k ≡ true
+        → Evaluates (book user) (app once f old) update
+        → Evaluates (book user) (execute (at_row (xs ++ (old ∷ ys)) (length xs) prev count f) k)
+            (app once k (state (reverse xs prev) ys count))
+    locate [] prev old ys count f k full l vf vk p =
+      let bk = book user in
+      called bk "io.change__at" _ refl
+        (another once _ (items (old ∷ ys)) _ _ refl full (done _)
+          (another once _ (width 0) _ _ refl (value_width bk (core user) 0) (done _)
+            (another once _ (items prev) _ _ refl l (done _)
+              (another once _ (width count) _ _ refl (value_width bk (core user) count) (done _)
+                (another once _ f _ _ refl vf (done _) (unused (ref "Unit") _ _ (another once _ k _ _ refl vk (done _) no_more))))))) refl refl
+        (and_then bk (changed_row prev ys count (eta k) l (tail user old ys full) refl p)
+          (step _ _ _ (applies once once _ _ (rw (next_value user r.f r.b r.vf r.vb,
+            boxes_value count (reverse prev (r.row ∷ ys)) r.waits (reversed user prev (r.row ∷ ys) l (cons user r.row ys r.vr (tail user old ys full)))) refl) refl)
+            (rw (cancel user (state prev ys count) k) (done _))))
+    locate (x ∷ xs) prev old ys count f k full l vf vk p =
+      down x (xs ++ (old ∷ ys)) prev (length xs) count f k full l vf vk
+        (locate xs (x ∷ prev) old ys count f k (tail user x (xs ++ (old ∷ ys)) full)
+          (cons user x prev (head user x (xs ++ (old ∷ ys)) full) l) vf vk p)
+
+    pub replace : (xs : List Term) (old : Term) (ys : List Term) (count : ℕ) (f k : Term)
+        → All user (xs ++ (old ∷ ys)) → is_value (book user) f ≡ true → is_value (book user) k ≡ true
+        → Evaluates (book user) (app once f old) update
+        → Evaluates (book user) (execute (at_row (xs ++ (old ∷ ys)) (length xs) [] count f) k)
+            (app once k (slice r.f r.b (boxes count (xs ++ (r.row ∷ ys)) r.waits)))
+    replace xs old ys count f k h vf vk p = std.Path.subst (λ rows. Evaluates (book user)
+        (execute (at_row (xs ++ (old ∷ ys)) (length xs) [] count f) k) (app once k (slice r.f r.b (boxes count rows r.waits))))
+        (reverse_twice xs [] (r.row ∷ ys)) (locate xs [] old ys count f k h refl vf vk p)
+
+    pub alarm : (xs : List Term) (old : Term) (ys : List Term) (count n : ℕ) (a : Alarm) (f b k : Term)
+        (vf : is_value (book user) f ≡ true) (vb : is_value (book user) b ≡ true)
+        → All user xs → is_value (book user) old ≡ true → All user ys → is_value (book user) k ≡ true
+        → Evaluates (book user) (expire user f b vf vb old a n) update
+        → Evaluates (book user) (execute (app once (app many (app once (app once (app once (ref "io.check__alarm") (bit true))
+            (boxes count (xs ++ (old ∷ ys)) n)) (width (length xs))) (time a)) (queue f b)) k)
+          (app once k (slice r.f r.b (boxes count (xs ++ (r.row ∷ ys)) r.waits)))
+    alarm xs old ys count n a f b k vf vb l vo g vk e =
+      let rows = xs ++ (old ∷ ys) in
+      let full = both xs (old ∷ ys) l (cons user old ys vo g) in
+      let fresh = xs ++ (r.row ∷ ys) in
+      let ready = both xs (r.row ∷ ys) l (cons user r.row ys r.vr g) in
+      let body = lam once (app once (app once (app once (app once (ref "io.expire__row") (var 0)) (time a)) (rename suc (width n))) (rename suc (queue f b))) in
+      let bk = book user in
+      called bk "io.check__alarm" _ refl (another once _ (bit true) _ _ refl refl (done _)
+        (another once _ (boxes count rows n) _ _ refl (boxes_value count rows n full) (done _)
+          (another once _ (width (length xs)) _ _ refl (value_width bk (core user) (length xs)) (done _)
+            (another many _ (time a) _ _ refl refl (done _) (another once _ (queue f b) _ _ refl (rw (vf,vb) refl) (done _)
+              (unused (ref "Unit") _ _ (another once _ k _ _ refl vk (done _) no_more))))))) refl refl
+        (and_then bk (replace xs old ys count body (eta k) full refl refl
+          (step _ _ _ (applies once once _ old vo refl) (rw (cancel user old (width n), cancel user old f, cancel user old b) e)))
+          (step _ _ _ (applies once once _ _ (rw (next_value user r.f r.b r.vf r.vb, boxes_value count fresh r.waits ready) refl) refl)
+            (rw (cancel user (slice r.f r.b (boxes count fresh r.waits)) k) (done _))))

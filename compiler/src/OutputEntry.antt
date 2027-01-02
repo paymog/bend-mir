@@ -70,7 +70,7 @@ mod _ (user : Book) (input : Inputs) where
   Valid (diagnostic k n) = (n < modulus) × (get (book user) k ≡ some (BendMir.Numbers.u32_term n))
   Valid _ = Unit
 
-  normal : Implements input (book user) (finish (app once (ref "io.emit") token)) (done_with 0)
+  pub normal : Implements input (book user) (finish (app once (ref "io.emit") token)) (done_with 0)
   normal = end _ 0 omega
       (called (book user) "io.finish" _ refl
         (another once _ (tup once (lab "Emit") (tup once token unit)) _ _ refl refl

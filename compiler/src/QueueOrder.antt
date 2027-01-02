@@ -1,0 +1,78 @@
+from Prim.Native.String use String
+from BendMir.Behaves use list_term
+from BendMir.Bend use Book, Evaluates, Term, app, done, erased, is_value, lab, once, ref
+from BendMir.Calls use another, called, no_more, unused
+from BendMir.ExpireRow use queue
+from BendMir.Expiry use one, nothing
+from BendMir.TimerScan use two
+from BendMir.Utf8 use book, push
+from std.Bool use true
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use refl, ◌≡◌
+
+abbrev pub items : List Term → Term
+items [] = list_term []
+items (x ∷ xs) = push x (items xs)
+
+abbrev pub reverse : List Term → List Term → List Term
+reverse [] ys = ys
+reverse (x ∷ xs) ys = reverse xs (x ∷ ys)
+
+abbrev pub order : List Term → List Term → List Term
+order f b = f ++ reverse b []
+
+abbrev pub take : List Term → List Term → Term
+take [] _ = nothing
+take (x ∷ xs) b = one "Some" (two "Tuple" x (queue (items xs) (items b)))
+
+abbrev pub next : List Term → List Term → Term
+next [] b = take (reverse b []) []
+next (x ∷ xs) b = take (x ∷ xs) b
+
+mod _ (user : Book) where
+  abbrev pub All : List Term → Type 0
+  All xs = is_value (book user) (items xs) ≡ true
+
+  pub cons : (x : Term) (xs : List Term) → is_value (book user) x ≡ true → All xs → All (x ∷ xs)
+  cons x xs h t = rw (h,t) refl
+
+  pub head : (x : Term) (xs : List Term) → All (x ∷ xs) → is_value (book user) x ≡ true
+  head x xs h = (BendMir.Calls.both _ _ h).0
+
+  pub tail : (x : Term) (xs : List Term) → All (x ∷ xs) → All xs
+  tail x xs h = (BendMir.Calls.both _ _ (BendMir.Calls.both _ _ h).1).0
+
+  pub reversed : (xs ys : List Term) → All xs → All ys → All (reverse xs ys)
+  reversed [] ys _ g = g
+  reversed (x ∷ xs) ys h g = reversed xs (x ∷ ys) (tail x xs h) (cons x ys (head x xs h) g)
+
+  pub go : (name : String) (xs ys : List Term) → All xs → All ys → Evaluates (book user)
+      (app once (app once (app erased (app erased (ref "List.reverse.go") (lab "Q1")) (ref name)) (items xs)) (items ys))
+      (items (reverse xs ys))
+  go name [] ys h g = called (book user) "List.reverse.go" _ refl (unused (lab "Q1") _ _ (unused (ref name) _ _
+      (another once _ (items []) _ _ refl h (done _) (another once _ (items ys) _ _ refl g (done _) no_more)))) refl refl
+      (done _)
+  go name (x ∷ xs) ys h g = called (book user) "List.reverse.go" _ refl (unused (lab "Q1") _ _ (unused (ref name) _ _
+      (another once _ (items (x ∷ xs)) _ _ refl h (done _) (another once _ (items ys) _ _ refl g (done _) no_more)))) refl refl
+      (go name xs (x ∷ ys) (tail x xs h) (cons x ys (head x xs h) g))
+
+  pop : (xs : List Term) {x : Term} → All xs → Evaluates (book user) x (items xs)
+      → Evaluates (book user) (app once (ref "io.take__task") x) (take xs [])
+  pop [] h p = called (book user) "io.take__task" _ refl (another once _ (items []) _ _ refl h p no_more) refl refl (done _)
+  pop (x ∷ xs) h p = called (book user) "io.take__task" _ refl (another once _ (items (x ∷ xs)) _ _ refl h p no_more) refl refl (done _)
+
+  pub dequeue : (f b : List Term) → All f → All b → Evaluates (book user) (app once (ref "io.next__task") (queue (items f) (items b))) (next f b)
+  dequeue [] b _ h = called (book user) "io.next__task" _ refl
+      (another once _ (queue (items []) (items b)) _ _ refl (rw (h) refl) (done _) no_more) refl refl
+      (pop (reverse b []) (reversed b [] h refl) (called (book user) "List.reverse" _ refl (unused (lab "Q1") _ _ (unused (ref "DriverTask") _ _
+        (another once _ (items b) _ _ refl h (done _) no_more))) refl refl (go "DriverTask" b [] h refl)))
+  dequeue (x ∷ xs) b h g = called (book user) "io.next__task" _ refl
+      (another once _ (queue (items (x ∷ xs)) (items b)) _ _ refl (rw (h,g) refl) (done _) no_more) refl refl (done _)
+
+  pub next_value : (f b : List Term) → All f → All b → is_value (book user) (next f b) ≡ true
+  next_value [] b _ g = take_value (reverse b []) (reversed b [] g refl)
+    where
+      take_value : (xs : List Term) → All xs → is_value (book user) (take xs []) ≡ true
+      take_value [] _ = refl
+      take_value (x ∷ xs) h = rw (head x xs h, tail x xs h) refl
+  next_value (x ∷ xs) b h g = rw (head x xs h, tail x xs h, g) refl
