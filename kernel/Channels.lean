@@ -32,7 +32,7 @@ structure Work where
   types : Types := []
   names : List (Term × String) := []
   pending : List Def := []
-  active : List String := []
+  active : List (String × List Arg) := []
 
 def wrappers (user : Book) := user.defs.foldl (fun ks d =>
     if !d.o && (Projection.refs d.v).any ks.contains then d.k :: ks else ks)
@@ -91,10 +91,17 @@ def expand (bk : Book) (ks : List String) (ts : Types) (recur : Term → StateM 
   if let Lam Q0 _ := body then return none
   let s ← get
   if let some name := s.names.lookup orig then return some (Ref name)
-  if s.active.contains k then return none
+  let args := (Q0,a) :: more
+  -- Recursion can rearrange closed arguments, but cannot grow the set of types.
+  if let some initial := s.active.lookup k then
+    unless args.all initial.contains && !s.active.contains (k,args) do return none
+    set {s with active := (k,args) :: s.active}
+    let v ← recur body
+    modify fun w => {w with active := s.active}
+    return some v
   let name := "/channel/" ++ toString s.names.length
   -- Register before descending so a recursive call reuses the same definition.
-  set {s with names := (orig,name) :: s.names, active := k :: s.active}
+  set {s with names := (orig,name) :: s.names, active := (k,args) :: s.active}
   let v ← recur body
   modify fun w => {w with pending := ⟨name,ty,v,false⟩ :: w.pending, active := s.active}
   return some (Ref name)

@@ -105,3 +105,8 @@ mod _ (user : Book) (fuel : ℕ) where
   pub certify : (t : Tree) (input : Inputs) → eligible (cost t) [ t ] 63 ≡ true → Checks t (action (box main)) → get (book user) "io.start" ≡ some start
       → Implements input (book user) (ref "io.start") (model input t)
   certify t input safe h = scheduled user input t safe (job t (action (box main)) h (box main) refl (done _))
+
+  pub silent : (input : Inputs) (n : ℕ) → n < 256 → run (ref "io.start") ≡ some (exit_term n,[])
+      → Implements input (book user) (ref "io.start") (BendMir.Semantics.finish n)
+  silent input n h p = BendMir.Semantics.end _ n (omega only h)
+    (settled (book user) (find (book user) (λ _ _. none) fuel (ref "io.start")) (exit_term n) [] p tt).0

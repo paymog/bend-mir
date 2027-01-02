@@ -346,12 +346,20 @@ def Jobs.isolated : Jobs → Nat → Bool
   | .fork c p, slice => (c.noSleep && p.noSleep) || (slice >= 2 && p.finishes (slice - 2) && c.isolated 63)
   | _, _ => true
 
+def silentStatus (bk : Book) : Option String := do
+  guard ((bk.get "io.allocate").isSome)
+  let (Tup Q1 (Lab "Exit") (Tup Q1 x (Lab "()")), remaining) := Term.val bk true 100000 Q2 (Ref "io.start") | none
+  guard (remaining != 0)
+  let n := numberOf x
+  guard (n < 256 && x == u32Term n)
+  return establish s!"BendMir.Semantics.finish {n}" s!"BendMir.Spawn.silent user 4096 input {n} omega refl"
+
 def scheduled (bk : Book) : Option String := do
   let entry ← bk.get "io.start"
   let App Q1 (Ref "io.finish") (App Q1 (App Q0 (App Q1 (Ref "io.schedule") _) (Ref "Unit")) (Ref "io.emit")) := entry.v | none
   let d ← bk.get "main"
   if let some proof := blockedReceive bk d.v then return proof
-  let (tree,_) ← jobs bk 2000 d.v .done
+  let some (tree,_) := jobs bk 2000 d.v .done | silentStatus bk
   guard (tree.isolated 63)
   let (shape,h) := tree.evidence false
   return establish s!"BendMir.Drain.model input {shape}" s!"BendMir.Spawn.certify user 2000 {shape} input refl {h} refl"
