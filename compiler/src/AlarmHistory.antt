@@ -27,7 +27,7 @@ mod _ (user : Book) where
   fired : (xs ys : List (Cell user)) (f b z : List (Task user)) (a : Alarm) → Change user a xs b ys z → Reach user xs (timer a ∷ f) b → Reach user ys f z
   fired xs ys f b z a g h = release ys f b g.8 (rw (g.5) (expire g.0 g.1 g.2 g.3 f b a g.6 g.7 (g.9,g.10) (rw (← g.4) h)))
 
-  early : (xs : List (Cell user)) (f b : List (Slot user)) (a : Alarm) (d : Option Alarm)
+  early : (xs : List (Cell user)) (f b : List (Slot user)) (a : Alarm) (d : Option BendMir.Stamp.Deadline)
       → Reach user xs (timer a ∷ queue_of user f) (queue_of user b) → Reach user xs (scanned user f) (timer a ∷ back user d b)
   early xs f b a none h = defer xs (scanned user f) (queue_of user b) a (scan_front xs (BendMir.IdleScan.timer a ∷ f) (queue_of user b) h)
   early xs f b a (some _) h = defer xs (scanned user f) (scanned user b) a (scan xs (BendMir.IdleScan.timer a ∷ f) b h)
@@ -36,19 +36,19 @@ mod _ (user : Book) where
       (h : At user source xs (timer a ∷ queue_of user f) (queue_of user b) n k) → Type 1
   Transition input source xs a f b n k h =
       let g = fire user a xs (queue_of user f) (queue_of user b) k (invariant user h.0) in
-      let t = next user g.0 (queue_of user f) g.1 k in let z = timer a ∷ back user (first user f a) b in
+      let t = next user g.0 (queue_of user f) g.1 k in let z = timer a ∷ back user (first user f (BendMir.Stamp.encode a)) b in
       let y = next user xs (scanned user f) z k in
       let expired = arrive t (At user t g.0 (queue_of user f) g.1 63 (resume k)) in
       let parked = arrive y (At user y xs (scanned user f) z 63 (resume k)) in
-      Turn user input source (perform read (λ r. choose (due a r.bytes) expired (delay (wait_for user (first user f a) b) parked)))
+      Turn user input source (perform read (λ r. choose (due a r.bytes) expired (delay (wait_for user (first user f (BendMir.Stamp.encode a)) b) parked)))
 
   pub alarm : (input : Inputs) (source : Term) (xs : List (Cell user)) (a : Alarm) (f b : List (Slot user)) (n : ℕ) (k : Term)
       (h : At user source xs (timer a ∷ queue_of user f) (queue_of user b) n k) → Transition input source xs a f b n k h
   alarm input source xs a f b n k h = let v = invariant user h.0 in
     let g = fire user a xs (queue_of user f) (queue_of user b) k v in
     ((λ r. choose_all user (due a r.bytes) _ _ (λ ok. (g.0,queue_of user f,g.1,63,resume k,ok))
-      (delay_all user (wait_for user (first user f a) b) _ (λ ok. (xs,scanned user f,timer a ∷ back user (first user f a) b,63,resume k,ok)))),
+      (delay_all user (wait_for user (first user f (BendMir.Stamp.encode a)) b) _ (λ ok. (xs,scanned user f,timer a ∷ back user (first user f (BendMir.Stamp.encode a)) b,63,resume k,ok)))),
     prefix user input h.3 (rw (repr user (queue_of user f),repr user (queue_of user b))
       (turn user input xs a n f b k _ _ h.1 v
         (λ _. reached (done _) (fired xs g.0 (queue_of user f) (queue_of user b) g.1 a g.4 h.0,refl,extend user k h.2,done _))
-        (λ _. reached (done _) (early xs f b a (first user f a) h.0,refl,extend user k h.2,done _)))))
+        (λ _. reached (done _) (early xs f b a (first user f (BendMir.Stamp.encode a)) h.0,refl,extend user k h.2,done _)))))

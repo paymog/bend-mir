@@ -10,19 +10,20 @@ from BendMir.Dispatch use check, shared
 from BendMir.ExpireRow use box, unbox
 from BendMir.Monotonic use read, reply, receive, request
 from BendMir.Numbers use u32_argument, zero_u32
-from BendMir.Parking use pair, sleep, raise, drop
+from BendMir.Parking use pair, raise, drop
 from BendMir.RequestTurn use saved, begin, handler
 from BendMir.ExpireRow use queue
 from BendMir.QueueOrder use items, All
 from BendMir.Dispatch use path
 from BendMir.DriverTurn use active
 from BendMir.Print use eta, execute
-from BendMir.TimeLeft use nanos_at, wait, raw_ns, compare, canonical, same_ns
+from BendMir.TimeLeft use nanos_at, wait, raw_ns, compare, same_ns
 from BendMir.Utf8Text use Words
 from BendMir.DecodeWord use widen
-from BendMir.ClockWord use copyable, valid
+from BendMir.ClockWord use copyable
 from BendMir.Timed use words, clock, then_do, continue, unwrap
-from BendMir.TimerScan use Alarm, time, two
+from BendMir.TimerScan use two
+from BendMir.Stamp use Deadline, sleep, time, request as raw_sleep
 from BendMir.Utf8 use book, core, list_value, literal
 from BendMir.Words use width, value_width, bit
 from BendMir.WriteReply use finish
@@ -50,15 +51,9 @@ later a z cb = lam once (lam erased (lam once (execute_at (defer_raw (raise 3 (l
 abbrev pub paused : List ℕ → Term → Term → Term → Term
 paused a z cb k = reply (eta (then_do (later a z cb) (eta k)))
 
-abbrev pub raw_sleep : List ℕ → BendMir.Behaves.Request
-raw_sleep xs = record { job = BendMir.Behaves.sleeps; a = 0; b = 0; c = 0; d = 0; bytes = xs; }
-
-abbrev pub raw_action : Bool → List ℕ → Term → Term → Term → Term
-raw_action true xs z cb k = request_term (raw_sleep xs) (BendMir.RunCall.reply 0 z cb (wrap 5 k))
-raw_action false xs z cb k = execute (app once (app once (app once (ref "io.park__task") z) (two "Parked" (list_term xs) cb)) (list_term xs)) (wrap 5 k)
-
-abbrev pub action : Bool → Alarm → Term → Term → Term → Term
-action d a = raw_action d (sleep a).bytes
+abbrev pub action : Bool → List ℕ → Term → Term → Term → Term
+action true xs z cb k = request_term (raw_sleep xs) (BendMir.RunCall.reply 0 z cb (wrap 5 k))
+action false xs z cb k = execute (app once (app once (app once (ref "io.park__task") z) (two "Parked" (list_term xs) cb)) (list_term xs)) (wrap 5 k)
 
 abbrev pub expired : List ℕ → List ℕ → Bool
 expired end now = native.Bool.eqb (wait (raw_ns end) (nanos_at now)) 0
@@ -88,19 +83,19 @@ mod _ (user : Book) where
           (and_then bk (unbox user clock (then_do (later q.bytes z cb) (eta k)) refl) (request user _ refl)))))
 
   submit : (a : List ℕ) (z cb k : Term) → is_value (book user) z ≡ true → is_value (book user) cb ≡ true
-      → Evaluates (book user) (execute (app once (app once (app once (app once (app once (app once (app once (app once (app once (ref "io.run__call") (width 0)) z) (ref "U32.lit11")) (ref "U32.lit0")) (ref "U32.lit0")) (ref "U32.lit0")) (ref "U32.lit0")) (list_term a)) cb) (wrap 5 k)) (raw_action true a z cb k)
+      → Evaluates (book user) (execute (app once (app once (app once (app once (app once (app once (app once (app once (app once (ref "io.run__call") (width 0)) z) (ref "U32.lit11")) (ref "U32.lit0")) (ref "U32.lit0")) (ref "U32.lit0")) (ref "U32.lit0")) (list_term a)) cb) (wrap 5 k)) (action true a z cb k)
   submit a z cb k vz v = let bk = book user in let base = core user in
     BendMir.RunCall.submit user 0 z (fields (raw_sleep a)) cb (wrap 5 k) (ref "U32.lit11") (ref "U32.lit0") (ref "U32.lit0") (ref "U32.lit0") (ref "U32.lit0")
       (literal user "U32.lit11" 11 refl) (zero_u32 bk base) (zero_u32 bk base) (zero_u32 bk base) (zero_u32 bk base) vz v refl
 
   decide : (a : List ℕ) (z cb k : Term) (xs : List ℕ) → is_value (book user) z ≡ true → is_value (book user) cb ≡ true → Words a → Octets xs
       → Evaluates (book user) (execute (defer a z cb (app once (ref "io.is__zero") (app many (app many (ref "io.time__left") (list_term a)) (list_term xs)))) (wrap 4 k))
-          (raw_action (expired a xs) a z cb k)
+          (action (expired a xs) a z cb k)
   decide a z cb k xs vz v ok oct = by (expired a xs) (is_zero user (wait (raw_ns a) (nanos_at xs)) (small (raw_ns a) (nanos_at xs))
     (rw (← same_ns xs oct) (compare user a xs ok (widen xs oct))))
     where
       by : (d : Bool) → Evaluates (book user) (app once (ref "io.is__zero") (app many (app many (ref "io.time__left") (list_term a)) (list_term xs))) (bit d)
-          → Evaluates (book user) (execute (defer a z cb (app once (ref "io.is__zero") (app many (app many (ref "io.time__left") (list_term a)) (list_term xs)))) (wrap 4 k)) (raw_action d a z cb k)
+          → Evaluates (book user) (execute (defer a z cb (app once (ref "io.is__zero") (app many (app many (ref "io.time__left") (list_term a)) (list_term xs)))) (wrap 4 k)) (action d a z cb k)
       by true e = called (book user) "io.defer__sleep" _ refl (another once _ (bit true) _ _ refl refl e
         (another once _ z _ _ refl vz (done _) (another many _ (list_term a) _ _ refl (list_value user a) (done _)
           (another once _ cb _ _ refl v (done _) (unused (ref "Unit") _ _ (another once _ (wrap 4 k) _ _ refl refl (done _) no_more)))))) (rw (copyable a) refl) (rw (copyable a) refl) (rw (copyable a) (submit a z cb k vz v))
@@ -108,9 +103,9 @@ mod _ (user : Book) where
         (another once _ z _ _ refl vz (done _) (another many _ (list_term a) _ _ refl (list_value user a) (done _)
           (another once _ cb _ _ refl v (done _) (unused (ref "Unit") _ _ (another once _ (wrap 4 k) _ _ refl refl (done _) no_more)))))) (rw (copyable a) refl) (rw (copyable a) refl) (rw (copyable a) (done _))
 
-  pub raw_after : (a : List ℕ) (z cb k : Term) (r : Reply) → is_value (book user) z ≡ true → is_value (book user) cb ≡ true → Words a → Octets r.bytes
-      → Evaluates (book user) (app once (paused a z cb k) (reply_term r)) (finish (raw_action (expired a r.bytes) a z cb k))
-  raw_after a z cb k r vz v ok oct = let bk = book user in let xs = list_term r.bytes in let t = wrap 3 k in
+  pub after : (a : List ℕ) (z cb k : Term) (r : Reply) → is_value (book user) z ≡ true → is_value (book user) cb ≡ true → Words a → Octets r.bytes
+      → Evaluates (book user) (app once (paused a z cb k) (reply_term r)) (finish (action (expired a r.bytes) a z cb k))
+  after a z cb k r vz v ok oct = let bk = book user in let xs = list_term r.bytes in let t = wrap 3 k in
     and_then bk (receive user _ r) (argument bk once (ref "io.finish") refl refl
       (and_then bk (continue user (later a z cb) (eta k) xs (list_value user r.bytes))
         (step _ _ _ (in_function once _ _ _ (in_function erased _ _ _ (applies once once _ _ (list_value user r.bytes) refl)))
@@ -120,17 +115,12 @@ mod _ (user : Book) where
                 (step _ _ _ (applies once once _ _ refl refl)
                   (rw (drop user 0 t (list_term a),drop user 0 t z,drop user 0 t cb,drop user 0 t xs) (decide a z cb k r.bytes vz v ok oct)))))))))
 
-  pub after : (a : Alarm) (z cb k : Term) (r : Reply) → is_value (book user) z ≡ true → is_value (book user) cb ≡ true → Octets r.bytes
-      → Evaluates (book user) (app once (paused (sleep a).bytes z cb k) (reply_term r)) (finish (action (due a r.bytes) a z cb k))
-  after a z cb k r vz v oct = let eq : expired (sleep a).bytes r.bytes ≡ due a r.bytes = rw (canonical a.hi a.lo a.ns a.high a.low (omega only a.normalized)) refl in
-    rw (← eq) (raw_after (sleep a).bytes z cb k r vz v (widen (sleep a).bytes (valid a.hi a.lo a.ns)) oct)
-
-  pub again : (a : Alarm) (n : ℕ) (f b : List Term) (rows cb k : Term) → All user f → All user b → is_value (book user) rows ≡ true
+  pub again : (a : Deadline) (n : ℕ) (f b : List Term) (rows cb k : Term) → All user f → All user b → is_value (book user) rows ≡ true
       → is_value (book user) cb ≡ true → is_value (book user) k ≡ true → Evaluates (book user)
           (execute (app once (ref "io.drive") (active n (two "Parked" (time a) (saved cb)) (queue (items f) (items b)) rows)) k)
           (execute (path f b n (fields (sleep a)) (saved cb)) (eta (handler rows k)))
   again a n f b rows cb k vf vb vr v vk = let bk = book user in let base = core user in let t = two "Parked" (time a) (saved cb) in
-    let h : is_value bk t ≡ true = rw (v) refl in
+    let h : is_value bk t ≡ true = rw (list_value user (sleep a).bytes,v) refl in
     begin user n t f b rows k (fields (sleep a)) (saved cb) h (rw (v) refl) vf vb vr vk
       (called bk "io.observe" _ refl (another once _ t _ _ refl h (done _) no_more) refl refl
         (second bk once (BendMir.Bend.lab "Requesting") refl

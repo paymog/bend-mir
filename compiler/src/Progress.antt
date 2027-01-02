@@ -1,6 +1,6 @@
 from Prim.Native.Nat use ℕ, suc, zero
 from BendMir.ActionMove use Outcome, finished, spawned, exited, failed, submitted, posted
-from BendMir.ActionRoute use identified, run, check, defer, normalized, malformed
+from BendMir.ActionRoute use identified, run, check, defer
 from BendMir.Arrival use Ready, Turn
 from BendMir.Behaves use Request, Reply, Replies, request_term, reply_term, are_words, is_supported
 from BendMir.Bend use Term, Book, Evaluates, app, once, is_value, done
@@ -17,14 +17,12 @@ from BendMir.Mailboxes use Cell
 from BendMir.Monotonic use read
 from BendMir.ParkHistory use Resume, isolated, shared
 from BendMir.Prefix use At, resume
-from BendMir.RequestTurn use Selected, selected, action as task
-from BendMir.Dispatch use shared_queue
-from BendMir.Close use list
+from BendMir.RequestTurn use Selected, selected
 from BendMir.Segment use Plan, perform
 from BendMir.Semantics use Trace, Implements
 from BendMir.Slots use Selection, idle, worker, timer, sleeping
 from BendMir.Source use Runtime
-from BendMir.TimerScan use Task, Alarm
+from BendMir.TimerScan use Task
 from BendMir.Utf8 use book
 from RattleDenotation.Platform use Event
 from RattleLinuxInputs.Inputs use Inputs
@@ -33,61 +31,12 @@ from std.List use List, [], ◌∷◌, ◌++◌
 from std.Path use refl, ◌≡◌
 
 mod _ (user : Book) (input : Inputs) where
-  abbrev queue : List (Task user) → List (Task user) → Term
-  queue f b = BendMir.ExpireRow.queue (BendMir.QueueOrder.items (list user f)) (BendMir.QueueOrder.items (list user b))
-
-  abbrev saved : List (Cell user) → Term → Term
-  saved xs k = BendMir.Print.eta (BendMir.RequestTurn.handler (BendMir.Mailboxes.table user xs) k)
-
-  abbrev pub Irregular : Term → Term → Type 0
-  Irregular source c = (q : Request) × (q.job ≡ BendMir.Behaves.sleeps) × ((a : Alarm) → q.bytes ≡ BendMir.Stamp.bytes a → ⊥) ×
-    (xs : List (Cell user)) × (f b : List (Task user)) × (n : ℕ) × (w : Selected user) × (k cb : Term) ×
-    (shared_queue (list user f) (list user b) ≡ true) × At user source xs (selected user w ∷ f) b n k ×
-    Evaluates (book user) (task user w) (request_term q cb) × (are_words q ≡ true) × (is_value (book user) cb ≡ true) ×
-    (c ≡ BendMir.SharedSleep.paused q.bytes (queue f b) (BendMir.RequestTurn.saved cb) (saved xs k))
-
-  abbrev pub target : {source c : Term} → Irregular source c → Reply → Term
-  target (q,_,_,xs,f,b,_,_,k,cb,_,_,_,_,_,_) r = BendMir.WriteReply.finish
-    (BendMir.SharedSleep.raw_action (BendMir.SharedSleep.expired q.bytes r.bytes) q.bytes (queue f b) (BendMir.RequestTurn.saved cb) (saved xs k))
-
-  pub sampled : {source c : Term} (h : Irregular source c) (r : Reply) (es : List Event) → Replies input read r es →
-    Evaluates (book user) (app once c (reply_term r)) (target h r)
-  sampled (q,_,_,xs,f,b,_,_,k,cb,_,_,_,ok,v,e) r es p = rw (e)
-    (BendMir.SharedSleep.raw_after user q.bytes (queue f b) (BendMir.RequestTurn.saved cb) (saved xs k) r
-      (rw (BendMir.Close.valid_list user f,BendMir.Close.valid_list user b) refl) (rw (v) refl)
-      (BendMir.RequestIdentity.body q ok) (BendMir.Monotonic.octets input p refl))
-
   pub data Boundary (source : Term) : Type 1 where
     terminal : (s : Trace) → BendMir.Shutdown.Tail user input source s → Implements input (book user) source s → Boundary source
     exchange : (q : Request) (cb : Term) → (are_words q && is_supported q.job q) ≡ true → is_value (book user) cb ≡ true →
         Evaluates (book user) source (request_term q cb) →
         ((r : Reply) (es : List Event) → Replies input q r es → Ready user (app once cb (reply_term r))) → Boundary source
     multiple : (q : Request) (next : Reply → Plan) → Turn user input source (perform q next) → Boundary source
-    irregular : (cb : Term) → Irregular source cb → is_value (book user) cb ≡ true → Evaluates (book user) source (request_term read cb) → Boundary source
-
-  pub late : {source c : Term} (h : Irregular source c) (r : Reply) (es : List Event) → Replies input read r es →
-      BendMir.SharedSleep.expired h.0.bytes r.bytes ≡ true → Execution user input → History user input (app once c (reply_term r)) →
-      Boundary (app once c (reply_term r))
-  late {source = source} {c = c} (q,id,bad,xs,f,b,n,w,k,cb,g,h,a,ok,v,e) r es p due run0 hist =
-    let bk = book user in let t = app once c (reply_term r) in
-    let z = queue f b in let job = BendMir.SharedSleep.raw_sleep q.bytes in
-    let base = BendMir.Repark.callback (BendMir.Mailboxes.table user xs) (BendMir.Print.eta (BendMir.DriverTurn.callback k)) in
-    let cont = BendMir.SharedSleep.wrap 7 base in let waiter = BendMir.RequestTurn.saved cb in
-    let next = BendMir.RunCall.reply 0 z waiter cont in
-    let path : Evaluates bk t (BendMir.WriteReply.finish (request_term job next)) =
-      std.Path.subst (λ d. Evaluates bk t (BendMir.WriteReply.finish (BendMir.SharedSleep.raw_action d q.bytes z waiter (saved xs k)))) due
-        (sampled {source = source} {c = c} (q,id,bad,xs,f,b,n,w,k,cb,g,h,a,ok,v,e) r es p) in
-    let sent : Evaluates bk t (request_term job next) = and_then bk path
-      (BendMir.Calls.called bk "io.finish" _ refl (BendMir.Calls.another once _ (request_term job next) _ _ refl
-        (rw (BendMir.Utf8.list_value user q.bytes) refl) (done _) BendMir.Calls.no_more) refl refl (done _)) in
-    let bounds : are_words job ≡ true = BendMir.ActionRequest.bounded q.bytes (BendMir.RequestIdentity.body q ok) in
-    let allowed = BendMir.Replay.permitted user input job next hist run0 bounds refl sent in
-    let removed = BendMir.Reachable.pop xs f b (selected user w) (BendMir.Reachable.ordinary user w) h.0 in
-    exchange job next (rw (bounds,allowed) refl) refl sent (λ reply _ _.
-      let result = BendMir.RequestTurn.after user xs f b k 0 cb cont reply (BendMir.Reachable.invariant user removed) (BendMir.SharedSleep.strip user 7 base) in
-      let resumed = BendMir.RunCall.task waiter (BendMir.WriteReply.boxed reply) in
-      (xs,f,BendMir.Ownership.back user 0 b resumed,63,resume k,
-        (BendMir.Reachable.run xs f b 0 resumed removed,refl,BendMir.Drain.extend user k h.2,result.1)))
 
   pub data Tick (source k : Term) : Type 1 where
     visible : Boundary source → Tick source k
@@ -131,9 +80,7 @@ mod _ (user : Book) (input : Inputs) where
         route : {x : Term} → BendMir.ActionRoute.Result user rt input source xs u z n w k x → Tick source k
         route (identified q cb ok _ (run allowed d)) = regular xs (queue_of user u) (queue_of user z) n q cb (rw (ok,allowed) refl) d
         route (identified q cb _ _ (check _ _ p)) = visible (multiple _ _ p.1)
-        route (identified q cb _ _ (defer _ _ (normalized _ _ _ _ p))) = visible (multiple _ _ p)
-        route (identified q cb ok v (defer g id (malformed bad h a e))) =
-          visible (irregular _ (q,id,bad,xs,queue_of user u,queue_of user z,n,w,k,cb,g,h,a,ok,v.0,refl) refl e)
+        route (identified q cb _ _ (defer _ _ _ _ _ p)) = visible (multiple _ _ p)
 
         action : {x : Term} → Outcome user rt input source xs u z n w k x → Tick source k
         action (finished _ h) = silent _ _ _ 63 h
@@ -143,10 +90,10 @@ mod _ (user : Book) (input : Inputs) where
         action (submitted p) = route p
         action (posted _ _ p) = mail (queue_of user u) (queue_of user z) n w p
 
-      sleeper : (a : Alarm) (cb : Term) (v : is_value (book user) cb ≡ true) {u z : List (Slot user)} →
+      sleeper : (a : BendMir.Stamp.Deadline) (cb : Term) (v : is_value (book user) cb ≡ true) {u z : List (Slot user)} →
           Resume user input xs k cb v source a n u z → Tick source k
-      sleeper a cb v (isolated p) = regular xs [] [] n (BendMir.Parking.sleep a) cb
-        (rw (BendMir.Sleep.bounded (BendMir.Parking.sleep a).bytes (BendMir.ClockWord.valid a.hi a.lo a.ns)) refl) p
+      sleeper a cb v (isolated p) = regular xs [] [] n (BendMir.Stamp.sleep a) cb
+        (rw (BendMir.ActionRequest.bounded (BendMir.Stamp.bytes a) a.words,a.valid_size) refl) p
       sleeper a cb v (shared _ _ _ p) = visible (multiple _ _ p)
 
       pub tick : {f b : List (Task user)} → Selection user rt input source xs n k f b → Tick source k
@@ -163,8 +110,6 @@ mod _ (user : Book) (input : Inputs) where
   prepend e (terminal s a p) = terminal s (BendMir.Shutdown.earlier e a) (BendMir.Semantics.prepend input (book user) e p)
   prepend e (exchange q cb ok v p rest) = exchange q cb ok v (and_then (book user) e p) rest
   prepend e (multiple q next p) = multiple q next (p.0,BendMir.Segment.prefix user input e p.1)
-  prepend e (irregular cb (q,id,bad,xs,f,b,n,w,k,c,g,h,a,ok,live,eq) v p) =
-    irregular cb (q,id,bad,xs,f,b,n,w,k,c,g,(h.0,h.1,h.2,and_then (book user) e h.3),a,ok,live,eq) v (and_then (book user) e p)
 
   mod _ (rt : Runtime (book user)) (run0 : Execution user input) where
     abbrev Visit : ℕ → Type 1

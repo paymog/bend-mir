@@ -3,8 +3,10 @@ from BendMir.AlarmMatch use zero, small
 from BendMir.Bend use Book, Evaluates, Term, app, done, erased, lab, many, once, ref
 from BendMir.Calls use another, called, no_more, unused
 from BendMir.Deadline use instant
-from BendMir.TimeLeft use remaining, wait
-from BendMir.TimerScan use Alarm, time
+from BendMir.TimeLeft use compare, wait
+from BendMir.TimerScan use Alarm
+from BendMir.Stamp use Deadline, time, bytes, tick as moment
+from BendMir.Utf8 use list_value
 from BendMir.Utf8 use book
 from BendMir.Words use bit
 from native.Bool use eqb, eqb-eq-false_iff, ltb, ltb-eq-true_iff, ltb-eq-false_iff
@@ -14,37 +16,37 @@ from std.Path use refl, ◌≡◌
 abbrev pub tick : Alarm → ℕ
 tick a = instant a.hi a.lo a.ns
 
-abbrev pub due : Alarm → Alarm → Bool
-due a b = eqb (wait (tick a) (tick b)) 0
+abbrev pub due : Deadline → Deadline → Bool
+due a b = eqb (wait (moment a) (moment b)) 0
 
-abbrev pub earlier : Alarm → Alarm → Alarm
+abbrev pub earlier : Deadline → Deadline → Deadline
 earlier a b = cond (due a b) a b
 
-pub exact : (a b : Alarm) → tick (earlier a b) ≡ min (tick a) (tick b)
-exact a b = by (ltb (tick b) (tick a)) refl
+pub exact : (a b : Deadline) → moment (earlier a b) ≡ min (moment a) (moment b)
+exact a b = by (ltb (moment b) (moment a)) refl
   where
-    by : (c : Bool) → ltb (tick b) (tick a) ≡ c → tick (cond (eqb (cond c (min ((tick a - tick b) / 1000000 + 1) 2147483647) 0) 0) a b) ≡ min (tick a) (tick b)
-    by true h = rw ((eqb-eq-false_iff (min ((tick a - tick b) / 1000000 + 1) 2147483647) 0).1 omega) (omega only ((ltb-eq-true_iff (tick b) (tick a)).0 h))
-    by false h = omega only ((ltb-eq-false_iff (tick b) (tick a)).0 h)
+    by : (c : Bool) → ltb (moment b) (moment a) ≡ c → moment (cond (eqb (cond c (min ((moment a - moment b) / 1000000 + 1) 2147483647) 0) 0) a b) ≡ min (moment a) (moment b)
+    by true h = rw ((eqb-eq-false_iff (min ((moment a - moment b) / 1000000 + 1) 2147483647) 0).1 omega) (omega only ((ltb-eq-true_iff (moment b) (moment a)).0 h))
+    by false h = omega only ((ltb-eq-false_iff (moment b) (moment a)).0 h)
 
-abbrev pub test : Alarm → Alarm → Term
+abbrev pub test : Deadline → Deadline → Term
 test a b = app once (ref "io.is__zero") (app many (app many (ref "io.time__left") (time a)) (time b))
 
-abbrev pub choose : Term → Alarm → Alarm → Term
+abbrev pub choose : Term → Deadline → Deadline → Term
 choose t a b = app once (app once (app once (app erased (ref "Bool.pick") (app erased (app erased (ref "List") (lab "Q2")) (ref "U32"))) t) (time a)) (time b)
 
 mod _ (user : Book) where
-  pub ready : (a b : Alarm) → Evaluates (book user) (test a b) (bit (due a b))
-  ready a b = zero user (wait (tick a) (tick b)) (small (tick a) (tick b))
-      (remaining user a.hi a.lo a.ns b.hi b.lo b.ns a.high a.low a.normalized b.high b.low b.normalized)
+  pub ready : (a b : Deadline) → Evaluates (book user) (test a b) (bit (due a b))
+  ready a b = zero user (wait (moment a) (moment b)) (small (moment a) (moment b))
+      (compare user (bytes a) (bytes b) a.words b.words)
 
-  pub select : (a b : Alarm) → Evaluates (book user) (choose (test a b) a b) (time (earlier a b))
+  pub select : (a b : Deadline) → Evaluates (book user) (choose (test a b) a b) (time (earlier a b))
   select a b = pick (due a b) (ready a b)
     where
       pick : (c : Bool) → Evaluates (book user) (test a b) (bit c) → Evaluates (book user) (choose (test a b) a b) (time (cond c a b))
       pick true p = called (book user) "Bool.pick" _ refl
           (unused (app erased (app erased (ref "List") (lab "Q2")) (ref "U32")) _ _ (another once _ (bit true) _ _ refl refl p
-            (another once _ (time a) _ _ refl refl (done _) (another once _ (time b) _ _ refl refl (done _) no_more)))) refl refl (done _)
+            (another once _ (time a) _ _ refl (list_value user (bytes a)) (done _) (another once _ (time b) _ _ refl (list_value user (bytes b)) (done _) no_more)))) refl refl (done _)
       pick false p = called (book user) "Bool.pick" _ refl
           (unused (app erased (app erased (ref "List") (lab "Q2")) (ref "U32")) _ _ (another once _ (bit false) _ _ refl refl p
-            (another once _ (time a) _ _ refl refl (done _) (another once _ (time b) _ _ refl refl (done _) no_more)))) refl refl (done _)
+            (another once _ (time a) _ _ refl (list_value user (bytes a)) (done _) (another once _ (time b) _ _ refl (list_value user (bytes b)) (done _) no_more)))) refl refl (done _)

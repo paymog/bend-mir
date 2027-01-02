@@ -36,7 +36,7 @@ mod _ (user : Book) where
   pub data Queued : Type 0 where
     work : Selected user → Queued
     clock : Alarm → Queued
-    sleeper : Alarm → (cb : Term) → is_value (book user) cb ≡ true → Queued
+    sleeper : BendMir.Stamp.Deadline → (cb : Term) → is_value (book user) cb ≡ true → Queued
 
   abbrev pub decode : Queued → Slot user
   decode (work w) = BendMir.RequestTurn.slot_of user w

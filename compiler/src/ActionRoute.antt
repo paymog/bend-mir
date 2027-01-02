@@ -4,7 +4,7 @@ from BendMir.ActionForm use Has
 from BendMir.ActionRequest use Packet, request
 from BendMir.Behaves use Request, Job, request_term, are_words, is_supported
 from BendMir.Calls use both, and_then
-from BendMir.TimerScan use Alarm
+from BendMir.Stamp use Deadline, bytes, wrap, exact
 from native.Bool use ltb-eq-true_iff
 from BendMir.Registers use modulus
 from BendMir.Bend use is_value, Book, Term, Evaluates, all, lab, once, ref, tup
@@ -36,19 +36,11 @@ mod _ (user : Book) (rt : Runtime (book user)) (input : Inputs) (source : Term) 
   Poll q cb = (v : is_value (book user) cb ≡ true) ×
     BendMir.ParkHistory.Poll user input xs k cb v front0 back0 source n q
 
-  pub data Sleep (q : Request) (cb : Term) : Type 1 where
-    normalized : (a : Alarm) → q.bytes ≡ BendMir.Stamp.bytes a → is_supported q.job q ≡ true →
-        (v : is_value (book user) cb ≡ true) →
-          BendMir.ParkHistory.Sleep user input xs k cb v front0 back0 a source → Sleep q cb
-    malformed : ((a : Alarm) → q.bytes ≡ BendMir.Stamp.bytes a → ⊥) →
-        At user source xs (selected user w ∷ f) b n k → Evaluates (book user) (action user w) (request_term q cb) →
-        Evaluates (book user) source (request_term BendMir.Monotonic.read (BendMir.SharedSleep.paused q.bytes
-          (BendMir.ExpireRow.queue (BendMir.QueueOrder.items (list user f)) (BendMir.QueueOrder.items (list user b))) (BendMir.RequestTurn.saved cb)
-          (BendMir.Print.eta (BendMir.RequestTurn.handler (table user xs) k)))) → Sleep q cb
-
   pub data Disposition (q : Request) (cb : Term) : Type 1 where
     run : is_supported q.job q ≡ true → Delivery user input source f b n k xs q cb → Disposition q cb
-    defer : shared_queue (list user f) (list user b) ≡ true → q.job ≡ Job.sleeps → Sleep q cb → Disposition q cb
+    defer : shared_queue (list user f) (list user b) ≡ true → q.job ≡ Job.sleeps →
+        (a : Deadline) → q.bytes ≡ bytes a → (v : is_value (book user) cb ≡ true) →
+        BendMir.ParkHistory.Sleep user input xs k cb v front0 back0 a source → Disposition q cb
     check : shared_queue (list user f) (list user b) ≡ true → q.job ≡ Job.poll_one → Poll q cb → Disposition q cb
 
   pub data Result : Term → Type 1 where
@@ -69,16 +61,17 @@ mod _ (user : Book) (rt : Runtime (book user)) (input : Inputs) (source : Term) 
       let allowed = BendMir.Replay.permitted user input q (callback user f b n k xs (fields q) cb) hist run0 ok refl sent in
       run allowed (BendMir.Events.request user input source f b n k xs
         (BendMir.Reachable.pop xs f b (selected user w) (BendMir.Reachable.ordinary user w) h.0) h.2 q cb (rw (ok,allowed) refl) sent)
-    choose q cb _ v e (sleep g id) = defer g id (by_stamp (BendMir.Stamp.classify q.bytes))
-      where
-        by_stamp : BendMir.Stamp.Form q.bytes → Sleep q cb
-        by_stamp (BendMir.Stamp.canonical a eq) = normalized a eq (rw (id,eq) refl) v.0
-          (BendMir.ParkHistory.start user input xs k cb v.0 front0 back0 a source n w q id eq h e g)
-        by_stamp (BendMir.Stamp.malformed bad) =
-          let path = launch user n w (list user f) (list user b) (table user xs) k (fields q) cb v.0
-            (valid_list user f) (valid_list user b) (BendMir.AlarmTurn.cells user xs) h.1 e in
-          let clock = BendMir.SleepTurn.sample user input xs front0 back0 k n (active_task user w) q cb v.0 id path g in
-          malformed bad h e (and_then (book user) h.3 clock)
+    choose q cb bounds v e (sleep g id) =
+      let path = launch user n w (list user f) (list user b) (table user xs) k (fields q) cb v.0
+        (valid_list user f) (valid_list user b) (BendMir.AlarmTurn.cells user xs) h.1 e in
+      let clock = BendMir.SleepTurn.sample user input xs front0 back0 k n (active_task user w) q cb v.0 id path g in
+      let z = BendMir.ExpireRow.queue (BendMir.QueueOrder.items (list user f)) (BendMir.QueueOrder.items (list user b)) in
+      let words = BendMir.RequestIdentity.body q bounds in
+      let size = BendMir.SleepLimit.supported user input source q.bytes z (BendMir.RequestTurn.saved cb)
+        (BendMir.Print.eta (BendMir.RequestTurn.handler (table user xs) k)) words
+        (rw (valid_list user f,valid_list user b) refl) (rw (v.0) refl) hist run0 (and_then (book user) h.3 clock) in
+      let a = wrap q.bytes words size in let eq = exact q.bytes words size in
+      defer g id a eq v.0 (BendMir.ParkHistory.start user input xs k cb v.0 front0 back0 a source n w q id eq h e g)
     choose q cb bounds v e (poll g id) = let t = (both _ _ bounds).1 in let p = both _ _ t in
       check g id (v.0,BendMir.ParkHistory.check user input xs k cb v.0 front0 back0 source n w q h e g id
         ((ltb-eq-true_iff q.b modulus).0 p.0) ((ltb-eq-true_iff q.c modulus).0 (both _ _ p.1).0))

@@ -134,7 +134,7 @@ mod _ (user : Book) where
       timer : (a : Alarm) (u z : List (Slot user)) (h : Head (BendMir.TimerScan.timer a) u z) →
           BendMir.AlarmHistory.Transition user input source xs a u z n k h →
           Selection (BendMir.TimerScan.timer a ∷ queue_of user u) (queue_of user z)
-      sleeping : (a : Alarm) (cb : Term) (v : is_value (book user) cb ≡ true) (u z : List (Slot user)) →
+      sleeping : (a : BendMir.Stamp.Deadline) (cb : Term) (v : is_value (book user) cb ≡ true) (u z : List (Slot user)) →
           Head (slot user (BendMir.IdleScan.park a (BendMir.RequestTurn.saved cb) (rw (v) refl))) u z →
           BendMir.ParkHistory.Resume user input xs k cb v source a n u z →
           Selection (slot user (BendMir.IdleScan.park a (BendMir.RequestTurn.saved cb) (rw (v) refl)) ∷ queue_of user u) (queue_of user z)

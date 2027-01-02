@@ -6,13 +6,13 @@ from BendMir.Print use execute
 from BendMir.Bend use Book, Term, Evaluates, app, done, is_value, once, ref, tup
 from BendMir.Calls use and_then, argument, another, called, no_more
 from BendMir.Close use list, valid_list, repr
-from BendMir.ClockWord use valid
+from BendMir.Stamp use sleep, bytes
 from BendMir.DriverTurn use active, callback
 from BendMir.IdleScan use Slot, run, timer, park, poll, first, restore, tasks
 from BendMir.Ledger use count
 from BendMir.Mailboxes use Cell, table
 from BendMir.Ownership use Valid, runnable
-from BendMir.Parking use result, saved, sleep, resume, wake
+from BendMir.Parking use result, saved, resume, wake
 from BendMir.Print use eta
 from BendMir.Repark use timer as selected, callback as prepare
 from BendMir.Segment use Plan, perform, Segment, prefix, issue
@@ -32,7 +32,7 @@ from std.Path use refl, ◌≡◌
 abbrev loop : Term → Term
 loop k = eta (eta (eta (eta (callback k))))
 
-abbrev pub delay : Option Alarm → Plan → Plan
+abbrev pub delay : Option BendMir.Stamp.Deadline → Plan → Plan
 delay none s = s
 delay (some a) s = perform (sleep a) (λ _. s)
 
@@ -44,7 +44,7 @@ mod _ (user : Book) where
   abbrev pub slot : Slot user → Task user
   slot (run k v) = other "RunTask" (tup once k unit) refl (rw (v) refl)
   slot (timer a) = alarm a
-  slot (park a k v) = other "Parked" (tup once (time a) (tup once k unit)) refl (rw (v) refl)
+  slot (park a k v) = other "Parked" (tup once (BendMir.Stamp.time a) (tup once k unit)) refl (rw (BendMir.Utf8.list_value user (bytes a),v) refl)
   slot (poll a r k h v) = other "Polled" (tup once (time a) (tup once r (tup once k unit))) refl (rw (h,v) refl)
 
   abbrev pub queue_of : List (Slot user) → List (Task user)
@@ -80,26 +80,26 @@ mod _ (user : Book) where
   counts (park _ _ _ ∷ xs) a = rw (counts xs a) refl
   counts (poll _ _ _ _ _ ∷ xs) a = rw (counts xs a) refl
 
-  abbrev pub back : Option Alarm → List (Slot user) → List (Task user)
+  abbrev pub back : Option BendMir.Stamp.Deadline → List (Slot user) → List (Task user)
   back none b = queue_of b
   back (some _) b = scanned b
 
-  abbrev pub wait_for : Option Alarm → List (Slot user) → Option Alarm
+  abbrev pub wait_for : Option BendMir.Stamp.Deadline → List (Slot user) → Option BendMir.Stamp.Deadline
   wait_for none _ = none
   wait_for (some a) b = first user b a
 
-  pub owns : (xs : List (Cell user)) (a : Alarm) (f b : List (Slot user)) (d : Option Alarm)
+  pub owns : (xs : List (Cell user)) (a : Alarm) (f b : List (Slot user)) (d : Option BendMir.Stamp.Deadline)
       → Valid user xs (alarm a ∷ queue_of f) (queue_of b) → Valid user xs (scanned f) (alarm a ∷ back d b)
   owns xs a f b none h = (h.0,λ p. omega only (h.1 p,counts f p))
   owns xs a f b (some _) h = (h.0,λ p. omega only (h.1 p,counts f p,counts b p))
 
   mod _ (input : Inputs) where
-    sleep_if : (d : Option Alarm) (s k : Term) (model : Plan) → is_value (book user) s ≡ true →
+    sleep_if : (d : Option BendMir.Stamp.Deadline) (s k : Term) (model : Plan) → is_value (book user) s ≡ true →
         Segment user input (finish (app once k s)) model → Segment user input (finish (result d s k)) (delay d model)
     sleep_if none s k model v h = h
     sleep_if (some a) s k model v h = issue _ (sleep a) (resume s k)
-      (rw (BendMir.Sleep.bounded (sleep a).bytes (valid a.hi a.lo a.ns)) refl) refl
-      (called (book user) "io.finish" _ refl (another once _ (request_term (sleep a) (resume s k)) _ _ refl refl (done _) no_more) refl refl (done _))
+      (rw (BendMir.ActionRequest.bounded (bytes a) a.words,a.valid_size) refl) refl
+      (called (book user) "io.finish" _ refl (another once _ (request_term (sleep a) (resume s k)) _ _ refl (rw (BendMir.Utf8.list_value user (bytes a)) refl) (done _) no_more) refl refl (done _))
       (λ r _ _. prefix user input (wake user s k r v) h)
 
     mod _ (xs : List (Cell user)) (t : Task user) (v : is_value (book user) (task user t) ≡ true) (c k : Term)
@@ -110,7 +110,7 @@ mod _ (user : Book) where
         and_then (book user) (un s (rw (valid_list user f,v,valid_list user b) refl))
           (BendMir.Repark.resume user 63 (list user f) (list user (t ∷ b)) (table user xs) k (valid_list user f) (valid_list user (t ∷ b)) (cells user xs))
 
-      pub parked : (f b : List (Slot user)) (d : Option Alarm) (model : Plan)
+      pub parked : (f b : List (Slot user)) (d : Option BendMir.Stamp.Deadline) (model : Plan)
           → Segment user input (finish (app once k (slice (list user (scanned f)) (list user (t ∷ back d b)) (table user xs)))) model
           → Segment user input (finish (BendMir.Parking.finish user d (restore user f) b (task user t) c)) (delay (wait_for d b) model)
       parked f b none model h = prefix user input (argument (book user) once (ref "io.finish") refl refl
@@ -122,28 +122,28 @@ mod _ (user : Book) where
 
     pub early : (xs : List (Cell user)) (a : Alarm) (f b : List (Slot user)) (k : Term) (model : Plan)
         → Valid user xs (alarm a ∷ queue_of f) (queue_of b)
-        → (let z = alarm a ∷ back (first user f a) b in Valid user xs (scanned f) z → Segment user input (next user xs (scanned f) z k) model)
+        → (let z = alarm a ∷ back (first user f (BendMir.Stamp.encode a)) b in Valid user xs (scanned f) z → Segment user input (next user xs (scanned f) z k) model)
         → Segment user input (checked a (queue user (queue_of f) (queue_of b)) (table user xs) k false)
-            (delay (wait_for (first user f a) b) model)
+            (delay (wait_for (first user f (BendMir.Stamp.encode a)) b) model)
     early xs a f b k model h cont = prefix user input
       (argument (book user) once (ref "io.finish") refl refl
         (rw (← repr user (queue_of f),← repr user (queue_of b),physical f,physical b)
           (BendMir.Repark.check user f b (table user xs) (loop k) a (cells user xs) refl)))
-      (let c = prepare (table user xs) (loop k) in let z = alarm a ∷ back (first user f a) b in
+      (let c = prepare (table user xs) (loop k) in let z = alarm a ∷ back (first user f (BendMir.Stamp.encode a)) b in
         parked xs (alarm a) (rw (value_width (book user) (core user) a.id) refl) (eta (eta c)) (loop k)
-          (λ s v. and_then (book user) (unwrap user (eta c) s v) (unwrap user c s v)) f b (first user f a) model
+          (λ s v. and_then (book user) (unwrap user (eta c) s v) (unwrap user c s v)) f b (first user f (BendMir.Stamp.encode a)) model
           (prefix user input (argument (book user) once (ref "io.finish") refl refl
-            (restart user k _ (value user xs (list user (scanned f)) (list user z) (valid_list user (scanned f)) (valid_list user z)))) (cont (owns xs a f b (first user f a) h))))
+            (restart user k _ (value user xs (list user (scanned f)) (list user z) (valid_list user (scanned f)) (valid_list user z)))) (cont (owns xs a f b (first user f (BendMir.Stamp.encode a)) h))))
 
     pub turn : (xs : List (Cell user)) (a : Alarm) (n : ℕ) (f b : List (Slot user)) (k : Term) (done0 parked0 : Plan)
         → is_value (book user) k ≡ true → (h : Valid user xs (alarm a ∷ queue_of f) (queue_of b))
         → (let g = fire user a xs (queue_of f) (queue_of b) k h in Valid user g.0 (queue_of f) g.1 →
           Segment user input (next user g.0 (queue_of f) g.1 k) done0)
-        → (let z = alarm a ∷ back (first user f a) b in Valid user xs (scanned f) z → Segment user input (next user xs (scanned f) z k) parked0)
+        → (let z = alarm a ∷ back (first user f (BendMir.Stamp.encode a)) b in Valid user xs (scanned f) z → Segment user input (next user xs (scanned f) z k) parked0)
         → Segment user input (finish (execute (app once (ref "io.drive") (active n (selected a)
             (queue user (queue_of f) (queue_of b)) (table user xs))) k))
-          (perform read (λ r. choose (due a r.bytes) done0 (delay (wait_for (first user f a) b) parked0)))
+          (perform read (λ r. choose (due a r.bytes) done0 (delay (wait_for (first user f (BendMir.Stamp.encode a)) b) parked0)))
     turn xs a n f b k done0 parked0 v h on_due on_early = timed user input a n xs (queue_of f) (queue_of b) k
-      (λ r. choose (due a r.bytes) done0 (delay (wait_for (first user f a) b) parked0)) h v
+      (λ r. choose (due a r.bytes) done0 (delay (wait_for (first user f (BendMir.Stamp.encode a)) b) parked0)) h v
       (λ r events p eq g. rw (eq) (on_due g))
       (λ r events p eq. rw (eq) (early xs a f b k parked0 h on_early))

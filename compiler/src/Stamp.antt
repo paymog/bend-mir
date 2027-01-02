@@ -1,50 +1,46 @@
-from Prim.Native.Nat use ℕ, ◌%◌
-from BendMir.ClockWord use at_word, stamp
-from BendMir.DecodeWord use decode, little
-from BendMir.Registers use modulus
+from Prim.Native.Nat use ℕ
+from BendMir.Bend use Term
+from BendMir.Behaves use Request, sleeps, is_supported, list_term
+from BendMir.ClockWord use stamp, valid
+from BendMir.DecodeWord use widen
 from BendMir.TimerScan use Alarm
-from native.Bool use eqb, eqb-eq-true_iff
-from std.Bool use Bool, true, false, false≢true, ◌&&◌
+from BendMir.TimeLeft use raw_ns
+from BendMir.Utf8Text use Words
 from std.List use List, [], ◌∷◌
-from std.Path use ap, sym, refl, ◌≡◌, ◌∙◌
+from std.Bool use true, false≢true
+from std.Path use refl, ◌≡◌
 
-abbrev equal : List ℕ → List ℕ → Bool
-equal [] [] = true
-equal (x ∷ xs) (y ∷ ys) = eqb x y && equal xs ys
-equal _ _ = false
+abbrev pub request : List ℕ → Request
+request xs = record { job = sleeps; a = 0; b = 0; c = 0; d = 0; bytes = xs; }
 
-same : (xs ys : List ℕ) → equal xs ys ≡ true → xs ≡ ys
-same [] [] _ = refl
-same [] (_ ∷ _) p = absurd (false≢true p)
-same (_ ∷ _) [] p = absurd (false≢true p)
-same (x ∷ xs) (y ∷ ys) p = let h = BendMir.Calls.both _ _ p in
-  rw ((eqb-eq-true_iff x y).0 h.0,same xs ys h.1) refl
+pub record Deadline : Type 0 where
+  pub head : ℕ
+  pub tail : List ℕ
+  pub words : Words (head ∷ tail)
+  pub valid_size : is_supported sleeps (request (head ∷ tail)) ≡ true
 
-self : (xs : List ℕ) → equal xs xs ≡ true
-self [] = refl
-self (x ∷ xs) = rw ((eqb-eq-true_iff x x).1 refl,self xs) refl
+abbrev pub bytes : Deadline → List ℕ
+bytes d = d.head ∷ d.tail
 
-abbrev pub bytes : Alarm → List ℕ
-bytes a = stamp a.hi a.lo a.ns
+abbrev pub time : Deadline → Term
+time d = list_term (bytes d)
 
-abbrev pub read : List ℕ → Alarm
-read xs = record { id = 0; hi = at_word xs 4 % modulus; lo = at_word xs 0 % modulus; ns = at_word xs 8 % 1000000000;
-  high = omega; low = omega; normalized = omega; }
+abbrev pub sleep : Deadline → Request
+sleep d = request (bytes d)
 
-pub exact : (a : Alarm) → bytes (read (bytes a)) ≡ bytes a
-exact a = let tail = little a.ns [ 0, 0, 0, 0 ] in
-  let hi : (read (bytes a)).hi ≡ a.hi = ap (λ x. x % modulus) (decode a.hi tail a.high) ∙ omega only a.high in
-  let lo : (read (bytes a)).lo ≡ a.lo = ap (λ x. x % modulus) (decode a.lo (little a.hi tail) a.low) ∙ omega only a.low in
-  let ns : (read (bytes a)).ns ≡ a.ns = ap (λ x. x % 1000000000) (decode a.ns [ 0, 0, 0, 0 ] (omega only a.normalized)) ∙ omega only a.normalized in
-  rw (hi,lo,ns) refl
+abbrev pub tick : Deadline → ℕ
+tick d = raw_ns (bytes d)
 
-pub data Form (xs : List ℕ) : Type 0 where
-  canonical : (a : Alarm) → xs ≡ bytes a → Form xs
-  malformed : ((a : Alarm) → xs ≡ bytes a → ⊥) → Form xs
+abbrev pub wrap : (xs : List ℕ) → Words xs → is_supported sleeps (request xs) ≡ true → Deadline
+wrap [] _ h = absurd (false≢true h)
+wrap (x ∷ xs) w h = record { head = x; tail = xs; words = w; valid_size = h; }
 
-pub classify : (xs : List ℕ) → Form xs
-classify xs = decide (equal xs (bytes (read xs))) refl
-  where
-    decide : (b : Bool) → equal xs (bytes (read xs)) ≡ b → Form xs
-    decide true h = canonical (read xs) (same xs (bytes (read xs)) h)
-    decide false h = malformed (λ a e. absurd (false≢true (sym h ∙ ap (λ ys. equal ys (bytes (read ys))) e ∙ ap (equal (bytes a)) (exact a) ∙ self (bytes a))))
+pub exact : (xs : List ℕ) (w : Words xs) (h : is_supported sleeps (request xs) ≡ true) → xs ≡ bytes (wrap xs w h)
+exact [] _ h = absurd (false≢true h)
+exact (_ ∷ _) _ _ = refl
+
+abbrev pub encode : Alarm → Deadline
+encode a = wrap (stamp a.hi a.lo a.ns) (widen (stamp a.hi a.lo a.ns) (valid a.hi a.lo a.ns)) refl
+
+pub canonical : (a : Alarm) → tick (encode a) ≡ BendMir.Deadline.instant a.hi a.lo a.ns
+canonical a = BendMir.TimeLeft.canonical a.hi a.lo a.ns a.high a.low (omega only a.normalized)

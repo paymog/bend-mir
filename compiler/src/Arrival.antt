@@ -5,7 +5,7 @@ from BendMir.Mailboxes use Cell
 from BendMir.Prefix use At
 from BendMir.ProcessHistory use History, events
 from BendMir.Segment use Plan, arrive, perform, Segment, Path, destination, fact, append, follow
-from BendMir.TimerScan use Task, Alarm
+from BendMir.TimerScan use Task
 from RattleDenotation.Platform use Event
 from RattleLinuxInputs.Inputs use Inputs
 from std.Bool use Bool, true, false
@@ -25,7 +25,7 @@ mod _ (user : Book) where
   choose_all true s t a _ = a
   choose_all false s t _ b = b
 
-  pub delay_all : (d : Option Alarm) (s : Plan) → All s → All (delay d s)
+  pub delay_all : (d : Option BendMir.Stamp.Deadline) (s : Plan) → All s → All (delay d s)
   delay_all none s h = h
   delay_all (some _) s h = λ _. h
 

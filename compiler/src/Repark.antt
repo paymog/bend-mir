@@ -28,8 +28,8 @@ mod _ (user : Book) where
   pub check : (f b : List (Slot user)) (rows k : Term) (a : Alarm) → is_value (book user) rows ≡ true → is_value (book user) k ≡ true
       → Evaluates (book user) (execute (app once (app many (app once (app once (app once (ref "io.check__alarm") (bit false)) rows) (width a.id)) (time a))
           (queue (items (tasks user f)) (items (tasks user b)))) k)
-        (finish user (first user f a) (restore user f) b (timer a) (eta (eta (callback rows k))))
-  check f b rows k a h v = let bk = book user in let p = park user f b (timer a) a in
+        (finish user (first user f (BendMir.Stamp.encode a)) (restore user f) b (timer a) (eta (eta (callback rows k))))
+  check f b rows k a h v = let bk = book user in let p = park user f b (timer a) (BendMir.Stamp.encode a) in
     called bk "io.check__alarm" _ refl (another once _ (bit false) _ _ refl refl (done _)
       (another once _ rows _ _ refl h (done _) (another once _ (width a.id) _ _ refl (value_width bk (core user) a.id) (done _)
         (another many _ (time a) _ _ refl refl (done _)
@@ -38,7 +38,7 @@ mod _ (user : Book) where
       (called bk "IO.bind" _ refl (unused pair _ _ (unused (ref "DriverSlice") _ _
         (another once _ (box p) _ _ refl refl (done _) (another once _ (prepare rows) _ _ refl refl (done _)
           (unused (ref "Unit") _ _ (another once _ (eta k) _ _ refl refl (done _) no_more)))))) refl refl
-        (and_then bk (unbox user p (callback rows k) refl) (parked user f b (timer a) (eta (callback rows k)) a (rw (value_width bk (core user) a.id) refl) refl)))
+        (and_then bk (unbox user p (callback rows k) refl) (parked user f b (timer a) (eta (callback rows k)) (BendMir.Stamp.encode a) (rw (value_width bk (core user) a.id) refl) refl)))
 
   eta_step : (k s : Term) → is_value (book user) s ≡ true → Evaluates (book user) (app once (eta k) s) (app once k s)
   eta_step k s v = step _ _ _ (applies once once _ _ v refl) (rw (cancel user s k) (done _))

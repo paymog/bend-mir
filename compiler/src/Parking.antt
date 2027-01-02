@@ -1,14 +1,14 @@
 from Prim.Native.Nat use ℕ, zero, suc
-from BendMir.Behaves use Reply, reply_term, Request, request_term, sleeps
+from BendMir.Behaves use Reply, reply_term, Request, request_term
 from BendMir.Bend use bound, substitute, under, Book, Evaluates, Term, app, applies, done, erased, in_function, is_value, lam, once, ref, rename, step, var
 from BendMir.Calls use and_then, argument, another, called, no_more, unused
-from BendMir.ClockWord use stamp
 from BendMir.ExpireRow use queue, unbox
 from BendMir.IdleScan use Slot, idle, first, restore, tasks, compute, values, restored
 from BendMir.Numbers use u32_argument, zero_u32
 from BendMir.Print use eta, execute
 from BendMir.QueueOrder use All, items
-from BendMir.TimerScan use Alarm, time, two, cancel
+from BendMir.TimerScan use Alarm, two, cancel
+from BendMir.Stamp use Deadline, time, bytes, sleep as waiting
 from BendMir.Utf8 use book, core, literal, list_value
 from BendMir.WriteReply use boxed, finish as finalize
 from BendMir.Words use width
@@ -33,9 +33,9 @@ abbrev pub saved : List Term → List Term → Term → Term
 saved f b t = two "Tuple" (width 63) (queue (items f) (items (t ∷ b)))
 
 abbrev pub sleep : Alarm → Request
-sleep a = record { job = sleeps; a = 0; b = 0; c = 0; d = 0; bytes = stamp a.hi a.lo a.ns; }
+sleep a = waiting (BendMir.Stamp.encode a)
 
-abbrev sleeping : Alarm → Term
+abbrev sleeping : Deadline → Term
 sleeping a = lam erased (lam once (app once (app erased (app once (app once (app once (app once (app once (app once (ref "io.linux") (ref "U32.lit11")) (ref "U32.lit0")) (ref "U32.lit0")) (ref "U32.lit0")) (ref "U32.lit0")) (time a)) (var 1)) (lam once (app once (var 1) (var 0)))))
 
 abbrev later : Term → Term
@@ -47,9 +47,9 @@ callback s k = lam once (execute (app once (rename suc (later s)) (var 0)) (eta 
 abbrev pub resume : Term → Term → Term
 resume s k = app once (ref "io.answer") (eta (callback s k))
 
-abbrev pub result : Option Alarm → Term → Term → Term
+abbrev pub result : Option Deadline → Term → Term → Term
 result none s k = app once k s
-result (some a) s k = request_term (sleep a) (resume s k)
+result (some a) s k = request_term (waiting a) (resume s k)
 
 mod _ (user : Book) where
   pure : (s k : Term) → is_value (book user) s ≡ true → Evaluates (book user)
@@ -58,24 +58,25 @@ mod _ (user : Book) where
       (unused (ref "Unit") _ _ (another once _ (eta k) _ _ refl refl (done _) no_more)))) refl refl
       (step _ _ _ (applies once once _ _ h refl) (rw (cancel user s k) (done _)))
 
-  wait : (a : Alarm) (s k : Term) → Evaluates (book user)
+  wait : (a : Deadline) (s k : Term) → Evaluates (book user)
       (execute (app once (app once (app erased (app erased (ref "IO.bind") (ref "Reply")) pair) (sleeping a)) (later s)) (eta k))
-      (request_term (sleep a) (resume s k))
+      (request_term (waiting a) (resume s k))
   wait a s k = let bk = book user in let base = core user in
     called bk "IO.bind" _ refl (unused (ref "Reply") _ _ (unused pair _ _ (another once _ (sleeping a) _ _ refl refl (done _)
       (another once _ (later s) _ _ refl refl (done _) (unused (ref "Unit") _ _ (another once _ (eta k) _ _ refl refl (done _) no_more)))))) refl refl
       (step _ _ _ (in_function once _ _ _ (applies erased erased _ _ refl refl))
         (step _ _ _ (applies once once _ _ refl refl)
+          (rw (BendMir.Print.closed_list a.tail (under (bound [ ref "Unit" ])),BendMir.Print.closed_list a.tail (bound [ callback s k ]))
           (called bk "io.linux" _ refl
             (u32_argument bk base once 11 refl (literal user "U32.lit11" 11 refl)
             (u32_argument bk base once 0 refl (zero_u32 bk base)
             (u32_argument bk base once 0 refl (zero_u32 bk base)
             (u32_argument bk base once 0 refl (zero_u32 bk base)
             (u32_argument bk base once 0 refl (zero_u32 bk base)
-            (another once _ (time a) _ _ refl refl (done _)
-              (unused (ref "Unit") _ _ (another once _ _ _ _ refl refl (done _) no_more)))))))) refl refl (done _))))
+            (another once _ (time a) _ _ refl (list_value user (bytes a)) (done _)
+              (unused (ref "Unit") _ _ (another once _ _ _ _ refl refl (done _) no_more)))))))) refl refl (done _)))))
 
-  back : (f b : List Term) (t k : Term) (a : Option Alarm) {x : Term} → All user f → All user b → is_value (book user) t ≡ true
+  back : (f b : List Term) (t k : Term) (a : Option Deadline) {x : Term} → All user f → All user b → is_value (book user) t ≡ true
       → is_value (book user) k ≡ true → Evaluates (book user) x (idle a b)
       → Evaluates (book user) (execute (app once (app once (app once (ref "io.idle__back") (items f)) x) t) k) (result a (saved f b t) k)
   back f b t k none vf vb vt vk p = called (book user) "io.idle__back" _ refl
@@ -83,15 +84,16 @@ mod _ (user : Book) where
         (another once _ t _ _ refl vt (done _) (unused (ref "Unit") _ _ (another once _ k _ _ refl vk (done _) no_more))))) refl refl
       (pure (saved f b t) k (rw (vf,vt,vb) refl))
   back f b t k (some a) vf vb vt vk p = called (book user) "io.idle__back" _ refl
-      (another once _ (items f) _ _ refl vf (done _) (another once _ (idle (some a) b) _ _ refl (rw (vb) refl) p
+      (another once _ (items f) _ _ refl vf (done _) (another once _ (idle (some a) b) _ _ refl (rw (list_value user (bytes a),vb) refl) p
         (another once _ t _ _ refl vt (done _) (unused (ref "Unit") _ _ (another once _ k _ _ refl vk (done _) no_more))))) refl refl
-      (wait a (saved f b t) k)
+      (rw (BendMir.Parallel.ren_closed suc (BendMir.Behaves.list_term a.tail) (BendMir.Print.closed_list a.tail),
+           BendMir.Parallel.ren_closed suc (BendMir.Behaves.list_term a.tail) (BendMir.Print.closed_list a.tail)) (wait a (saved f b t) k))
 
-  abbrev pub finish : Option Alarm → List Term → List (Slot user) → Term → Term → Term
+  abbrev pub finish : Option Deadline → List Term → List (Slot user) → Term → Term → Term
   finish none f b t k = app once k (saved f (tasks user b) t)
   finish (some a) f b t k = result (first user b a) (saved f (restore user b) t) (eta k)
 
-  front : (f : List Term) (b : List (Slot user)) (t k : Term) (a : Option Alarm) {x : Term}
+  front : (f : List Term) (b : List (Slot user)) (t k : Term) (a : Option Deadline) {x : Term}
       → All user f → is_value (book user) t ≡ true → is_value (book user) k ≡ true → Evaluates (book user) x (idle a f)
       → Evaluates (book user) (execute (app once (app once (app once (ref "io.idle__front") x) (items (tasks user b))) t) k) (finish a f b t k)
   front f b t k none vf vt vk p = called (book user) "io.idle__front" _ refl
@@ -99,18 +101,18 @@ mod _ (user : Book) where
         (another once _ t _ _ refl vt (done _) (unused (ref "Unit") _ _ (another once _ k _ _ refl vk (done _) no_more))))) refl refl
       (pure (saved f (tasks user b) t) k (rw (vf,vt,values user b) refl))
   front f b t k (some a) vf vt vk p = called (book user) "io.idle__front" _ refl
-      (another once _ (idle (some a) f) _ _ refl (rw (vf) refl) p (another once _ (items (tasks user b)) _ _ refl (values user b) (done _)
+      (another once _ (idle (some a) f) _ _ refl (rw (list_value user (bytes a),vf) refl) p (another once _ (items (tasks user b)) _ _ refl (values user b) (done _)
         (another once _ t _ _ refl vt (done _) (unused (ref "Unit") _ _ (another once _ k _ _ refl vk (done _) no_more))))) refl refl
       (back f (restore user b) t (eta k) (first user b a) vf (restored user b) vt refl (compute user b a))
 
-  abbrev pub park : List (Slot user) → List (Slot user) → Term → Alarm → Term
+  abbrev pub park : List (Slot user) → List (Slot user) → Term → Deadline → Term
   park f b t a = app once (app once (app once (ref "io.park__task") (queue (items (tasks user f)) (items (tasks user b)))) t) (time a)
 
-  pub parked : (f b : List (Slot user)) (t k : Term) (a : Alarm) → is_value (book user) t ≡ true → is_value (book user) k ≡ true
+  pub parked : (f b : List (Slot user)) (t k : Term) (a : Deadline) → is_value (book user) t ≡ true → is_value (book user) k ≡ true
       → Evaluates (book user) (execute (park f b t a) k) (finish (first user f a) (restore user f) b t (eta k))
   parked f b t k a vt vk = called (book user) "io.park__task" _ refl
       (another once _ (queue (items (tasks user f)) (items (tasks user b))) _ _ refl (rw (values user f,values user b) refl) (done _)
-        (another once _ t _ _ refl vt (done _) (another once _ (time a) _ _ refl refl (done _)
+        (another once _ t _ _ refl vt (done _) (another once _ (time a) _ _ refl (list_value user (bytes a)) (done _)
           (unused (ref "Unit") _ _ (another once _ k _ _ refl vk (done _) no_more))))) refl refl
       (front (restore user f) b t (eta k) (first user f a) (restored user f) vt refl (compute user f a))
 

@@ -52,13 +52,13 @@ mod _ (user : Book) (input : Inputs) (xs : List (Cell user)) (f b : List (Slot u
     abbrev held : Alarm → Reply → Task user
     held a r = slot user (polling a (boxed r) (saved cb) (rw (list_value user r.bytes) refl) (rw (v) refl))
 
-    owns : (d : Option Alarm) (a : Alarm) (r : Reply) → Valid user xs u z → Valid user xs (scanned user f) (held a r ∷ back user d b)
+    owns : (d : Option BendMir.Stamp.Deadline) (a : Alarm) (r : Reply) → Valid user xs u z → Valid user xs (scanned user f) (held a r ∷ back user d b)
     owns none a r h = (h.0,λ p. omega only (h.1 p,counts user f p))
     owns (some _) a r h = (h.0,λ p. omega only (h.1 p,counts user f p,counts user b p))
 
     mod _ (n : ℕ) (q : Request) (h : Valid user xs u z) (success : Reply → Plan) (retry : Reply → Reply → Plan) where
       abbrev rest : Reply → Reply → Plan
-      rest r now = let a = due 0 1 now.bytes in delay (wait_for user (first user f a) b) (retry r now)
+      rest r now = let a = due 0 1 now.bytes in delay (wait_for user (first user f (BendMir.Stamp.encode a)) b) (retry r now)
 
       abbrev pub model : Reply → Plan
       model r = choose (waiting r) (perform read (rest r)) (success r)
@@ -71,7 +71,7 @@ mod _ (user : Book) (input : Inputs) (xs : List (Cell user)) (f b : List (Slot u
       abbrev pub Parks : Type 1
       Parks = (r : Reply) (events : List Event) → Replies input (poll q.b q.c) r events → waiting r ≡ true →
           (now : Reply) (ev : List Event) → Replies input read now ev → let a = due 0 1 now.bytes in
-          let out = held a r ∷ back user (first user f a) b in Valid user xs (scanned user f) out →
+          let out = held a r ∷ back user (first user f (BendMir.Stamp.encode a)) b in Valid user xs (scanned user f) out →
             Segment user input (next user xs 63 (scanned user f) out k) (retry r now)
 
       branch : Returns → Parks → (r : Reply) (events : List Event) → Replies input (poll q.b q.c) r events → (d : Bool) → waiting r ≡ d
@@ -83,8 +83,8 @@ mod _ (user : Book) (input : Inputs) (xs : List (Cell user)) (f b : List (Slot u
         issue _ read c refl refl (called bk "io.finish" _ refl (another once _ (request_term read c) _ _ refl refl
           (sample user n q0 r (saved cb) (wrap 2 base) (rw (valid_list user u,valid_list user z) refl) (rw (v) refl)) no_more) refl refl (done _))
           (λ now ev g. let a = due 0 1 now.bytes in prefix user input (idle user q0 r (saved cb) (wrap 2 base) now (octets input g refl))
-            (park user input xs f b k a (held a r) 8 (retry r now) (rw (list_value user r.bytes,v) refl)
-              (owns (first user f a) a r h) (parks r events p eq now ev g)))
+            (park user input xs f b k (BendMir.Stamp.encode a) (held a r) 8 (retry r now) (rw (list_value user r.bytes,v) refl)
+              (owns (first user f (BendMir.Stamp.encode a)) a r h) (parks r events p eq now ev g)))
 
       pub turn : (w : Selected user) → is_value (book user) k ≡ true
           → Evaluates (book user) (action user w) (request_term q cb) → shared_queue (list user u) (list user z) ≡ true
