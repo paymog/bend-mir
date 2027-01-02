@@ -20,7 +20,7 @@ fallback = (lam erased (lam once (app once (app erased (app once (app once (app 
 abbrev ignore : Term → Term
 ignore k = lam once (execute (app once (lam once quit) (var 0)) (eta (rename suc (eta k))))
 
-abbrev callback : Term → Term
+abbrev pub callback : Term → Term
 callback k = app once (ref "io.answer") (eta (ignore k))
 
 mod _ (user : Book) where
@@ -41,7 +41,7 @@ mod _ (user : Book) where
               (another once _ (list_term (bytes short [ 10 ])) _ _ refl refl (short_write user)
                 (unused (ref "Unit") _ _ (another once _ (eta (ignore k)) _ _ refl refl (done _) no_more)))))))) refl refl (done _)))))
 
-  stop : (k : Term) (r : Reply) → Evaluates (book user) (app once (callback k) (reply_term r)) (exit_term 1)
+  pub stop : (k : Term) (r : Reply) → Evaluates (book user) (app once (callback k) (reply_term r)) (exit_term 1)
   stop k r = let bk = book user in
     let v : is_value bk (boxed r) ≡ true = rw (list_value user r.bytes) refl in
     called bk "io.answer" _ refl (another once _ (eta (ignore k)) _ _ refl refl (done _)
@@ -55,8 +55,11 @@ mod _ (user : Book) where
                   (called bk "IO.exit" _ refl (u32_argument bk (core user) once 1 refl (literal user "U32.lit1" 1 refl)
                     (unused (ref "Unit") _ _ (another once _ _ _ _ refl refl (done _) no_more))) refl refl (done _))))))) no_more) refl refl (status user 1 omega))
 
+  pub forward : (k : Term) → is_value (book user) k ≡ true → Evaluates (book user) (finish (execute (ref "io.lost") k)) (request_term (stderr (bytes short [ 10 ])) (callback k))
+  forward k v = (called (book user) "io.finish" _ refl (another once _ (request_term (stderr (bytes short [ 10 ])) (callback k)) _ _ refl refl
+        (submit k v) no_more) refl refl (done _))
+
   pub failure : (input : Inputs) (k : Term) → is_value (book user) k ≡ true
       → Implements input (book user) (finish (execute (ref "io.lost") k)) (lost input)
   failure input k v = invoke _ (stderr (bytes short [ 10 ])) (callback k) refl refl
-      (called (book user) "io.finish" _ refl (another once _ (request_term (stderr (bytes short [ 10 ])) (callback k)) _ _ refl refl
-        (submit k v) no_more) refl refl (done _)) (λ r _ _. end _ 1 omega (stop k r))
+      (forward k v) (λ r _ _. end _ 1 omega (stop k r))

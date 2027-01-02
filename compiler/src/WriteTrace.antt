@@ -45,11 +45,10 @@ mod _ (user : Book) where
   forward fd xs k p = called (book user) "io.finish" _ refl
       (another once _ (request_term (output fd xs) (callback (eta k))) _ _ refl (rw (list_value user xs) refl) p no_more) refl refl (done _)
 
-  pub answered : (input : Inputs) (fd : ℕ) (xs : List ℕ) (k : Term) (r : Reply) (events : List Event)
-      → Replies input (output fd xs) r events
+  pub answer : (k : Term) (r : Reply) → r.error < modulus
       → Evaluates (book user) (app once (callback (eta k)) (reply_term r)) (result k (eqb r.error 0))
-  answered input fd xs k r events p = and_then (book user) (unbox user r (eta k))
-      (and_then (book user) (argument (book user) once (ref "io.finish") refl refl (resume user r (eta k) (bounded input p refl)))
+  answer k r h = and_then (book user) (unbox user r (eta k))
+      (and_then (book user) (argument (book user) once (ref "io.finish") refl refl (resume user r (eta k) h))
         (complete (eqb r.error 0)))
     where
       complete : (b : Bool) → Evaluates (book user) (finish (reply_to (eta (eta (eta (eta k)))) b)) (result k b)
@@ -64,7 +63,7 @@ mod _ (user : Book) where
         → Implements input (book user) (finish t) (output_trace input fd xs s)
     perform fd xs k {t} {s} h v p next = invoke _ (output fd xs) (callback (eta k))
         (rw ((ltb-eq-true_iff fd modulus).1 h, v.0) refl) refl (forward fd xs k p)
-        (λ r events reply. prepend input (book user) (answered input fd xs k r events reply) (go (eqb r.error 0)))
+        (λ r events reply. prepend input (book user) (answer k r (bounded input reply refl)) (go (eqb r.error 0)))
       where
         go : (b : Bool) → Implements input (book user) (result k b) (continue input b s)
         go true = next

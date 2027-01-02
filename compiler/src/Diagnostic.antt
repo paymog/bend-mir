@@ -24,7 +24,7 @@ stderr xs = record { job = writes; a = 2; b = 0; c = 0; d = 0; bytes = xs; }
 abbrev pub halt : ℕ → List ℕ → Term
 halt n xs = tup once (lab "Halt") (tup once (u32_term n) (tup once (text xs) unit))
 
-abbrev next : ℕ → Term
+abbrev pub next : ℕ → Term
 next n = lam once (app once (app once (ref "io.ack") (u32_term n)) (var 0))
 
 pub written : (input : Inputs) (xs : List ℕ) (r : Reply) (events : List Event)
@@ -132,10 +132,13 @@ mod _ (user : Book) where
       (utf8 user short [ 10 ] (omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,tt))))))))))))))))))))))))))))))))))))))))
         (read [ "U32.lit98", "U32.lit101", "U32.lit110", "U32.lit100", "U32.lit58", "U32.lit32", "U32.lit97", "U32.lit32", "U32.lit115", "U32.lit104", "U32.lit111", "U32.lit114", "U32.lit116", "U32.lit32", "U32.lit119", "U32.lit114", "U32.lit105", "U32.lit116", "U32.lit101", "U32.lit32", "U32.lit111", "U32.lit110", "U32.lit32", "U32.lit97", "U32.lit32", "U32.lit115", "U32.lit116", "U32.lit97", "U32.lit110", "U32.lit100", "U32.lit97", "U32.lit114", "U32.lit100", "U32.lit32", "U32.lit115", "U32.lit116", "U32.lit114", "U32.lit101", "U32.lit97", "U32.lit109" ] short (refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,tt))))))))))))))))))))))))))))))))))))))))) (line user))
 
-  stopped : (input : Inputs) (s : Reply) → Implements input (book user) (app once stop (reply_term s)) (finish 1)
-  stopped input s = end _ 1 omega (step _ _ _ (applies once once _ (reply_term s) (rw (list_value user s.bytes) refl) refl)
+  pub stop_reply : (s : Reply) → Evaluates (book user) (app once stop (reply_term s)) (exit_term 1)
+  stop_reply s = (step _ _ _ (applies once once _ (reply_term s) (rw (list_value user s.bytes) refl) refl)
       (second (book user) once (lab "Exit") refl (first (book user) once unit refl
         (called (book user) "io.first" _ refl no_more refl refl (literal user "U32.lit1" 1 refl)))))
+
+  stopped : (input : Inputs) (s : Reply) → Implements input (book user) (app once stop (reply_term s)) (finish 1)
+  stopped input s = end _ 1 omega (stop_reply s)
 
   pub validate : (input : Inputs) (n : ℕ) → n < modulus → Implements input (book user) (app once (ref "io.status") (u32_term n)) (result input n)
   validate input n h = by (native.Bool.ltb n 256) refl
@@ -145,22 +148,33 @@ mod _ (user : Book) where
       by false e = invoke _ (stderr (bytes message [ 10 ])) stop refl refl (refused n ((ltb-eq-false_iff n 256).0 e) h)
           (λ s _ _. stopped input s)
 
-  ack : (input : Inputs) (n : ℕ) (r : Reply) → n < modulus → r.error < modulus
-      → Implements input (book user) (app once (next n) (reply_term r)) (acknowledged input n (eqb r.error 0))
-  ack input n r h e = prepend input (book user)
+  abbrev pub decided : ℕ → std.Bool.Bool → Term
+  decided n true = app once (ref "io.status") (u32_term n)
+  decided _ false = request_term (stderr (bytes short [ 10 ])) stop
+
+  pub reply : (n : ℕ) (r : Reply) → r.error < modulus
+      → Evaluates (book user) (app once (next n) (reply_term r)) (decided n (eqb r.error 0))
+  reply n r e = and_then (book user)
       (step _ _ _ (applies once once _ (reply_term r) (rw (list_value user r.bytes) refl) refl)
         (called (book user) "io.ack" _ refl (u32_argument (book user) (core user) once n refl (done _)
           (another once _ (reply_term r) _ _ refl (rw (list_value user r.bytes) refl) (done _) no_more)) refl refl (done _)))
       (decide (eqb r.error 0) (BendMir.WordTests.eq_u32 (book user) (BendMir.Extension.extended [] user) r.error 0 e omega (done _) zero_word))
     where
       decide : (b : std.Bool.Bool) {t : Term} → Evaluates (book user) t (BendMir.Words.bit b)
-          → Implements input (book user) (app once (app once (ref "io.reported") t) (u32_term n)) (acknowledged input n b)
-      decide true p = prepend input (book user) (called (book user) "io.reported" _ refl
-          (another once _ (BendMir.Words.bit true) _ _ refl refl p (u32_argument (book user) (core user) once n refl (done _) no_more)) refl refl (done _))
-          (validate input n h)
-      decide false p = invoke _ (stderr (bytes short [ 10 ])) stop refl refl (called (book user) "io.reported" _ refl
+          → Evaluates (book user) (app once (app once (ref "io.reported") t) (u32_term n)) (decided n b)
+      decide true p = called (book user) "io.reported" _ refl
+          (another once _ (BendMir.Words.bit true) _ _ refl refl p (u32_argument (book user) (core user) once n refl (done _) no_more)) refl refl (done _)
+      decide false p = called (book user) "io.reported" _ refl
           (another once _ (BendMir.Words.bit false) _ _ refl refl p (u32_argument (book user) (core user) once n refl (done _) no_more)) refl refl
-          (tell (bytes short [ 10 ]) stop refl short_write)) (λ s _ _. stopped input s)
+          (tell (bytes short [ 10 ]) stop refl short_write)
+
+  ack : (input : Inputs) (n : ℕ) (r : Reply) → n < modulus → r.error < modulus
+      → Implements input (book user) (app once (next n) (reply_term r)) (acknowledged input n (eqb r.error 0))
+  ack input n r h e = prepend input (book user) (reply n r e) (by (eqb r.error 0))
+    where
+      by : (b : std.Bool.Bool) → Implements input (book user) (decided n b) (acknowledged input n b)
+      by true = validate input n h
+      by false = invoke _ (stderr (bytes short [ 10 ])) stop refl refl (done _) (λ s _ _. stopped input s)
 
   pub die : (a b : Term) (n : ℕ) (xs : List ℕ) {x y k : Term}
       → Evaluates (book user) x (u32_term n) → Evaluates (book user) y (text xs) → is_value (book user) k ≡ true

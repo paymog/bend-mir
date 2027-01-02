@@ -265,20 +265,27 @@ def printed (bk : Book) : Option String := do
 inductive Jobs where
   | done
   | fork (child parent : Jobs)
+  | output (fd : Nat) (xs : List Nat) (line : Bool) (next : Jobs)
   | exit (code : Nat)
   | die (code : Nat) (xs : List Nat)
 
-def Jobs.evidence : Jobs → String × String
-  | .done => ("BendMir.Drain.leaf", "(refl,refl)")
-  | .exit n => (s!"(BendMir.Drain.exits {n})", "(refl,omega,refl)")
+def Jobs.evidence (resumed : Bool) : Jobs → String × String
+  | .done => ("BendMir.Drain.leaf", "refl")
+  | .exit n => if resumed && n >= 256 then ("BendMir.SendJob.denied", "(BendMir.Spawn.rejected refl refl)") else (s!"(BendMir.Drain.exits {n})", "(omega,refl)")
   | .die n xs =>
     let ns := xs.foldr (fun x rest => s!"{x} ∷ {rest}") "[]"
     let words := xs.foldr (fun _ rest => s!"(omega,{rest})") "tt"
-    (s!"(BendMir.Drain.fails {n} ({ns}))", s!"(refl,omega,{words},refl)")
+    if resumed then (s!"(BendMir.SendJob.reported {n} ({ns}))", s!"(BendMir.Spawn.warning {n} ({ns}) refl omega refl refl)") else
+      (s!"(BendMir.Drain.fails {n} ({ns}))", s!"(omega,{words},refl)")
+  | .output fd xs line next =>
+    let (t,h) := next.evidence true
+    let ns := xs.foldr (fun x rest => s!"{x} ∷ {rest}") "[]"
+    let suffix := if line then "[ 10 ]" else "[]"
+    (s!"(BendMir.Drain.send {fd} (BendMir.Utf8Text.bytes ({ns}) {suffix}) {t} BendMir.SendJob.fallback)", s!"(BendMir.Spawn.standard refl refl refl {h})")
   | .fork child parent =>
-    let (c,h) := child.evidence
-    let (p,g) := parent.evidence
-    (s!"(BendMir.Drain.branch {c} {p})", s!"(refl,refl,refl,refl,{h},{g})")
+    let (c,h) := child.evidence false
+    let (p,g) := parent.evidence false
+    (s!"(BendMir.Drain.branch {c} {p})", s!"(refl,refl,refl,{h},{g})")
 
 def jobs (bk : Book) : Nat → Term → Jobs → Option (Jobs × Nat)
   | 0, _, _ => none
@@ -292,6 +299,11 @@ def jobs (bk : Book) : Nat → Term → Jobs → Option (Jobs × Nat)
     | App Q1 (Ref "IO.exit") (Ref key) => return (.exit (← word bk key),n)
     | App Q1 (App Q1 (App Q0 (Ref "IO.die") (Ref "Unit")) (Ref key)) xs =>
       return (.die (← word bk key) ((← letters bk xs).map Prod.snd),n)
+    | App Q1 (Ref op) xs =>
+      if op == "IO.print" || op == "IO.write" || op == "IO.print__err" then do
+        let codes := (← letters bk xs).map Prod.snd
+        return (.output (if op == "IO.print__err" then 2 else 1) codes (op != "IO.write") rest,n)
+      else none
     | App Q1 (App Q0 (Ref "IO.spawn") (Ref "Unit")) child =>
       let (c,left) ← jobs bk n child .done
       return (.fork c rest,left)
@@ -314,7 +326,7 @@ def scheduled (bk : Book) : Option String := do
   let d ← bk.get "main"
   if let some proof := blockedReceive bk d.v then return proof
   let (tree,_) ← jobs bk 2000 d.v .done
-  let (shape,h) := tree.evidence
+  let (shape,h) := tree.evidence false
   return establish s!"BendMir.Drain.model input {shape}" s!"BendMir.Spawn.certify user 2000 {shape} input {h} refl"
 
 def compile (bk : Book) : String := (proof bk <|> computedExit bk).getD "

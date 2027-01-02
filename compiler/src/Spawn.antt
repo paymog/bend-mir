@@ -1,49 +1,92 @@
 from Prim.Native.Nat use ℕ, ◌<◌
-from BendMir.Bend use Book, Term, get, is_value, lab, once, ref, rfl, tup
-from BendMir.Drain use Job, Tree, leaf, branch, exits, fails, exits_now, fails_now, returns, splits, main, scheduled, start, model
+from BendMir.Bend use Book, Evaluates, app, done, lam, Term, get, is_value, lab, once, ref, rfl, tup
+from BendMir.Drain use Job, Tree, leaf, branch, send, exits, fails, exits_now, fails_now, returns, splits, main, scheduled, start, model
 from BendMir.Registers use modulus
 from BendMir.Diagnostic use halt
-from BendMir.Behaves use exit_term
-from BendMir.Utf8Text use Words
+from BendMir.Behaves use exit_term, request_term, are_words, is_supported
+from BendMir.Utf8Text use Words, bytes
 from BendMir.DriverTurn use stop
 from BendMir.Evaluator use find, settled, summary
 from BendMir.ExpireRow use box
 from BendMir.Fork use fork, task
-from BendMir.Print use eta, execute
+from BendMir.Print use eta, execute, callback, output
+from BendMir.SendJob use fallback, write, reported, denied, last, tell
+from BendMir.WriteTrace use token
+from BendMir.WriteReply use finish
+from BendMir.Calls use and_then
 from BendMir.Semantics use Implements
 from BendMir.Utf8 use book
 from BendMir.Words use unit
 from RattleLinuxInputs.Inputs use Inputs
-from std.Bool use true
-from std.List use []
+from std.Bool use true, ◌&&◌
+from std.List use [], List, ◌∷◌
 from std.Option use Option, none, some
-from std.Path use ◌≡◌
+from std.Path use ◌≡◌, refl
 
 abbrev children : Option (Term × std.List.List BendMir.Evaluator.Claimed) → Term × Term
 children (some (tup once _ (tup once c (tup once p _)),_)) = (c,p)
 children _ = (rfl,rfl)
 
+abbrev project : Term → Term
+project (tup once _ (tup once _ (tup once _ (tup once _ (tup once _ (tup once _ (tup once _ (tup once cb _)))))))) = cb
+project _ = rfl
+
+abbrev strip : Term → Term
+strip (lam once (app once k _)) = k
+strip _ = rfl
+
+abbrev resume : Option (Term × List BendMir.Evaluator.Claimed) → Term
+resume (some (t,_)) = extract (project t)
+  where
+    extract : Term → Term
+    extract (app once _ (lam once (app once (lam once (app once _ k)) _))) = strip (strip (strip k))
+    extract _ = rfl
+resume _ = rfl
+
+abbrev action : Term → Term
+action w = execute w (eta stop)
+
 mod _ (user : Book) (fuel : ℕ) where
   abbrev run : Term → Option (Term × std.List.List BendMir.Evaluator.Claimed)
-  run w = summary (book user) (find (book user) (λ _ _. none) fuel (execute w (eta stop)))
+  run w = summary (book user) (find (book user) (λ _ _. none) fuel w)
+
+  pub data Output (a : Term) (fd : ℕ) (xs : List ℕ) (x y : Tree) (Rest : Type 0) : Type 0 where
+    standard : y ≡ fallback
+        → (are_words (output fd xs) && is_supported BendMir.Behaves.writes (output fd xs)) ≡ true
+        → run a ≡ some (request_term (output fd xs) (callback (eta (resume (run a)))),[]) → Rest → Output a fd xs x y Rest
+    rejected : send fd xs x y ≡ denied → run a ≡ some (request_term (output 2 (bytes BendMir.Diagnostic.message [ 10 ])) BendMir.Diagnostic.stop,[]) → Output a fd xs x y Rest
+    warning : (n : ℕ) (msg : List ℕ) → send fd xs x y ≡ reported n msg → n < modulus
+        → (are_words (output 2 (bytes msg [ 10 ])) && is_supported BendMir.Behaves.writes (output 2 (bytes msg [ 10 ]))) ≡ true
+        → run a ≡ some (request_term (output 2 (bytes msg [ 10 ])) (BendMir.Diagnostic.next n),[]) → Output a fd xs x y Rest
 
   abbrev pub Checks : Tree → Term → Type 0
-  Checks leaf w = (is_value (book user) w ≡ true) × (run w ≡ some (tup once (lab "io.done") unit,[]))
-  Checks (exits code) w = (is_value (book user) w ≡ true) × (code < modulus) × (run w ≡ some (exit_term code,[]))
-  Checks (fails code xs) w = (is_value (book user) w ≡ true) × (code < modulus) × Words xs × (run w ≡ some (halt code xs,[]))
-  Checks (branch x y) w = let r = children (run w) in
-    (is_value (book user) w ≡ true) × (is_value (book user) r.0 ≡ true) × (is_value (book user) r.1 ≡ true)
-      × (run w ≡ some (fork r.0 r.1,[])) × Checks x (box (task r.0)) × Checks y (box (box (task r.1)))
+  Checks leaf a = run a ≡ some (tup once (lab "io.done") unit,[])
+  Checks (exits code) a = (code < modulus) × (run a ≡ some (exit_term code,[]))
+  Checks (fails code xs) a = (code < modulus) × Words xs × (run a ≡ some (halt code xs,[]))
+  Checks (branch x y) a = let r = children (run a) in
+    (is_value (book user) r.0 ≡ true) × (is_value (book user) r.1 ≡ true)
+      × (run a ≡ some (fork r.0 r.1,[])) × Checks x (action (box (task r.0))) × Checks y (action (box (box (task r.1))))
+  Checks (send fd xs x y) a = Output a fd xs x y (Checks x (finish (app once (resume (run a)) token)))
 
-  job : (t : Tree) (w : Term) → Checks t w → Job user w t
-  job leaf w h = returns w h.0 (settled (book user) (find (book user) (λ _ _. none) fuel (execute w (eta stop))) _ [] h.1 tt).0
-  job (exits code) w h = exits_now w code h.0 h.1 (settled (book user) (find (book user) (λ _ _. none) fuel (execute w (eta stop))) _ [] h.2 tt).0
-  job (fails code xs) w h = fails_now w code xs h.0 h.1 h.2 (settled (book user) (find (book user) (λ _ _. none) fuel (execute w (eta stop))) _ [] h.3 tt).0
-  job (branch x y) w h = let r = children (run w) in
-    splits w r.0 r.1 x y h.0 h.1 h.2
-      (settled (book user) (find (book user) (λ _ _. none) fuel (execute w (eta stop))) _ [] h.3 tt).0
-      (job x (box (task r.0)) h.4) (job y (box (box (task r.1))) h.5)
+  verify : (a w : Term) {v : Term} → Evaluates (book user) (action w) a → run a ≡ some (v,[]) → Evaluates (book user) (action w) v
+  verify a w h p = and_then (book user) h (settled (book user) (find (book user) (λ _ _. none) fuel a) _ [] p tt).0
 
-  pub certify : (t : Tree) (input : Inputs) → Checks t (box main) → get (book user) "io.start" ≡ some start
+  dispatch : (a : Term) (fd : ℕ) (xs : List ℕ) (x y : Tree) (rest : Type 0) → Output a fd xs x y rest
+      → (rest → (u : Term) → is_value (book user) u ≡ true → Evaluates (book user) (action u) (finish (app once (resume (run a)) token)) → Job user u x)
+      → (w : Term) → is_value (book user) w ≡ true → Evaluates (book user) (action w) a → Job user w (send fd xs x y)
+  dispatch a fd xs x y _ (standard eq ok h r) cont w v p = rw (eq) (write user w (resume (run a)) fd xs x v ok (verify a w p h) (cont r))
+  dispatch a _ _ _ _ _ (rejected eq h) _ w v p = rw (eq) (last user w (bytes BendMir.Diagnostic.message [ 10 ]) v refl (verify a w p h))
+  dispatch a _ _ _ _ _ (warning n msg eq small ok h) _ w v p = rw (eq) (tell user w n msg small v ok (verify a w p h))
+
+  job : (t : Tree) (a : Term) → Checks t a → (w : Term) → is_value (book user) w ≡ true → Evaluates (book user) (action w) a → Job user w t
+  job leaf a h w v p = returns w v (verify a w p h)
+  job (exits code) a h w v p = exits_now w code v h.0 (verify a w p h.1)
+  job (fails code xs) a h w v p = fails_now w code xs v h.0 h.1 (verify a w p h.2)
+  job (branch x y) a h w v p = let r = children (run a) in let c = box (task r.0) in let d = box (box (task r.1)) in
+    splits w r.0 r.1 x y v h.0 h.1 (verify a w p h.2)
+      (job x (action c) h.3 c refl (done _)) (job y (action d) h.4 d refl (done _))
+  job (send fd xs x y) a h w v p = dispatch a fd xs x y _ h (job x (finish (app once (resume (run a)) token))) w v p
+
+  pub certify : (t : Tree) (input : Inputs) → Checks t (action (box main)) → get (book user) "io.start" ≡ some start
       → Implements input (book user) (ref "io.start") (model input t)
-  certify t input h = scheduled user input t (job t (box main) h)
+  certify t input h = scheduled user input t (job t (action (box main)) h (box main) refl (done _))
