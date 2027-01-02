@@ -1,6 +1,8 @@
 from Prim.Native.Nat use ℕ, suc, ◌<◌
 from Prim.Native.String use String
-from BendMir.Bend use Book, Term, app, applies, bound, calls, done, erased, get, in_function, is_value, lam, once, ref, step, under, lab, tup, var
+from BendMir.Evaluator use find, settled, summary
+from BendMir.Utf8Text use text
+from BendMir.Bend use Book, Term, Evaluates, app, applies, bound, calls, done, erased, get, in_function, is_value, lam, once, ref, step, under, lab, tup, var
 from BendMir.Calls use first, second, another, argument, called, no_more, unused
 from BendMir.Diagnostic use Spells, validate, result, report, complete, die, read, text_of
 from BendMir.Numbers use zero_u32, u32_argument, u32_term
@@ -10,7 +12,7 @@ from BendMir.Words use unit
 from BendMir.Parallel use Closed, ren_closed
 from BendMir.Print use eta, execute
 from BendMir.Semantics use Trace, Implements, end, prepend, finish as done_with
-from BendMir.Utf8 use book, literal
+from BendMir.Utf8 use book
 from BendMir.Utf8Text use Words, bytes
 from BendMir.WriteReply use finish, unwrap
 from BendMir.WriteTrace use token, output_trace, stdout, stderr, raw
@@ -22,14 +24,14 @@ from std.Path use refl, ◌≡◌
 
 pub data Mode : Type 0 where
   line raw_text error_line : Mode
-  diagnostic : String → ℕ → Mode
+  diagnostic : Term → ℕ → Mode
 
 abbrev pub operation : Mode → Term
 operation line = ref "IO.print"
 operation raw_text = ref "IO.write"
 operation error_line = ref "IO.print__err"
 
-operation (diagnostic k _) = app once (app erased (ref "IO.die") (ref "Unit")) (ref k)
+operation (diagnostic t _) = app once (app erased (ref "IO.die") (ref "Unit")) t
 
 abbrev pub start : Term
 start = finish (execute (ref "main") (ref "io.emit"))
@@ -40,21 +42,12 @@ wrap f = lam erased (lam once (app once (app erased f (var 1)) (lam once (app on
 abbrev pub bind : Term → Term → Term
 bind f g = app once (app once (app erased (app erased (ref "IO.bind") (ref "Unit")) (ref "Unit")) (wrap f)) (lam once (wrap g))
 
-abbrev pub last : Mode → List String → Term
-last m ks = app once (operation m) (text_of ks)
-
 abbrev pub pure : Term
 pure = app once (app erased (ref "IO.pure") (ref "Unit")) token
 
 closed_text : (ks : List String) → Closed (text_of ks)
 closed_text [] s = refl
 closed_text (k ∷ ks) s = rw (closed_text ks s) refl
-
-closed_last : (m : Mode) (ks : List String) → Closed (last m ks)
-closed_last line ks s = rw (closed_text ks s) refl
-closed_last raw_text ks s = rw (closed_text ks s) refl
-closed_last error_line ks s = rw (closed_text ks s) refl
-closed_last (diagnostic k n) ks s = rw (closed_text ks s) refl
 
 abbrev then_do : Term → Term → Term
 then_do g k = lam once (execute (app once (lam once (wrap g)) (var 0)) (eta k))
@@ -66,6 +59,16 @@ plan input error_line xs = output_trace input 2 (bytes xs [ 10 ])
 plan input (diagnostic _ n) xs = λ _. report input n xs
 
 mod _ (user : Book) where
+  abbrev pub Value : Term → Term → Type 0
+  Value t v = Closed t × Evaluates (book user) t v
+
+  pub replay : (fuel : ℕ) (t v : Term) → BendMir.Scope.scoped [] t ≡ true →
+      summary (book user) (find (book user) (λ _ _. std.Option.none) fuel t) ≡ some (v,[]) → Value t v
+  replay fuel t v c h = (BendMir.Scope.term_closed t c,(settled (book user) (find (book user) (λ _ _. std.Option.none) fuel t) v [] h tt).0)
+
+  pub letters : (ks : List String) (xs : List ℕ) → Spells user ks xs → Value (text_of ks) (text xs)
+  letters ks xs p = (closed_text ks,read user ks xs p)
+
   pub check_status : (t k : Term) (n : ℕ) → BendMir.Bend.Evaluates (book user) t (u32_term n) → is_value (book user) k ≡ true
       → BendMir.Bend.Evaluates (book user) (finish (execute (app once (ref "IO.exit") t) k)) (app once (ref "io.status") (u32_term n))
   check_status t k n p v =
@@ -76,7 +79,7 @@ mod _ (user : Book) where
 
 mod _ (user : Book) (input : Inputs) where
   abbrev pub Valid : Mode → Type 0
-  Valid (diagnostic k n) = (n < modulus) × (get (book user) k ≡ some (BendMir.Numbers.u32_term n))
+  Valid (diagnostic t n) = (n < modulus) × Value user t (u32_term n)
   Valid _ = Unit
 
   pub normal : Implements input (book user) (finish (app once (ref "io.emit") token)) (done_with 0)
@@ -93,21 +96,16 @@ mod _ (user : Book) (input : Inputs) where
   abbrev pub Ready : Term → (Trace → Trace) → Type 1
   Ready f a = Closed f × ((k : Term) (s : Trace) → Closed k → is_value (book user) k ≡ true → Run (app once k token) s → Run (execute f k) (a s))
 
-  pub simple : (m : Mode) (ks : List String) (xs : List ℕ) → Valid m → Words xs → Spells user ks xs → Ready (last m ks) (plan input m xs)
-  simple line ks xs _ h p = (closed_last line ks, λ k _ _ v next. stdout user input xs k h v (read user ks xs p) next)
-  simple raw_text ks xs _ h p = (closed_last raw_text ks, λ k _ _ v next. raw user input xs k h v (read user ks xs p) next)
-  simple error_line ks xs _ h p = (closed_last error_line ks, λ k _ _ v next. stderr user input xs k h v (read user ks xs p) next)
-  simple (diagnostic k n) ks xs (hn,g) h p = (closed_last (diagnostic k n) ks,
-      λ t _ _ v _. complete user input n xs hn h (die user (ref "Unit") (ref "Unit") n xs (literal user k n g) (read user ks xs p) v))
+  pub simple : (m : Mode) (t : Term) (xs : List ℕ) → Valid m → Words xs → Value user t (text xs) → Ready (app once (operation m) t) (plan input m xs)
+  simple line t xs _ h p = (λ s. rw (p.0 s) refl, λ k _ _ v next. stdout user input xs k h v p.1 next)
+  simple raw_text t xs _ h p = (λ s. rw (p.0 s) refl, λ k _ _ v next. raw user input xs k h v p.1 next)
+  simple error_line t xs _ h p = (λ s. rw (p.0 s) refl, λ k _ _ v next. stderr user input xs k h v p.1 next)
+  simple (diagnostic x n) t xs (hn,g) h p = (λ s. rw (g.0 s,p.0 s) refl,
+      λ k _ _ v _. complete user input n xs hn h (die user (ref "Unit") (ref "Unit") n xs g.1 p.1 v))
 
-  pub computed : (t : Term) (n : ℕ) → n < modulus → Closed t → BendMir.Bend.Evaluates (book user) t (u32_term n)
-      → Ready (app once (ref "IO.exit") t) (λ _. result input n)
-  computed t n h ct p = (λ s. rw (ct s) refl, λ k _ _ v _. prepend input (book user)
-      (check_status user t k n p v) (validate user input n h))
-
-  pub terminate : (name : String) (n : ℕ) → n < modulus → get (book user) name ≡ some (u32_term n)
-      → Ready (app once (ref "IO.exit") (ref name)) (λ _. result input n)
-  terminate name n h g = computed (ref name) n h (λ _. refl) (literal user name n g)
+  pub computed : (t : Term) (n : ℕ) → n < modulus → Value user t (u32_term n) → Ready (app once (ref "IO.exit") t) (λ _. result input n)
+  computed t n h p = (λ s. rw (p.0 s) refl, λ k _ _ v _. prepend input (book user)
+      (check_status user t k n p.1 v) (validate user input n h))
 
   pub returned : Ready pure (λ s. s)
   returned = (λ _. refl, λ k _ _ v next. prepend input (book user)

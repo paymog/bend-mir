@@ -1,7 +1,6 @@
 from Prim.Native.Nat use ℕ, ◌<◌
-from Prim.Native.String use String
 from BendMir.Behaves use Reply, reply_term, request_term, list_term
-from BendMir.Bend use Book, Evaluates, Term, app, applies, done, erased, in_function, is_value, lam, once, many, ref, step, var, get
+from BendMir.Bend use Book, Evaluates, Term, app, applies, done, erased, in_function, is_value, lam, once, many, ref, step, var
 from BendMir.Calls use and_then, argument, another, called, no_more, unused, in_spine
 from BendMir.ClockWord use valid
 from BendMir.DecodeWord use Octets
@@ -23,7 +22,6 @@ from RattleLanguage.Options use all
 from native.Bool use ltb, ltb-eq-true_iff
 from std.Bool use true
 from std.List use List, [], ◌∷◌
-from std.Option use some
 from std.Path use refl, ◌≡◌
 
 abbrev ignore : Term
@@ -49,12 +47,12 @@ bounded [] _ = refl
 bounded (x ∷ xs) h = rw ((ltb-eq-true_iff x modulus).1 (omega only h.0),bounded xs h.1) refl
 
 mod _ (user : Book) where
-  start : (key : String) (ms : ℕ) (k : Term) → get (book user) key ≡ some (u32_term ms) → is_value (book user) k ≡ true
-      → Evaluates (book user) (finish (execute (app once (ref "IO.sleep") (ref key)) k)) (request_term read (reply (eta (then_do (later ms) k))))
-  start key ms k h v = let bk = book user in
+  start : (t : Term) (ms : ℕ) (k : Term) → BendMir.OutputEntry.Value user t (u32_term ms) → is_value (book user) k ≡ true
+      → Evaluates (book user) (finish (execute (app once (ref "IO.sleep") t) k)) (request_term read (reply (eta (then_do (later ms) k))))
+  start t ms k h v = let bk = book user in
     called bk "io.finish" _ refl (another once _ (request_term read (reply (eta (then_do (later ms) k)))) _ _ refl refl
-      (and_then bk (in_spine bk [ (once, ref key), (erased,ref "Unit"), (once,k) ] (called bk "IO.sleep" _ refl no_more refl refl (done _)))
-        (called bk "io.sleep" _ refl (u32_argument bk (core user) once ms refl (literal user key ms h)
+      (and_then bk (in_spine bk [ (once, t), (erased,ref "Unit"), (once,k) ] (called bk "IO.sleep" _ refl no_more refl refl (done _)))
+        (called bk "io.sleep" _ refl (u32_argument bk (core user) once ms refl h.1
           (unused (ref "Unit") _ _ (another once _ k _ _ refl v (done _) no_more))) refl refl
           (called bk "IO.bind" _ refl (unused words _ _ (unused (ref "Unit") _ _
             (another once _ (box clock) _ _ refl refl (done _) (another once _ (later ms) _ _ refl refl (done _)
@@ -98,10 +96,10 @@ mod _ (user : Book) where
               (unused (ref "Unit") _ _ (another once _ _ _ _ refl refl (done _) no_more)))) refl refl
               (and_then bk (unwrap user (eta (eta k)) token refl) (and_then bk (unwrap user (eta k) token refl) (unwrap user k token refl))))))))
 
-  pub ready : (input : Inputs) (key : String) (ms : ℕ) → ms < modulus → get (book user) key ≡ some (u32_term ms)
-      → Ready user input (app once (ref "IO.sleep") (ref key)) (plan input ms)
-  ready input key ms small h = let bk = book user in
-    (λ _. refl, λ k s _ v next. invoke _ read (reply (eta (then_do (later ms) k))) refl refl (start key ms k h v)
+  pub ready : (input : Inputs) (t : Term) (ms : ℕ) → ms < modulus → BendMir.OutputEntry.Value user t (u32_term ms)
+      → Ready user input (app once (ref "IO.sleep") t) (plan input ms)
+  ready input t ms small h = let bk = book user in
+    (λ s. rw (h.0 s) refl, λ k s _ v next. invoke _ read (reply (eta (then_do (later ms) k))) refl refl (start t ms k h v)
       (λ r events p. let a = due 0 ms r.bytes in
         invoke _ (sleep a) (resume (eta (eta k))) (rw (bounded (sleep a).bytes (valid a.hi a.lo a.ns)) refl) refl
           (after ms r k small (octets input p refl))

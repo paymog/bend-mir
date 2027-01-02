@@ -310,6 +310,29 @@ transfer n h = absurd (BendMir.LimbIO.requested book 4096 (closed book refl) ref
 pub original_trace : (input : Inputs) → BendMir.Semantics.Implements input book (ref \"io.start\") (model input)
 original_trace input = BendMir.OutputEntry.run user input (BendMir.{name}.ready user input {expr} {orig} {more}) refl refl"
 
+def closedValue (bk : Book) (t : Term) : Option Term := do
+  guard (ren Nat.succ t == t)
+  let (v, left) := Term.val bk true 100000 Q2 t
+  guard (left != 0)
+  return v
+
+def wordProof (bk : Book) (t : Term) : Option (Nat × String) := do
+  let n ← valueWord (← closedValue bk t)
+  return (n, "(BendMir.OutputEntry.replay user 2000 _ _ refl refl)")
+
+def textProof (bk : Book) (t : Term) : Option (String × String × String × String) := do
+  let literal := letters bk t
+  let codes ← match literal with
+    | some ks => some (ks.map Prod.snd)
+    | none => textValues valueWord (← closedValue bk t)
+  let ns := codes.foldr (fun x rest => s!"{x} ∷ {rest}") "[]"
+  let words := codes.foldr (fun _ rest => s!"(omega,{rest})") "tt"
+  if let some keys := literal then
+    let ks := keys.foldr (fun (key,_) rest => s!"{reprStr key} ∷ {rest}") "[]"
+    let h := keys.foldr (fun _ rest => s!"(refl,{rest})") "tt"
+    return (s!"(BendMir.Diagnostic.text_of ({ks}))",ns,words,s!"(BendMir.OutputEntry.letters user ({ks}) ({ns}) {h})")
+  return (emit t,ns,words,"(BendMir.OutputEntry.replay user 2000 _ _ refl refl)")
+
 def actions (bk : Book) : Term → Option (String × String)
   | Lam Q0 (Lam Q1 (App Q1 (App Q0 (App Q1 (App Q1 (App Q0 (App Q0 (Ref "IO.bind") (Ref "Nat")) (Ref "Unit")) f) (Lam Q1 body)) (Var 1)) (Lam Q1 (App Q1 (Var 1) (Var 0))))) => do
     let some (Ref "IO.now") := action? f | none
@@ -328,27 +351,25 @@ def actions (bk : Book) : Term → Option (String × String)
     return (s!"(λ (rest : BendMir.Semantics.Trace). {a.1} ({b.1} rest))", s!"(BendMir.OutputEntry.sequence user input {a.2} {b.2})")
   | Lam Q0 (Lam Q1 (App Q1 (App Q0 (App Q1 (App Q0 (Ref "IO.pure") (Ref "Unit")) (Tup Q1 (Lab "Unit") (Lab "()"))) (Var 1)) (Lam Q1 (App Q1 (Var 1) (Var 0))))) =>
     some ("(λ (rest : BendMir.Semantics.Trace). rest)", "(BendMir.OutputEntry.returned user input)")
-  | Lam Q0 (Lam Q1 (App Q1 (App Q0 (App Q1 (Ref "IO.sleep") (Ref k)) (Var 1)) (Lam Q1 (App Q1 (Var 1) (Var 0))))) => do
-    let ms ← word bk k
-    return (s!"(BendMir.Sleep.plan input {ms})", s!"(BendMir.Sleep.ready user input {reprStr k} {ms} omega refl)")
-  | Lam Q0 (Lam Q1 (App Q1 (App Q0 (App Q1 (Ref "IO.exit") (Ref k)) (Var 1)) (Lam Q1 (App Q1 (Var 1) (Var 0))))) => do
-    let n ← word bk k
+  | Lam Q0 (Lam Q1 (App Q1 (App Q0 (App Q1 (Ref "IO.sleep") t) (Var 1)) (Lam Q1 (App Q1 (Var 1) (Var 0))))) => do
+    let (ms,h) ← wordProof bk t
+    return (s!"(BendMir.Sleep.plan input {ms})", s!"(BendMir.Sleep.ready user input {emit t} {ms} omega {h})")
+  | Lam Q0 (Lam Q1 (App Q1 (App Q0 (App Q1 (Ref "IO.exit") t) (Var 1)) (Lam Q1 (App Q1 (Var 1) (Var 0))))) => do
+    let (n,h) ← wordProof bk t
     return (s!"(λ (_ : BendMir.Semantics.Trace). BendMir.Diagnostic.result input {n})",
-      s!"(BendMir.OutputEntry.terminate user input {reprStr k} {n} omega refl)")
+      s!"(BendMir.OutputEntry.computed user input {emit t} {n} omega {h})")
   | Lam Q0 (Lam Q1 (App Q1 (App Q0 (App Q1 f xs) (Var 1)) (Lam Q1 (App Q1 (Var 1) (Var 0))))) => do
     let (mode,valid) ← match f with
       | Ref "IO.print" => some ("BendMir.OutputEntry.line", "tt")
       | Ref "IO.write" => some ("BendMir.OutputEntry.raw_text", "tt")
       | Ref "IO.print__err" => some ("BendMir.OutputEntry.error_line", "tt")
-      | App Q1 (App Q0 (Ref "IO.die") (Ref "Unit")) (Ref k) => do
-        pure (s!"(BendMir.OutputEntry.diagnostic {reprStr k} {← word bk k})", "(omega,refl)")
+      | App Q1 (App Q0 (Ref "IO.die") (Ref "Unit")) t => do
+        let (n,h) ← wordProof bk t
+        pure (s!"(BendMir.OutputEntry.diagnostic {emit t} {n})", s!"(omega,{h})")
       | _ => none
-    let codes ← letters bk xs
-    let ks := codes.foldr (fun (key,_) rest => s!"{reprStr key} ∷ {rest}") "[]"
-    let ns := codes.foldr (fun (_,n) rest => s!"{n} ∷ {rest}") "[]"
-    let evidence := fun (p : String) => codes.foldr (fun _ rest => s!"({p}, {rest})") "tt"
+    let (t,ns,words,proof) ← textProof bk xs
     return (s!"(BendMir.OutputEntry.plan input {mode} ({ns}))",
-      s!"(BendMir.OutputEntry.simple user input {mode} ({ks}) ({ns}) {valid} {evidence "omega"} {evidence "refl"})")
+      s!"(BendMir.OutputEntry.simple user input {mode} {t} ({ns}) {valid} {words} {proof})")
   | _ => none
 
 def printed (bk : Book) : Option String := do
