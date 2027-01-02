@@ -22,7 +22,7 @@ from std.List use List, [], ◌∷◌
 from std.Option use some
 from std.Path use refl, ◌≡◌
 
-abbrev test : Request → String → Term
+abbrev pub test : Request → String → Term
 test q key = app once (app once (ref "U32.is__eq") (u32_term (number_of q.job))) (ref key)
 
 abbrev pub dispatch : ℕ → Term → Request → Term → Term
@@ -80,6 +80,12 @@ path f b n q next = shared n (queue (items f) (items b)) q next
 abbrev pub shared_queue : List Term → List Term → Bool
 shared_queue [] [] = false
 shared_queue _ _ = true
+
+pub share : (f b : List Term) (n : ℕ) (q : Request) (cb : Term) → shared_queue f b ≡ true →
+    path f b n q cb ≡ shared n (queue (items f) (items b)) q cb
+share [] [] n q cb h = absurd (std.Bool.false≢true h)
+share [] (_ ∷ _) n q cb _ = refl
+share (_ ∷ _) b n q cb _ = refl
 
 mod _ (user : Book) where
   pub route : (f b : List Term) (n : ℕ) (q : Request) (next k : Term) → All user f → All user b

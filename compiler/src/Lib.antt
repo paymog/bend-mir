@@ -190,3 +190,5 @@ pub mod RequestTurn
 pub mod Schedule
 pub mod SharedSleep
 pub mod SleepTurn
+pub mod SharedPoll
+pub mod PollTurn
