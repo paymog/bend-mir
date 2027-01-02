@@ -8,7 +8,7 @@ from BendMir.Recognize use amount
 from BendMir.ShapeBits use width_amount
 from std.Path use ap, sym, ◌∙◌, refl, subst, ◌≡◌
 from Prim.Native.String use String
-from BendMir.Choice use Arm, Known, cases, selected, choose
+from BendMir.Choice use Test, Known, selected, choose
 from BendMir.Canonical use unique, status
 from BendMir.Reduces use ClosedBook
 from BendMir.Behaves use exit_term
@@ -239,14 +239,14 @@ pub data Output : Type 0 where
   local_nat : Binding → Expr → Output → Output
   narrow : Expr → Output
   left_by right_by : ℕ → Expr → Output
-  rank : String → Arm → Arm → Arm → Expr → Expr → Output
+  rank : String → Test → ℕ → ℕ → ℕ → Expr → Expr → Output
   invoke : Opening → Output → Output
 
 abbrev pub output : Output → ℕ
 output (constant _ n) = n % modulus
 output (inspect_word _ x z s) = BendMir.LimbCase.pick (number x) (output z) (output s)
 output (local_nat _ _ e) = output e
-output (rank _ l e g x y) = selected l e g (comparison (number x) (number y))
+output (rank _ _ l e g x y) = selected l e g (comparison (number x) (number y))
 output (invoke _ e) = output e
 output (narrow e) = number e % modulus
 output (left_by a e) = (a % modulus) * factor_of (number e) % modulus
@@ -256,7 +256,7 @@ abbrev pub source : Output → Term
 source (constant k _) = ref k
 source (inspect_word k x _ _) = app once (ref k) (original x)
 source (local_nat q x e) = form q (original x) (source e)
-source (rank k _ _ _ x y) = app once (ref k) (app once (app once (ref "Nat.cmp") (original x)) (original y))
+source (rank k p _ _ _ x y) = app once (ref k) (app once (app once (ref (BendMir.Choice.name p)) (original x)) (original y))
 source (invoke r _) = original_step r
 source (narrow e) = app once (ref "U32.from__nat") (original e)
 source (left_by a e) = app once (app once (ref "U32.shln") (u32_term (a % modulus))) (original e)
@@ -266,7 +266,7 @@ abbrev pub target : Output → Term
 target (constant _ n) = u32_term (n % modulus)
 target (inspect_word _ x z s) = BendMir.LimbCase.inspect (ref "U32") (lower x) (target z) (target s)
 target (local_nat q x e) = lett (quantity q) (lower x) (target e)
-target (rank _ l e g x y) = choose l e g (app once (app once (ref "big.cmp") (lower x)) (lower y))
+target (rank _ _ l e g x y) = choose l e g (app once (app once (ref "big.cmp") (lower x)) (lower y))
 target (invoke _ e) = target e
 target (narrow e) = app once (ref "big.to__word") (lower e)
 target (left_by a e) = app once (app once (ref "big.shln") (u32_term (a % modulus))) (lower e)
@@ -303,7 +303,7 @@ mod _ (user : Book) where
   Open env (left_by _ e) = Valid env e
   Open env (right_by _ e) = Valid env e
   Open env (local_nat q x e) = Checks (with_base user) env q (source e) × Valid env x × Open (width (number x) ∷ env) e
-  Open env (rank k l e g x y) = (get (with_base user) k ≡ some (cases l e g)) × Known user l × Known user e × Known user g × Valid env x × Valid env y
+  Open env (rank k p l e g x y) = Known user k p l e g × Valid env x × Valid env y
   Open env (invoke r e) = Opens (with_base user) env r (source e) × Open env e
 
   pub before : (env : List Term) (x : Expr) → Valid env x → Evaluates (with_base user) (substitute (bound env) (original x)) (width (number x))
@@ -363,9 +363,8 @@ mod _ (user : Book) where
       (shift_down_u32 (with_base user) (basic (with_base user) (extended [] user)) once once (a % modulus) (number e)
         refl refl omega (done _) (before env e h))
 
-  evaluate env (rank k l e g x y) h = BendMir.Choice.original user k l e g (number x) (number y)
-      (app once (app once (ref "Nat.cmp") (substitute (bound env) (original x))) (substitute (bound env) (original y))) h.0 h.1 h.2 h.3
-      (BendMir.Choice.source user (number x) (number y) (before env x h.4) (before env y h.5))
+  evaluate env (rank k p l e g x y) h = BendMir.Choice.original user k p l e g (number x) (number y) h.0
+      (before env x h.1) (before env y h.2)
   evaluate env (invoke r e) h = BendMir.Calls.and_then (with_base user) (open_step (with_base user) env r (source e) h.0) (evaluate env e h.1)
 
   abbrev pub Checked : Output → Type 0
@@ -412,9 +411,9 @@ mod _ (user : Book) where
     BendMir.Calls.and_then (linked user) (BendMir.LimbCase.target user vals v.0 "U32" (lower x) (target z) (target s) v.1.0 v.2)
       (BendMir.LimbCase.choose user (λ t n. Evaluates (linked user) t (u32_term n)) vals v.0 (number x) (target z) (target s) (output z) (output s) v.1
         (run_target src env vals rel z h.2) (λ ys rep. run_target src (width (number x - 1) ∷ env) (encode ys ∷ vals) (extend user env vals rel ys (number x - 1) rep) s h.3))
-  run_target src env vals rel (rank k l e g x y) h = BendMir.Choice.target user l e g (number x) (number y)
+  run_target src env vals rel (rank k p l e g x y) h = BendMir.Choice.target user l e g (number x) (number y)
       (app once (app once (ref "big.cmp") (substitute (bound vals) (lower x))) (substitute (bound vals) (lower y)))
-      (BendMir.Choice.compared user (number x) (number y) (after src env vals rel x h.4) (after src env vals rel y h.5))
+      (BendMir.Choice.compared user (number x) (number y) (after src env vals rel x h.1) (after src env vals rel y h.2))
   run_target src env vals rel (local_nat q x e) h =
     let v = after src env vals rel x h.1 in
     bind_value (linked user) (quantity q) vals (target e) (encode v.0) (used (with_base src) env q (source e) h.0) (copyable v.0) (value (linked user) v.0) v.2
@@ -477,7 +476,7 @@ small (inspect_word _ x z s) = by (number x) (output z) (output s) (small z) (sm
     by : (n a b : ℕ) → a < modulus → b < modulus → BendMir.LimbCase.pick n a b < modulus
     by zero a b p _ = p
     by (suc _) a b _ q = q
-small (rank _ l e g x y) = by (BendMir.Bend.same (comparison (number x) (number y)) "LT") (BendMir.Bend.same (comparison (number x) (number y)) "EQ")
+small (rank _ _ l e g x y) = by (BendMir.Bend.same (comparison (number x) (number y)) "LT") (BendMir.Bend.same (comparison (number x) (number y)) "EQ")
   where
     by : (a b : std.Bool.Bool) → cond a (BendMir.Choice.value l) (cond b (BendMir.Choice.value e) (BendMir.Choice.value g)) < modulus
     by true _ = BendMir.Operators.small_wrapped _

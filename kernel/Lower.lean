@@ -49,8 +49,25 @@ def valueWord (x : Term) : Option Nat := do
 def word (bk : Book) (k : String) : Option Nat := do
   valueWord (← bk.get k).v
 
-def arm (bk : Book) (k : String) : Option String := do
-  return "(record { key = " ++ reprStr k ++ "; value = " ++ toString (← word bk k) ++ "; })"
+def predicates : Term → Option (List String)
+  | App Q1 (App Q1 (Ref "Nat.cmp") (Var 1)) (Var 0) => some []
+  | App Q1 (Ref k) t => return k :: (← predicates t)
+  | _ => none
+
+def decision (bk : Book) (k op : String) : Option (String × String) := do
+  let (test,ks,body) ← if op == "Nat.cmp" then pure ("BendMir.Choice.direct",[],"tt") else do
+    let Lam Q1 (Lam Q1 t) := (← bk.get op).v | none
+    let ks ← predicates t
+    let names := ks.foldr (fun s rest => s!"{reprStr s} ∷ {rest}") "[]"
+    pure (s!"(BendMir.Choice.predicate {reprStr op} ({names}))",ks,"refl")
+  let chain := k :: ks
+  let pick := fun tag => do
+    let t := chain.foldr (fun f x => App Q1 (Ref f) x) (Tup Q1 (Lab tag) (Lab "()"))
+    let (v,n) := Term.val bk true 100000 Q2 t
+    guard (n != 0)
+    valueWord v
+  let strict := chain.foldr (fun _ rest => s!"(refl,{rest})") "tt"
+  return (s!"{test} {← pick "LT"} {← pick "EQ"} {← pick "GT"}", s!"({body},{strict},refl,refl,refl)")
 
 structure Arithmetic where
   expr : String
@@ -78,13 +95,11 @@ def arithmetic (bk : Book) (env : List String) (out : Bool) (fuel : Nat) (t : Te
   | true, App Q1 (Ref "U32.from__nat") x =>
     let a ← arithmetic bk env false n x
     return {a with expr := s!"(narrow {a.expr})"}
-  | true, App Q1 (Ref k) (App Q1 (App Q1 (Ref "Nat.cmp") x) y) =>
-    let d ← bk.get k
-    let Prj (Mat "LT" (Mat "()" (Ref l) Efq) (Mat "EQ" (Mat "()" (Ref e) Efq) (Mat "GT" (Mat "()" (Ref g) Efq) Efq))) := d.v | none
-    let a ← arithmetic bk env false n x
-    let b ← arithmetic bk env false (min a.left n) y
-    return ⟨s!"(BendMir.LimbProgram.rank {reprStr k} {← arm bk l} {← arm bk e} {← arm bk g} {a.expr} {b.expr})",
-      s!"(refl,refl,refl,refl,{a.valid},{b.valid})", b.left⟩
+  | true, App Q1 (Ref k) (App Q1 (App Q1 (Ref op) x) y) =>
+    if let some (test,h) := decision bk k op then
+      let a ← arithmetic bk env false n x
+      let b ← arithmetic bk env false (min a.left n) y
+      return ⟨s!"(BendMir.LimbProgram.rank {reprStr k} {test} {a.expr} {b.expr})", s!"({h},{a.valid},{b.valid})", b.left⟩
   | true, App Q1 (App Q1 (Ref k) v) x =>
     if k == "U32.shln" || k == "U32.shrn" then
       let m := numberOf v
