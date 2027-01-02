@@ -31,6 +31,18 @@ from std.List use List, [], ◌∷◌, ◌++◌
 from std.Option use Option, some, none
 from std.Path use ◌≡◌, refl, subst, sym, ap, ◌∙◌
 
+abbrev pub slice : ℕ → ℕ
+slice zero = 64
+slice (suc n) = suc n
+
+abbrev pub enqueue : ℕ → Term → List Term → List Term
+enqueue zero t q = q ++ [ t ]
+enqueue (suc _) t q = t ∷ q
+
+pub data Event : Type 0 where
+  opened : Term → ℕ → Event
+  forked returned_task : Event
+
 mod _ (user full : Book) where
   abbrev Registered : Term → Type 0
   Registered a = (arms : Term) × Match full a arms
@@ -79,31 +91,23 @@ mod _ (user full : Book) where
   rotated [] = refl
   rotated (t ∷ b) = snoc (flip b) t ∙ ap (λ ys. ys ++ [ selected user (worker t) ]) (rotated b)
 
-  abbrev pub slice : ℕ → ℕ
-  slice zero = 64
-  slice (suc n) = suc n
-
-  abbrev pub enqueue : ℕ → Term → List Term → List Term
-  enqueue zero t q = q ++ [ t ]
-  enqueue (suc _) t q = t ∷ q
-
-  pub data FIFO : ℕ → ℕ → List Term → Type 0 where
-    launch : FIFO 0 64 [ main ]
-    complete : (count n : ℕ) (t : Term) (q : List Term) (r : Return) → FIFO count (suc n) (t ∷ q) →
-      Evaluates (book user) (action user (worker t)) (returned r) → FIFO count 64 q
-    spawn : (count n : ℕ) (t : Term) (q : List Term) (c p : Term) → FIFO count (suc n) (t ∷ q) →
+  pub data FIFO : List Event → ℕ → ℕ → List Term → Type 0 where
+    launch : FIFO [] 0 64 [ main ]
+    complete : (count n : ℕ) (t : Term) (q : List Term) (r : Return) → {es : List Event} → FIFO es count (suc n) (t ∷ q) →
+      Evaluates (book user) (action user (worker t)) (returned r) → FIFO (returned_task ∷ es) count 64 q
+    spawn : (count n : ℕ) (t : Term) (q : List Term) (c p : Term) → {es : List Event} → FIFO es count (suc n) (t ∷ q) →
       Evaluates (book user) (action user (worker t)) (fork c p) → is_value (book user) c ≡ true → is_value (book user) p ≡ true →
-      FIFO count (slice n) (enqueue n (box (task p)) (q ++ [ task c ]))
-    allocate : (count n : ℕ) (t : Term) (q : List Term) (a cb : Term) (cap : ℕ) → FIFO count (suc n) (t ∷ q) →
+      FIFO (forked ∷ es) count (slice n) (enqueue n (box (task p)) (q ++ [ task c ]))
+    allocate : (count n : ℕ) (t : Term) (q : List Term) (a cb : Term) (cap : ℕ) → {es : List Event} → FIFO es count (suc n) (t ∷ q) →
       Evaluates (book user) (action user (worker t)) (execute (app once (app erased (ref "io.allocate") a) (u32_term cap)) cb) →
-      cap < modulus → is_value (book user) cb ≡ true → FIFO (suc count) (slice n) (enqueue n (assignment (answer cb) count) q)
+      cap < modulus → is_value (book user) cb ≡ true → FIFO (opened a cap ∷ es) (suc count) (slice n) (enqueue n (assignment (answer cb) count) q)
 
   pub count_next : (xs : List (Cell user)) (x : Cell user) → length (rows user (xs ++ [ x ])) ≡ suc (length (rows user xs))
   count_next [] x = refl
   count_next (y ∷ ys) x = ap suc (count_next ys x)
 
   abbrev Order : List (Cell user) → ℕ → List Term → List Term → Type 0
-  Order xs n f b = FIFO (length (rows user xs)) (suc n) (f ++ flip b)
+  Order xs n f b = (es : List Event) × FIFO es (length (rows user xs)) (suc n) (f ++ flip b)
 
   abbrev Next : List (Cell user) → List Term → List Term → ℕ → Term → Type 0
   Next xs f b n k = At user (ref "io.start") xs (ready f) (ready b) n k
@@ -113,7 +117,7 @@ mod _ (user full : Book) where
     (n : ℕ) × (k t : Term) × (f b : List Term) × Next xs (t ∷ f) b n k × Order xs n (t ∷ f) b
 
   abbrev pub initial : get (book user) "io.start" ≡ some start → State
-  initial e = ([],[],BendMir.TokenHistory.start,refl,63,eta (ref "io.emit"),main,[],[],begin user e,launch)
+  initial e = ([],[],BendMir.TokenHistory.start,refl,63,eta (ref "io.emit"),main,[],[],begin user e,([],launch))
 
   mod _ (xs : List (Cell user)) (ks : List Kind) (tags : Tagged full ks) (eq : ks ≡ layout user xs) (k : Term) where
     abbrev select : (n : ℕ) (f b : List Term) → Next xs f b n k → Order xs n f b → Option State
@@ -126,7 +130,7 @@ mod _ (user full : Book) where
 
     abbrev continue_ : (n : ℕ) (t : Term) (f b : List Term) → At user (ref "io.start") xs
       (BendMir.Ownership.front user n (ready f) t) (BendMir.Ownership.back user n (ready b) t) (BendMir.Allocation.quantum n) k →
-      FIFO (length (rows user xs)) (slice n) (enqueue n t (f ++ flip b)) → Option State
+      (es : List Event) × FIFO es (length (rows user xs)) (slice n) (enqueue n t (f ++ flip b)) → Option State
     continue_ zero t f b h r = choose_task 63 f (t ∷ b) h (rw (← std.List.append_assoc f (flip b) [ t ]) r)
     continue_ (suc n) t f b h r = select n (t ∷ f) b h r
 
@@ -139,7 +143,7 @@ mod _ (user full : Book) where
     let row = new user (accepts m.0) cap small in
     continue_ (xs ++ [ row ]) (ks ++ [ channel cap m.0 ]) (create ks a arms cap m tags)
       (ap (λ ys. ys ++ [ channel cap m.0 ]) eq ∙ sym (append user xs row)) (resume k) n (assignment (answer cb) (length (rows user xs))) f b r.0
-      (rw (count_next xs row) (allocate _ n t _ a cb cap order e small p.2.4))
+      (opened a cap ∷ order.0,rw (count_next xs row) (allocate _ n t _ a cb cap order.1 e small p.2.4))
 
   abbrev Control : Term → Type 0
   Control x = (r : Return) × (x ≡ returned r)
@@ -162,10 +166,10 @@ mod _ (user full : Book) where
     take (BendMir.Focus.reduce (book user) fuel (action user w)) λ v. elim (finished v.0) [
       | some r ↦ choose_task xs ks tags eq (resume k) 63 f b
           (BendMir.Prefix.finish user src xs (ready f) (ready b) n w k h r.0 (subst run r.1 v.1))
-          (complete _ n t _ r.0 order (subst run r.1 v.1))
+          (returned_task ∷ order.0,complete _ n t _ r.0 order.1 (subst run r.1 v.1))
       | none ↦ take (split v.0) λ p. continue_ xs ks tags eq (resume k) n (box (task p.1)) f (task p.0 ∷ b)
           (BendMir.Prefix.spawn user src xs (ready f) (ready b) n w k h p.0 p.1 p.3 p.4 (subst run p.2 v.1))
-          (rw (← std.List.append_assoc f (flip b) [ task p.0 ]) (spawn _ n t _ p.0 p.1 order (subst run p.2 v.1) p.3 p.4))
+          (forked ∷ order.0,rw (← std.List.append_assoc f (flip b) [ task p.0 ]) (spawn _ n t _ p.0 p.1 order.1 (subst run p.2 v.1) p.3 p.4))
     ]
 
   mod _ (original types : Book) where
@@ -227,6 +231,10 @@ mod _ (user full original types : Book) where
       (p : First user full original types) × (row p ≡ n)
     certify none n bad = absurd (std.Option.none-ne-some _ bad)
     certify (some p) n hit = (p,std.Option.some-injective _ _ hit)
+
+    pub certified : (p : First user full original types) (n : ℕ) (h : index (some p) ≡ some n) → (certify (some p) n h).0 ≡ p
+    unfolding certify
+    certified p n h = refl
 
     pub authorize : (rt : BendMir.Source.Runtime (book user)) (eq : rt.full ≡ full) →
       BendMir.MailMove.Coverage user original types rt → (p : First user full original types) → (input : RattleLinuxInputs.Inputs.Inputs) →

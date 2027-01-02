@@ -22,7 +22,7 @@ abbrev ternary : {A B C : Type 0} (f : A → B → C → Term) {x y : A} {a b : 
 ternary f (some p) (some q) (some r) = some (λ i. f (p i) (q i) (r i))
 ternary _ _ _ _ = none
 
-abbrev number : (m n : ℕ) → Option (m ≡ n)
+abbrev pub number : (m n : ℕ) → Option (m ≡ n)
 number zero zero = some refl
 number (suc m) (suc n) = unary suc (number m n)
 number _ _ = none

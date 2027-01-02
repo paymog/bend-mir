@@ -94,9 +94,9 @@ ANTT
     cp /work/tools/Mail.antt src/
     echo 'pub mod Mail' >> src/Lib.antt
     found=$("$ANTT" nf --whole "${limits[@]}" src/Mail.antt found)
-    found=${found#std.Option.}
-    if [[ $found =~ ^some\ ([0-9]+)$ ]]; then
-        printf '\nabbrev pub first_row : ℕ\nfirst_row = %s\n' "${BASH_REMATCH[1]}" >> src/Certificate.antt
+    found=${found#Build.Mail.}
+    if [[ $found =~ ^(source|token)\ ([0-9]+)$ ]]; then
+        printf '\nabbrev pub first_row : ℕ\nfirst_row = %s\n' "${BASH_REMATCH[2]}" >> src/Certificate.antt
         cat >> src/Certificate.antt <<'ANTT'
 
 pub library_eq : typed.full ≡ with_base (user ++ extra)
@@ -118,6 +118,19 @@ first_operation input run = let full = with_base (user ++ extra) in
   let out = BendMir.FirstMail.authorize user full input_book input_types typed library_eq authorized_mail first_site.0 input run in
   (out,subst (λ i. out.1 ≡ i) first_site.1 (BendMir.FirstMail.selected_row user full input_book input_types typed library_eq first_site.0 out))
 ANTT
+        if [[ $found == source\ * ]]; then
+          cat >> src/Certificate.antt <<'ANTT'
+
+pub original_site : BendMir.OriginalMail.Evidence user (with_base (user ++ extra)) input_book input_types first_site.0
+unfolding first_site
+original_site = BendMir.OriginalMail.source_site user (with_base (user ++ extra)) input_book input_types
+  (closed input_book refl) source_closed 2000 Build.Mail.prefix first_row refl refl
+
+pub source_handle : (r : FirstOperation) → BendMir.Parallel.Pars input_book original_site.1
+    (BendMir.OriginalMail.slot user (with_base (user ++ extra)) input_book input_types first_site.0 r.0.1)
+source_handle r = BendMir.OriginalMail.linked user (with_base (user ++ extra)) input_book input_types typed library_eq first_site.0 original_site r.0
+ANTT
+        fi
         if grep -q '^abbrev pub proven_runs :' src/Whole.antt; then
           cat >> src/Certificate.antt <<'ANTT'
 
@@ -125,7 +138,7 @@ pub first_selected : (input : Inputs) → are_possible input ≡ true → FirstO
 first_selected input possible = first_operation input (BendMir.Replay.finite (Build.Whole.proven_runs input possible))
 ANTT
         fi
-    elif [[ $found != none ]]; then
+    elif [[ $found != absent ]]; then
       echo "unexpected first mailbox verdict: $found" >&2
       exit 1
     fi

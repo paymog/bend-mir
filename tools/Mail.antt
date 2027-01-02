@@ -9,5 +9,14 @@ abbrev pub prefix : std.Option.Option (First user (with_base (user ++ extra)) in
 prefix = let full = with_base (user ++ extra) in
   from_entry user full input_book input_types (closed full refl) (closed input_book refl) (closed book refl) 2000
 
-abbrev pub found : std.Option.Option Prim.Native.Nat.ℕ
-found = BendMir.FirstMail.index user (with_base (user ++ extra)) input_book input_types prefix
+pub data Verdict : Type 0 where
+  absent : Verdict
+  token source : Prim.Native.Nat.ℕ → Verdict
+
+abbrev pub found : Verdict
+found = let full = with_base (user ++ extra) in
+  elim (BendMir.FirstMail.index user full input_book input_types prefix) [
+    | std.Option.none ↦ absent
+    | std.Option.some i ↦ std.Bool.cond (BendMir.OriginalMail.traced user full input_book input_types
+        (closed input_book refl) (closed book refl) 2000 prefix) (source i) (token i)
+  ]
