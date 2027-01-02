@@ -40,11 +40,13 @@ def reduction (bk : Book) (t : Term) : Option (String × Term × String) := do
     return (s!"(BendMir.LimbProgram.binding {quantity q} {r} {emit y} {emit f})", Let q y f, s!"(refl,{h},refl)")
   | _ => none
 
-def word (bk : Book) (k : String) : Option Nat := do
-  let d ← bk.get k
-  let n := numberOf d.v
-  guard (d.v == u32Term n)
+def valueWord (x : Term) : Option Nat := do
+  let n := numberOf x
+  guard (x == u32Term n)
   return n
+
+def word (bk : Book) (k : String) : Option Nat := do
+  valueWord (← bk.get k).v
 
 def arm (bk : Book) (k : String) : Option String := do
   return "(record { key = " ++ reprStr k ++ "; value = " ++ toString (← word bk k) ++ "; })"
@@ -187,11 +189,15 @@ pub transfer : (n : ℕ) → Evaluates book (ref \"io.start\") (exit_term n)
 transfer = preserve book (closed book refl) expression original_exit" ++ establish "BendMir.Semantics.finish (output expression)"
     "BendMir.Semantics.end _ (output expression) omega (transfer (output expression) original_exit)"
 
-def letters (bk : Book) : Term → Option (List (String × Nat))
+def textValues {α : Type} (read : Term → Option α) : Term → Option (List α)
   | Tup Q1 (Lab "SNil") (Lab "()") => some []
-  | Tup Q1 (Lab "SCon") (Tup Q1 (Tup Q1 (Lab "Chr") (Tup Q1 (Ref k) (Lab "()"))) (Tup Q1 xs (Lab "()"))) => do
-    return (k,← word bk k) :: (← letters bk xs)
+  | Tup Q1 (Lab "SCon") (Tup Q1 (Tup Q1 (Lab "Chr") (Tup Q1 x (Lab "()"))) (Tup Q1 xs (Lab "()"))) => do
+    return (← read x) :: (← textValues read xs)
   | _ => none
+
+def letters (bk : Book) := textValues fun x => do
+  let Ref k := x | none
+  return (k, ← word bk k)
 
 def liveWord (bk : Book) (operand : Term) : Term → Option (String × String)
   | Ref k => do
@@ -346,20 +352,31 @@ def Jobs.isolated : Jobs → Nat → Bool
   | .fork c p, slice => (c.noSleep && p.noSleep) || (slice >= 2 && p.finishes (slice - 2) && c.isolated 63)
   | _, _ => true
 
-def silentStatus (bk : Book) : Option String := do
+def channelTerminal (bk : Book) (schedule : Term) : Option String := do
   guard ((bk.get "io.allocate").isSome)
-  let (Tup Q1 (Lab "Exit") (Tup Q1 x (Lab "()")), remaining) := Term.val bk true 100000 Q2 (Ref "io.start") | none
+  let (op, remaining) := Term.val bk true 100000 Q2 schedule
   guard (remaining != 0)
-  let n := numberOf x
-  guard (n < 256 && x == u32Term n)
-  return establish s!"BendMir.Semantics.finish {n}" s!"BendMir.Spawn.silent user 4096 input {n} omega refl"
+  match op with
+  | Tup Q1 (Lab "Emit") _ =>
+    return establish "BendMir.Semantics.finish 0" "BendMir.Spawn.silent user 4096 input 0 omega refl"
+  | Tup Q1 (Lab "Exit") (Tup Q1 x (Lab "()")) =>
+    let n ← valueWord x
+    return establish s!"BendMir.Diagnostic.result input {n}" s!"BendMir.Spawn.status user 4096 input {n} refl (omega,refl)"
+  | Tup Q1 (Lab "Halt") (Tup Q1 x (Tup Q1 msg (Lab "()"))) =>
+    let n ← valueWord x
+    let xs ← textValues valueWord msg
+    let ns := xs.foldr (fun x rest => s!"{x} ∷ {rest}") "[]"
+    let (_,h) := (Jobs.die n xs).evidence false
+    return establish s!"BendMir.Diagnostic.report input {n} ({ns})" s!"BendMir.Spawn.diagnostic user 4096 input {n} ({ns}) refl {h}"
+  | _ => none
 
 def scheduled (bk : Book) : Option String := do
   let entry ← bk.get "io.start"
-  let App Q1 (Ref "io.finish") (App Q1 (App Q0 (App Q1 (Ref "io.schedule") _) (Ref "Unit")) (Ref "io.emit")) := entry.v | none
+  let App Q1 (Ref "io.finish") schedule := entry.v | none
+  let App Q1 (App Q0 (App Q1 (Ref "io.schedule") _) (Ref "Unit")) (Ref "io.emit") := schedule | none
   let d ← bk.get "main"
   if let some proof := blockedReceive bk d.v then return proof
-  let some (tree,_) := jobs bk 2000 d.v .done | silentStatus bk
+  let some (tree,_) := jobs bk 2000 d.v .done | channelTerminal bk schedule
   guard (tree.isolated 63)
   let (shape,h) := tree.evidence false
   return establish s!"BendMir.Drain.model input {shape}" s!"BendMir.Spawn.certify user 2000 {shape} input refl {h} refl"

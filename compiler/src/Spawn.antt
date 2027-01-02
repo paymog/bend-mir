@@ -1,5 +1,5 @@
 from Prim.Native.Nat use ℕ, ◌<◌
-from BendMir.Bend use Book, Evaluates, app, done, lam, Term, get, is_value, lab, once, ref, rfl, tup
+from BendMir.Bend use calls, step, Book, Evaluates, app, done, lam, Term, get, is_value, lab, once, ref, rfl, tup
 from BendMir.Drain use Job, Tree, leaf, branch, nap, sleeping, send, eligible, cost, exits, fails, exits_now, fails_now, returns, splits, main, scheduled, start, model
 from BendMir.Registers use modulus
 from BendMir.Diagnostic use halt
@@ -13,7 +13,7 @@ from BendMir.Print use eta, execute, callback, output
 from BendMir.SendJob use fallback, write, reported, denied, last, tell
 from BendMir.WriteTrace use token
 from BendMir.WriteReply use finish
-from BendMir.Calls use and_then
+from BendMir.Calls use and_then, called, another, no_more
 from BendMir.Semantics use Implements
 from BendMir.Utf8 use book
 from BendMir.Words use unit
@@ -110,3 +110,20 @@ mod _ (user : Book) (fuel : ℕ) where
       → Implements input (book user) (ref "io.start") (BendMir.Semantics.finish n)
   silent input n h p = BendMir.Semantics.end _ n (omega only h)
     (settled (book user) (find (book user) (λ _ _. none) fuel (ref "io.start")) (exit_term n) [] p tt).0
+
+  abbrev schedule : Term
+  schedule = execute (app once (ref "io.schedule") main) (ref "io.emit")
+
+  pub diagnostic : (input : Inputs) (n : ℕ) (xs : List ℕ) → get (book user) "io.start" ≡ some start
+      → Checks (fails n xs) schedule → Implements input (book user) (ref "io.start") (BendMir.Diagnostic.report input n xs)
+  diagnostic input n xs entry p = let bk = book user in
+    BendMir.Semantics.prepend input bk (step _ _ _ (calls "io.start" [] start start entry refl refl) (done _))
+      (BendMir.Diagnostic.complete user input n xs p.0 p.1 (settled bk (find bk (λ _ _. none) fuel schedule) _ [] p.2 tt).0)
+
+  pub status : (input : Inputs) (n : ℕ) → get (book user) "io.start" ≡ some start
+      → Checks (exits n) schedule → Implements input (book user) (ref "io.start") (BendMir.Diagnostic.result input n)
+  status input n entry p = let bk = book user in
+    BendMir.Semantics.prepend input bk (step _ _ _ (calls "io.start" [] start start entry refl refl)
+      (called bk "io.finish" _ refl (another once _ (exit_term n) _ _ refl refl
+        (settled bk (find bk (λ _ _. none) fuel schedule) _ [] p.1 tt).0 no_more) refl refl (done _)))
+      (BendMir.Diagnostic.validate user input n p.0)

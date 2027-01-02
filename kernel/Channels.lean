@@ -176,6 +176,17 @@ def Site.valid (s : Site) (bk : Book) (ts : Types) : Bool :=
 
 def usesOf (out : Book) := out.defs.flatMap fun d => sites d.v []
 
+def layout (out : Book) (ts : Types) : Bool := Id.run do
+  let some union := out.get "DriverPayload" | return false
+  let some arms := out.get "DriverPayload.arms" | return false
+  let labels := Enu ((List.range ts.length).map tag)
+  return !union.o && !arms.o && union.T == T1 &&
+    union.v == Sig Q1 labels (call "DriverPayload.arms" (Var 0)) &&
+    arms.T == All Q1 labels T1 && ts.zipIdx.all fun (a,i) =>
+      match Evaluation.walk arms.v [] [(Q1,Lab (tag i))] with
+      | .reaches field => field == Sig Q1 a unitTy
+      | _ => false
+
 def agrees (bk out : Book) (ts : Types) : Bool :=
   let ss := usesOf out
   let payloads := (ss.map Site.payload).eraseDups
@@ -289,22 +300,23 @@ def specialize (bk user : Book) : Except String Book := do
   let (defs,seen,ns) := transform bk user ks ts
   unless seen == ts do throw "inconsistent channel payload types"
   let out := Book.of defs
+  unless layout out ts do throw "invalid channel payload union"
   unless agrees bk out ts do throw "inconsistent channel operation adapters"
   unless restored bk out ts ns do throw "channel specialization changed a source definition"
   out.check
   return out
 
 theorem specializationChecked (bk user out : Book) (ok : specialize bk user = .ok out) :
-    out = bk ∨ ∃ ts ns, agrees bk out ts = true ∧ restored bk out ts ns = true := by
+    out = bk ∨ ∃ ts ns, layout out ts = true ∧ agrees bk out ts = true ∧ restored bk out ts ns = true := by
   unfold specialize at ok
   simp only [bind, Except.bind, pure, Except.pure] at ok
   split at ok
   · exact .inl (Except.ok.inj ok).symm
   split at ok
   · exact .inl (Except.ok.inj ok).symm
-  iterate 4 split at ok <;> try contradiction
+  iterate 5 split at ok <;> try contradiction
   cases ok
-  exact .inr ⟨_, _, by assumption, by assumption⟩
+  exact .inr ⟨_, _, by assumption, by assumption, by assumption⟩
 
 open Evaluation
 
@@ -349,6 +361,54 @@ theorem checkedSite (bk out : Book) (ts : Types) (ok : agrees bk out ts = true)
   simp only [Site.valid, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at good
   refine ⟨ren_closed good.1.1, good.1.2, s.args.drop (s.expected bk ts).length, ?_⟩
   simpa only [good.2] using List.take_append_drop (s.expected bk ts).length s.args
+
+theorem payloadType (bk out : Book) (ts : Types) (ok : agrees bk out ts = true)
+    (typed : bk.WellTyped) (s : Site) (mem : s ∈ usesOf out) :
+    ∃ a, ts[s.code bk ts]? = some a ∧ Conv bk a s.payload := by
+  have lt := (checkedSite bk out ts ok s mem).2.1
+  let p := fun t => t == s.payload || sameType bk t s.payload
+  change ts.findIdx p < ts.length at lt
+  refine ⟨ts[ts.findIdx p],List.getElem?_eq_getElem lt,?_⟩
+  have h := List.findIdx_getElem (w := lt)
+  simp only [p, Bool.or_eq_true, beq_iff_eq] at h
+  rcases h with eq|cv
+  · rw [eq]; exact crefl
+  · exact conv_sound (fun k d g => ⟨d.o,g,(typed k d g).2.2⟩) cv
+
+theorem sharedTag (bk out : Book) (ts : Types) (ok : agrees bk out ts = true)
+    (typed : bk.WellTyped) (s r : Site) (sent : s ∈ usesOf out) (received : r ∈ usesOf out)
+    (same : s.code bk ts = r.code bk ts) : Conv bk s.payload r.payload := by
+  obtain ⟨a,h,⟨u,p,q⟩⟩ := payloadType bk out ts ok typed s sent
+  obtain ⟨b,g,cv⟩ := payloadType bk out ts ok typed r received
+  rw [same, g] at h
+  cases h
+  exact conv_trans ⟨u,q,p⟩ cv
+
+theorem checkedField (bk out : Book) (ts : Types) (ok : agrees bk out ts = true)
+    (valid : layout out ts = true) (typed : bk.WellTyped) (live : out.Closed)
+    (s : Site) (mem : s ∈ usesOf out) :
+    let labels := Enu ((List.range ts.length).map tag)
+    Pars out (Ref "DriverPayload") (Sig Q1 labels (call "DriverPayload.arms" (Var 0))) ∧
+    ∃ a, Conv bk a s.payload ∧ Pars out (call "DriverPayload.arms" (Lab (tag (s.code bk ts)))) (Sig Q1 a unitTy) := by
+  obtain ⟨a,atIndex,cv⟩ := payloadType bk out ts ok typed s mem
+  cases u : out.get "DriverPayload" with
+  | none => simp [layout, u] at valid
+  | some d =>
+    cases g : out.get "DriverPayload.arms" with
+    | none => simp [layout, u, g] at valid
+    | some e =>
+      simp only [layout, u, g, Id.run, pure, Pure.pure, Bool.and_eq_true, beq_iff_eq] at valid
+      have field := List.all_eq_true.mp valid.2 (a,s.code bk ts) (List.mem_zipIdx_iff_getElem?.mpr atIndex)
+      have w : Walk out e.v [] [(Q1, Lab (tag (s.code bk ts)))] (some (Sig Q1 a unitTy)) := by
+        apply walk_sound
+        cases h : walk e.v [] [(Q1, Lab (tag (s.code bk ts)))] <;> simp [h] at field
+        rw [field]; rfl
+      obtain ⟨v,p,eq|⟨eq,_⟩⟩ := walk_pars' w <;> cases eq
+      rw [env_nil, sub_var] at p
+      have body := valid.1.1.2
+      refine ⟨?_,a,cv,.step (.app (.delta g (live _ _ g)) par_refl) p⟩
+      rw [← body]
+      exact .step (.delta u (live _ _ u)) .refl
 
 theorem checkedTransfer (bk out : Book) (ts : Types) (ok : agrees bk out ts = true)
     (s r : Site) (sent : s ∈ usesOf out) (received : r ∈ usesOf out)
