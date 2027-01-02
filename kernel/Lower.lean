@@ -24,6 +24,15 @@ def unfoldCall (bk : Book) (t : Term) : Option (String × Term) := do
     return (s!"(BendMir.LimbProgram.local_value {quantity q} {emit x} {emit f})", inst f x)
   | _ => none
 
+def word (bk : Book) (k : String) : Option Nat := do
+  let d ← bk.get k
+  let n := numberOf d.v
+  guard (d.v == u32Term n)
+  return n
+
+def arm (bk : Book) (k : String) : Option String := do
+  return "(record { key = " ++ reprStr k ++ "; value = " ++ toString (← word bk k) ++ "; })"
+
 structure Arithmetic where
   expr : String
   valid : String
@@ -36,6 +45,13 @@ def arithmetic (bk : Book) (out : Bool) (fuel : Nat) (t : Term) : Option Arithme
   | true, App Q1 (Ref "U32.from__nat") x =>
     let a ← arithmetic bk false n x
     return {a with expr := s!"(narrow {a.expr})"}
+  | true, App Q1 (Ref k) (App Q1 (App Q1 (Ref "Nat.cmp") x) y) =>
+    let d ← bk.get k
+    let Prj (Mat "LT" (Mat "()" (Ref l) Efq) (Mat "EQ" (Mat "()" (Ref e) Efq) (Mat "GT" (Mat "()" (Ref g) Efq) Efq))) := d.v | none
+    let a ← arithmetic bk false n x
+    let b ← arithmetic bk false (min a.left n) y
+    return ⟨s!"(BendMir.LimbProgram.rank {reprStr k} {← arm bk l} {← arm bk e} {← arm bk g} {a.expr} {b.expr})",
+      s!"(refl,refl,refl,refl,{a.valid},{b.valid})", b.left⟩
   | true, App Q1 (App Q1 (Ref k) v) x =>
     if k == "U32.shln" || k == "U32.shrn" then
       let m := numberOf v
@@ -109,12 +125,6 @@ pub transfer : (n : ℕ) → Evaluates book (ref \"io.start\") (exit_term n)
     → Evaluates (with_base compiled_user) (ref \"io.start\") (exit_term n)
 transfer = preserve book (closed book refl) expression original_exit" ++ establish "BendMir.Semantics.finish (output expression)"
     "BendMir.Semantics.end _ (output expression) omega (transfer (output expression) original_exit)"
-
-def word (bk : Book) (k : String) : Option Nat := do
-  let d ← bk.get k
-  let n := numberOf d.v
-  guard (d.v == u32Term n)
-  return n
 
 def letters (bk : Book) : Term → Option (List (String × Nat))
   | Tup Q1 (Lab "SNil") (Lab "()") => some []

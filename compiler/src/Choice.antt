@@ -1,0 +1,76 @@
+from Prim.Native.Nat use ℕ, ◌%◌
+from Prim.Native.String use String
+from BendMir.Bend use Book, Evaluates, Term, app, done, efq, get, mat, once, prj, ref, same
+from BendMir.Calls use another, called, no_more
+from BendMir.Effects use with_base
+from BendMir.Extension use extended
+from BendMir.LimbCorrect use linked, Gives
+from BendMir.LimbBook use limbs
+from BendMir.LimbOrder use compare
+from BendMir.Naturals use order_term, cmp_gives
+from BendMir.Numbers use u32_term
+from BendMir.Operators use comparison
+from BendMir.RadixBorrow use cmp_exact, compare_cases
+from BendMir.Registers use modulus
+from BendMir.Words use width
+from BendMir.Results use order_is
+from BendMir.Utf8 use literal, core
+from std.Bool use cond
+from std.List use [], ◌++◌
+from std.Option use some
+from std.Path use refl, subst, ◌≡◌
+
+pub record Arm : Type 0 where
+  pub key : String
+  pub value : ℕ
+
+abbrev pub value : Arm → ℕ
+value a = a.value % modulus
+
+abbrev pub cases : Arm → Arm → Arm → Term
+cases l e g = prj (mat "LT" (mat "()" (ref l.key) efq) (mat "EQ" (mat "()" (ref e.key) efq) (mat "GT" (mat "()" (ref g.key) efq) efq)))
+
+abbrev pub selected : Arm → Arm → Arm → String → ℕ
+selected l e g s = cond (same s "LT") (value l) (cond (same s "EQ") (value e) (value g))
+
+abbrev pub choose : Arm → Arm → Arm → Term → Term
+choose l e g t = app once (app once (app once (app once (ref "big.choose") t) (u32_term (value l))) (u32_term (value e))) (u32_term (value g))
+
+mod _ (user : Book) where
+  abbrev pub Known : Arm → Type 0
+  Known a = get (with_base user) a.key ≡ some (u32_term (value a))
+
+  pub original : (k : String) (l e g : Arm) (a b : ℕ) (t : Term) → get (with_base user) k ≡ some (cases l e g)
+      → Known l → Known e → Known g → Evaluates (with_base user) t (order_term (comparison a b))
+      → Evaluates (with_base user) (app once (ref k) t) (u32_term (selected l e g (comparison a b)))
+  original k l e g a b t found hl he hg = let bk = with_base user in
+    compare_cases a b (λ s. Evaluates bk t (order_term s) → Evaluates bk (app once (ref k) t) (u32_term (selected l e g s)))
+      (λ _ p. called bk k _ found (another once _ (order_term "LT") _ _ refl refl p no_more) refl refl (literal user l.key (value l) hl))
+      (λ _ p. called bk k _ found (another once _ (order_term "EQ") _ _ refl refl p no_more) refl refl (literal user e.key (value e) he))
+      (λ _ p. called bk k _ found (another once _ (order_term "GT") _ _ refl refl p no_more) refl refl (literal user g.key (value g) hg))
+
+  pub target : (l e g : Arm) (a b : ℕ) (t : Term) → Evaluates (linked user) t (order_term (comparison a b))
+      → Evaluates (linked user) (choose l e g t) (u32_term (selected l e g (comparison a b)))
+  target l e g a b t = let bk = linked user in
+    compare_cases a b (λ s. Evaluates bk t (order_term s) → Evaluates bk (choose l e g t) (u32_term (selected l e g s)))
+      (λ _ p. called bk "big.choose" _ refl (another once _ (order_term "LT") _ _ refl refl p
+        (another once _ (u32_term (value l)) _ _ refl refl (done _) (another once _ (u32_term (value e)) _ _ refl refl (done _)
+          (another once _ (u32_term (value g)) _ _ refl refl (done _) no_more)))) refl refl (done _))
+      (λ _ p. called bk "big.choose" _ refl (another once _ (order_term "EQ") _ _ refl refl p
+        (another once _ (u32_term (value l)) _ _ refl refl (done _) (another once _ (u32_term (value e)) _ _ refl refl (done _)
+          (another once _ (u32_term (value g)) _ _ refl refl (done _) no_more)))) refl refl (done _))
+      (λ _ p. called bk "big.choose" _ refl (another once _ (order_term "GT") _ _ refl refl p
+        (another once _ (u32_term (value l)) _ _ refl refl (done _) (another once _ (u32_term (value e)) _ _ refl refl (done _)
+          (another once _ (u32_term (value g)) _ _ refl refl (done _) no_more)))) refl refl (done _))
+
+  pub compared : (a b : ℕ) {x y : Term} → Gives user x a → Gives user y b
+      → Evaluates (linked user) (app once (app once (ref "big.cmp") x) y) (order_term (comparison a b))
+  compared a b {x} {y} (xs,(h,u),p) (ys,(g,v),q) =
+    subst (λ s. Evaluates (linked user) (app once (app once (ref "big.cmp") x) y) (order_term s))
+      (std.Path.◌∙◌ (cmp_exact xs ys h g) (rw (u,v) refl))
+      (compare (linked user) (extended [] (limbs ++ user)) refl refl xs ys h g p q)
+
+  pub source : (a b : ℕ) {x y : Term} → Evaluates (with_base user) x (width a) → Evaluates (with_base user) y (width b)
+      → Evaluates (with_base user) (app once (app once (ref "Nat.cmp") x) y) (order_term (comparison a b))
+  source a b {x} {y} p q = subst (λ s. Evaluates (with_base user) (app once (app once (ref "Nat.cmp") x) y) (order_term s))
+    (order_is a b) (cmp_gives (with_base user) (core user) once once a b refl refl p q)

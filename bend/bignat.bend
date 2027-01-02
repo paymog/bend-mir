@@ -33,6 +33,12 @@ def to_word(x: Big) -> U32:
     case Limb{a, End{}}: a
     case Limb{a, Limb{b, _}}: (a + b * 65536 : U32)
 
+def choose(c: Cmp, less: U32, equal: U32, greater: U32) -> U32:
+  match c:
+    case LT{}: less
+    case EQ{}: equal
+    case GT{}: greater
+
 def compare_low(high: Cmp, a: U32, b: U32) -> Cmp:
   match high:
     case EQ{}: U32.cmp(a, b)
