@@ -60,10 +60,14 @@ structure Arithmetic where
 def arithmetic (bk : Book) (env : List String) (out : Bool) (fuel : Nat) (t : Term) : Option Arithmetic := do
   let n+1 := fuel | none
   match out, t with
-  | true, Let Q1 x body =>
-    if let some a := arithmetic bk env false n x then
-      let b ← arithmetic bk (a.expr :: env) true (min n a.left) body
-      return ⟨s!"(BendMir.LimbProgram.local_nat {a.expr} {b.expr})", s!"({a.valid},{b.valid})", b.left⟩
+  | _, Let q x body =>
+    if q != Q0 then
+      if let some a := arithmetic bk env false n x then
+        let name := s!"saved{env.length}"
+        let op := if out then "local_nat" else "local_value_nat"
+        let b ← arithmetic bk (name :: env) out (min n a.left) body
+        return ⟨s!"(let {name} = {a.expr} in BendMir.LimbProgram.{op} {quantity q} {name} {b.expr})",
+          s!"(refl,{a.valid},{b.valid})", b.left⟩
   | false, Var i =>
     let x ← env[i]?
     return ⟨s!"(BendMir.LimbProgram.slot {i} {x})", "refl", n⟩
@@ -186,7 +190,7 @@ original_exit = entry user expression {a.valid} refl refl
 
 pub transfer : (n : ℕ) → Evaluates book (ref \"io.start\") (exit_term n)
     → Evaluates (with_base compiled_user) (ref \"io.start\") (exit_term n)
-transfer = preserve book (closed book refl) expression original_exit" ++ establish "BendMir.Semantics.finish (output expression)"
+transfer = preserve user book (closed book refl) expression {a.valid} original_exit" ++ establish "BendMir.Semantics.finish (output expression)"
     "BendMir.Semantics.end _ (output expression) omega (transfer (output expression) original_exit)"
 
 def textValues {α : Type} (read : Term → Option α) : Term → Option (List α)

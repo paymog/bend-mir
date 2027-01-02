@@ -81,10 +81,10 @@ mod _ (user : Book) (e : Output) (h : Checked user e) (small : output e < modulu
       (BendMir.Diagnostic.validate user input (output e) small)
 
   pub translated : (input : Inputs) → Implements input (book (compiled e)) (ref "io.start") (result input (output e))
-  translated input = prepend input (book (compiled e)) (validate (compiled e) (target e) (output e) d refl refl (target_result (program e) e))
+  translated input = prepend input (book (compiled e)) (validate (compiled e) (target e) (output e) d refl refl (target_result (program e) user e h))
       (BendMir.Diagnostic.validate (compiled e) input (output e) small)
 
   pub preserve : ClosedBook (book user) → (n : ℕ) → Evaluates (book user) (ref "io.start") (exit_term n)
       → Evaluates (book (compiled e)) (ref "io.start") (exit_term n)
   preserve ok = transfer user e ok small (validate user (source e) (output e) c first second (source_result user e h))
-      (validate (compiled e) (target e) (output e) d refl refl (target_result (program e) e))
+      (validate (compiled e) (target e) (output e) d refl refl (target_result (program e) user e h))
