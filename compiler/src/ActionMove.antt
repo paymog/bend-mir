@@ -43,7 +43,7 @@ mod _ (user : Book) (rt : Runtime (book user)) (input : Inputs) (source : Term) 
     exited : (code : ℕ) → code < modulus → Implements input (book user) source (result input code) → Outcome (exit_term code)
     failed : (code : ℕ) (text : List ℕ) → code < modulus → Words text → Implements input (book user) source (report input code text) → Outcome (BendMir.Diagnostic.halt code text)
     submitted : {x : Term} → Result user rt input source xs front0 back0 n w k x → Outcome x
-    posted : (x : Term) → BendMir.ActionMail.View (book user) rt x → Outcome (one "io.mail" x)
+    posted : (x : Term) → BendMir.ActionMail.View (book user) rt x → BendMir.MailMove.Result user source f b n w k xs x → Outcome (one "io.mail" x)
 
   mod _ (h : At user source xs (selected user w ∷ f) b n k) (hist : BendMir.ProcessHistory.History user input source) where
     dispatch : {x : Term} → View (book user) rt x → Evaluates (book user) (action user w) x → Outcome x
@@ -55,7 +55,7 @@ mod _ (user : Book) (rt : Runtime (book user)) (input : Inputs) (source : Term) 
       subst (λ z. Outcome (tup once (lab "Halt") (tup once (BendMir.Numbers.u32_term code) (tup once z BendMir.Words.unit)))) (std.Path.sym t.2)
         (failed code t.0 small t.1 (fail user input source f b n w k xs h code t.0 small t.1 (rw (← t.2) e)))
     dispatch (linux x v) e = submitted (BendMir.ActionRoute.classify user rt input source xs front0 back0 n w k h hist (packet (book user) rt v) e)
-    dispatch (mail x v) e = posted x (BendMir.ActionMail.classify (book user) rt v)
+    dispatch (mail x v) e = let m = BendMir.ActionMail.classify (book user) rt v in posted x m (BendMir.MailMove.move user source f b n w k xs h rt m e)
 
     pub turn : {x : Term} → Evaluates (book user) (action user w) x → is_value (book user) x ≡ true → Outcome x
     turn e v = dispatch (classify (book user) rt (BendMir.Worker.active user rt source xs f b n w k h (BendMir.ProcessHistory.typed user input rt hist)) e v) e

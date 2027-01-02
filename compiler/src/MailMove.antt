@@ -1,0 +1,138 @@
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌, zero, suc
+from BendMir.ActionMail use View, deliver, receive, shut, timed, allocate, empty, full
+from BendMir.Allocation use assignment, quantum
+from BendMir.Bend use Book, Term, Evaluates, is_value
+from BendMir.Expiry use nothing, one
+from BendMir.Mailboxes use Cell, rows, new, Preserved
+from BendMir.Numbers use u32_term
+from BendMir.Origins use Kind, lookup, layout, replace, allocations, stable, Refers
+from BendMir.Tags use accepts as tagged
+from BendMir.Ownership use front, back
+from BendMir.Prefix use At, resume, mail
+from BendMir.Registers use modulus
+from BendMir.RequestTurn use Selected, selected, active_task, live, action, observed
+from BendMir.Select use message
+from BendMir.Source use Runtime
+from BendMir.TimerScan use Task, two
+from BendMir.UpdateRow use three
+from BendMir.Utf8 use book
+from BendMir.Words use width
+from native.List use length
+from std.Bool use Bool, true, false, cond, false≢true
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ (user : Book) where
+  pub data Command : Type 0 where
+    send : (x cb : Term) → is_value (book user) x ≡ true → is_value (book user) cb ≡ true → Command
+    take close : (cb : Term) → is_value (book user) cb ≡ true → Command
+    wait : (put : Bool) (x cb : Term) (ms : ℕ) → ms < modulus → is_value (book user) x ≡ true → is_value (book user) cb ≡ true → Command
+
+  abbrev pub encode : Command → ℕ → Term
+  encode (send x cb _ _) i = three "Deliver" (width i) x cb
+  encode (take cb _) i = two "Receive" (width i) cb
+  encode (close cb _) i = two "Shut" (width i) cb
+  encode (wait put x cb ms _ _ _) i = message i (cond put (one "Some" x) nothing) ms cb
+
+  abbrev pub allowed : (Term → Bool) → Command → Bool
+  allowed row (send x _ _ _) = row x
+  allowed row (wait true x _ _ _ _ _) = row x
+  allowed _ _ = true
+
+  accepts : (row : Cell user) (put : Bool) (x cb : Term) (ms : ℕ) (small : ms < modulus)
+      (v : is_value (book user) x ≡ true) (h : is_value (book user) cb ≡ true) →
+      allowed row.accept (wait put x cb ms small v h) ≡ true → put ≡ true → row.accept x ≡ true
+  accepts row true x cb ms small v h ok _ = ok
+  accepts row false x cb ms small v h _ bad = absurd (false≢true bad)
+
+  outside : (xs : List (Cell user)) (i : ℕ) → lookup (layout user xs) i ≡ none → length (rows user xs) ≤ i
+  outside [] i _ = omega
+  outside (x ∷ xs) zero bad = absurd (std.Option.none-ne-some _ (sym bad))
+  outside (x ∷ xs) (suc i) bad = omega only (outside xs i bad)
+
+  mod _ (source : Term) (f b : List (Task user)) (n : ℕ) (w : Selected user) (k : Term) where
+    abbrev Before : List (Cell user) → Type 0
+    Before xs = At user source xs (selected user w ∷ f) b n k
+
+    abbrev Runs : Term → Type 0
+    Runs msg = Evaluates (book user) (action user w) (one "io.mail" msg)
+
+    mod _ (xs ys : List (Cell user)) (row : Cell user) (h : Before (xs ++ (row ∷ ys))) where
+      abbrev id : ℕ
+      id = length (rows user xs)
+
+      abbrev pub Updated : Type 0
+      Updated = (p : Preserved user xs ys row f b n (active_task user w) k (live user w) h.1) ×
+        (a z : List (Task user)) × At user source (xs ++ (p.0 ∷ ys)) a z p.3 (resume k) ×
+        (layout user (xs ++ (row ∷ ys)) ≡ layout user (xs ++ (p.0 ∷ ys)))
+
+      apply : (p : Preserved user xs ys row f b n (active_task user w) k (live user w) h.1) → Updated
+      apply p = let g = mail user source xs ys row f b n w k h p in (p,g.0,g.1,g.2,replace user xs ys row p.0 (p.4,p.5))
+
+      abbrev pub Effect : Command → Type 0
+      Effect (wait put x cb (suc ms) _ _ _) = BendMir.TimedAdapter.Checked user xs row w put x cb (suc ms)
+      Effect _ = Updated
+
+      apply_command : (c : Command) → allowed row.accept c ≡ true → Runs (encode c id) → Effect c
+      apply_command (send x cb v u) ok e = apply (BendMir.Mailboxes.send user xs ys row f b n (active_task user w) k (live user w) h.1 cb x v u ok (observed user w e))
+      apply_command (take cb v) _ e = apply (BendMir.Mailboxes.get user xs ys row f b n (active_task user w) k (live user w) h.1 cb v (observed user w e))
+      apply_command (close cb v) _ e = apply (BendMir.Mailboxes.shut user xs ys row f b n (active_task user w) k (live user w) h.1 cb v (observed user w e))
+      apply_command (wait put x cb zero small v u) ok e = apply (BendMir.TimedAdapter.immediate user xs row w ys f b n k h.1 put x cb (v,u,accepts row put x cb 0 small v u ok,e))
+      apply_command (wait put x cb (suc ms) small v u) ok e = (v,u,accepts row put x cb (suc ms) small v u ok,e)
+
+      pub clock : (input : RattleLinuxInputs.Inputs.Inputs) (put : Bool) (x cb : Term) (ms : ℕ) (small : suc ms < modulus)
+          (v : is_value (book user) x ≡ true) (u : is_value (book user) cb ≡ true)
+          (effect : Effect (wait put x cb (suc ms) small v u)) (model : BendMir.Behaves.Reply → BendMir.Semantics.Trace) →
+          BendMir.Events.Wait user input source f b n w k xs ys row h put x cb (suc ms) model small effect →
+          BendMir.ProcessHistory.Tracked user input source (BendMir.Semantics.perform input BendMir.Monotonic.read model)
+      clock input put x cb ms small v u effect model = BendMir.Events.timed user input source f b n w k xs ys row h put x cb (suc ms) model omega small effect
+
+      pub data Status (c : Command) : Type 0 where
+        wrong : allowed row.accept c ≡ false → Status c
+        accepted : allowed row.accept c ≡ true → Effect c → Status c
+
+      check : (c : Command) → Runs (encode c id) → Status c
+      check c e = decide (allowed row.accept c) refl
+        where
+          decide : (d : Bool) → allowed row.accept c ≡ d → Status c
+          decide false eq = wrong eq
+          decide true eq = accepted eq (apply_command c eq e)
+
+    mod _ (cells : List (Cell user)) where
+      pub data Result : Term → Type 0 where
+        missing : (c : Command) (i : ℕ) → length (rows user cells) ≤ i → Result (encode c i)
+        found : (c : Command) (xs ys : List (Cell user)) (row : Cell user) → cells ≡ xs ++ (row ∷ ys) →
+            (h : Before (xs ++ (row ∷ ys))) → Status xs ys row h c → Result (encode c (length (rows user xs)))
+        created : (cap : ℕ) (cb : Term) (small : cap < modulus) →
+            ((accept : Term → Bool) → let t = assignment cb (length (rows user cells)) in
+               At user source (cells ++ [ new user accept cap small ]) (front user n f t) (back user n b t) (quantum n) (resume k)) →
+            Result (two "Allocate" (u32_term cap) cb)
+
+      mod _ (h : Before cells) where
+        resolve : (c : Command) (i : ℕ) → Runs (encode c i) → Result (encode c i)
+        resolve c i e = by_kind (lookup (layout user cells) i) refl
+          where
+            by_kind : (o : Option Kind) → lookup (layout user cells) i ≡ o → Result (encode c i)
+            by_kind none eq = missing c i (outside cells i eq)
+            by_kind (some kind) eq = let g = BendMir.Handles.locate user cells i kind eq in
+              let p = subst Before g.3 h in
+              subst (λ j. Result (encode c j)) (std.Path.sym g.4) (found c g.0 g.1 g.2 g.3 p
+                (check g.0 g.1 g.2 p c (subst (λ j. Runs (encode c j)) g.4 e)))
+
+        pub authorized : (cap : ℕ) (tag : Prim.Native.String.String) (t : Term)
+            (p : Refers user (allocations user h.0) cap tag t) (c : Command) → allowed (tagged tag) c ≡ true → Runs (encode c p.0) →
+            (xs ys : List (Cell user)) × (row : Cell user) × (cells ≡ xs ++ (row ∷ ys)) × (p.0 ≡ length (rows user xs)) ×
+            (row.capacity ≡ cap) × (row.accept ≡ tagged tag) × (before : Before (xs ++ (row ∷ ys))) × Effect xs ys row before c
+        authorized cap tag t p c ok e = let g = BendMir.Handles.locate user cells p.0 (BendMir.Origins.channel cap tag)
+            (ap (λ l. lookup l p.0) (sym (stable user h.0)) ∙ p.1) in
+          let before = subst Before g.3 h in
+          (g.0,g.1,g.2,g.3,g.4,g.5,g.6,before,apply_command g.0 g.1 g.2 before c (rw (g.6) ok) (subst (λ j. Runs (encode c j)) g.4 e))
+
+        pub move : (rt : Runtime (book user)) {x : Term} → View (book user) rt x → Runs x → Result x
+        move rt (allocate cap cb small v) e = created cap cb small (λ a. BendMir.Prefix.allocate user source cells f b n w k h a cap small cb v.0 e)
+        move rt (deliver i x cb v u) e = resolve (send x cb v.0 u.0) i e
+        move rt (receive i cb v) e = resolve (take cb v.0) i e
+        move rt (shut i cb v) e = resolve (close cb v.0) i e
+        move rt (timed i _ ms cb empty small v) e = resolve (wait false nothing cb ms small refl v.0) i e
+        move rt (timed i _ ms cb (full x u) small v) e = resolve (wait true x cb ms small u.0 v.0) i e

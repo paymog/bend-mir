@@ -34,6 +34,9 @@ optional = app erased (app erased (ref "Maybe") (lab "Q1")) (ref "DriverPayload"
 abbrev pub response : Term
 response = all once optional io
 
+abbrev pub optional_arms : Term
+optional_arms = app erased (app erased (ref "Maybe.arms") (lab "Q1")) (ref "DriverPayload")
+
 pub record Interface (book : Book) : Type 0 where
   pub char : Conv book (ref "Char") (sig once (enu [ "Chr" ]) (app once (ref "Char.arms") (var 0)))
   pub chr : Conv book (app once (ref "Char.arms") (lab "Chr")) (sig once (ref "U32") one)
@@ -42,6 +45,9 @@ pub record Interface (book : Book) : Type 0 where
   pub scon : Conv book (app once (ref "String.arms") (lab "SCon")) (sig once (ref "Char") (sig once (ref "String") one))
   pub unit_type : Conv book (ref "Unit") (sig once (enu [ "Unit" ]) (app once (ref "Unit.arms") (var 0)))
   pub unit_arm : Conv book (app once (ref "Unit.arms") (lab "Unit")) one
+  pub maybe_payload : Conv book optional (sig once (enu [ "None", "Some" ]) (app once optional_arms (var 0)))
+  pub empty_payload : Conv book (app once optional_arms (lab "None")) one
+  pub full_payload : Conv book (app once optional_arms (lab "Some")) (sig once (ref "DriverPayload") one)
   pub mail_type : Conv book (ref "DriverMail") (sig once (enu [ "Timed", "Allocate", "Deliver", "Receive", "Shut" ]) (app once (ref "DriverMail.arms") (var 0)))
   pub timed : Conv book (app once (ref "DriverMail.arms") (lab "Timed")) (sig once (ref "Nat") (sig once optional (sig once (ref "U32") (sig once (all once (ref "DriverAnswer") io) one))))
   pub allocate : Conv book (app once (ref "DriverMail.arms") (lab "Allocate")) (sig once (ref "U32") (sig once (all once (ref "Nat") io) one))

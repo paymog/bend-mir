@@ -61,15 +61,20 @@ mod _ (user : Book) (input : Inputs) (source : Term) (f b : List (Task user)) (n
       (BendMir.StopTurn.fail user input n w (queue (items (list user f)) (items (list user b))) (table user xs) k
         (rw (valid_list user f,valid_list user b) refl) (cells user xs) h.1 code text small words p)
 
-  pub timed : (xs ys : List (Cell user)) (x : Cell user) (h : At user source (xs ++ (x ∷ ys)) (selected user w ∷ f) b n k)
-      (put : Bool) (item cb : Term) (ms : ℕ) (model : Reply → Trace) → 0 < ms → (small : ms < modulus)
-      → (request0 : BendMir.TimedAdapter.Checked user xs x w put item cb ms)
-      → ((r : Reply) (events : List Event) (ok : Replies input read r events) →
+  abbrev pub Wait : (xs ys : List (Cell user)) (x : Cell user) (h : At user source (xs ++ (x ∷ ys)) (selected user w ∷ f) b n k)
+      (put : Bool) (item cb : Term) (ms : ℕ) (model : Reply → Trace) → (small : ms < modulus) →
+      (request0 : BendMir.TimedAdapter.Checked user xs x w put item cb ms) → Type 1
+  Wait xs ys x h put item cb ms model small request0 = ((r : Reply) (events : List Event) (ok : Replies input read r events) →
           let p = BendMir.Mailboxes.resume user xs ys x f b n (active_task user w) k (live user w) h.1 put item cb ms input r events small request0.0 request0.2 ok in
           let cells = xs ++ (p.0 ∷ ys) in
           let g = change user xs ys x f b p.0 p.8 refl (p.4,p.5) (pop (xs ++ (x ∷ ys)) f b (selected user w) (ordinary user w) h.0) in
           let target = state user cells g.0 g.1 p.3 (resume k) in
           At user target cells g.0 g.1 p.3 (resume k) → Tracked user input target (model r))
+
+  pub timed : (xs ys : List (Cell user)) (x : Cell user) (h : At user source (xs ++ (x ∷ ys)) (selected user w ∷ f) b n k)
+      (put : Bool) (item cb : Term) (ms : ℕ) (model : Reply → Trace) → 0 < ms → (small : ms < modulus)
+      → (request0 : BendMir.TimedAdapter.Checked user xs x w put item cb ms)
+      → Wait xs ys x h put item cb ms model small request0
       → Tracked user input source (perform input read model)
   timed xs ys x h put item cb ms model pos small request0 rest =
     prefix user input h.3 (rw (repr user f,repr user b)

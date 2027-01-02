@@ -55,6 +55,9 @@ mod _ (user : Book) (closed : ClosedBook (with_base user)) where
     scon = expand "String.arms" [ (once, lab "SCon") ] refl refl;
     unit_type = expand "Unit" [] refl refl;
     unit_arm = expand "Unit.arms" [ (once, lab "Unit") ] refl refl;
+    maybe_payload = expand "Maybe" [ (erased, lab "Q1"), (erased, ref "DriverPayload") ] refl refl;
+    empty_payload = expand "Maybe.arms" [ (erased, lab "Q1"), (erased, ref "DriverPayload"), (once, lab "None") ] refl refl;
+    full_payload = expand "Maybe.arms" [ (erased, lab "Q1"), (erased, ref "DriverPayload"), (once, lab "Some") ] refl refl;
     mail_type = expand "DriverMail" [] refl refl;
     timed = expand "DriverMail.arms" [ (once, lab "Timed") ] refl refl;
     allocate = expand "DriverMail.arms" [ (once, lab "Allocate") ] refl refl;

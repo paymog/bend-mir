@@ -109,7 +109,7 @@ mod _ (user : Book) where
     (p.0,p.1,and_then (book user) (spine args (apply xs cap tag once (lambdas n (var n)) t refl p))
       (rw (capture_at n p.0) (return_id args p.0 h)))
 
-  locate : (cells : List (Cell user)) (id : ℕ) (kind : Kind) → lookup (layout user cells) id ≡ some kind
+  pub locate : (cells : List (Cell user)) (id : ℕ) (kind : Kind) → lookup (layout user cells) id ≡ some kind
       → (xs ys : List (Cell user)) × (x : Cell user) × (cells ≡ xs ++ (x ∷ ys)) × (id ≡ length (rows user xs)) ×
         (x.capacity ≡ kind.capacity) × (x.accept ≡ kind.accepts_item)
   locate [] id kind h = absurd (std.Option.none-ne-some _ h)
