@@ -4,15 +4,16 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌
 from BendMir.Array use Placed, bytes_of
 from BendMir.Emit use variables, words
 from BendMir.Calls use both
-from BendMir.Acts use Acts, ActsCase, Filled, Gives, Later, Takes, asked, byte_of, bytes_from, first_of, marks, part_of, room_for, word_of
+from BendMir.Acts use Acts, ActsCase, Updated, Gives, Later, Takes, asked, byte_of, bytes_from, first_of, marks, part_of, word_of
 from BendMir.Behaves use are_octets
-from BendMir.Called use name_of, operands
+from BendMir.Called use name_of, operands, advanced
 from BendMir.Paths use Fine, Open as Paths_Open, Stage, Words, after_call, asks, ends, finds, loads, loads_byte, loads_static, one_byte, overflows, stores
 from BendMir.Inputs use HasInputs
 from BendMir.Registers use
     bound, byte_at, call_of,
     writes, gets_time, opens, reads, reads_at, writes_at, measures, gets_flags, closes, entropy, sleeps,
-    stream_socket, datagram_socket, bind_ip, connect_ip, listen_on, accept_one, reuse, send_tcp,
+    stream_socket, datagram_socket, bind_ip, connect_ip, listen_on, accept_one, reuse, send_tcp, send_udp, send_empty, recv_udp,
+    poll_one, socket_error, Layout, layout, plain as unsplit, sending, receiving, status_only, prepare, advance, shorten,
     Arithmetic, Cases, Expr, Low, Reg, Regs, Request, Source, Test, adds, ands, are_low, ask, byte, divide, input_byte, input_size,
     leave, limit, ors, power, product, shifted, xors,
     at, block, calculate, change, computed, difference, done, equal, fetch, from, high_bits, holds,
@@ -70,9 +71,9 @@ mod _ (transfers slots : ℕ) where
   abbrev pub types : List Ty
   types = variables transfers slots
 
-  pub below_all : (i : ℕ) → i < transfers + slots → get_elem? types (18 + i) ≡ some usize
+  pub below_all : (i : ℕ) → i < transfers + slots → get_elem? types (20 + i) ≡ some usize
   below_all i small =
-      let is : suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc i))))))))))))))))) ≡ 18 + i = omega in
+      let is : suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc i))))))))))))))))))) ≡ 20 + i = omega in
       subst (λ n. get_elem? types n ≡ some usize) is (words_at (transfers + slots) i small)
 
   pub typed : (a : Reg) → is_reg transfers slots a ≡ true
@@ -112,8 +113,8 @@ mod _ (transfers slots : ℕ) where
   same_local block y _ _ = refl
   same_local block z _ _ = refl
   same_local block limit _ _ = refl
-  same_local block (transfer j) _ _ = differ (local transfers block) (18 + j) omega
-  same_local block (slot j) _ _ = differ (local transfers block) (18 + (transfers + j)) omega
+  same_local block (transfer j) _ _ = differ (local transfers block) (20 + j) omega
+  same_local block (slot j) _ _ = differ (local transfers block) (20 + (transfers + j)) omega
   same_local top block _ _ = refl
   same_local top top _ _ = refl
   same_local top stack _ _ = refl
@@ -121,8 +122,8 @@ mod _ (transfers slots : ℕ) where
   same_local top y _ _ = refl
   same_local top z _ _ = refl
   same_local top limit _ _ = refl
-  same_local top (transfer j) _ _ = differ (local transfers top) (18 + j) omega
-  same_local top (slot j) _ _ = differ (local transfers top) (18 + (transfers + j)) omega
+  same_local top (transfer j) _ _ = differ (local transfers top) (20 + j) omega
+  same_local top (slot j) _ _ = differ (local transfers top) (20 + (transfers + j)) omega
   same_local stack block _ _ = refl
   same_local stack top _ _ = refl
   same_local stack stack _ _ = refl
@@ -130,8 +131,8 @@ mod _ (transfers slots : ℕ) where
   same_local stack y _ _ = refl
   same_local stack z _ _ = refl
   same_local stack limit _ _ = refl
-  same_local stack (transfer j) _ _ = differ (local transfers stack) (18 + j) omega
-  same_local stack (slot j) _ _ = differ (local transfers stack) (18 + (transfers + j)) omega
+  same_local stack (transfer j) _ _ = differ (local transfers stack) (20 + j) omega
+  same_local stack (slot j) _ _ = differ (local transfers stack) (20 + (transfers + j)) omega
   same_local x block _ _ = refl
   same_local x top _ _ = refl
   same_local x stack _ _ = refl
@@ -139,8 +140,8 @@ mod _ (transfers slots : ℕ) where
   same_local x y _ _ = refl
   same_local x z _ _ = refl
   same_local x limit _ _ = refl
-  same_local x (transfer j) _ _ = differ (local transfers x) (18 + j) omega
-  same_local x (slot j) _ _ = differ (local transfers x) (18 + (transfers + j)) omega
+  same_local x (transfer j) _ _ = differ (local transfers x) (20 + j) omega
+  same_local x (slot j) _ _ = differ (local transfers x) (20 + (transfers + j)) omega
   same_local y block _ _ = refl
   same_local y top _ _ = refl
   same_local y stack _ _ = refl
@@ -148,8 +149,8 @@ mod _ (transfers slots : ℕ) where
   same_local y y _ _ = refl
   same_local y z _ _ = refl
   same_local y limit _ _ = refl
-  same_local y (transfer j) _ _ = differ (local transfers y) (18 + j) omega
-  same_local y (slot j) _ _ = differ (local transfers y) (18 + (transfers + j)) omega
+  same_local y (transfer j) _ _ = differ (local transfers y) (20 + j) omega
+  same_local y (slot j) _ _ = differ (local transfers y) (20 + (transfers + j)) omega
   same_local z block _ _ = refl
   same_local z top _ _ = refl
   same_local z stack _ _ = refl
@@ -157,8 +158,8 @@ mod _ (transfers slots : ℕ) where
   same_local z y _ _ = refl
   same_local z z _ _ = refl
   same_local z limit _ _ = refl
-  same_local z (transfer j) _ _ = differ (local transfers z) (18 + j) omega
-  same_local z (slot j) _ _ = differ (local transfers z) (18 + (transfers + j)) omega
+  same_local z (transfer j) _ _ = differ (local transfers z) (20 + j) omega
+  same_local z (slot j) _ _ = differ (local transfers z) (20 + (transfers + j)) omega
   same_local limit block _ _ = refl
   same_local limit top _ _ = refl
   same_local limit stack _ _ = refl
@@ -166,30 +167,30 @@ mod _ (transfers slots : ℕ) where
   same_local limit y _ _ = refl
   same_local limit z _ _ = refl
   same_local limit limit _ _ = refl
-  same_local limit (transfer j) _ _ = differ (local transfers limit) (18 + j) omega
-  same_local limit (slot j) _ _ = differ (local transfers limit) (18 + (transfers + j)) omega
-  same_local (transfer i) block _ _ = differ (18 + i) (local transfers block) omega
-  same_local (slot i) block _ _ = differ (18 + (transfers + i)) (local transfers block) omega
-  same_local (transfer i) top _ _ = differ (18 + i) (local transfers top) omega
-  same_local (slot i) top _ _ = differ (18 + (transfers + i)) (local transfers top) omega
-  same_local (transfer i) stack _ _ = differ (18 + i) (local transfers stack) omega
-  same_local (slot i) stack _ _ = differ (18 + (transfers + i)) (local transfers stack) omega
-  same_local (transfer i) x _ _ = differ (18 + i) (local transfers x) omega
-  same_local (slot i) x _ _ = differ (18 + (transfers + i)) (local transfers x) omega
-  same_local (transfer i) y _ _ = differ (18 + i) (local transfers y) omega
-  same_local (slot i) y _ _ = differ (18 + (transfers + i)) (local transfers y) omega
-  same_local (transfer i) z _ _ = differ (18 + i) (local transfers z) omega
-  same_local (slot i) z _ _ = differ (18 + (transfers + i)) (local transfers z) omega
-  same_local (transfer i) limit _ _ = differ (18 + i) (local transfers limit) omega
-  same_local (slot i) limit _ _ = differ (18 + (transfers + i)) (local transfers limit) omega
-  same_local (transfer i) (transfer j) _ _ = same_number 18 i j
-  same_local (slot i) (slot j) _ _ = same_number 18 (transfers + i) (transfers + j) ∙ same_number transfers i j
+  same_local limit (transfer j) _ _ = differ (local transfers limit) (20 + j) omega
+  same_local limit (slot j) _ _ = differ (local transfers limit) (20 + (transfers + j)) omega
+  same_local (transfer i) block _ _ = differ (20 + i) (local transfers block) omega
+  same_local (slot i) block _ _ = differ (20 + (transfers + i)) (local transfers block) omega
+  same_local (transfer i) top _ _ = differ (20 + i) (local transfers top) omega
+  same_local (slot i) top _ _ = differ (20 + (transfers + i)) (local transfers top) omega
+  same_local (transfer i) stack _ _ = differ (20 + i) (local transfers stack) omega
+  same_local (slot i) stack _ _ = differ (20 + (transfers + i)) (local transfers stack) omega
+  same_local (transfer i) x _ _ = differ (20 + i) (local transfers x) omega
+  same_local (slot i) x _ _ = differ (20 + (transfers + i)) (local transfers x) omega
+  same_local (transfer i) y _ _ = differ (20 + i) (local transfers y) omega
+  same_local (slot i) y _ _ = differ (20 + (transfers + i)) (local transfers y) omega
+  same_local (transfer i) z _ _ = differ (20 + i) (local transfers z) omega
+  same_local (slot i) z _ _ = differ (20 + (transfers + i)) (local transfers z) omega
+  same_local (transfer i) limit _ _ = differ (20 + i) (local transfers limit) omega
+  same_local (slot i) limit _ _ = differ (20 + (transfers + i)) (local transfers limit) omega
+  same_local (transfer i) (transfer j) _ _ = same_number 20 i j
+  same_local (slot i) (slot j) _ _ = same_number 20 (transfers + i) (transfers + j) ∙ same_number transfers i j
   same_local (transfer i) (slot j) small _ =
       let less = (native.Bool.ltb-eq-true_iff i transfers).0 small in
-      differ (18 + i) (18 + (transfers + j)) (omega only less)
+      differ (20 + i) (20 + (transfers + j)) (omega only less)
   same_local (slot i) (transfer j) _ small =
       let less = (native.Bool.ltb-eq-true_iff j transfers).0 small in
-      differ (18 + (transfers + i)) (18 + j) (omega only less)
+      differ (20 + (transfers + i)) (20 + j) (omega only less)
 
   -- ---- The locals that hold the registers
 
@@ -210,8 +211,8 @@ mod _ (transfers slots : ℕ) where
   }
     where
       not_array : (d : Reg) → eqb 0 (local transfers d) ≡ false
-      not_array (transfer i) = differ 0 (18 + i) omega
-      not_array (slot i) = differ 0 (18 + (transfers + i)) omega
+      not_array (transfer i) = differ 0 (20 + i) omega
+      not_array (slot i) = differ 0 (20 + (transfers + i)) omega
       not_array _ = refl
 
       by_reg : (a : Reg) → InRange a → (b : Bool) → same_reg a d ≡ b
@@ -224,10 +225,10 @@ mod _ (transfers slots : ℕ) where
       smaller a within true = less
       smaller a within false = shows.small a within
 
-  -- Locals 7 to 17 hold no register but the limit.
+  -- Locals 7 to 19 hold no register but the limit.
   pub shows_other : (id address : ℕ) (l : Locals) (r : Regs) (d : ℕ) (v : Value)
       → 7 ≤ d
-      → d < 18
+      → d < 20
       → d ≢ 15
       → Shows id address l r
       → Shows id address (update l d v) r
@@ -238,8 +239,8 @@ mod _ (transfers slots : ℕ) where
   }
     where
       apart : (a : Reg) → eqb (local transfers a) d ≡ false
-      apart (transfer i) = differ (18 + i) d (omega only beneath)
-      apart (slot i) = differ (18 + (transfers + i)) d (omega only beneath)
+      apart (transfer i) = differ (20 + i) d (omega only beneath)
+      apart (slot i) = differ (20 + (transfers + i)) d (omega only beneath)
       apart block = differ 1 d (omega only above)
       apart top = differ 2 d (omega only above)
       apart stack = differ 3 d (omega only above)
@@ -943,9 +944,9 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
 
     bound_is : (rest : Body) (l : Locals) (k : Rest) (i : ℕ)
         → i < 3
-        → l 17 ≡ some (number i)
+        → l 19 ≡ some (number i)
         → l 12 ≡ some (ptr (pointer_into known.at_bounds bound_at))
-        → run_body here kinds (assign 12 (load (further (deref (copy 12) raw_pointer) (copy 17))) ⨾ rest) l >>= k
+        → run_body here kinds (assign 12 (load (further (deref (copy 12) raw_pointer) (copy 19))) ⨾ rest) l >>= k
           ≡ node (op (inl (on_memory (load (pointer_into known.at_bounds (bound_at + 8 * i)) 8 8))) (pointer_loading rest l k))
     bound_is rest l k i few index_is pointer_is =
         let room = known.bounds_small in
@@ -985,12 +986,12 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
         let small_after : after_ < size = omega only few_after in
         let same : i % size ≡ i = omega only small_i in
         let wide_at : bound_at < size = (let room = known.bounds_small in omega only room) in
-        let last_ : Body = assign 12 (load (further (deref (copy 12) raw_pointer) (copy 17))) ⨾ rest in
-        let l1 : Locals = update l 17 (number i) in
+        let last_ : Body = assign 12 (load (further (deref (copy 12) raw_pointer) (copy 19))) ⨾ rest in
+        let l1 : Locals = update l 19 (number i) in
         let l2 : Locals = update l1 12 (ptr (pointer_into known.at_bounds bound_at)) in
         let pointer_ = ptr (pointer_into known.at_bytes (known.spots i)) in
         let point = known.points i few in
-        after_assign 17 usize (number i) (rvalue transfers (sum (reg part) (word after_)))
+        after_assign 19 usize (number i) (rvalue transfers (sum (reg part) (word after_)))
           (assign 12 (static_pointer 2001) ⨾ last_) l k s h refl refl (wide_typed i small_i)
           (evaluates declarations transfers slots id address l r shows (sum (reg part) (word after_))
               (rw (good_part, (native.Bool.ltb-eq-true_iff after_ size).1 small_after) refl)
@@ -1006,7 +1007,7 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
                       (later (update l2 12 pointer_)
                         (shows_other transfers slots id address l2 r 12 pointer_ omega omega omega
                           (shows_other transfers slots id address l1 r 12 (ptr (pointer_into known.at_bounds bound_at)) omega omega omega
-                            (shows_other transfers slots id address l r 17 (number i) omega omega omega shows)))
+                            (shows_other transfers slots id address l r 19 (number i) omega omega omega shows)))
                         refl)))))))
 
     gets_byte : (d part index : Reg) (rest : Body) (h : List Event) (l : Locals) (r : Regs) (k : Rest) (m : Words)
@@ -1051,8 +1052,8 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
         → Does (bound transfers 0 part (
             assign (local transfers d) (intrinsic addr [ copy 12 ])
             ⨾ bound transfers 1 part (
-              assign 17 (intrinsic addr [ copy 12 ])
-              ⨾ assign (local transfers d) (binary (sub wrapping) usize (copy 17) (copy (local transfers d)))
+              assign 19 (intrinsic addr [ copy 12 ])
+              ⨾ assign (local transfers d) (binary (sub wrapping) usize (copy 19) (copy (local transfers d)))
               ⨾ rest)))
           l k (some (address, m)) h
     gets_size d part rest h l r k m good_d good_part apart_ few shows later =
@@ -1065,9 +1066,9 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
         let low0 : s0 < size = omega only (is_s1, low1) in
         let small_n : n < size = omega only (is_s1, low1) in
         let none_more : r part + 0 ≡ r part = omega in
-        let minus : Rvalue = binary (sub wrapping) usize (copy 17) (copy (local transfers d)) in
+        let minus : Rvalue = binary (sub wrapping) usize (copy 19) (copy (local transfers d)) in
         let end_ : Body = assign (local transfers d) minus ⨾ rest in
-        let second : Body = assign 17 (intrinsic addr [ copy 12 ]) ⨾ end_ in
+        let second : Body = assign 19 (intrinsic addr [ copy 12 ]) ⨾ end_ in
         let r1 : Regs = put d s0 r in
         let same_part : r1 part ≡ r part = ap (λ (is : Bool). cond is s0 (r part)) apart_ in
         let same_d : same_reg d d ≡ true =
@@ -1080,13 +1081,13 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
               (rw (points_, none_more) refl)
               (bounded 1 part second h l1 r1 k m good_part omega (subst⁻¹ (λ n. n < 2) same_part few)
                 (shows_put transfers slots id address l' r d s0 good_d low0 shows') λ l2 shows2 points2.
-                  let l3 : Locals = update l2 17 (number s1) in
+                  let l3 : Locals = update l2 19 (number s1) in
                   let shows3 : Shows transfers slots id address l3 r1 =
-                    shows_other transfers slots id address l2 r1 17 (number s1) omega omega omega shows2 in
+                    shows_other transfers slots id address l2 r1 19 (number s1) omega omega omega shows2 in
                   let held : l3 (local transfers d) ≡ some (number s0) =
                     shows3.holds d good_d ∙ ap (λ (is : Bool). some (number (cond is s0 (r d)))) same_d in
                   let left_ : (s1 + (size - s0)) % size ≡ n = omega only (is_s1, low1) in
-                  after_assign 17 usize (number s1) (intrinsic addr [ copy 12 ]) end_ l2 k s h refl refl (wide_typed s1 low1)
+                  after_assign 19 usize (number s1) (intrinsic addr [ copy 12 ]) end_ l2 k s h refl refl (wide_typed s1 low1)
                     (rw (points2, same_part) refl)
                     (after_assign (local transfers d) usize (number n) minus rest l3 k s h refl
                       (typed transfers slots d good_d) (wide_typed n small_n)
@@ -1133,6 +1134,59 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
         by accept_one _ = refl
         by reuse it = ap (operands reuse a b c n) (moved_to (omega only (it.1)))
         by send_tcp it = ap (operands send_tcp a b c n) (moved_to (omega only (it.1)))
+        by send_udp it = ap (operands send_udp a b c n) (moved_to (omega only (it.1)))
+        by send_empty it = ap (operands send_empty a b c n) (moved_to (omega only (it.1)))
+        by recv_udp it = ap (operands recv_udp a b c n) (moved_to (omega only (it.1)))
+        by poll_one it = ap (operands poll_one a b c n) (moved_to (omega only (it.1)))
+        by socket_error it = ap (operands socket_error a b c n) (moved_to (omega only (it.1)))
+
+    abbrev prepared : Layout → Locals → Pointer → ℕ → Locals
+    prepared unsplit l p n = l
+    prepared sending l p n = update (update l 17 (ptr (advanced p 16))) 13 (number (n - 16))
+    prepared receiving l p n = update (update (update l 17 (ptr (advanced p 136))) 18 (ptr (advanced p 8))) 13 (number (n - 136))
+    prepared status_only l p n = update l 18 (ptr (advanced p 8))
+
+    shows_prepared : (split : Layout) (l : Locals) (p : Pointer) (n : ℕ) (r : Regs)
+        → Shows transfers slots id address l r → Shows transfers slots id address (prepared split l p n) r
+    shows_prepared unsplit l p n r shows = shows
+    shows_prepared sending l p n r shows =
+        shows_other transfers slots id address _ r 13 (number (n - 16)) omega omega omega
+          (shows_other transfers slots id address l r 17 (ptr (advanced p 16)) omega omega omega shows)
+    shows_prepared receiving l p n r shows =
+        shows_other transfers slots id address _ r 13 (number (n - 136)) omega omega omega
+          (shows_other transfers slots id address _ r 18 (ptr (advanced p 8)) omega omega omega
+            (shows_other transfers slots id address l r 17 (ptr (advanced p 136)) omega omega omega shows))
+    shows_prepared status_only l p n r shows =
+        shows_other transfers slots id address l r 18 (ptr (advanced p 8)) omega omega omega shows
+
+    advanced_is : (d i : ℕ) (p : Pointer) (rest : Body) (l : Locals)
+        → get_elem? kinds d ≡ some raw_pointer → l 12 ≡ some (ptr p) → p.address + i < size
+        → run_body here kinds (assign d (advance i) ⨾ rest) l
+          ≡ run_body here kinds rest (update l d (ptr (advanced p i)))
+    advanced_is d i p rest l ty is_p room =
+        let moved : (p.address + i * 1) % size ≡ p.address + i = omega only room in
+        let small : i < size = omega only room in
+        assigned d raw_pointer (ptr (advanced p i)) (advance i) rest l refl ty
+          (rw ((native.Bool.leb-eq-true_iff 0 (p.address + i)).1 omega,
+            (native.Bool.ltb-eq-true_iff (p.address + i) size).1 room) refl)
+          (rw (is_p, (native.Bool.ltb-eq-true_iff i size).1 small, wide_back i small, wide_fits i small, moved) refl)
+
+    shortened_is : (n i : ℕ) (rest : Body) (l : Locals)
+        → l 13 ≡ some (number n) → i < n → n < size
+        → run_body here kinds (assign 13 (shorten i) ⨾ rest) l
+          ≡ run_body here kinds rest (update l 13 (number (n - i)))
+    shortened_is n i rest l is_n less small =
+        let small_i : i < size = omega only (less, small) in
+        let count_ok : (n + (size - i)) % size ≡ n - i = omega only (less, small) in
+        assigned 13 (int u64) (number (n - i)) (shorten i) rest l refl refl
+          (rw (wide_fits (n - i) (omega only small)) refl)
+          (rw (is_n, (native.Bool.ltb-eq-true_iff i size).1 small_i, wide_back i small_i,
+            wide_fits n small, wide_fits i small_i, wide_difference n i small small_i, count_ok) refl)
+
+    abbrev Bounds : Request → Pointer → ℕ → Type 0
+    Bounds q p n = (n < size) × (q ≡ send_udp → (p.address + 16 < size) × (16 < n))
+        × (q ≡ recv_udp → (p.address + 136 < size) × (136 < n))
+        × (q ≡ socket_error → p.address + 8 < size)
 
     abbrev answering : (rest : Body) (l : Locals) (k : Rest) → ℤ → Computation
     answering rest l k result =
@@ -1149,51 +1203,55 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
         → l 12 ≡ some (ptr p)
         → l 13 ≡ some (Value.int u64 (pos n))
         → l 16 ≡ some (Value.int u64 (pos c))
-        → run_body here kinds (assign 14 (call_of transfers q) ⨾ rest) l >>= k
-          ≡ node (op (inl (system_call (name_of q) (operands q a b c n p))) (answering rest l k))
-    call_is writes a b c n p rest l k is_a is_b is_p is_n is_c = rw (is_a, is_p, is_n, node-bind, node-bind, node-bind) refl
-    call_is gets_time a b c n p rest l k is_a is_b is_p is_n is_c = rw (is_a, is_p, node-bind, node-bind, node-bind) refl
-    call_is opens a b c n p rest l k is_a is_b is_p is_n is_c =
+        → Bounds q p n
+        → run_body here kinds (prepare (layout q) (assign 14 (call_of transfers q) ⨾ rest)) l >>= k
+          ≡ node (op (inl (system_call (name_of q) (operands q a b c n p))) (answering rest (prepared (layout q) l p n) k))
+    call_is writes a b c n p rest l k is_a is_b is_p is_n is_c _ = rw (is_a, is_p, is_n, node-bind, node-bind, node-bind) refl
+    call_is gets_time a b c n p rest l k is_a is_b is_p is_n is_c _ = rw (is_a, is_p, node-bind, node-bind, node-bind) refl
+    call_is opens a b c n p rest l k is_a is_b is_p is_n is_c _ =
         rw (is_a, is_b, is_p, is_n, node-bind, node-bind, node-bind) refl
-    call_is reads a b c n p rest l k is_a is_b is_p is_n is_c = rw (is_a, is_p, is_n, node-bind, node-bind, node-bind) refl
-    call_is entropy a b c n p rest l k is_a is_b is_p is_n is_c = rw (is_p, is_n, node-bind, node-bind, node-bind) refl
-    call_is sleeps a b c n p rest l k is_a is_b is_p is_n is_c = rw (is_p, node-bind, node-bind, node-bind) refl
-    call_is reads_at a b c n p rest l k is_a is_b is_p is_n is_c =
+    call_is reads a b c n p rest l k is_a is_b is_p is_n is_c _ = rw (is_a, is_p, is_n, node-bind, node-bind, node-bind) refl
+    call_is entropy a b c n p rest l k is_a is_b is_p is_n is_c _ = rw (is_p, is_n, node-bind, node-bind, node-bind) refl
+    call_is sleeps a b c n p rest l k is_a is_b is_p is_n is_c _ = rw (is_p, node-bind, node-bind, node-bind) refl
+    call_is reads_at a b c n p rest l k is_a is_b is_p is_n is_c _ =
         rw (is_a, is_p, is_n, is_c, node-bind, node-bind, node-bind) refl
-    call_is writes_at a b c n p rest l k is_a is_b is_p is_n is_c =
+    call_is writes_at a b c n p rest l k is_a is_b is_p is_n is_c _ =
         rw (is_a, is_p, is_n, is_c, node-bind, node-bind, node-bind) refl
-    call_is measures a b c n p rest l k is_a is_b is_p is_n is_c = rw (is_a, is_p, node-bind, node-bind, node-bind) refl
-    call_is gets_flags a b c n p rest l k is_a is_b is_p is_n is_c = rw (is_a, node-bind, node-bind, node-bind) refl
-    call_is closes a b c n p rest l k is_a is_b is_p is_n is_c = rw (is_a, node-bind, node-bind, node-bind) refl
-    call_is stream_socket a b c n p rest l k is_a is_b is_p is_n is_c = rw (node-bind, node-bind, node-bind) refl
-    call_is datagram_socket a b c n p rest l k is_a is_b is_p is_n is_c = rw (node-bind, node-bind, node-bind) refl
-    call_is bind_ip a b c n p rest l k is_a is_b is_p is_n is_c = rw (is_a, is_p, node-bind, node-bind, node-bind) refl
-    call_is connect_ip a b c n p rest l k is_a is_b is_p is_n is_c = rw (is_a, is_p, node-bind, node-bind, node-bind) refl
-    call_is listen_on a b c n p rest l k is_a is_b is_p is_n is_c = rw (is_a, node-bind, node-bind, node-bind) refl
-    call_is accept_one a b c n p rest l k is_a is_b is_p is_n is_c = rw (is_a, node-bind, node-bind, node-bind) refl
-    call_is reuse a b c n p rest l k is_a is_b is_p is_n is_c = rw (is_a, is_p, node-bind, node-bind, node-bind) refl
-    call_is send_tcp a b c n p rest l k is_a is_b is_p is_n is_c = rw (is_a, is_p, is_n, node-bind, node-bind, node-bind) refl
+    call_is measures a b c n p rest l k is_a is_b is_p is_n is_c _ = rw (is_a, is_p, node-bind, node-bind, node-bind) refl
+    call_is gets_flags a b c n p rest l k is_a is_b is_p is_n is_c _ = rw (is_a, node-bind, node-bind, node-bind) refl
+    call_is closes a b c n p rest l k is_a is_b is_p is_n is_c _ = rw (is_a, node-bind, node-bind, node-bind) refl
+    call_is stream_socket a b c n p rest l k is_a is_b is_p is_n is_c _ = rw (node-bind, node-bind, node-bind) refl
+    call_is datagram_socket a b c n p rest l k is_a is_b is_p is_n is_c _ = rw (node-bind, node-bind, node-bind) refl
+    call_is bind_ip a b c n p rest l k is_a is_b is_p is_n is_c _ = rw (is_a, is_p, node-bind, node-bind, node-bind) refl
+    call_is connect_ip a b c n p rest l k is_a is_b is_p is_n is_c _ = rw (is_a, is_p, node-bind, node-bind, node-bind) refl
+    call_is listen_on a b c n p rest l k is_a is_b is_p is_n is_c _ = rw (is_a, node-bind, node-bind, node-bind) refl
+    call_is accept_one a b c n p rest l k is_a is_b is_p is_n is_c _ = rw (is_a, node-bind, node-bind, node-bind) refl
+    call_is reuse a b c n p rest l k is_a is_b is_p is_n is_c _ = rw (is_a, is_p, node-bind, node-bind, node-bind) refl
+    call_is send_tcp a b c n p rest l k is_a is_b is_p is_n is_c _ = rw (is_a, is_p, is_n, node-bind, node-bind, node-bind) refl
 
-    plain_call : (q : Request) → late_method (assign 14 (call_of transfers q)) ≡ none
-    plain_call writes = refl
-    plain_call gets_time = refl
-    plain_call opens = refl
-    plain_call reads = refl
-    plain_call entropy = refl
-    plain_call sleeps = refl
-    plain_call reads_at = refl
-    plain_call writes_at = refl
-    plain_call measures = refl
-    plain_call gets_flags = refl
-    plain_call closes = refl
-    plain_call stream_socket = refl
-    plain_call datagram_socket = refl
-    plain_call bind_ip = refl
-    plain_call connect_ip = refl
-    plain_call listen_on = refl
-    plain_call accept_one = refl
-    plain_call reuse = refl
-    plain_call send_tcp = refl
+    call_is send_empty a b c n p rest l k is_a is_b is_p is_n is_c _ = rw (is_a, is_p, node-bind, node-bind, node-bind) refl
+    call_is send_udp a b c n p rest l k is_a is_b is_p is_n is_c bounds =
+        let room = bounds.1 refl in
+        let call : Body = assign 14 (call_of transfers send_udp) ⨾ rest in
+        let l' : Locals = update l 17 (ptr (advanced p 16)) in
+        let first = advanced_is 17 16 p (assign 13 (shorten 16) ⨾ call) l refl is_p room.0 in
+        let second = shortened_is n 16 call l' is_n room.1 bounds.0 in
+        rw (first, second, is_a, is_p, node-bind, node-bind, node-bind) refl
+    call_is recv_udp a b c n p rest l k is_a is_b is_p is_n is_c bounds =
+        let room = bounds.2 refl in
+        let call : Body = assign 14 (call_of transfers recv_udp) ⨾ rest in
+        let count : Body = assign 13 (shorten 136) ⨾ call in
+        let l' : Locals = update l 17 (ptr (advanced p 136)) in
+        let l'' : Locals = update l' 18 (ptr (advanced p 8)) in
+        let first = advanced_is 17 136 p (assign 18 (advance 8) ⨾ count) l refl is_p room.0 in
+        let second = advanced_is 18 8 p count l' refl is_p (omega only (room.0)) in
+        let third = shortened_is n 136 call l'' is_n room.1 bounds.0 in
+        rw (first, second, third, is_a, is_p, node-bind, node-bind, node-bind) refl
+    call_is poll_one a b c n p rest l k is_a is_b is_p is_n is_c _ = rw (is_p, is_a, node-bind, node-bind, node-bind) refl
+    call_is socket_error a b c n p rest l k is_a is_b is_p is_n is_c bounds =
+        let call : Body = assign 14 (call_of transfers socket_error) ⨾ rest in
+        let moved = advanced_is 18 8 p call l refl is_p (bounds.3 refl) in
+        rw (moved, is_a, is_p, node-bind, node-bind, node-bind) refl
 
     long_typed : (n : ℕ) → n < size → has_type here (Value.int u64 (pos n)) (int u64) ≡ true
     long_typed n small_ = rw (wide_fits n small_) refl
@@ -1216,7 +1274,7 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
           → ((received : List (List ℕ)) (result : ℤ) (m' : Words)
             → Gives q (r count) received result
             → are_octets (first_of received) ≡ true
-            → Filled m m' (r place) (room_for q (r count)) (first_of received)
+            → Updated q m m' (r place) (r count) received
             → ((i : ℕ) → (m' i ≡ m i) ⊎ (m' i < size))
             → marks (after_it received result) ≤ most
             → Paths_Open capacity Whole most (after_it received result)
@@ -1229,9 +1287,9 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
               ⨾ assign 12 (address_of (byte_at transfers place))
               ⨾ assign 13 (truncating_cast usize (int u64) (copy (local transfers count)))
               ⨾ assign 16 (truncating_cast usize (int u64) (copy (local transfers c)))
-              ⨾ assign 14 (call_of transfers q)
+              ⨾ prepare (layout q) (assign 14 (call_of transfers q)
               ⨾ assign (local transfers d) (truncating_cast isize usize (copy 14))
-              ⨾ rest) l k (some (address, m)) h)
+              ⨾ rest)) l k (some (address, m)) h)
     asking q d a b c place count rest h l r k m placed good_d good_a good_b good_c good_place good_count shows takes opened later =
         let s : Stage = some (address, m) in
         let na : ℕ = r a % modulus in
@@ -1269,7 +1327,7 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
         let code13 : Rvalue = truncating_cast usize (int u64) (copy (local transfers count)) in
         let code16 : Rvalue = truncating_cast usize (int u64) (copy (local transfers c)) in
         let b0 : Body = assign (local transfers d) (truncating_cast isize usize (copy 14)) ⨾ rest in
-        let b1 : Body = assign 14 (call_of transfers q) ⨾ b0 in
+        let b1 : Body = prepare (layout q) (assign 14 (call_of transfers q) ⨾ b0) in
         let b2 : Body = assign 16 code16 ⨾ b1 in
         let b3 : Body = assign 13 code13 ⨾ b2 in
         let b4 : Body = assign 12 (address_of (byte_at transfers place)) ⨾ b3 in
@@ -1277,6 +1335,15 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
         let b6 : Body = assign 9 code9 ⨾ b5 in
         let sent = bytes_from m (r place) (r count) in
         let room = placed.2 in
+        let bounds : Bounds q p (r count) = (small_n,
+          (λ eq. let it = subst (λ request. Takes capacity request na nb (r place) (r count) sent) eq takes in
+            (omega only (room, it.0, it.1), it.0)),
+          (λ eq. let it = subst (λ request. Takes capacity request na nb (r place) (r count) sent) eq takes in
+            (omega only (room, it.0, it.1), it.0)),
+          λ eq. let it = subst (λ request. Takes capacity request na nb (r place) (r count) sent) eq takes in
+            omega only (room, it.0, it.1)) in
+        let ready = prepared (layout q) l6 p (r count) in
+        let holds_ready = shows_prepared (layout q) l6 p (r count) r shows6 in
         after_assign 8 (int u32) va code8 b6 l k s h refl refl (half_typed na omega)
           (rw (shows.holds a good_a, wide_fits (r a) (shows.small a good_a), narrow (r a)) refl)
           (after_assign 9 (int u32) vb code9 b5 l1 k s h refl refl (half_typed nb omega)
@@ -1291,18 +1358,18 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
                   (after_assign 16 (int u64) (number (r c)) code16 b1 l5 k s h refl refl (long_typed (r c) small_c_)
                     (rw (shows5.holds c good_c, wide_fits (r c) small_c_, wide_same (r c) small_c_) refl)
                     (subst⁻¹ (Fine capacity Whole most statics s h)
-                      (call_is q na nb (r c) (r count) p b0 l6 k refl refl refl refl refl)
+                      (call_is q na nb (r c) (r count) p b0 l6 k refl refl refl refl refl bounds)
                       (subst⁻¹ (λ given. Fine capacity Whole most statics s h
-                          (node (op (inl (system_call (name_of q) given)) (answering b0 l6 k))))
+                          (node (op (inl (system_call (name_of q) given)) (answering b0 ready k))))
                         (same_operands q na nb (r c) (r count) (r place) sent room takes)
-                        (asks h address m q na nb (r c) (r place) (r count) (answering b0 l6 k) takes opened
+                        (asks h address m q na nb (r c) (r place) (r count) (answering b0 ready k) takes opened
                           (λ received result m' gives octets filled_ small_ few.
                             (later received result m' gives octets filled_ small_ few).0)
                           λ received result m' gives octets filled_ small_ few fitting.
                             let h' : List Event = after_call h q na nb (r c) (r place) (r count) m received result in
                             let s' : Stage = some (address, m') in
-                            let l7 : Locals = update l6 14 (Value.int i64 result) in
-                            subst⁻¹ (Fine capacity Whole most statics s' h') (answered b0 l6 k result fitting)
+                            let l7 : Locals = update ready 14 (Value.int i64 result) in
+                            subst⁻¹ (Fine capacity Whole most statics s' h') (answered b0 ready k result fitting)
                               (after_assign (local transfers d) usize (number (word_of result)) (truncating_cast isize usize (copy 14))
                                 rest l7 k s' h' refl (typed transfers slots d good_d)
                                 (wide_typed (word_of result) (word_small result fitting))
@@ -1310,8 +1377,7 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
                                 ((later received result m' gives octets filled_ small_ few).1
                                   (update l7 (local transfers d) (number (word_of result)))
                                   (shows_put transfers slots id address l7 r d (word_of result) good_d (word_small result fitting)
-                                    (shows_other transfers slots id address l6 r 14 (Value.int i64 result) omega omega omega shows6))))))))))))
-
+                                    (shows_other transfers slots id address ready r 14 (Value.int i64 result) omega omega omega holds_ready))))))))))))
     still_small : (m m' : Words) (i : ℕ) → m i < size → (m' i ≡ m i) ⊎ (m' i < size) → m' i < size
     still_small m m' i less (inl same) = subst⁻¹ (λ n. n < size) same less
     still_small m m' i less (inr small_) = small_

@@ -18,7 +18,7 @@ from BendMir.Registers use
     set, slot, stack, subtracts, sum, top, transfer, under, value, when, word, write, wrong, x, y, z, Source as Operand_,
     Request, ask, byte, closes, gets_flags, gets_time, input_byte, input_size, leave, measures, opens,
     reads, reads_at, entropy, sleeps,
-    stream_socket, datagram_socket, bind_ip, connect_ip, listen_on, accept_one, reuse, send_tcp, shifted, writes, writes_at
+    stream_socket, datagram_socket, bind_ip, connect_ip, listen_on, accept_one, reuse, send_tcp, send_udp, send_empty, recv_udp, poll_one, socket_error, shifted, writes, writes_at
 from RattleGuarantees.Crates use CrateCode, link
 from RattleLanguage.Limits use CompilationConfig
 from RattleLanguage.Syntax use
@@ -515,7 +515,7 @@ driver_slots = 14
 -- ---- The memory: a buffer that Linux fills, two spaces, of which one is in use, and then the stack
 
 abbrev pub buffer_words : ℕ
-buffer_words = 8192
+buffer_words = 8206
 
 mod _ (capacity : ℕ) where
   abbrev pub space : ℕ
@@ -710,13 +710,37 @@ mod _ (labels : List String) (transfers capacity : ℕ) where
   abbrev pub read_some : Request → Low
   read_some request =
       set count (value (reg second)) (
-        when (under (word (8 * buffer_words)) (reg count)) fail (
+        when (under (word 65536) (reg count)) fail (
           when (equal (reg count) (word 0)) (answer (word 0) (word 0) (word 2) (word 0))
             (from_buffer (ask request x descriptor second offset start count (
               unless_error (retry_read request) (
                 when (under (reg count) (reg x)) fail (answer (word 0) (reg x) (word 2) (reg x)) done))))
             done)
           done)
+
+  abbrev pub clear_address : ℕ → Low → Low
+  clear_address zero rest = set x (value (word 0)) (write x (word 128) rest)
+  clear_address (suc n) rest = set x (value (word (suc n))) (write x (word 0) (clear_address n rest))
+
+  abbrev pub receive_packet : Low
+  receive_packet = clear_address 16 (
+      set start (value (word 0)) (
+        set count (sum (reg second) (word 136)) (
+          ask recv_udp x descriptor second offset start count (
+            unless_error true (
+              set z (sum (reg x) (word 128)) (answer (word 0) (reg x) (word 2) (reg z)))))))
+
+  abbrev pub poll_socket : Low
+  poll_socket = set x (shifted 32 offset) (
+      set x (sum (reg second) (reg x)) (set x (low_bits 48 x) (
+        set start (value (word 1)) (write start (reg x) (
+          set start (value (word 8)) (set count (value (word 8)) (
+            ask poll_one x descriptor second offset start count (
+              unless_error false (answer (word 0) (reg x) (word 2) (word 0))))))))))
+
+  abbrev pub check_socket : Low
+  check_socket = clear_address 16 (
+      set start (value (word 0)) (set count (value (word 136)) (ask_for socket_error (word 128))))
 
   abbrev pub give_input : Low
   give_input =
@@ -746,7 +770,12 @@ mod _ (labels : List String) (transfers capacity : ℕ) where
                                         on 16 (ask_for listen_on (word 0)) (
                                           on 17 (ask_for accept_one (word 0)) (
                                             on 18 (ask_for reuse (word 0)) (
-                                              on 19 (ask_for send_tcp (word 0)) (others wrong))))))))))))))))))))) done
+                                              on 19 (ask_for send_tcp (word 0)) (
+                                                on 20 (ask_for send_udp (word 0)) (
+                                                  on 21 (ask_for send_empty (word 0)) (
+                                                    on 22 receive_packet (
+                                                      on 23 poll_socket (
+                                                        on 24 check_socket (others wrong)))))))))))))))))))))))))) done
 
   abbrev pub call_linux : Low
   call_linux = set x (low_bits 32 job) by_job
@@ -989,7 +1018,7 @@ begin capacity =
 abbrev pub variables : (transfers slots : ℕ) → List Ty
 variables transfers slots =
     raw_pointer ∷ words 6
-    ++ bool ∷ int u32 ∷ int u32 ∷ int u32 ∷ int u8 ∷ raw_pointer ∷ int u64 ∷ isize ∷ usize ∷ int u64 ∷ words (suc (transfers + slots))
+    ++ bool ∷ int u32 ∷ int u32 ∷ int u32 ∷ int u8 ∷ raw_pointer ∷ int u64 ∷ isize ∷ usize ∷ int u64 ∷ raw_pointer ∷ raw_pointer ∷ words (suc (transfers + slots))
 
 -- Every register is set at the start.
 abbrev pub program_body : (transfers slots capacity : ℕ) → (start : Low) → Cases → Body
@@ -998,7 +1027,7 @@ program_body transfers slots capacity start cases =
     ⨾ assign 4 (intrinsic addr [ copy 0 ])
     ⨾ Statement.switch (copy 4) (arm [ 0 ] (abort heap_overflow ⨾ skip) (otherwise skip))
     ⨾ clear 1 6 (
-      clear 15 1 (clear 17 (suc (transfers + slots)) (
+      clear 15 1 (clear 19 (suc (transfers + slots)) (
         lower transfers start (
           Statement.loop (
             Statement.switch (copy 1) (lower_cases transfers cases) ⨾ skip)

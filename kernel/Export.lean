@@ -49,7 +49,11 @@ def exportBook (path : String) : IO Unit := do
     | none => pure bk
     | some file => do
       let adapters ← IO.ofExcept (Book.parse (← IO.FS.readFile file))
-      IO.ofExcept (linkEffects bk adapters)
+      let linked ← IO.ofExcept (linkEffects bk adapters)
+      IO.FS.withFile (path ++ ".bindings") .write fun out => do
+        for (name, target) in Link.bindings do
+          out.putStrLn s!"{name}\t{target}"
+      pure linked
   let bk ← match ← IO.getEnv "BENDTT_LINK" with
     | none => pure bk
     | some dir => do
@@ -58,7 +62,8 @@ def exportBook (path : String) : IO Unit := do
       let adapters ← read "Adapters.bendtt"
       let runtime ← IO.ofExcept (linkEffects effects adapters)
       let floats ← read "f32.bendtt"
-      IO.ofExcept (Link.program runtime floats bk (← IO.FS.readFile (path ++ ".link")))
+      let clocks := ((← IO.getEnv "BENDTT_CLOCKS").getD "").splitOn "\t" |>.filter (!·.isEmpty)
+      IO.ofExcept (Link.program clocks effects runtime floats bk (← IO.FS.readFile (path ++ ".link")))
   if bk.defs.any (fun d => !(operands d.k).isEmpty) && !numericBase bk then
     throw (IO.userError "unexpected Bend numeric representation")
   for d in bk.defs do

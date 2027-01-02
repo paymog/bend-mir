@@ -216,6 +216,10 @@ abbrev pages : (count : ℕ) → List ℕ → List ℕ
 pages zero _ = []
 pages (suc count) words = together (take 64 words) ∷ pages count (drop 64 words)
 
+-- Include the word count because a machine-code piece can end in zeros.
+abbrev pub packed_words : List ℕ → List ℕ
+packed_words words = length words ∷ pages (suc (length words / 64)) words
+
 -- The same bytes, 512 to a number, which AnTT prints with far less memory. A 1 marks the end.
 abbrev pub paged : List ℕ → List ℕ
 paged bytes = let words = in_words bytes in pages (suc (length words / 64)) words

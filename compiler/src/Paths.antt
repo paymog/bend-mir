@@ -1,7 +1,7 @@
 -- A program whose `main` works on one array and asks Linux keeps its claim, whatever address the array gets.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
-from BendMir.Acts use Filled, Gives, Takes, asked, byte_of, bytes_from, first_of, marks, room_for
+from BendMir.Acts use Updated, Gives, Takes, asked, byte_of, bytes_from, first_of, marks, room_for
 from BendMir.Array use Holds, Placed, SeesAll, array_block, array_loads, array_stores, bytes_of, extended, limit,
     recorded, stored
 from BendMir.Behaves use are_octets, calls_return, is_interrupted
@@ -128,14 +128,14 @@ mod _ (capacity : ℕ) (Whole : ℕ → List Event → Type 0) (most : ℕ) wher
           → ((received : List (List ℕ)) (result : ℤ) (m' : Words)
             → Gives q n received result
             → are_octets (first_of received) ≡ true
-            → Filled m m' at (room_for q n) (first_of received)
+            → Updated q m m' at n received
             → ((i : ℕ) → (m' i ≡ m i) ⊎ (m' i < size))
             → marks (after_call h q a b c at n m received result) ≤ most
             → Open (after_call h q a b c at n m received result))
           → ((received : List (List ℕ)) (result : ℤ) (m' : Words)
             → Gives q n received result
             → are_octets (first_of received) ≡ true
-            → Filled m m' at (room_for q n) (first_of received)
+            → Updated q m m' at n received
             → ((i : ℕ) → (m' i ≡ m i) ⊎ (m' i < size))
             → marks (after_call h q a b c at n m received result) ≤ most
             → fits i64 result ≡ true
@@ -576,7 +576,11 @@ no_exit Request.listen_on = refl
 no_exit Request.accept_one = refl
 no_exit Request.reuse = refl
 no_exit Request.send_tcp = refl
-
+no_exit Request.send_udp = refl
+no_exit Request.send_empty = refl
+no_exit Request.recv_udp = refl
+no_exit Request.poll_one = refl
+no_exit Request.socket_error = refl
 -- ---- Fine trees run safely
 
 mod _ (Possible : Type 0) (Each : Possible → ℕ → List Event → Type 0) (program : Program)
@@ -930,7 +934,7 @@ mod _ (Possible : Type 0) (Each : Possible → ℕ → List Event → Type 0) (p
       → ((received : List (List ℕ)) (result : ℤ) (m' : Words)
         → Gives q n received result
         → are_octets (first_of received) ≡ true
-        → Filled m m' at (room_for q n) (first_of received)
+        → Updated q m m' at n received
         → ((i : ℕ) → (m' i ≡ m i) ⊎ (m' i < size))
         → marks (after_call h q a b c at n m received result) ≤ most
         → fits i64 result ≡ true
@@ -990,7 +994,7 @@ mod _ (Possible : Type 0) (Each : Possible → ℕ → List Event → Type 0) (p
           replies : (choice : RequestChoice (await_reply call)) → Replies (await_reply call) next w choice
           replies (received, result) =
               elim (answers capacity address statics world.sleepers q a b c at n sent contents m new received result
-                  (world.trace ++ [ requested 0 (asked q a b c n sent) ]) takes (long_sent n at) holds sees) [
+                  (world.trace ++ [ requested 0 (asked q a b c n sent) ]) takes (long_sent n at) refl holds sees) [
                 | inl never ↦ inl never
                 | inr (contents', m', new', sees', holds', filled_, small_, octets, gives, fitting, is) ↦
                     inr (result, _, is, λ few.

@@ -99,7 +99,7 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
       → l1 0 ≡ some (ptr (pointer_into id address))
       → Zeroed 1 6 l1 l2
       → Zeroed 15 1 l2 l3
-      → Zeroed 17 (suc (transfers + slots)) l3 l5
+      → Zeroed 19 (suc (transfers + slots)) l3 l5
       → Shows transfers slots id address l5 cleared
   shows_cleared address l1 l2 l3 l5 is_array first second third = record {
     array = early 0 omega ∙ first.1 0 omega ∙ is_array;
@@ -118,16 +118,16 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
       held z _ = early 6 omega ∙ first.0 5 omega
       held limit_ _ = third.1 15 omega ∙ second.0 0 omega
       held (transfer i) small =
-          let less = (native.Bool.ltb-eq-true_iff i transfers).0 small in ap l5 {x = 18 + i} {y = 17 + suc i} omega ∙ third.0 (suc i) (omega only less)
+          let less = (native.Bool.ltb-eq-true_iff i transfers).0 small in ap l5 {x = 20 + i} {y = 19 + suc i} omega ∙ third.0 (suc i) (omega only less)
       held (slot i) small =
           let less = (native.Bool.ltb-eq-true_iff i slots).0 small in
-          ap l5 {x = 18 + (transfers + i)} {y = 17 + suc (transfers + i)} omega ∙ third.0 (suc (transfers + i)) (omega only less)
+          ap l5 {x = 20 + (transfers + i)} {y = 19 + suc (transfers + i)} omega ∙ third.0 (suc (transfers + i)) (omega only less)
 
   abbrev the_end : Flow → Computation
   the_end = leaving declarations transfers slots capacity input Whole most statics known cases
 
   abbrev zeros : Body → Body
-  zeros rest = clear 1 6 (clear 15 1 (clear 17 (suc (transfers + slots)) rest))
+  zeros rest = clear 1 6 (clear 15 1 (clear 19 (suc (transfers + slots)) rest))
 
   abbrev null_test : Arms
   null_test = arm [ 0 ] (abort heap_overflow ⨾ skip) (otherwise skip)
@@ -167,10 +167,10 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
   first_typed (suc (suc (suc (suc (suc zero))))) _ = refl
   first_typed (suc (suc (suc (suc (suc (suc _)))))) never = absurd (omega only never)
 
-  last_typed : (j : ℕ) → j < suc (transfers + slots) → get_elem? (types transfers slots) (17 + j) ≡ some usize
+  last_typed : (j : ℕ) → j < suc (transfers + slots) → get_elem? (types transfers slots) (19 + j) ≡ some usize
   last_typed zero _ = refl
   last_typed (suc j) less =
-      subst (λ i. get_elem? (types transfers slots) i ≡ some usize) {x = 18 + j} {y = 17 + suc j} omega
+      subst (λ i. get_elem? (types transfers slots) i ≡ some usize) {x = 20 + j} {y = 19 + suc j} omega
         (below_all transfers slots j (omega only less))
 
   one_typed : (j : ℕ) → j < 1 → get_elem? (types transfers slots) (15 + j) ≡ some usize
@@ -217,9 +217,9 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
           rw ((native.Bool.eqb-eq-false_iff a 0).1 (omega only positive))
             (after_all declarations transfers slots capacity input Whole most statics l4 (zeros tail)
               the_end s []
-              (clears 6 1 (clear 15 1 (clear 17 (suc (transfers + slots)) tail)) l4 the_end s first_typed λ l2 first.
-                clears 1 15 (clear 17 (suc (transfers + slots)) tail) l2 the_end s one_typed λ l3 second.
-                clears (suc (transfers + slots)) 17 tail l3 the_end s last_typed λ l5 third.
+              (clears 6 1 (clear 15 1 (clear 19 (suc (transfers + slots)) tail)) l4 the_end s first_typed λ l2 first.
+                clears 1 15 (clear 19 (suc (transfers + slots)) tail) l2 the_end s one_typed λ l3 second.
+                clears (suc (transfers + slots)) 19 tail l3 the_end s last_typed λ l5 third.
                   subst (λ s. DoesHere tail l5 the_end s) (sym is_s)
                     (goes declarations transfers slots capacity input Whole most statics a known start loop_ [] l5 cleared (λ _. 0) the_end
                       (Running declarations transfers slots capacity input Whole most statics known cases a placed) placed good

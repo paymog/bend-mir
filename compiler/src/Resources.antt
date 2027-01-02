@@ -9,7 +9,7 @@ from BendMir.Behaves use unit
 from BendMir.Bend use Book, lab, once, ref, tup, lam, app, var
 from BendMir.Effects use with_base
 from BendMir.Code use Code, Ranges
-from BendMir.Emit use Routine, all_labels, begin, cases_of, collector, first_space, fits_machine, is_closed, known_labels, least_growth,
+from BendMir.Emit use Routine, all_labels, begin, cases_of, driver, second_space, with_room, first_space, fits_machine, is_closed, known_labels, least_growth,
     main_from, main_of, needs, program_body, routines_of, slots_of, stack_floor, transfers_of, usual_growth
 from BendMir.Index use Index, index_of
 from BendMir.Inputs use HasInputs
@@ -18,7 +18,7 @@ from BendMir.Lowered use Does
 from BendMir.Machine use Frame, Heap, frame
 from BendMir.Moves use Map
 from BendMir.Numbers use u32_term
-from BendMir.Registers use Cases, Low, Memory, Reg, Regs, ask, block, byte, calculate, divide, done, fetch,
+from BendMir.Registers use Cases, Low, Memory, Reg, Regs, ask, block, byte, calculate, divide, done, fetch, equal, transfer, value, x,
     holds, input_byte, input_size, inside, leave, on, others, overflow, reg, select, set, stack, top, under,
     when, word, write, wrong, are_low, is_low, kind, limit, result, sum, change, computed, modulus, put, worth
 from BendMir.Start use begins
@@ -175,7 +175,7 @@ mod _ (ceiling floor : ℕ) where
     mod _ (cases : Cases) where
       abbrev Checked : ℕ → Later
       Checked zero _ _ _ = ⊥
-      Checked (suc n) h r m = cond (eqb (r block) collector) ⊥ (Run (probe (arm_of cases (r block))) h r m (Checked n))
+      Checked (suc n) h r m = Run (probe (arm_of cases (r block))) h r m (Checked n)
 
       abbrev pub Budget : ℕ → Type 0
       Budget n = Run (probe (begin capacity)) [] (λ _. 0) (λ _. 0) (Checked n)
@@ -187,8 +187,7 @@ mod _ (ceiling floor : ℕ) where
         where
           loop : (n : ℕ) (h : List Event) (r : Regs) (m : Memory) → Checked n h r m → Q h r m
           loop zero _ _ _ never = absurd never
-          loop (suc n) h r m it = enter h r m (erase (arm_of cases (r block)) h r m (Checked n) Q (loop n)
-            (unguard (eqb (r block) collector) it))
+          loop (suc n) h r m it = enter h r m (erase (arm_of cases (r block)) h r m (Checked n) Q (loop n) it)
 
       pub runs_body : (n : ℕ) → Budget n → (declarations : Declarations) (transfers slots : ℕ)
           (statics : List Block) (known : HasInputs statics input) (l : Locals)
@@ -202,6 +201,24 @@ mod _ (ceiling floor : ℕ) where
           begins declarations transfers slots capacity input Whole most statics known cases (begin capacity) l low small
             λ address placed. sufficient n it _
               (enters declarations transfers slots capacity input Whole most statics known cases address placed arms)
+
+    pub compiled_io : (book : Book) (main : String) (n : ℕ)
+        → let routines = routines_of book main in let labels = all_labels routines known_labels in
+          let cases = cases_of labels routines capacity in
+          is_closed routines (index_of routines) ≡ true → fits_machine labels routines capacity ≡ true
+          → Budget cases n
+          → (declarations : Declarations) (statics : List Block) (known : HasInputs statics input) (l : Locals)
+          → Does declarations (transfers_of routines) (slots_of routines) capacity input Whole most statics
+              (main_of labels routines capacity).body l
+              (leaving declarations (transfers_of routines) (slots_of routines) capacity input Whole most statics known cases)
+              none []
+    compiled_io book main n closed fits_ it declarations statics known l =
+        let routines = routines_of book main in let labels = all_labels routines known_labels in
+        let cases = cases_of labels routines capacity in
+        let codes = low book routines labels main capacity (entry_first book main) (routines_right book main) closed fits_ in
+        let size = sizes book routines labels main capacity (entry_first book main) (routines_right book main) closed fits_ in
+        runs_body cases n it declarations (transfers_of routines)
+          (slots_of routines) statics known l codes.0 codes.1 size.1
 
   -- Decide the budget on deterministic paths. A Linux request needs a proof for every reply instead.
   mod _ (capacity : ℕ) (input : Inputs) (status : ℕ) where
@@ -239,8 +256,7 @@ mod _ (ceiling floor : ℕ) where
     mod _ (cases : Cases) where
       abbrev turns : ℕ → Continue
       turns zero _ _ = false
-      turns (suc n) r m = cond (eqb (r block) collector) false
-        (test (probe (arm_of cases (r block))) r m (turns n))
+      turns (suc n) r m = test (probe (arm_of cases (r block))) r m (turns n)
 
       abbrev pub within : ℕ → Bool
       within n = test (probe (begin capacity)) (λ _. 0) (λ _. 0) (turns n)
@@ -304,8 +320,7 @@ mod _ (ceiling floor : ℕ) where
         paid_turns : (n : ℕ) → Accept (turns cases n) (Checked capacity input Exit most cases n)
         paid_turns zero r m never = absurd (false≢true never)
         paid_turns (suc n) r m it =
-            choose (eqb (r block) collector) (λ never. absurd (false≢true never))
-              (sound (probe (arm_of cases (r block))) _ _ (paid_turns n) r m) it
+            sound (probe (arm_of cases (r block))) _ _ (paid_turns n) r m it
 
         pub certified : (n : ℕ) → within cases n ≡ true → Budget capacity input Exit most cases n
         certified n = sound (probe (begin capacity)) (turns cases n) (Checked capacity input Exit most cases n)
@@ -323,11 +338,8 @@ mod _ (ceiling floor : ℕ) where
                 none []
       compiled_body book main n closed fits_ it declarations statics known l =
           let routines = routines_of book main in let labels = all_labels routines known_labels in
-          let cases = cases_of labels routines capacity in
-          let codes = low book routines labels main capacity (entry_first book main) (routines_right book main) closed fits_ in
-          let size = sizes book routines labels main capacity (entry_first book main) (routines_right book main) closed fits_ in
-          runs_body capacity input Exit most cases n (certified cases n it) declarations (transfers_of routines)
-            (slots_of routines) statics known l codes.0 codes.1 size.1
+          compiled_io capacity input Exit most book main n closed fits_
+            (certified (cases_of labels routines capacity) n it) declarations statics known l
 
 -- Force a non-tail call with a saved label and allocate the Exit cell on return.
 abbrev example : Book
@@ -371,3 +383,23 @@ pub example_body : (declarations : Declarations) (input : Inputs) (most : ℕ) (
 example_body declarations input most statics known l =
     compiled_body (first_space capacity + 2) (capacity - 3) capacity input 37 most example "start" 4
       refl refl refl declarations statics known l
+
+-- Carry a live pair through the driver's real save, scan and restore blocks.
+abbrev moving : Cases
+moving = driver known_labels 6 capacity (
+    on 9 (set (transfer 0) (value (reg top)) (
+      write top (word (kind + 37)) (set top (sum (reg top) (word 1)) (
+        write top (word 0) (set top (sum (reg top) (word 1)) (
+          set limit (value (reg top)) (with_room 2 1 10 wrong))))))) (
+    on 10 (when (equal (reg (transfer 0)) (word (second_space capacity)))
+      (fetch x (transfer 0) (leave x)) wrong done) (others wrong)))
+
+pub moved_pair : (input : Inputs) (most : ℕ) → Budget (second_space capacity + 2) (capacity - 8) capacity input
+    (λ status events. (status ≡ 37) × (events ≡ [])) most moving 16
+moved_pair input most = certified (second_space capacity + 2) (capacity - 8) capacity input 37 most moving 16 refl
+
+pub short_copy : (input : Inputs) → within (second_space capacity + 1) (capacity - 8) capacity input 37 moving 16 ≡ false
+short_copy input = refl
+
+pub short_save : (input : Inputs) → within (second_space capacity + 2) (capacity - 7) capacity input 37 moving 16 ≡ false
+short_save input = refl

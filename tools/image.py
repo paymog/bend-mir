@@ -1,6 +1,7 @@
 """Compare the binary with AnTT's words and emit a proof about the bytes read from disk."""
 import re
 import struct
+import sys
 from pathlib import Path
 
 
@@ -22,6 +23,26 @@ from std.Path use refl, ◌≡◌
 """
 
 
+def unpack(index):
+    packed = Path(f'Packed{index}').read_text().strip()
+    if not re.fullmatch(r'some \((?:[0-9]+ ∷ )+\[\]\)', packed):
+        raise SystemExit(f'no packed words for piece {index}')
+    count, *pages = map(int, re.findall('[0-9]+', packed))
+    if len(pages) != count // 64 + 1:
+        raise SystemExit(f'wrong page count for piece {index}')
+    data = b''.join(page.to_bytes(512, 'little') for page in pages)
+    if any(data[count * 8:]):
+        raise SystemExit(f'nonzero padding for piece {index}')
+    with open(f'Piece{index}', 'w', encoding='utf8') as out:
+        if not count:
+            out.write('some []\n')
+            return
+        out.write('some (')
+        for word, in struct.iter_unpack('<Q', memoryview(data)[:count * 8]):
+            out.write(f'{word} ∷ ')
+        out.write('[])\n')
+
+
 def check_image():
     count = int(Path('Count').read_text())
     with open('program', 'rb') as binary, open('src/Image.antt', 'w', encoding='utf8') as proof:
@@ -30,12 +51,14 @@ def check_image():
             piece = Path(f'Piece{index}').read_text().strip()
             if not re.fullmatch(r'some (?:\[\]|\((?:[0-9]+ ∷ )+\[\]\))', piece):
                 raise SystemExit(f'invalid normal form for piece {index}')
-            for word in re.finditer('[0-9]+', piece):
-                if binary.read(8) != struct.pack('<Q', int(word[0])):
+            words = re.findall('[0-9]+', piece)
+            for word in words:
+                if binary.read(8) != struct.pack('<Q', int(word)):
                     raise SystemExit(f'executable differs from piece {index} at byte {binary.tell() - 8}')
+            chunks = ',\n  '.join('[ ' + ', '.join(words[i:i + 256]) + ' ]' for i in range(0, len(words), 256))
             proof.write(f"""
 abbrev words{index} : List ℕ
-words{index} = {piece.removeprefix('some ')}
+words{index} = {f'flat_map (λ chunk. chunk) [ {chunks} ]' if chunks else '[]'}
 
 found{index} : piece value statics hints {index} ≡ some words{index}
 unfolding backend
@@ -76,4 +99,7 @@ reconstructed = refl
 
 
 if __name__ == '__main__':
-    check_image()
+    if sys.argv[1:2] == ['--unpack']:
+        unpack(sys.argv[2])
+    else:
+        check_image()

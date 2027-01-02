@@ -3,7 +3,7 @@
 -- Bend's effects are requests, each with a function for the reply. A program `Runs` if it ends whatever
 -- Linux replies. Its evaluation then says which traces a process may have.
 
-from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌*◌, ◌/◌
 from BendMir.Bend use Book, Evaluates, Term, app, is_value, lab, once, tup
 from BendMir.Big use all_fit
 from BendMir.Numbers use u32_term
@@ -26,7 +26,7 @@ from std.Path use ◌≡◌
 
 pub data Job : Type 0 where
   writes gets_time gives_input opens reads reads_at writes_at measures gets_flags closes entropy sleeps
-      stream_socket datagram_socket bind_ip connect_ip listen_on accept_one reuse send_tcp : Job
+      stream_socket datagram_socket bind_ip connect_ip listen_on accept_one reuse send_tcp send_udp send_empty recv_udp poll_one socket_error : Job
 
 abbrev pub number_of : Job → ℕ
 number_of writes = 0
@@ -49,6 +49,11 @@ number_of listen_on = 16
 number_of accept_one = 17
 number_of reuse = 18
 number_of send_tcp = 19
+number_of send_udp = 20
+number_of send_empty = 21
+number_of recv_udp = 22
+number_of poll_one = 23
+number_of socket_error = 24
 
 -- An offset is `c + d`. Of `bytes`, Linux gets the low eight bits.
 pub record Request : Type 0 where
@@ -105,10 +110,20 @@ is_supported bind_ip q = eqb (length q.bytes) 16
 is_supported connect_ip q = eqb (length q.bytes) 16
 is_supported reuse q = eqb (length q.bytes) 4
 is_supported send_tcp q = ltb 0 (length q.bytes) && leb (length q.bytes) 65536
+is_supported send_udp q = ltb 16 (length q.bytes) && leb (length q.bytes) 65523
+is_supported send_empty q = eqb (length q.bytes) 16
+is_supported recv_udp q = ltb 0 q.b && leb q.b 65507
 is_supported reads_at q = leb q.b 65536
 is_supported _ _ = true
 
 -- ---- What Linux sees of a request
+
+abbrev pub poll_word : ℕ → ℕ → ℕ
+poll_word fd events = (fd + events * 4294967296 % 18446744073709551616) % 18446744073709551616 % 281474976710656
+
+abbrev pub poll_bytes : ℕ → List ℕ
+poll_bytes w = [ w / 1 % 256, w / 256 % 256, w / 65536 % 256, w / 16777216 % 256,
+    w / 4294967296 % 256, w / 1099511627776 % 256, w / 281474976710656 % 256, w / 72057594037927936 % 256 ]
 
 abbrev pub system_request : Job → Request → SystemRequest
 system_request writes q =
@@ -127,14 +142,20 @@ system_request writes_at q =
 system_request measures q = record { name = "fstat"; arguments = [ q.a ]; sent = [] }
 system_request gets_flags q = record { name = "fcntl_getfl"; arguments = [ q.a, 3 ]; sent = [] }
 system_request closes q = record { name = "close"; arguments = [ q.a ]; sent = [] }
-system_request stream_socket q = record { name = "socket"; arguments = [ 2, 1, 0 ]; sent = [] }
-system_request datagram_socket q = record { name = "socket"; arguments = [ 2, 2, 0 ]; sent = [] }
+system_request stream_socket q = record { name = "socket"; arguments = [ 2, 2049, 0 ]; sent = [] }
+system_request datagram_socket q = record { name = "socket"; arguments = [ 2, 2050, 0 ]; sent = [] }
 system_request bind_ip q = record { name = "bind"; arguments = [ q.a, 1, 16 ]; sent = [ octets q.bytes ] }
 system_request connect_ip q = record { name = "connect"; arguments = [ q.a, 1, 16 ]; sent = [ octets q.bytes ] }
 system_request listen_on q = record { name = "listen"; arguments = [ q.a, 512 ]; sent = [] }
-system_request accept_one q = record { name = "accept4_no_address"; arguments = [ q.a, 0, 0, 0 ]; sent = [] }
+system_request accept_one q = record { name = "accept4_no_address"; arguments = [ q.a, 0, 0, 2048 ]; sent = [] }
 system_request reuse q = record { name = "setsockopt_reuseaddr"; arguments = [ q.a, 1, 2, 1, 4 ]; sent = [ octets q.bytes ] }
 system_request send_tcp q = record { name = "sendto"; arguments = [ q.a, length q.bytes, 16384, 0, 0 ]; sent = [ octets q.bytes ] }
+system_request send_udp q = record { name = "sendto"; arguments = [ q.a, length q.bytes - 16, 0, 1, 16 ];
+    sent = [ drop 16 (octets q.bytes), take 16 (octets q.bytes) ] }
+system_request send_empty q = record { name = "sendto"; arguments = [ q.a, 0, 0, 1, 16 ]; sent = [ [], octets q.bytes ] }
+system_request recv_udp q = record { name = "recvfrom"; arguments = [ q.a, q.b, 0, 1 ]; sent = [ [ 128, 0, 0, 0 ] ] }
+system_request poll_one q = record { name = "poll"; arguments = [ 1, q.a ]; sent = [ poll_bytes (poll_word q.b (q.c + q.d)) ] }
+system_request socket_error q = record { name = "getsockopt_error"; arguments = [ q.a, 1, 4, 1 ]; sent = [ [ 128, 0, 0, 0 ] ] }
 
 abbrev pub nothing_done : Reply
 nothing_done = record { error = 0; value = 0; bytes = [] }
@@ -163,10 +184,27 @@ received_by reads n = n
 received_by entropy n = n
 received_by reads_at n = n
 received_by measures _ = 56
+received_by recv_udp n = 128 + n
+received_by socket_error _ = 128
 received_by _ _ = 0
 
+abbrev pub zeros : ℕ → List ℕ
+zeros zero = []
+zeros (suc n) = 0 ∷ zeros n
+
+abbrev pub packet : List (List ℕ) → List ℕ
+packet received = take 128 (get_or received 1 [] ++ zeros 128) ++ get_or received 0 []
+
+abbrev pub socket_status : List (List ℕ) → List ℕ
+socket_status received = take 128 (get_or received 0 [] ++ zeros 128)
+
+abbrev pub data_for : Job → List (List ℕ) → List ℕ
+data_for recv_udp received = packet received
+data_for socket_error received = socket_status received
+data_for _ received = get_or received 0 []
+
 abbrev pub given_by : Request → (n : ℕ) → (received : List (List ℕ)) → List ℕ
-given_by q n received = take (received_by q.job n) (get_or received 0 [])
+given_by q n received = take (received_by q.job n) (data_for q.job received)
 
 abbrev pub is_full : Job → Request → (n : ℕ) → List ℕ → Bool
 is_full reads q n bytes = (leb n q.b && eqb (length bytes) n) && are_octets bytes
@@ -190,6 +228,7 @@ call q received result =
 -- `EINTR`: a signal came first.
 abbrev pub retries : Job → Bool
 retries entropy = false
+retries poll_one = false
 retries _ = true
 
 abbrev pub interrupted : ℤ

@@ -6,6 +6,7 @@ set -euo pipefail
 
 root=/work/build/rattle/rattle
 export ANTT=/work/.toolchain/rattle-x86_64-linux/antt JOBS=${JOBS:-$(nproc)}
+if [[ ${ANTT_LARGE_STACK:-0} == 1 ]]; then ANTT=/work/.toolchain/large-stack/antt; fi
 export ANTT_CACHE_DIR=${ANTT_CACHE_DIR:-/work/build/cache}
 module=$(realpath "$1") output=$(realpath -m "$2")
 work=$(mktemp -d /work/build/program.XXXXXX)
@@ -31,13 +32,23 @@ if [ "${3:-}" = mir ]; then
   "$ANTT" nf --whole "${limits[@]}" src/Whole.antt mir > "$output"
 else
   : > statics
-  "$root/bootstrap/assemble.sh" "$work/program"
+  # Rattle overrides room for parallel batches and inherits it for the final serial pass.
+  export room=${ANTT_PROCESS_MEMORY:-}
+  # Print 64 words per numeral to keep large pieces off AnTT's printer stack.
+  mkdir bootstrap
+  cp "$root"/bootstrap/{modules.sh,Compiled.antt,imports} bootstrap/
+  echo 'from BendMir.Mir use packed_words' >> bootstrap/imports
+  sed '/echo "piece Whole Statics Layout \$1" | evaluate/c\
+  echo "elim (piece Whole Statics Layout $1) [ none ↦ none | some words ↦ some (packed_words words) ]" | evaluate "Packed$1" "Option (List ℕ)" Whole Statics Layout\
+  python3 /work/tools/image.py --unpack "$1"' "$root/bootstrap/assemble.sh" > bootstrap/assemble.sh
+  bash bootstrap/assemble.sh "$work/program"
   if [ -s stubs ]; then
     echo "cannot verify a build with missing function bodies" >&2
     exit 1
   fi
   # Survey's constructors are opaque. Check the pieces again against concrete hints.
   limits=(--step-limit 400000000000 --memory-limit 256GiB)
+  if [[ -n "$room" ]]; then limits+=(--process-memory "$room"); fi
   export imports=$root/bootstrap/imports
   source "$root/bootstrap/modules.sh"
   "$ANTT" nf --whole "${limits[@]}" src/Layout.antt value | define CheckedLayout Hints

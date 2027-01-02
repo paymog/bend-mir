@@ -48,7 +48,7 @@ abbrev kinds : ℕ → List Open
 kinds n =
     scalar RattleLanguage.Syntax.raw_pointer ∷ opens 6 ++ scalar RattleLanguage.Syntax.bool ∷ scalar (int u32)
       ∷ scalar (int u32) ∷ scalar (int u32) ∷ scalar (int u8) ∷ scalar RattleLanguage.Syntax.raw_pointer ∷ scalar (int u64)
-      ∷ scalar isize ∷ W ∷ scalar (int u64) ∷ opens (suc n)
+      ∷ scalar isize ∷ W ∷ scalar (int u64) ∷ scalar RattleLanguage.Syntax.raw_pointer ∷ scalar RattleLanguage.Syntax.raw_pointer ∷ opens (suc n)
 
 is_there : (n i : ℕ) → i < n → get_elem? (opens n) i ≡ some W
 is_there zero i never = absurd (omega only never)
@@ -70,9 +70,9 @@ mod _ (D : Declarations) (H : Headers) (is_x86 : D.target ≡ x86_64) (transfers
   abbrev found : Local → Option Open
   found = get_elem? (kinds (transfers + slots))
 
-  late : (i : ℕ) → i < transfers + slots → found (18 + i) ≡ some W
+  late : (i : ℕ) → i < transfers + slots → found (20 + i) ≡ some W
   late i less =
-      let is : suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc i))))))))))))))))) ≡ 18 + i = omega in
+      let is : suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc i))))))))))))))))))) ≡ 20 + i = omega in
       subst (λ n. found n ≡ some W) is (is_there (transfers + slots) i less)
 
   register : (a : Reg) → is_reg transfers slots a ≡ true → found (local transfers a) ≡ some W
@@ -123,20 +123,20 @@ mod _ (D : Declarations) (H : Headers) (is_x86 : D.target ≡ x86_64) (transfers
   loop_typed : Typed 0 loop_
   loop_typed =
       rw (cases_typed site (scalar (int u8)) (kinds (transfers + slots)) found transfers slots is_x86 refl register refl
-            (refl, refl, refl) refl refl (refl, refl, refl) refl refl has_inputs cases 1 cases_low) refl
+            (refl, refl, refl) refl refl (refl, refl, refl) refl refl refl refl has_inputs cases 1 cases_low) refl
 
   abbrev tail_ : Body
   tail_ = lower transfers start loop_
 
   abbrev last_ : Body
-  last_ = clear 17 (suc (transfers + slots)) tail_
+  last_ = clear 19 (suc (transfers + slots)) tail_
 
   abbrev cleared_ : Body
   cleared_ = clear 1 6 (clear 15 1 last_)
 
-  last_typed : (j : ℕ) → j < suc (transfers + slots) → found (17 + j) ≡ some W
+  last_typed : (j : ℕ) → j < suc (transfers + slots) → found (19 + j) ≡ some W
   last_typed zero _ = refl
-  last_typed (suc j) less = ap found {x = 17 + suc j} {y = 18 + j} omega ∙ late j (omega only less)
+  last_typed (suc j) less = ap found {x = 19 + suc j} {y = 20 + j} omega ∙ late j (omega only less)
 
   one_typed : (j : ℕ) → j < 1 → found (15 + j) ≡ some W
   one_typed zero _ = refl
@@ -146,13 +146,12 @@ mod _ (D : Declarations) (H : Headers) (is_x86 : D.target ≡ x86_64) (transfers
   cleared_typed =
       clear_typed 6 1 0 (clear 15 1 last_) first_typed
         (clear_typed 1 15 0 last_ one_typed
-          (clear_typed (suc (transfers + slots)) 17 0 tail_ last_typed
+          (clear_typed (suc (transfers + slots)) 19 0 tail_ last_typed
             (low_typed site (scalar (int u8)) (kinds (transfers + slots)) found transfers slots is_x86 refl register refl
-              (refl, refl, refl) refl refl (refl, refl, refl) refl refl has_inputs start 0 loop_ start_low loop_typed)))
-
+              (refl, refl, refl) refl refl (refl, refl, refl) refl refl refl refl has_inputs start 0 loop_ start_low loop_typed)))
   cleared_reports : reports_ok cleared_ ≡ true
   cleared_reports =
-      clear_reports 6 1 (clear 15 1 last_) (clear_reports 1 15 last_ (clear_reports (suc (transfers + slots)) 17 tail_
+      clear_reports 6 1 (clear 15 1 last_) (clear_reports 1 15 last_ (clear_reports (suc (transfers + slots)) 19 tail_
         (low_reports transfers start loop_ (rw (cases_report transfers cases) refl))))
 
   pub main_typed : H.functions 0 ≡ some signature

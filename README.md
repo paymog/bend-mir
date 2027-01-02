@@ -14,7 +14,7 @@ The theorem is `executable_is_right` in [`compiler/src/Executable.antt`](compile
 - ends with the same exit status
 - or stops early, because it is out of memory or stack
 
-The compiler, the garbage collector and the loop that talks to Linux are all part of the proof. The driver retries interrupted calls except `getrandom`, which returns `EINTR` to the caller. [`Output.write_exact`](compiler/src/Output.antt) proves that the bytes Linux accepts across partial writes form a prefix of the requested bytes. Success means Linux took every byte.
+The compiler, the garbage collector and the loop that talks to Linux are all part of the proof. The driver retries interrupted calls except `getrandom` and `poll`. Random reads report `EINTR`. The socket adapter recomputes the remaining time before retrying `poll`. [`Output.write_exact`](compiler/src/Output.antt) proves that the bytes Linux accepts across partial writes form a prefix of the requested bytes. Success means Linux took every byte.
 
 [`compiler/src/Example.antt`](compiler/src/Example.antt) proves the "if" for `IO.print("hi")`, whatever Linux replies. So for that program, the theorem has no premise left about what the program does.
 
@@ -26,9 +26,9 @@ The compiler, the garbage collector and the loop that talks to Linux are all par
 
 [`Projection.run`](kernel/Projection.lean) proves that selecting a closed set of definitions preserves evaluation in both directions when both lookup checks pass. `Projection.safe` extends operand safety to that selection. AnTT checks each selected lookup against the body emitted by Lean, including references to shared libraries.
 
-[`Protocol.trace`](kernel/Protocol.lean) proves that the linked Linux adapters preserve finite request and reply sequences. `normalExit` proves that returning normally produces exit status zero. [`Primitives.lean`](kernel/Primitives.lean) follows the kernel through the first request and reply for sleep and random words. A separate interpreter for the checked arithmetic fragment proves the little-endian decoding and deadline calculation. The comparison with Bend's scheduler assumes a valid monotonic clock and a nonzero deadline that fits in 64 bits.
+[`Protocol.trace`](kernel/Protocol.lean) proves that the linked Linux adapters preserve finite request and reply sequences. `normalExit` proves that returning normally produces exit status zero. [`Primitives.lean`](kernel/Primitives.lean) follows the kernel through the first request and reply for sleep and random words. A separate interpreter for the checked arithmetic fragment proves the little-endian decoding and deadline calculation. `Primitives.poll_timeout` proves that the remaining delay rounds up to milliseconds and stops at the signed Linux limit of 2,147,483,647 ms per call. The comparison with Bend's scheduler assumes a valid monotonic clock and a nonzero deadline that fits in 64 bits.
 
-[`Resources.compiled_body`](compiler/src/Resources.antt) checks a finite budget for deterministic compiled paths. Success rules out heap and stack overflow in the MIR body. This check rejects paths that need a collection or a syscall. It does not guarantee the initial allocation. A non-tail call returning 37 needs four turns, two heap words and three stack words.
+[`Resources.compiled_body`](compiler/src/Resources.antt) checks a finite budget for deterministic compiled paths. Success rules out heap and stack overflow in the MIR body. The check follows the copying collector. `Resources.compiled_io` instead requires a proof for every possible reply to each syscall. [`PollBudget.poll_body`](compiler/src/PollBudget.antt) checks such a budget for a zero-timeout poll, including errors and interruptions. It does not guarantee the initial allocation. A non-tail call returning 37 needs four turns, two heap words and three stack words. A second check carries a live pair through collection and rejects a budget one word short in either space.
 
 The theorems do not establish:
 
@@ -43,7 +43,7 @@ The proof is in AnTT, the proof language of [Rattle](https://github.com/anthropi
 The theorem is only as good as these parts, which are not proved:
 
 - Bend's front end, which writes the BendTT.
-- Lean, the serialization in `kernel/Export.lean` and the choice of replacements in `kernel/Link.lean` and `tools/compile_bend.py`.
+- Lean, serialization in `kernel/Export.lean`, and the approved replacement table in `kernel/Link.lean`. `Link.preserves` proves that each user definition outside the three IO protocol definitions is unchanged or has an approved opaque replacement with the same type. The linker compares the original IO definitions with the unmodified runtime export before replacing them.
 - The file read by `tools/image.py` must be the file you run. Each checked build proves that the backend computes every piece and that those pieces reconstruct the literal bytes read from disk. Both claims in `tools/Certificate.antt` still require the source execution premise.
 - `compiler/src/Bend.antt`, a copy by hand of Bend's evaluation rules.
 - `compiler/src/Behaves.antt`, which says what each request asks of Linux and what the program gets back.
@@ -53,8 +53,9 @@ The theorem is only as good as these parts, which are not proved:
 ## Limits
 
 - `IO` has printing, `die` and `exit`, clocks, arguments, the environment, files, `IO.sleep` and `IO.random_u32`. Sleep uses an absolute monotonic deadline, so a signal does not restart the delay. Random words come from Linux `getrandom`. A short read fails with `EIO`. `IO.spawn` is not supported.
-- Blocking IPv4 TCP supports `listen`, `accept`, `connect`, text and byte `send` and `recv`, and closing handles. Each receive reads at most 64 KiB. The driver uses blocking sockets rather than Bend's event loop. UDP supports `bind` and close only. Timed socket operations are not supported.
-- C effects, parallelism and GPU code are not supported.
+- IPv4 TCP supports `listen`, `accept`, `connect`, text and byte `send` and `recv`, and closing handles. Each receive reads at most 64 KiB.
+- IPv4 UDP supports `bind`, `send_to`, `send_bytes_to`, `recv_from`, `recv_bytes_from` and close. A receive returns the sender's address and port, even for an empty datagram. It reads at most 65,507 bytes and discards any excess over the requested length. TCP and UDP use nonblocking sockets and `poll` for their ordinary and timed `try_*` methods. Timed calls share one monotonic deadline across retries. Each retry loop returns `EIO` if it exhausts 4,294,967,295 attempts. A wait blocks the single driver, not a separate Bend task.
+- The clock adapters recognize the hub identity of `bend-kit-time@0.3.0.6`. For local imports, `tools/compile_bend.py` checks the SHA-256 digests of the same package’s `time.bend`, `effs/time.c` and `effs/time.js` before authorizing either clock. Other custom C effects, parallelism and GPU code are not supported.
 - `F32` supports `add`, `sub`, `mul`, `div`, `mod`, `sqrt`, `neg`, `abs`, `floor`, `ceil`, `trunc`, comparisons, raw bits and conversions to and from `U32` and `Nat`. The compiler uses integer operations in [`bend/f32.bend`](bend/f32.bend). The proof covers their compilation, not their equivalence to IEEE 754. Decimal text, powers and transcendental functions are not supported.
 - The heap and the stack together have 4 GiB. A `Nat` stops at 2^59 - 1.
 - Most programs are slower than with Bend's own compiler, and some are much slower.
@@ -96,8 +97,17 @@ docker exec bend-mir /work/build/closures; echo $?
 
 This prints `34`. AnTT computes the machine code and checks it. The first run takes longer, because it fills a cache.
 
-## Check the proof
+AnTT normally stops at 90% of the container's memory. If a large program exceeds that limit and you have enough RAM or swap, set `ANTT_PROCESS_MEMORY` to a size such as `20GiB` for serial code generation and certificate checks.
 
+If the release checker runs out of stack during code generation, build the pinned AnTT sources with a 3 GiB thread stack. This changes the stack reservation only. The build still checks the computed pieces and executable bytes.
+
+```sh
+docker buildx build --platform linux/amd64 -f tools/antt.Dockerfile --output type=local,dest=.toolchain/large-stack build/rattle/antt
+```
+
+Set `ANTT_LARGE_STACK=1` when you run the compiler to select this checker.
+
+## Check the proof
 Run both proof checkers from source:
 
 ```bash

@@ -1,23 +1,23 @@
 -- What a piece of register code does when it may also ask Linux. `Leads` is the same without calls.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
-from BendMir.Behaves use is_interrupted, are_octets
+from BendMir.Behaves use is_interrupted, are_octets, packet, zeros, socket_status
 from BendMir.Registers use Cases, Leads, LeadsCase, Low, Memory, Regs, Request, ask, byte, calculate, change, closes,
     computed, divide, done, fetch, gets_flags, gets_time, holds, input_byte, input_size, inside, kind, leave, measures,
     modulus, on, opens, others, overflow, put, reads, reads_at, entropy, sleeps, result, select, set, when, worth, write, writes,
-    writes_at, wrong, stream_socket, datagram_socket, bind_ip, connect_ip, listen_on, accept_one, reuse, send_tcp
+    writes_at, wrong, stream_socket, datagram_socket, bind_ip, connect_ip, listen_on, accept_one, reuse, send_tcp, send_udp, send_empty, recv_udp, poll_one, socket_error
 from RattleDenotation.Platform use Event, SystemRequest, replied, requested
 from RattleGuarantees.Calls use calls_of, count
 from RattleIntegers.Integer use ℤ, negsuc, pos
 from RattleLinux.SystemCalls use may_open
-from RattleLinux.Translation use is_path
+from RattleLinux.Translation use is_path, are_unanswered
 from RattleLinuxInputs.Inputs use Inputs, terminated
 from native.Bool use eqb
-from native.List use get_or, length
+from native.List use drop, get_or, length, take
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌⊎◌
-from std.Path use ◌≡◌
+from std.Path use ◌≡◌, refl
 
 -- ---- Bytes of the array
 
@@ -43,14 +43,19 @@ asked writes_at a b c n sent = record { name = "pwrite64"; arguments = [ a, n, c
 asked measures a b c n sent = record { name = "fstat"; arguments = [ a ]; sent = [] }
 asked gets_flags a b c n sent = record { name = "fcntl_getfl"; arguments = [ a, 3 ]; sent = [] }
 asked closes a b c n sent = record { name = "close"; arguments = [ a ]; sent = [] }
-asked stream_socket a b c n sent = record { name = "socket"; arguments = [ 2, 1, 0 ]; sent = [] }
-asked datagram_socket a b c n sent = record { name = "socket"; arguments = [ 2, 2, 0 ]; sent = [] }
+asked stream_socket a b c n sent = record { name = "socket"; arguments = [ 2, 2049, 0 ]; sent = [] }
+asked datagram_socket a b c n sent = record { name = "socket"; arguments = [ 2, 2050, 0 ]; sent = [] }
 asked bind_ip a b c n sent = record { name = "bind"; arguments = [ a, 1, 16 ]; sent = [ sent ] }
 asked connect_ip a b c n sent = record { name = "connect"; arguments = [ a, 1, 16 ]; sent = [ sent ] }
 asked listen_on a b c n sent = record { name = "listen"; arguments = [ a, 512 ]; sent = [] }
-asked accept_one a b c n sent = record { name = "accept4_no_address"; arguments = [ a, 0, 0, 0 ]; sent = [] }
+asked accept_one a b c n sent = record { name = "accept4_no_address"; arguments = [ a, 0, 0, 2048 ]; sent = [] }
 asked reuse a b c n sent = record { name = "setsockopt_reuseaddr"; arguments = [ a, 1, 2, 1, 4 ]; sent = [ sent ] }
 asked send_tcp a b c n sent = record { name = "sendto"; arguments = [ a, n, 16384, 0, 0 ]; sent = [ sent ] }
+asked send_udp a b c n sent = record { name = "sendto"; arguments = [ a, n - 16, 0, 1, 16 ]; sent = [ drop 16 sent, take 16 sent ] }
+asked send_empty a b c n sent = record { name = "sendto"; arguments = [ a, 0, 0, 1, 16 ]; sent = [ [], sent ] }
+asked recv_udp a b c n sent = record { name = "recvfrom"; arguments = [ a, n - 136, 0, 1 ]; sent = [ [ 128, 0, 0, 0 ] ] }
+asked poll_one a b c n sent = record { name = "poll"; arguments = [ 1, a ]; sent = [ sent ] }
+asked socket_error a b c n sent = record { name = "getsockopt_error"; arguments = [ a, 1, 4, 1 ]; sent = [ [ 128, 0, 0, 0 ] ] }
 
 -- How much of the array a call may fill.
 abbrev pub room_for : Request → (count : ℕ) → ℕ
@@ -59,7 +64,26 @@ room_for reads n = n
 room_for entropy n = n
 room_for reads_at n = n
 room_for measures _ = 144
+room_for recv_udp n = n
+room_for poll_one n = n
+room_for socket_error n = n
 room_for _ _ = 0
+
+abbrev pub header_bytes : List ℕ
+header_bytes = 128 ∷ zeros 135
+
+pub header_size : take 4 header_bytes ≡ [ 128, 0, 0, 0 ]
+header_size = refl
+
+pub zero_at : (n j : ℕ) → get_or (zeros n) j 0 ≡ 0
+zero_at zero j = refl
+zero_at (suc n) zero = refl
+zero_at (suc n) (suc j) = zero_at n j
+
+pub header_zero : (j : ℕ) → j < 128 → get_or header_bytes (8 + j) 0 ≡ 0
+header_zero j _ =
+    let is : 8 + j ≡ suc (suc (suc (suc (suc (suc (suc (suc j))))))) = omega in
+    rw is (zero_at 128 j)
 
 mod _ (capacity : ℕ) where
   -- When Rattle's Linux takes a call.
@@ -78,6 +102,11 @@ mod _ (capacity : ℕ) where
   Takes listen_on a b at n sent = Unit
   Takes accept_one a b at n sent = Unit
   Takes reuse a b at n sent = (n ≡ 4) × (at + n ≤ 8 * capacity)
+  Takes send_udp a b at n sent = (16 < n) × (at + n ≤ 8 * capacity)
+  Takes send_empty a b at n sent = (n ≡ 16) × (at + n ≤ 8 * capacity)
+  Takes recv_udp a b at n sent = (136 < n) × (at + n ≤ 8 * capacity) × (take 136 sent ≡ header_bytes) × (at ≡ 0)
+  Takes poll_one a b at n sent = (n ≡ 8) × (at + n ≤ 8 * capacity) × (are_unanswered sent ≡ true)
+  Takes socket_error a b at n sent = (n ≡ 136) × (at + n ≤ 8 * capacity) × (take 136 sent ≡ header_bytes) × (at ≡ 0)
   Takes _ a b at n sent = (0 < n) × (at + n ≤ 8 * capacity)
 
 -- The results of a call that succeeds, and how many bytes it then gives.
@@ -99,6 +128,11 @@ Succeeds listen_on count n given = n ≡ 0
 Succeeds accept_one count n given = n < modulus
 Succeeds reuse count n given = n ≡ 0
 Succeeds send_tcp count n given = n ≤ count
+Succeeds send_udp count n given = n ≤ count - 16
+Succeeds send_empty count n given = n ≤ 0
+Succeeds recv_udp count n given = (n ≤ count - 136) × (n ≤ given)
+Succeeds poll_one count n given = n < modulus
+Succeeds socket_error count n given = n ≡ 0
 Succeeds opens count n given = n < modulus
 Succeeds gets_flags count n given = n < modulus
 
@@ -114,6 +148,18 @@ abbrev pub Filled : Memory → Memory → (at room : ℕ) → List ℕ → Type 
 Filled m m' at room bytes =
     ((i : ℕ) → (room ≡ 0) ⊎ ((8 * i + 8 ≤ at) ⊎ (at + room ≤ 8 * i)) → m' i ≡ m i)
     × ((j : ℕ) → j < length bytes → byte_of m' (at + j) ≡ get_or bytes j 0)
+
+abbrev pub Content : Request → Memory → ℕ → List (List ℕ) → Type 0
+Content recv_udp m at received = (are_octets (packet received) ≡ true)
+    × ((j : ℕ) → j < length (packet received) → byte_of m (at + 8 + j) ≡ get_or (packet received) j 0)
+Content socket_error m at received = (are_octets (socket_status received) ≡ true)
+    × ((j : ℕ) → j < length (socket_status received) → byte_of m (at + 8 + j) ≡ get_or (socket_status received) j 0)
+Content _ m at received = (j : ℕ) → j < length (first_of received) → byte_of m (at + j) ≡ get_or (first_of received) j 0
+
+abbrev pub Updated : Request → Memory → Memory → ℕ → ℕ → List (List ℕ) → Type 0
+Updated q m m' at n received =
+    ((i : ℕ) → (room_for q n ≡ 0) ⊎ ((8 * i + 8 ≤ at) ⊎ (at + room_for q n ≤ 8 * i)) → m' i ≡ m i)
+    × Content q m' at received
 
 abbrev pub word_of : ℤ → ℕ
 word_of (pos n) = n
@@ -160,7 +206,7 @@ mod _ (capacity : ℕ) (input : Inputs) (Whole : ℕ → List Event → Type 0) 
           → (let h' = h ++ [ requested 0 it, replied 0 (record { request = it; received = received; result = result }) ] in
             Gives q (r n) received result
             → are_octets (first_of received) ≡ true
-            → Filled m m' (r at) (room_for q (r n)) (first_of received)
+            → Updated q m m' (r at) (r n) received
             → marks h' ≤ most
             → Open h' × Acts rest h' (put d (word_of result) r) m' Q))
     Acts (input_size d part rest) h r m Q =

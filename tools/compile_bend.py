@@ -4,15 +4,10 @@
 Compiles `main`, or a program whose exit status is the low byte of a call. AnTT checks the machine code, unless an option names one of
 the optimizers in Rattle's `verified`, whose own proofs nobody has checked here.
 """
-import os, pathlib, re, struct, subprocess, sys, tempfile
+import hashlib, os, pathlib, re, struct, subprocess, sys, tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CAPACITY = 2**29  # in words of 8 bytes
-
-
-# The foreign definitions that `Effects.antt` has a body for, by the end of the name and the type.
-CLOCKS = {"mono.raw": "io.monotonic", "wall.raw": "io.wall"}
-CLOCK = '(app erased (ref "IO") (app erased (app erased (ref "Pair") (ref "U32")) (app erased (app erased (ref "Pair") (ref "U32")) (ref "U32"))))'
 
 
 def terms_in(file):
@@ -25,12 +20,34 @@ def base_terms():
     return terms_in("Base.antt")
 
 
-def checked_book(export, adapters=None, link=False):
+# The local namespace in Bend 2.0.40 is relative to the entry file's real directory.
+CLOCK_FILES = {
+    "time.bend": "d355b7547b0cdd467a3ad0b79909413d3dd20d60f0e30881fd39afe1964a69c5",
+    "effs/time.c": "61ae7d815984cacc340fddcaaad5b7c46ee3ae31c220c346ab937f251abdbc22",
+    "effs/time.js": "c720fa2df363bed4f5f72ceb1f0d76a8bf07507a04cc9c2ac2dd38edccf16c29",
+}
+
+
+def local_clocks(source, export):
+    root = pathlib.Path(source).resolve().parent
+    names = re.findall(r"(?m)^opaque (\S+)_3a_(?:mono|wall)\.raw :", export.read_text(encoding="utf8"))
+    for name in sorted(set(names)):
+        path = re.sub(r"__|_(2d|2e|2f)_", lambda m: chr(int(m[1], 16)) if m[1] else "_", name)
+        if not re.fullmatch(r"(?:\.\./)*(?:[A-Za-z_][A-Za-z0-9_-]*/)*time", path):
+            continue
+        folder = (root / path).parent
+        if all((folder / file).is_file() and hashlib.sha256((folder / file).read_bytes()).hexdigest() == digest
+               for file, digest in CLOCK_FILES.items()):
+            yield name + "_3a_"
+
+
+def checked_book(export, adapters=None, link=False, source=None):
     env = dict(os.environ, LEAN_PATH=str(ROOT / "build/kernel"), BENDTT_EXPORT=str(export))
     env.pop("BENDTT_ADAPTERS", None)
     env.pop("BENDTT_LINK", None)
     if link:
         env["BENDTT_LINK"] = env["LEAN_PATH"]
+        env["BENDTT_CLOCKS"] = "\t".join(local_clocks(source, export)) if source else ""
     if adapters is not None:
         env["BENDTT_ADAPTERS"] = str(adapters)
     subprocess.run(["lean", str(ROOT / "kernel/Export.lean")], env=env, check=True)
@@ -47,25 +64,11 @@ def library_names(source):
                      if re.split(r"\.|_7e_", k)[0] in names)
 
 
-def linked_book(export, call, effects):
-    original = checked_book(export)
-    mappings = ["\t".join(call), library_names("effects.bend"), library_names("f32.bend")]
-    for name, (opaque, kind, _) in original.items():
-        clock = CLOCKS.get(name.rpartition("_3a_")[2])
-        if opaque and kind == CLOCK and clock:
-            mappings.append(f"{name}\t{clock}")
-    for name, term in effects.items():
-        target = re.fullmatch(r'\(ref "([^"]+)"\)', term)
-        if target and not name.startswith(("io.", "fp.")):
-            mappings.append(f"{name}\t{target[1]}")
-    pathlib.Path(str(export) + ".link").write_text("\n".join(mappings), encoding="utf8")
-    return checked_book(export, link=True)
-
-
-def reachable(export, call):
-    effects = terms_in("Effects.antt")
-    ours = base_terms() | effects
-    found = linked_book(export, call, effects)
+def reachable(export, call, source=None):
+    ours = base_terms() | terms_in("Effects.antt")
+    manifest = ["\t".join(call), library_names("effects.bend"), library_names("f32.bend")]
+    pathlib.Path(str(export) + ".link").write_text("\n".join(manifest), encoding="utf8")
+    found = checked_book(export, link=True, source=source)
     terms = {}
     for name, (_, _, body) in found.items():
         if name not in ours:
@@ -146,7 +149,7 @@ def checksum(data):
 
 
 def container(*command, **options):
-    return subprocess.run(["docker", "exec", *command], check=True, **options)
+    return subprocess.run(["docker", "exec", "-e", "ANTT_PROCESS_MEMORY", "-e", "ANTT_LARGE_STACK", *command], check=True, **options)
 
 
 def main():
@@ -160,7 +163,7 @@ def main():
         mounted = pathlib.Path("/work") / work.relative_to(ROOT)
         export = work / "program.bendtt"
         subprocess.run(["bend", source, "-o", str(export)], check=True)
-        terms = reachable(export, call)
+        terms = reachable(export, call, source)
         projection = export.with_suffix(".bendtt.projection").read_text(encoding="utf8")
         (work / "program.antt").write_text(module(terms, projection, bool(options)), encoding="utf8")
         assemble = ["bend-mir", "bash", "/work/tools/assemble.sh", str(mounted / "program.antt")]

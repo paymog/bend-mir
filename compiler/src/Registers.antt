@@ -38,7 +38,8 @@ pub data Arithmetic : Type 0 where
 -- Linux's calls. `a`, `b` and `c` are numbers, and `at` is the address of the bytes.
 pub data Request : Type 0 where
   writes gets_time opens reads reads_at writes_at measures gets_flags closes entropy sleeps
-      stream_socket datagram_socket bind_ip connect_ip listen_on accept_one reuse send_tcp : Request
+      stream_socket datagram_socket bind_ip connect_ip listen_on accept_one reuse send_tcp send_udp send_empty recv_udp
+      poll_one socket_error : Request
 
 mutual
   pub data Low : Type 0 where
@@ -158,7 +159,28 @@ mod _ (capacity : ℕ) where
 -- ---- Its MIR
 
 -- A pointer to the array is in local 0. Local 7 is a Boolean, 8 to 10 are `u32`s, and 11 is a `u8`. The
--- others are for system calls: a pointer in 12, `u64`s in 13 and 16, an `isize` in 14, and a `usize` in 17.
+-- others are for system calls: pointers in 12, 17 and 18, `u64`s in 13 and 16, an `isize` in 14, and a `usize` in 19.
+pub data Layout : Type 0 where
+  plain sending receiving status_only : Layout
+
+abbrev pub layout : Request → Layout
+layout send_udp = sending
+layout recv_udp = receiving
+layout socket_error = status_only
+layout _ = plain
+
+abbrev pub advance : ℕ → Rvalue
+advance n = address_of (further (deref (copy 12) (int u8)) (constant usize n))
+
+abbrev pub shorten : ℕ → Rvalue
+shorten n = binary (sub wrapping) (int u64) (copy 13) (constant (int u64) n)
+
+abbrev pub prepare : Layout → Body → Body
+prepare plain tail = tail
+prepare sending tail = assign 17 (advance 16) ⨾ assign 13 (shorten 16) ⨾ tail
+prepare receiving tail = assign 17 (advance 136) ⨾ assign 18 (advance 8) ⨾ assign 13 (shorten 136) ⨾ tail
+prepare status_only tail = assign 18 (advance 8) ⨾ tail
+
 mod _ (transfers : ℕ) where
   abbrev pub local : Reg → Local
   local block = 1
@@ -168,8 +190,8 @@ mod _ (transfers : ℕ) where
   local y = 5
   local z = 6
   local limit = 15
-  local (transfer i) = 18 + i
-  local (slot i) = 18 + (transfers + i)
+  local (transfer i) = 20 + i
+  local (slot i) = 20 + (transfers + i)
 
   abbrev pub from : Source → Operand
   from (reg a) = copy (local a)
@@ -217,21 +239,26 @@ mod _ (transfers : ℕ) where
   call_of measures = intrinsic (system_call "fstat") [ copy 8, copy 12 ]
   call_of gets_flags = intrinsic (system_call "fcntl_getfl") [ copy 8, constant (int u32) 3 ]
   call_of closes = intrinsic (system_call "close") [ copy 8 ]
-  call_of stream_socket = intrinsic (system_call "socket") [ constant (int u32) 2, constant (int u32) 1, constant (int u32) 0 ]
-  call_of datagram_socket = intrinsic (system_call "socket") [ constant (int u32) 2, constant (int u32) 2, constant (int u32) 0 ]
+  call_of stream_socket = intrinsic (system_call "socket") [ constant (int u32) 2, constant (int u32) 2049, constant (int u32) 0 ]
+  call_of datagram_socket = intrinsic (system_call "socket") [ constant (int u32) 2, constant (int u32) 2050, constant (int u32) 0 ]
   call_of bind_ip = intrinsic (system_call "bind") [ copy 8, copy 12, constant (int u32) 16 ]
   call_of connect_ip = intrinsic (system_call "connect") [ copy 8, copy 12, constant (int u32) 16 ]
   call_of listen_on = intrinsic (system_call "listen") [ copy 8, constant (int u32) 512 ]
-  call_of accept_one = intrinsic (system_call "accept4_no_address") [ copy 8, constant (int u64) 0, constant (int u64) 0, constant (int u32) 0 ]
+  call_of accept_one = intrinsic (system_call "accept4_no_address") [ copy 8, constant (int u64) 0, constant (int u64) 0, constant (int u32) 2048 ]
   call_of reuse = intrinsic (system_call "setsockopt_reuseaddr") [ copy 8, constant (int u32) 1, constant (int u32) 2, copy 12, constant (int u32) 4 ]
   call_of send_tcp = intrinsic (system_call "sendto") [ copy 8, copy 12, copy 13, constant (int u32) 16384, constant raw_pointer 0, constant (int u32) 0 ]
+  call_of send_udp = intrinsic (system_call "sendto") [ copy 8, copy 17, copy 13, constant (int u32) 0, copy 12, constant (int u32) 16 ]
+  call_of send_empty = intrinsic (system_call "sendto") [ copy 8, constant raw_pointer 1, constant (int u64) 0, constant (int u32) 0, copy 12, constant (int u32) 16 ]
+  call_of recv_udp = intrinsic (system_call "recvfrom") [ copy 8, copy 17, copy 13, constant (int u32) 0, copy 18, copy 12 ]
+  call_of poll_one = intrinsic (system_call "poll") [ copy 12, constant (int u32) 1, copy 8 ]
+  call_of socket_error = intrinsic (system_call "getsockopt_error") [ copy 8, constant (int u32) 1, constant (int u32) 4, copy 18, copy 12 ]
 
   -- The loader's static 2001 points to the arguments, to the environment after them, and to the end.
   abbrev pub bound : (after : ℕ) → (part : Reg) → Body → Body
   bound after part tail =
-      assign 17 (binary (add wrapping) usize (copy (local part)) (constant usize after))
+      assign 19 (binary (add wrapping) usize (copy (local part)) (constant usize after))
       ⨾ assign 12 (static_pointer 2001)
-      ⨾ assign 12 (load (further (deref (copy 12) raw_pointer) (copy 17)))
+      ⨾ assign 12 (load (further (deref (copy 12) raw_pointer) (copy 19)))
       ⨾ tail
 
   abbrev mutual
@@ -267,15 +294,15 @@ mod _ (transfers : ℕ) where
         ⨾ assign 12 (address_of (byte_at place))
         ⨾ assign 13 (truncating_cast usize (int u64) (copy (local count)))
         ⨾ assign 16 (truncating_cast usize (int u64) (copy (local c)))
-        ⨾ assign 14 (call_of request)
+        ⨾ prepare (layout request) (assign 14 (call_of request)
         ⨾ assign (local d) (truncating_cast isize usize (copy 14))
-        ⨾ lower rest tail
+        ⨾ lower rest tail)
     lower (input_size d part rest) tail =
         bound 0 part (
           assign (local d) (intrinsic addr [ copy 12 ])
           ⨾ bound 1 part (
-            assign 17 (intrinsic addr [ copy 12 ])
-            ⨾ assign (local d) (binary (sub wrapping) usize (copy 17) (copy (local d)))
+            assign 19 (intrinsic addr [ copy 12 ])
+            ⨾ assign (local d) (binary (sub wrapping) usize (copy 19) (copy (local d)))
             ⨾ lower rest tail))
     lower (input_byte d part index rest) tail =
         bound 0 part (

@@ -604,6 +604,69 @@ def address_parts(parts: List<&2, String>, +port: U32) -> List<&2, U32>:
 def address(host: String, port: U32) -> List<&2, U32>:
   address_parts(String.split(host, '.'), port)
 
+# Empty deadlines denote an untimed operation. Linux poll takes signed milliseconds.
+def expires(ms: U32) -> IO(List<&2, U32>):
+  do IO<List<&2, U32>>:
+    stamp : List<&2, U32> <- clock(1)
+    return deadline(ms, stamp)
+
+def time_left(+end: List<&2, U32>, +stamp: List<&2, U32>) -> U32:
+  +last = milliseconds(end)
+  +now_ms = milliseconds(stamp)
+  +later = U32.is_gt(U32.mod(word_at(end, 8n), 1000000), U32.mod(word_at(stamp, 8n), 1000000))
+  extra = Bool.pick(Nat, Bool.and(Nat.is_ge(last, now_ms), later), 1n, 0n)
+  U32.from_nat(Nat.min(Nat.add(Nat.sub(last, now_ms), extra), U32.to_nat(2147483647)))
+
+def wait_time(end: List<&2, U32>) -> IO(U32):
+  match end:
+    case Nil{}:
+      IO.pure(U32, 4294967295)
+    case Con{h, t}:
+      do IO<U32>:
+        stamp : List<&2, U32> <- clock(1)
+        return time_left(h <> t, stamp)
+
+def poll_ready(fuel: Nat, +fd: U32, +events: U32, +end: List<&2, U32>) -> IO(Reply):
+  match fuel:
+    case 0n:
+      IO.pure(Reply, Reply{5, 0, []})
+    case 1n+n:
+      do IO<Reply>:
+        time : U32 <- wait_time(end)
+        +ms : U32 = time
+        raw : Reply <- either(Reply, is_zero(ms), IO.pure(Reply, Reply{11, 0, []}), linux(23, ms, fd, events, 0, []))
+        +r : Reply = raw
+        again : Bool = Bool.or(U32.is_eq(error_of(r), 4), Bool.and(is_zero(error_of(r)), is_zero(value_in(r))))
+        either(Reply, again, poll_ready(n, fd, events, end), IO.pure(Reply, r))
+
+def wait_socket(fd: U32, events: U32, end: List<&2, U32>) -> IO(Reply):
+  poll_ready(U32.to_nat(4294967295), fd, events, end)
+
+def socket_call(fuel: Nat, +job: U32, +fd: U32, +max: U32, +payload: List<&2, U32>, +end: List<&2, U32>) -> IO(Reply):
+  match fuel:
+    case 0n:
+      IO.pure(Reply, Reply{5, 0, []})
+    case 1n+n:
+      do IO<Reply>:
+        raw : Reply <- linux(job, fd, max, 0, 0, payload)
+        +r : Reply = raw
+        events : U32 = Bool.pick(U32, Bool.and(U32.is_ge(job, 19), U32.is_le(job, 21)), 4, 1)
+        waited : Reply <- either(Reply, U32.is_eq(error_of(r), 11), wait_socket(fd, events, end), IO.pure(Reply, r))
+        +ready : Reply = waited
+        retry : Bool = Bool.and(U32.is_eq(error_of(r), 11), is_zero(error_of(ready)))
+        either(Reply, retry, socket_call(n, job, fd, max, payload, end), IO.pure(Reply, ready))
+
+def socket_io(job: U32, fd: U32, max: U32, payload: List<&2, U32>, end: List<&2, U32>) -> IO(Reply):
+  socket_call(U32.to_nat(4294967295), job, fd, max, payload, end)
+
+def connected(+fd: U32) -> IO(U32):
+  do IO<U32>:
+    ready : Reply <- wait_socket(fd, 4, [])
+    +e : U32 = error_of(ready)
+    raw : Reply <- either(Reply, is_zero(e), linux(24, fd, 0, 0, 0, []), IO.pure(Reply, Reply{e, 0, []}))
+    +r : Reply = raw
+    return Bool.pick(U32, is_zero(error_of(r)), word_at(received(r), 0n), error_of(r))
+
 def socket_result(+fd: U32, +error: U32) -> IO(Result<&1, &1, U32 & String, U32>):
   do IO<Result<&1, &1, U32 & String, U32>>:
     u : Unit <- either(Unit, is_zero(error), IO.pure(Unit, Unit{}), close(fd))
@@ -613,7 +676,9 @@ def attach(+job: U32, +fd: U32, addr: List<&2, U32>) -> IO(Result<&1, &1, U32 & 
   do IO<Result<&1, &1, U32 & String, U32>>:
     reuse : Reply <- either(Reply, U32.is_eq(job, 16), linux(18, fd, 0, 0, 0, [1, 0, 0, 0]), IO.pure(Reply, Reply{0, 0, []}))
     reply : Reply <- linux(Bool.pick(U32, U32.is_eq(job, 15), 15, 14), fd, 0, 0, 0, addr)
-    +e : U32 = error_of(reply)
+    +err : U32 = error_of(reply)
+    status : U32 <- either(U32, Bool.and(U32.is_eq(job, 15), U32.is_eq(err, 115)), connected(fd), IO.pure(U32, err))
+    +e : U32 = status
     last : Reply <- either(Reply, Bool.and(is_zero(e), U32.is_eq(job, 16)), linux(16, fd, 0, 0, 0, []), IO.pure(Reply, Reply{e, 0, []}))
     socket_result(fd, error_of(last))
 
@@ -637,28 +702,85 @@ def listen(host: String, port: U32) -> IO(Result<&1, &1, U32 & String, U32>):
 def udp_bind(host: String, port: U32) -> IO(Result<&1, &1, U32 & String, U32>):
   socket_at(14, address(host, port))
 
-def accept(fd_in: U32) -> IO(U32 & Result<&1, &1, U32 & String, U32>):
+# Keep checking bytes after the size limit: EINVAL takes precedence over EMSGSIZE.
+def datagram_error(bytes: List<&2, U32>, +size: U32, invalid: Bool) -> U32:
+  match bytes:
+    case Nil{}:
+      Bool.pick(U32, invalid, 22, Bool.pick(U32, U32.is_gt(size, 65507), 90, 0))
+    case Con{b, rest}:
+      datagram_error(rest, U32.min((size + 1 : U32), 65508), Bool.or(invalid, is_wide(b)))
+
+def datagram_sent(-A: Type, ok: Bool, +error: U32, data: A) -> Result<&1, &1, (U32 & String) & A, Unit>:
+  match ok:
+    case True{}:
+      Done{Unit{}}
+    case False{}:
+      Fail{((error, message(messages(), error)), data)}
+
+def send_datagram(-A: Type, +fd: U32, +addr: List<&2, U32>, +bytes: List<&2, U32>, data: A, end: List<&2, U32>)
+  -> IO(U32 & Result<&1, &1, (U32 & String) & A, Unit>):
+  +error = datagram_error(bytes, 0, has(~is_wide, addr))
+  job = Bool.pick(U32, List.is_empty(&2, U32, bytes), 21, 20)
+  do IO<U32 & Result<&1, &1, (U32 & String) & A, Unit>>:
+    r : Reply <- either(Reply, is_zero(error), socket_io(job, fd, 0, List.append(&2, U32, addr, bytes), end),
+      IO.pure(Reply, Reply{error, 0, []}))
+    +e : U32 = error_of(r)
+    return (fd, datagram_sent(A, is_zero(e), e, data))
+
+def send_to_until(fd: U32, host: String, port: U32, data: String, end: List<&2, U32>) -> IO(U32 & Result<&1, &1, (U32 & String) & String, Unit>):
+  +text = data
+  send_datagram(String, fd, address(host, port), utf8(text, []), text, end)
+
+def send_bytes_to_until(fd: U32, host: String, port: U32, data: List<&2, U32>, end: List<&2, U32>)
+  -> IO(U32 & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit>):
+  +bytes = data
+  send_datagram(List<&2, U32>, fd, address(host, port), bytes, bytes, end)
+
+def datagram(-A: Type, read: List<&2, U32> -> A, error: U32, bytes: List<&2, U32>)
+  -> Result<&1, &1, U32 & String, String & U32 & A>:
+  match bytes:
+    case _ <> _ <> hi <> lo <> a <> b <> c <> d <> rest:
+      host = U32.show(a) ++ "." ++ U32.show(b) ++ "." ++ U32.show(c) ++ "." ++ U32.show(d)
+      # The first eight bytes hold the peer. Skip the rest of sockaddr_storage.
+      Done{(host, (U32.shln(hi, 8n) + lo : U32), read(List.drop(&2, U32, rest, 120n)))}
+    case _:
+      failure(String & U32 & A, error)
+
+def recv_datagram(-A: Type, read: List<&2, U32> -> A, +fd: U32, +max: U32, end: List<&2, U32>)
+  -> IO(U32 & Result<&1, &1, U32 & String, String & U32 & A>):
+  do IO<U32 & Result<&1, &1, U32 & String, String & U32 & A>>:
+    raw : Reply <- either(Reply, is_zero(max), IO.pure(Reply, Reply{22, 0, []}), socket_io(22, fd, U32.min(max, 65507), [], end))
+    +r : Reply = raw
+    return (fd, datagram(A, read, error_of(r), received(r)))
+
+def recv_from_until(fd: U32, max: U32, end: List<&2, U32>) -> IO(U32 & Result<&1, &1, U32 & String, String & U32 & String>):
+  recv_datagram(String, to_text, fd, max, end)
+
+def recv_bytes_from_until(fd: U32, max: U32, end: List<&2, U32>) -> IO(U32 & Result<&1, &1, U32 & String, String & U32 & List<&2, U32>>):
+  recv_datagram(List<&2, U32>, bytes => bytes, fd, max, end)
+
+def accept_until(fd_in: U32, end: List<&2, U32>) -> IO(U32 & Result<&1, &1, U32 & String, U32>):
   +fd = fd_in
   do IO<U32 & Result<&1, &1, U32 & String, U32>>:
-    reply : Reply <- linux(17, fd, 0, 0, 0, [])
+    reply : Reply <- socket_io(17, fd, 0, [], end)
     +r : Reply = reply
     return (fd, result(U32, error_of(r), value_in(r)))
 
-def recv_raw(+fd: U32, +max: U32) -> IO(Reply):
-  either(Reply, is_zero(max), IO.pure(Reply, Reply{22, 0, []}), linux(4, fd, U32.min(65536, max), 0, 0, []))
+def recv_raw(+fd: U32, +max: U32, end: List<&2, U32>) -> IO(Reply):
+  either(Reply, is_zero(max), IO.pure(Reply, Reply{22, 0, []}), socket_io(4, fd, U32.min(65536, max), [], end))
 
-def recv_bytes(fd_in: U32, max: U32) -> IO(U32 & Result<&1, &1, U32 & String, Maybe<&1, List<&2, U32>>>):
+def recv_bytes_until(fd_in: U32, max: U32, end: List<&2, U32>) -> IO(U32 & Result<&1, &1, U32 & String, Maybe<&1, List<&2, U32>>>):
   +fd = fd_in
   do IO<U32 & Result<&1, &1, U32 & String, Maybe<&1, List<&2, U32>>>>:
-    raw : Reply <- recv_raw(fd, max)
+    raw : Reply <- recv_raw(fd, max, end)
     +r : Reply = raw
     return (fd, result(Maybe<&1, List<&2, U32>>, error_of(r),
       Bool.pick(Maybe<&1, List<&2, U32>>, is_zero(value_in(r)), None{}, Some{received(r)})))
 
-def recv(fd_in: U32, max: U32) -> IO(U32 & Result<&1, &1, U32 & String, Maybe<&1, String>>):
+def recv_until(fd_in: U32, max: U32, end: List<&2, U32>) -> IO(U32 & Result<&1, &1, U32 & String, Maybe<&1, String>>):
   +fd = fd_in
   do IO<U32 & Result<&1, &1, U32 & String, Maybe<&1, String>>>:
-    raw : Reply <- recv_raw(fd, max)
+    raw : Reply <- recv_raw(fd, max, end)
     +r : Reply = raw
     return (fd, result(Maybe<&1, String>, error_of(r),
       Bool.pick(Maybe<&1, String>, is_zero(value_in(r)), None{}, Some{to_text(received(r))})))
@@ -666,7 +788,7 @@ def recv(fd_in: U32, max: U32) -> IO(U32 & Result<&1, &1, U32 & String, Maybe<&1
 def unsent(fd: U32, +err: U32, rest: List<&2, U32>) -> IO(U32 & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit>):
   IO.pure(U32 & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit>, (fd, Fail{((err, message(messages(), err)), rest)}))
 
-def send_loop(fuel: Nat, +fd: U32, bytes: List<&2, U32>) -> IO(U32 & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit>):
+def send_loop(fuel: Nat, +fd: U32, bytes: List<&2, U32>, +end: List<&2, U32>) -> IO(U32 & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit>):
   match fuel bytes:
     case _ Nil{}:
       IO.pure(U32 & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit>, (fd, Done{Unit{}}))
@@ -674,21 +796,122 @@ def send_loop(fuel: Nat, +fd: U32, bytes: List<&2, U32>) -> IO(U32 & Result<&1, 
       unsent(fd, 5, b <> rest)
     case 1n+n Con{+b, +rest}:
       do IO<U32 & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit>>:
-        raw : Reply <- linux(19, fd, 0, 0, 0, b <> List.take(&2, U32, rest, 65535n))
+        raw : Reply <- socket_io(19, fd, 0, b <> List.take(&2, U32, rest, 65535n), end)
         +r : Reply = raw
         either(U32 & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit>, is_zero(value_in(r)),
           unsent(fd, Bool.pick(U32, is_zero(error_of(r)), 5, error_of(r)), b <> rest),
-          send_loop(n, fd, List.drop(&2, U32, b <> rest, U32.to_nat(value_in(r)))))
+          send_loop(n, fd, List.drop(&2, U32, b <> rest, U32.to_nat(value_in(r))), end))
 
-def send_bytes(fd_in: U32, bytes_in: List<&2, U32>) -> IO(U32 & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit>):
+def send_bytes_until(fd_in: U32, bytes_in: List<&2, U32>, end: List<&2, U32>) -> IO(U32 & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit>):
   +fd = fd_in
   +bytes = bytes_in
   either(U32 & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit>, has(~is_wide, bytes),
-    unsent(fd, 22, bytes), send_loop(List.length(&2, U32, bytes), fd, bytes))
+    unsent(fd, 22, bytes), send_loop(List.length(&2, U32, bytes), fd, bytes, end))
+
+def send_until(fd: U32, data: String, end: List<&2, U32>) -> IO(U32 & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit>):
+  +bytes = utf8(data, [])
+  send_loop(List.length(&2, U32, bytes), fd, bytes, end)
+
+def poll_read(-A: Type, pair: U32 & Result<&1, &1, U32 & String, A>)
+  -> U32 & Poll<&1, &1, Result<&1, &1, U32 & String, A>, Unit>:
+  match pair:
+    case (fd, Fail{(11, msg)}):
+      (fd, Wait{Unit{}})
+    case (fd, Fail{(err, msg)}):
+      (fd, Ready{Fail{(err, msg)}})
+    case (fd, Done{a}):
+      (fd, Ready{Done{a}})
+
+def poll_send(-A: Type, pair: U32 & Result<&1, &1, (U32 & String) & A, Unit>)
+  -> U32 & Poll<&1, &1, Result<&1, &1, (U32 & String) & A, Unit>, A>:
+  match pair:
+    case (fd, Fail{((11, msg), rest)}):
+      (fd, Wait{rest})
+    case (fd, Fail{((err, msg), rest)}):
+      (fd, Ready{Fail{((err, msg), rest)}})
+    case (fd, Done{v}):
+      (fd, Ready{Done{v}})
+
+def accept(fd: U32) -> IO(U32 & Result<&1, &1, U32 & String, U32>):
+  accept_until(fd, [])
+
+def try_accept(fd: U32, ms: U32) -> IO(U32 & Poll<&1, &1, Result<&1, &1, U32 & String, U32>, Unit>):
+  do IO<U32 & Poll<&1, &1, Result<&1, &1, U32 & String, U32>, Unit>>:
+    end : List<&2, U32> <- expires(ms)
+    pair : U32 & Result<&1, &1, U32 & String, U32> <- accept_until(fd, end)
+    return poll_read(U32, pair)
+
+def recv(fd: U32, max: U32) -> IO(U32 & Result<&1, &1, U32 & String, Maybe<&1, String>>):
+  recv_until(fd, max, [])
+
+def try_recv(fd: U32, max: U32, ms: U32) -> IO(U32 & Poll<&1, &1, Result<&1, &1, U32 & String, Maybe<&1, String>>, Unit>):
+  do IO<U32 & Poll<&1, &1, Result<&1, &1, U32 & String, Maybe<&1, String>>, Unit>>:
+    end : List<&2, U32> <- expires(ms)
+    pair : U32 & Result<&1, &1, U32 & String, Maybe<&1, String>> <- recv_until(fd, max, end)
+    return poll_read(Maybe<&1, String>, pair)
+
+def recv_bytes(fd: U32, max: U32) -> IO(U32 & Result<&1, &1, U32 & String, Maybe<&1, List<&2, U32>>>):
+  recv_bytes_until(fd, max, [])
+
+def try_recv_bytes(fd: U32, max: U32, ms: U32) -> IO(U32 & Poll<&1, &1, Result<&1, &1, U32 & String, Maybe<&1, List<&2, U32>>>, Unit>):
+  do IO<U32 & Poll<&1, &1, Result<&1, &1, U32 & String, Maybe<&1, List<&2, U32>>>, Unit>>:
+    end : List<&2, U32> <- expires(ms)
+    pair : U32 & Result<&1, &1, U32 & String, Maybe<&1, List<&2, U32>>> <- recv_bytes_until(fd, max, end)
+    return poll_read(Maybe<&1, List<&2, U32>>, pair)
 
 def send(fd: U32, data: String) -> IO(U32 & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit>):
-  +bytes = utf8(data, [])
-  send_loop(List.length(&2, U32, bytes), fd, bytes)
+  send_until(fd, data, [])
+
+def try_send(fd: U32, data: String, ms: U32) -> IO(U32 & Poll<&1, &1, Result<&1, &1, (U32 & String) & List<&2, U32>, Unit>, List<&2, U32>>):
+  do IO<U32 & Poll<&1, &1, Result<&1, &1, (U32 & String) & List<&2, U32>, Unit>, List<&2, U32>>>:
+    end : List<&2, U32> <- expires(ms)
+    pair : U32 & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit> <- send_until(fd, data, end)
+    return poll_send(List<&2, U32>, pair)
+
+def send_bytes(fd: U32, data: List<&2, U32>) -> IO(U32 & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit>):
+  send_bytes_until(fd, data, [])
+
+def try_send_bytes(fd: U32, data: List<&2, U32>, ms: U32) -> IO(U32 & Poll<&1, &1, Result<&1, &1, (U32 & String) & List<&2, U32>, Unit>, List<&2, U32>>):
+  do IO<U32 & Poll<&1, &1, Result<&1, &1, (U32 & String) & List<&2, U32>, Unit>, List<&2, U32>>>:
+    end : List<&2, U32> <- expires(ms)
+    pair : U32 & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit> <- send_bytes_until(fd, data, end)
+    return poll_send(List<&2, U32>, pair)
+
+def send_to(fd: U32, host: String, port: U32, data: String) -> IO(U32 & Result<&1, &1, (U32 & String) & String, Unit>):
+  send_to_until(fd, host, port, data, [])
+
+def try_send_to(fd: U32, host: String, port: U32, data: String, ms: U32) -> IO(U32 & Poll<&1, &1, Result<&1, &1, (U32 & String) & String, Unit>, String>):
+  do IO<U32 & Poll<&1, &1, Result<&1, &1, (U32 & String) & String, Unit>, String>>:
+    end : List<&2, U32> <- expires(ms)
+    pair : U32 & Result<&1, &1, (U32 & String) & String, Unit> <- send_to_until(fd, host, port, data, end)
+    return poll_send(String, pair)
+
+def send_bytes_to(fd: U32, host: String, port: U32, data: List<&2, U32>) -> IO(U32 & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit>):
+  send_bytes_to_until(fd, host, port, data, [])
+
+def try_send_bytes_to(fd: U32, host: String, port: U32, data: List<&2, U32>, ms: U32) -> IO(U32 & Poll<&1, &1, Result<&1, &1, (U32 & String) & List<&2, U32>, Unit>, List<&2, U32>>):
+  do IO<U32 & Poll<&1, &1, Result<&1, &1, (U32 & String) & List<&2, U32>, Unit>, List<&2, U32>>>:
+    end : List<&2, U32> <- expires(ms)
+    pair : U32 & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit> <- send_bytes_to_until(fd, host, port, data, end)
+    return poll_send(List<&2, U32>, pair)
+
+def recv_from(fd: U32, max: U32) -> IO(U32 & Result<&1, &1, U32 & String, String & U32 & String>):
+  recv_from_until(fd, max, [])
+
+def try_recv_from(fd: U32, max: U32, ms: U32) -> IO(U32 & Poll<&1, &1, Result<&1, &1, U32 & String, String & U32 & String>, Unit>):
+  do IO<U32 & Poll<&1, &1, Result<&1, &1, U32 & String, String & U32 & String>, Unit>>:
+    end : List<&2, U32> <- expires(ms)
+    pair : U32 & Result<&1, &1, U32 & String, String & U32 & String> <- recv_from_until(fd, max, end)
+    return poll_read(String & U32 & String, pair)
+
+def recv_bytes_from(fd: U32, max: U32) -> IO(U32 & Result<&1, &1, U32 & String, String & U32 & List<&2, U32>>):
+  recv_bytes_from_until(fd, max, [])
+
+def try_recv_bytes_from(fd: U32, max: U32, ms: U32) -> IO(U32 & Poll<&1, &1, Result<&1, &1, U32 & String, String & U32 & List<&2, U32>>, Unit>):
+  do IO<U32 & Poll<&1, &1, Result<&1, &1, U32 & String, String & U32 & List<&2, U32>>, Unit>>:
+    end : List<&2, U32> <- expires(ms)
+    pair : U32 & Result<&1, &1, U32 & String, String & U32 & List<&2, U32>> <- recv_bytes_from_until(fd, max, end)
+    return poll_read(String & U32 & List<&2, U32>, pair)
 
 def main() -> IO(Unit):
   do IO<Unit>:
