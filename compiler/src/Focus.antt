@@ -16,7 +16,7 @@ mod _ (bk : Book) where
   actual (v,[],h,ok) = some (v,(h tt).0,ok)
   actual (_,_ ∷ _,_,_) = none
 
-  abbrev reduce : ℕ → (t : Term) → Option (Value t)
+  abbrev pub reduce : ℕ → (t : Term) → Option (Value t)
   reduce n t = take (find bk (λ _ _. none) n t) actual
 
   mod _ (P : Term → Type 0) (inspect : (t : Term) → Option (P t)) where

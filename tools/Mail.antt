@@ -9,5 +9,5 @@ abbrev pub prefix : std.Option.Option (First user (with_base (user ++ extra)) in
 prefix = let full = with_base (user ++ extra) in
   from_entry user full input_book input_types (closed full refl) (closed input_book refl) (closed book refl) 2000
 
-abbrev pub found : std.Bool.Bool
-found = BendMir.Declarations.passed prefix
+abbrev pub found : std.Option.Option Prim.Native.Nat.ℕ
+found = BendMir.FirstMail.index user (with_base (user ++ extra)) input_book input_types prefix

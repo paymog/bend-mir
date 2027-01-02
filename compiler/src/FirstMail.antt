@@ -1,7 +1,9 @@
-from Prim.Native.Nat use ℕ, zero, suc, ◌<◌
+from Prim.Native.Nat use ℕ, zero, suc, ◌-◌, ◌<◌
 from Prim.Native.String use String
 from BendMir.Allocation use assignment, answer
-from BendMir.Bend use Book, Term, Argument, Evaluates, app, ref, get, erased, once, is_value, var, sig, enu, mat, efq
+from BendMir.Bend use Book, Term, tup, Argument, Evaluates, app, ref, get, erased, once, is_value, var, sig, enu, mat, efq
+from BendMir.DriverTurn use Return, ended, emitted, returned
+from BendMir.Fork use fork, task
 from BendMir.Drain use main, start
 from BendMir.EqualTerms use equal
 from BendMir.Evaluator use headed, when
@@ -11,6 +13,7 @@ from BendMir.Mailboxes use Cell, new, rows
 from BendMir.Numbers use u32_term
 from BendMir.Operators use a_u32
 from BendMir.Origins use Kind, channel, layout, allocate_channel, append
+from BendMir.Parallel use stay
 from BendMir.Prefix use At, begin, resume
 from BendMir.Print use eta, execute
 from BendMir.Recognize use amount
@@ -60,38 +63,125 @@ mod _ (user full : Book) where
   abbrev worker : Term → BendMir.RequestTurn.Selected user
   worker t = fresh (box t) refl
 
+  abbrev pub ready : List Term → List (BendMir.TimerScan.Task user)
+  ready [] = []
+  ready (t ∷ ts) = selected user (worker t) ∷ ready ts
+
+  abbrev flip : List Term → List Term
+  flip [] = []
+  flip (t ∷ ts) = flip ts ++ [ t ]
+
+  snoc : (xs : List Term) (t : Term) → ready (xs ++ [ t ]) ≡ ready xs ++ [ selected user (worker t) ]
+  snoc [] _ = refl
+  snoc (x ∷ xs) t = ap (λ ys. selected user (worker x) ∷ ys) (snoc xs t)
+
+  pub rotated : (b : List Term) → ready (flip b) ≡ BendMir.TimerQueue.reverse user (ready b)
+  rotated [] = refl
+  rotated (t ∷ b) = snoc (flip b) t ∙ ap (λ ys. ys ++ [ selected user (worker t) ]) (rotated b)
+
+  abbrev pub slice : ℕ → ℕ
+  slice zero = 64
+  slice (suc n) = suc n
+
+  abbrev pub enqueue : ℕ → Term → List Term → List Term
+  enqueue zero t q = q ++ [ t ]
+  enqueue (suc _) t q = t ∷ q
+
+  pub data FIFO : ℕ → ℕ → List Term → Type 0 where
+    launch : FIFO 0 64 [ main ]
+    complete : (count n : ℕ) (t : Term) (q : List Term) (r : Return) → FIFO count (suc n) (t ∷ q) →
+      Evaluates (book user) (action user (worker t)) (returned r) → FIFO count 64 q
+    spawn : (count n : ℕ) (t : Term) (q : List Term) (c p : Term) → FIFO count (suc n) (t ∷ q) →
+      Evaluates (book user) (action user (worker t)) (fork c p) → is_value (book user) c ≡ true → is_value (book user) p ≡ true →
+      FIFO count (slice n) (enqueue n (box (task p)) (q ++ [ task c ]))
+    allocate : (count n : ℕ) (t : Term) (q : List Term) (a cb : Term) (cap : ℕ) → FIFO count (suc n) (t ∷ q) →
+      Evaluates (book user) (action user (worker t)) (execute (app once (app erased (ref "io.allocate") a) (u32_term cap)) cb) →
+      cap < modulus → is_value (book user) cb ≡ true → FIFO (suc count) (slice n) (enqueue n (assignment (answer cb) count) q)
+
+  pub count_next : (xs : List (Cell user)) (x : Cell user) → length (rows user (xs ++ [ x ])) ≡ suc (length (rows user xs))
+  count_next [] x = refl
+  count_next (y ∷ ys) x = ap suc (count_next ys x)
+
+  abbrev Order : List (Cell user) → ℕ → List Term → List Term → Type 0
+  Order xs n f b = FIFO (length (rows user xs)) (suc n) (f ++ flip b)
+
+  abbrev Next : List (Cell user) → List Term → List Term → ℕ → Term → Type 0
+  Next xs f b n k = At user (ref "io.start") xs (ready f) (ready b) n k
+
   abbrev pub State : Type 0
   State = (xs : List (Cell user)) × (ks : List Kind) × (tags : Tagged full ks) × (ks ≡ layout user xs) ×
-    (n : ℕ) × (k t : Term) × At user (ref "io.start") xs [ selected user (worker t) ] [] n k
+    (n : ℕ) × (k t : Term) × (f b : List Term) × Next xs (t ∷ f) b n k × Order xs n (t ∷ f) b
 
   abbrev pub initial : get (book user) "io.start" ≡ some start → State
-  initial e = ([],[],BendMir.TokenHistory.start,refl,63,eta (ref "io.emit"),main,begin user e)
+  initial e = ([],[],BendMir.TokenHistory.start,refl,63,eta (ref "io.emit"),main,[],[],begin user e,launch)
+
+  mod _ (xs : List (Cell user)) (ks : List Kind) (tags : Tagged full ks) (eq : ks ≡ layout user xs) (k : Term) where
+    abbrev select : (n : ℕ) (f b : List Term) → Next xs f b n k → Order xs n f b → Option State
+    select n [] _ _ _ = none
+    select n (t ∷ f) b h r = some (xs,ks,tags,eq,n,k,t,f,b,h,r)
+
+    abbrev choose_task : (n : ℕ) (f b : List Term) → Next xs f b n k → Order xs n f b → Option State
+    choose_task n [] b h r = select n (flip b) [] (rw (rotated b) (BendMir.Prefix.reverse user (ref "io.start") xs (ready b) n k h)) (rw (std.List.append-nil (flip b)) r)
+    choose_task n (t ∷ f) b h r = select n (t ∷ f) b h r
+
+    abbrev continue_ : (n : ℕ) (t : Term) (f b : List Term) → At user (ref "io.start") xs
+      (BendMir.Ownership.front user n (ready f) t) (BendMir.Ownership.back user n (ready b) t) (BendMir.Allocation.quantum n) k →
+      FIFO (length (rows user xs)) (slice n) (enqueue n t (f ++ flip b)) → Option State
+    continue_ zero t f b h r = choose_task 63 f (t ∷ b) h (rw (← std.List.append_assoc f (flip b) [ t ]) r)
+    continue_ (suc n) t f b h r = select n (t ∷ f) b h r
 
   abbrev pub advance : ClosedBook full → ℕ → State → Option State
-  advance _ _ (_,_,_,_,zero,_,_,_) = none
-  advance c fuel (xs,ks,tags,eq,suc n,k,t,h) =
+  advance c fuel (xs,ks,tags,eq,n,k,t,f,b,h,order) =
     take (search (book user) Opening (inspect c fuel) fuel (action user (worker t))) λ p.
     let a = p.2.0 in let cb = p.2.1 in let cap = p.2.2 in let small = p.2.3 in let arms = p.2.5.0 in let m = p.2.5.1 in
     let e = subst (Evaluates (book user) (action user (worker t))) p.2.6 p.1 in
-    let r = allocate_channel user (ref "io.start") xs [] [] (suc n) (worker t) k h m.0 a cb cap small p.2.4 e in
+    let r = allocate_channel user (ref "io.start") xs (ready f) (ready b) n (worker t) k h m.0 a cb cap small p.2.4 e in
     let row = new user (accepts m.0) cap small in
-    some (xs ++ [ row ],ks ++ [ channel cap m.0 ],create ks a arms cap m tags,
-      ap (λ ys. ys ++ [ channel cap m.0 ]) eq ∙ sym (append user xs row),n,resume k,assignment (answer cb) (length (rows user xs)),r.0)
+    continue_ (xs ++ [ row ]) (ks ++ [ channel cap m.0 ]) (create ks a arms cap m tags)
+      (ap (λ ys. ys ++ [ channel cap m.0 ]) eq ∙ sym (append user xs row)) (resume k) n (assignment (answer cb) (length (rows user xs))) f b r.0
+      (rw (count_next xs row) (allocate _ n t _ a cb cap order e small p.2.4))
+
+  abbrev Control : Term → Type 0
+  Control x = (r : Return) × (x ≡ returned r)
+
+  abbrev finished : (x : Term) → Option (Control x)
+  finished x = elim (equal x (returned ended)) [
+    | some e ↦ some (ended,e)
+    | none ↦ take (equal x (returned emitted)) λ e. some (emitted,e)
+  ]
+
+  abbrev split : (v : Term) → Option ((c p : Term) × (v ≡ fork c p) × (is_value (book user) c ≡ true) × (is_value (book user) p ≡ true))
+  split (tup once a (tup once c (tup once p z))) =
+    take (equal (tup once a (tup once c (tup once p z))) (fork c p)) λ h.
+    when (is_value (book user) c) λ vc. when (is_value (book user) p) λ vp. some (c,p,h,vc,vp)
+  split _ = none
+
+  abbrev control : ℕ → State → Option State
+  control fuel (xs,ks,tags,eq,n,k,t,f,b,h,order) = let src = ref "io.start" in let w = worker t in
+    let run = Evaluates (book user) (action user w) in
+    take (BendMir.Focus.reduce (book user) fuel (action user w)) λ v. elim (finished v.0) [
+      | some r ↦ choose_task xs ks tags eq (resume k) 63 f b
+          (BendMir.Prefix.finish user src xs (ready f) (ready b) n w k h r.0 (subst run r.1 v.1))
+          (complete _ n t _ r.0 order (subst run r.1 v.1))
+      | none ↦ take (split v.0) λ p. continue_ xs ks tags eq (resume k) n (box (task p.1)) f (task p.0 ∷ b)
+          (BendMir.Prefix.spawn user src xs (ready f) (ready b) n w k h p.0 p.1 p.3 p.4 (subst run p.2 v.1))
+          (rw (← std.List.append_assoc f (flip b) [ task p.0 ]) (spawn _ n t _ p.0 p.1 order (subst run p.2 v.1) p.3 p.4))
+    ]
 
   mod _ (original types : Book) where
-    abbrev pub Site : List Kind → Term → Type 0
-    Site ks t = (tags : Tagged full ks) × let env = reconstruct full tags in (i : ℕ) ×
+    abbrev pub Site : List Kind → Term → ℕ → Type 0
+    Site ks t i = (tags : Tagged full ks) × let env = reconstruct full tags in
       BendMir.Discover.Found user original types env.0 ks env.1 (var i) (action user (worker t))
 
     abbrev pub First : Type 0
-    First = (st : State) × Site st.1 st.6
+    First = (st : State) × (i : ℕ) × Site st.1 st.6 i
 
     mod _ (c : ClosedBook full) (closed : ClosedBook original) (safe : ClosedBook (book user)) (fuel : ℕ) where
       abbrev probe : (st : State) (i : ℕ) {ks : List Kind} → Tagged full ks → Option First
       probe st i BendMir.TokenHistory.start = none
       probe st i (create _ _ _ _ m rest) = let env = reconstruct full st.2 in
         elim (BendMir.Discover.discover user original types env.0 st.1 env.1 (var i) closed safe full c fuel m.0 (action user (worker st.6))) [
-          | some hit ↦ some (st,(st.2,(i,hit)))
+          | some hit ↦ some (st,i,(st.2,hit))
           | none ↦ probe st (suc i) rest
         ]
 
@@ -99,7 +189,10 @@ mod _ (user full : Book) where
       check zero st = probe st 0 st.2
       check (suc n) st = elim (advance c fuel st) [
         | some next ↦ check n next
-        | none ↦ probe st 0 st.2
+        | none ↦ elim (control fuel st) [
+          | some next ↦ check n next
+          | none ↦ probe st 0 st.2
+        ]
       ]
 
       abbrev pub from_entry : Option First
@@ -107,20 +200,37 @@ mod _ (user full : Book) where
         where
           open_entry : (o : Option Term) → get (book user) "io.start" ≡ o → Option First
           open_entry none _ = none
-          open_entry (some t) h = take (equal t start) λ e. check 63 (initial (h ∙ ap some e))
+          open_entry (some t) h = take (equal t start) λ e. check 256 (initial (h ∙ ap some e))
 
-    abbrev pub locate : (p : First) → Site (layout user p.0.0) p.0.6
-    locate p = subst (λ ks. Site ks p.0.6) p.0.3 p.1
+    abbrev pub locate : (p : First) → Site (layout user p.0.0) p.0.6 p.1
+    locate p = subst (λ ks. Site ks p.0.6 p.1) p.0.3 p.2
 
 mod _ (user full original types : Book) where
     abbrev pub Outcome : (rt : BendMir.Source.Runtime (book user)) → (rt.full ≡ full) → First user full original types → Type 0
     Outcome rt eq p = let st = p.0 in
-      let q = subst (λ lib. Site user lib original types (layout user st.0) st.6) (sym eq) (locate user full original types p) in
-      BendMir.MailMove.Decision user (ref "io.start") [] [] st.4 (worker user full st.6) st.5 st.0 st.7 original types rt q.0 (var q.1.0) q.1.1
+      let q = subst (λ lib. Site user lib original types (layout user st.0) st.6 p.1) (sym eq) (locate user full original types p) in
+      BendMir.MailMove.Decision user (ref "io.start") (ready user full st.7) (ready user full st.8) st.4 (worker user full st.6) st.5 st.0 st.9 original types rt q.0 (var p.1) q.1
+
+    abbrev pub row : First user full original types → ℕ
+    row p = length (layout user p.0.0) - suc p.1
+
+    pub selected_row : (rt : BendMir.Source.Runtime (book user)) (eq : rt.full ≡ full) (p : First user full original types)
+      (out : Outcome rt eq p) → out.1 ≡ row p
+    selected_row rt eq p out = let same : out.6.1 ≡ p.1 = BendMir.TokenExchange.same_slot original out.6.2 (stay _) (_,stay _,stay _) in
+      omega only (same,out.7,out.6.8)
+
+    abbrev pub index : Option (First user full original types) → Option ℕ
+    index none = none
+    index (some p) = some (row p)
+
+    pub certify : (o : Option (First user full original types)) (n : ℕ) → index o ≡ some n →
+      (p : First user full original types) × (row p ≡ n)
+    certify none n bad = absurd (std.Option.none-ne-some _ bad)
+    certify (some p) n hit = (p,std.Option.some-injective _ _ hit)
 
     pub authorize : (rt : BendMir.Source.Runtime (book user)) (eq : rt.full ≡ full) →
       BendMir.MailMove.Coverage user original types rt → (p : First user full original types) → (input : RattleLinuxInputs.Inputs.Inputs) →
       BendMir.Replay.Execution user input → Outcome rt eq p
     authorize rt eq coverage p input run = let st = p.0 in
-      let q = subst (λ lib. Site user lib original types (layout user st.0) st.6) (sym eq) (locate user full original types p) in
-      coverage (ref "io.start") [] [] st.4 (worker user full st.6) st.5 st.0 st.7 input BendMir.ProcessHistory.initial run q.0 (var q.1.0) q.1.1
+      let q = subst (λ lib. Site user lib original types (layout user st.0) st.6 p.1) (sym eq) (locate user full original types p) in
+      coverage (ref "io.start") (ready user full st.7) (ready user full st.8) st.4 (worker user full st.6) st.5 st.0 st.9 input BendMir.ProcessHistory.initial run q.0 (var p.1) q.1
