@@ -72,7 +72,7 @@ mod _ (user : Book) (xs ys : List Term) (old : Term) (count waits n : ℕ) (q k 
   abbrev pub Handles : Term → Type 0
   Handles mail = Evaluates (book user) (execute (handle state mail n q) k) (app once k fresh)
 
-  route : (f : Term) → is_value (book user) f ≡ true → Evaluates (book user) (app once f old) (update user r)
+  pub route : (f : Term) → is_value (book user) f ≡ true → Evaluates (book user) (app once f old) (update user r)
       → Evaluates (book user) (execute (BendMir.UpdateRow.at_row (xs ++ (old ∷ ys)) id [] count f) (eta k)) (app once k fresh)
   route f vf p = let bk = book user in
     let h = both user xs (r.row ∷ ys) l (cons user r.row ys r.vr g) in

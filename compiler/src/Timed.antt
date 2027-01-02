@@ -1,0 +1,117 @@
+from Prim.Native.Nat use ℕ, suc, ◌%◌, ◌<◌, ◌+◌
+from BendMir.AlarmMatch use zero
+from BendMir.Bend use Book, Term, Evaluates, app, applies, done, erased, is_value, lab, lam, many, once, ref, rename, step, var, in_function
+from BendMir.Calls use and_then, first, second, another, called, no_more, unused
+from BendMir.Capacity use Row, valid, request, deliver, receive, Preserves
+from BendMir.Close use Blocked
+from BendMir.Expiry use one, nothing, until
+from BendMir.Deadline use nanos, seconds, upper, compute
+from BendMir.ExpireRow use box, unbox
+from BendMir.UpdateRow use three
+from BendMir.Wake use waiter
+from native.Bool use eqb-eq-false_iff
+from BendMir.Mail use captured
+from BendMir.Numbers use u32_term
+from BendMir.Parking use raise, drop
+from BendMir.Print use eta, execute
+from BendMir.Registers use modulus
+from BendMir.TimerQueue use queue
+from BendMir.TimerScan use Alarm, time, Task, values, cancel
+from BendMir.Utf8 use book, core
+from BendMir.Words use width, value_width, bit
+from std.Bool use true, false, Bool
+from std.List use List
+from std.Path use refl, ◌≡◌
+
+abbrev pub make : ℕ → ℕ → Term → Term
+make id ms cb = app once (app once (app once (app once (ref "io.make__waiter")
+    (app once (ref "io.is__zero") (u32_term ms))) (width id)) (u32_term ms)) cb
+
+abbrev pub timed : Term → Term → Term → ℕ → ℕ → Term → Term
+timed item row w waits n q = app once (app once (app once (app once (app once (app once
+    (ref "io.timed__row") item) row) w) (width waits)) (width n)) q
+
+abbrev pub due : (id ms : ℕ) → Alarm → Alarm
+due id ms a = let lo = seconds ms a.lo a.ns in record { id = id; hi = upper a.hi a.lo lo; lo = lo;
+    ns = nanos ms a.ns % 1000000000; high = omega; low = omega; normalized = omega; }
+
+abbrev pub clock : Term
+clock = app once (ref "io.clock") (ref "U32.lit1")
+
+abbrev pub later : ℕ → ℕ → Term → Term
+later id ms cb = lam once (lam erased (lam once (app once (app erased (app once (app erased (ref "IO.pure") (ref "DriverWaiter"))
+    (three "Pending" (raise 3 (width id)) (app many (app many (ref "io.deadline") (u32_term ms)) (var 2))
+      (one "Wake" (captured (raise 6 cb))))) (var 1)) (lam once (app once (var 1) (var 0))))))
+
+abbrev pub then_do : Term → Term → Term
+then_do f k = lam once (execute (app once (rename suc f) (var 0)) (eta (rename suc (eta k))))
+
+abbrev pub words : Term
+words = app erased (app erased (ref "List") (lab "Q2")) (ref "U32")
+
+mod _ (user : Book) where
+  pub unwrap : (k t : Term) → is_value (book user) t ≡ true → Evaluates (book user) (app once (eta k) t) (app once k t)
+  unwrap k t h = step _ _ _ (applies once once _ _ h refl) (rw (cancel user t k) (done _))
+
+  pub continue : (f k t : Term) → is_value (book user) t ≡ true → Evaluates (book user) (app once (eta (then_do f k)) t)
+      (execute (app once f t) (eta (eta k)))
+  continue f k t h = and_then (book user) (unwrap (then_do f k) t h) (step _ _ _ (applies once once _ _ h refl)
+      (rw (cancel user t f,BendMir.WriteReply.cancel user t (eta k)) (done _)))
+
+  pub delay : (id ms : ℕ) (cb k : Term) → 0 < ms → ms < modulus → is_value (book user) cb ≡ true → is_value (book user) k ≡ true
+      → Evaluates (book user) (execute (make id ms cb) k) (execute clock (eta (then_do (later id ms cb) k)))
+  delay id ms cb k positive small h v = let bk = book user in
+    called bk "io.make__waiter" _ refl (another once _ (bit false) _ _ refl refl
+      (std.Path.subst (λ c. Evaluates bk (app once (ref "io.is__zero") (u32_term ms)) (bit c))
+        ((eqb-eq-false_iff ms 0).1 omega) (zero user ms small (done _)))
+      (another once _ (width id) _ _ refl (value_width bk (core user) id) (done _)
+        (another once _ (u32_term ms) _ _ refl refl (done _) (another once _ cb _ _ refl h (done _)
+          (unused (ref "Unit") _ _ (another once _ k _ _ refl v (done _) no_more)))))) refl refl
+      (called bk "IO.bind" _ refl (unused words _ _ (unused (ref "DriverWaiter") _ _
+        (another once _ (box clock) _ _ refl refl (done _) (another once _ (later id ms cb) _ _ refl refl (done _)
+          (unused (ref "Unit") _ _ (another once _ (eta k) _ _ refl refl (done _) no_more)))))) refl refl
+        (unbox user clock (then_do (later id ms cb) k) refl))
+
+  pub after : (id ms : ℕ) (a : Alarm) (cb k : Term) → ms < modulus → is_value (book user) k ≡ true
+      → Evaluates (book user) (execute (app once (later id ms cb) (time a)) k)
+          (app once k (waiter id (until (due id ms a)) (captured (raise 3 cb))))
+  after id ms a cb k small v = let bk = book user in let t = waiter id (until (due id ms a)) (captured (raise 3 cb)) in
+    let h : is_value bk t ≡ true = rw (value_width bk (core user) id) refl in
+    step _ _ _ (in_function once _ _ _ (in_function erased _ _ _ (applies once once _ _ refl refl)))
+      (rw (drop user 2 (time a) (width id),drop user 5 (time a) cb)
+        (step _ _ _ (in_function once _ _ _ (applies erased erased _ _ refl refl))
+          (rw (drop user 1 (ref "Unit") (width id),drop user 4 (ref "Unit") cb)
+            (step _ _ _ (applies once once _ _ v refl)
+              (rw (cancel user k (width id),drop user 3 k cb)
+                (called bk "IO.pure" _ refl (unused (ref "DriverWaiter") _ _ (another once _ t _ _ refl h
+                  (second bk once (lab "Pending") refl (second bk once (width id) (value_width bk (core user) id)
+                    (first bk once _ refl (compute user ms a.hi a.lo a.ns small a.high a.low a.normalized))))
+                  (unused (ref "Unit") _ _ (another once _ (eta k) _ _ refl refl (done _) no_more)))) refl refl
+                  (step _ _ _ (applies once once _ _ h refl) (rw (cancel user t k) (done _)))))))))
+
+  pub immediate : (id : ℕ) (cb k : Term) → is_value (book user) cb ≡ true → is_value (book user) k ≡ true
+      → Evaluates (book user) (execute (make id 0 cb) k) (app once k (one "Immediate" (captured (raise 3 cb))))
+  immediate id cb k h v = let bk = book user in let t = one "Immediate" (captured (raise 3 cb)) in
+    called bk "io.make__waiter" _ refl (another once _ (bit true) _ _ refl refl (zero user 0 omega (done _))
+      (another once _ (width id) _ _ refl (value_width bk (core user) id) (done _)
+        (another once _ (u32_term 0) _ _ refl refl (done _) (another once _ cb _ _ refl h (done _)
+          (unused (ref "Unit") _ _ (another once _ k _ _ refl v (done _) no_more)))))) refl refl
+      (called bk "IO.pure" _ refl (unused (ref "DriverWaiter") _ _ (another once _ t _ _ refl refl (done _)
+        (unused (ref "Unit") _ _ (another once _ (eta k) _ _ refl refl (done _) no_more)))) refl refl
+        (step _ _ _ (applies once once _ _ refl refl) (rw (cancel user t k) (done _))))
+
+  mod _ (others n : ℕ) (f b : List (Task user)) where
+    pub preserve : {cap m : ℕ} {row : Term} → Row user cap row m → cap < modulus → (now put : Bool) (w : Blocked user)
+        → Preserves user cap others (timed (std.Bool.cond put (one "Some" w.item) nothing) row (request user now w) (others + m) n (queue user f b))
+    preserve {cap} {m} {row} h small now true w = let bk = book user in let a = deliver user others n f b h small now w in
+      (a.0,a.1,a.2,a.3,called bk "io.timed__row" _ refl (another once _ (one "Some" w.item) _ _ refl (rw (w.payload) refl) (done _)
+        (another once _ row _ _ refl (valid user h) (done _) (another once _ (request user now w) _ _ refl (BendMir.Capacity.value user now w) (done _)
+          (another once _ (width (others + m)) _ _ refl (value_width bk (core user) (others + m)) (done _)
+            (another once _ (width n) _ _ refl (value_width bk (core user) n) (done _)
+              (another once _ (queue user f b) _ _ refl (rw (values user f,values user b) refl) (done _) no_more)))))) refl refl a.4)
+    preserve {cap} {m} {row} h small now false w = let bk = book user in let a = receive user others n f b h small now w in
+      (a.0,a.1,a.2,a.3,called bk "io.timed__row" _ refl (another once _ nothing _ _ refl refl (done _)
+        (another once _ row _ _ refl (valid user h) (done _) (another once _ (request user now w) _ _ refl (BendMir.Capacity.value user now w) (done _)
+          (another once _ (width (others + m)) _ _ refl (value_width bk (core user) (others + m)) (done _)
+            (another once _ (width n) _ _ refl (value_width bk (core user) n) (done _)
+              (another once _ (queue user f b) _ _ refl (rw (values user f,values user b) refl) (done _) no_more)))))) refl refl a.4)

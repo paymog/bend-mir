@@ -14,7 +14,7 @@ from BendMir.Utf8 use book
 from BendMir.Wake use waiter, remove, ready
 from BendMir.Words use width
 from native.List use length
-from std.Bool use true, false
+from std.Bool use Bool, true, false
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Path use ap, refl, ◌≡◌
 
@@ -66,6 +66,14 @@ mod _ (user : Book) where
   timers _ forever _ h = h
   timers id (until a) b h = cons user (two "Timer" (width id) (stamp (until a))) b (rw (BendMir.Words.value_width (book user) (BendMir.Utf8.core user) id) refl) h
 
+  abbrev pub request : Bool → Blocked user → Term
+  request true w = one "Immediate" w.k
+  request false w = waiter w.id w.end w.k
+
+  pub value : (now : Bool) (w : Blocked user) → is_value (book user) (request now w) ≡ true
+  value true w = rw (w.live) refl
+  value false w = BendMir.Expiry.value user false (parked user w)
+
   mod _ (others n : ℕ) where
     resume : (cap m : ℕ) (row t : Term) (f b : List (Task user)) {call : Term} → Row cap row m
         → Evaluates (book user) call (BendMir.Immediate.change row (others + m) n (list user f) (list user b) t)
@@ -85,11 +93,11 @@ mod _ (user : Book) where
             vr = valid h; vf = valid_list user f; vb = timers w.id w.end (list user b) (valid_list user b); },m,h,
           (omega only (size ws w)),(rw (timer w.id w.end (list user b)) p))
 
-      pub deliver : {cap m : ℕ} {row : Term} → Row cap row m → cap < modulus → (w : Blocked user)
-          → Preserves cap others (send row w.item (waiter w.id w.end w.k) (others + m) n (queue user f b))
-      deliver (space room xs h) small w = let a = list user f in let z = list user b in
-        let va = valid_list user f in let vz = valid_list user b in let t = waiter w.id w.end w.k in
-        let v = BendMir.Expiry.value user false (parked user w) in
+      pub deliver : {cap m : ℕ} {row : Term} → Row cap row m → cap < modulus → (now : Bool) (w : Blocked user)
+          → Preserves cap others (send row w.item (request now w) (others + m) n (queue user f b))
+      deliver (space room xs h) small now w = let a = list user f in let z = list user b in
+        let va = valid_list user f in let vz = valid_list user b in let t = request now w in
+        let v = value now w in
         let ys = xs ++ [ w.item ] in let g = both user xs [ w.item ] h (cons user w.item [] w.payload refl) in
         let eq : (suc room - 1) + length ys ≡ suc room + length xs = omega only (count xs w.item) in
         let out = buffered user (suc room - 1) (items ys) [] in
@@ -98,91 +106,115 @@ mod _ (user : Book) where
           (rw (← repr user f,← repr user b)
             (BendMir.Buffer.route user a z va vz (suc room) (others + 0) n (items xs) w.item t [] h w.payload v
               (BendMir.Buffer.put user a z va vz (suc room) (others + 0) n w.item t xs omega omega w.payload v h)))
-      deliver (full xs ws h) _ w = let a = list user f in let z = list user b in
-        let va = valid_list user f in let vz = valid_list user b in let t = waiter w.id w.end w.k in
-        let v = BendMir.Expiry.value user false (parked user w) in let m = others + length ws in
+      deliver (full xs ws h) _ true w = let a = list user f in let z = list user b in
+        let va = valid_list user f in let vz = valid_list user b in let t = request true w in
+        let v = value true w in let m = others + length ws in
+        resume (length xs) (length ws) (buffered user 0 (items xs) (waiters user ws)) (BendMir.Immediate.respond true w.k (one "Some" w.item)) f b (full xs ws h)
+          (rw (← repr user f,← repr user b)
+            (BendMir.Buffer.route user a z va vz 0 m n (items xs) w.item t (waiters user ws) h w.payload v
+              (BendMir.Buffer.full user a z va vz m n (items xs) w.item t (waiters user ws) h w.payload v
+                (BendMir.Immediate.sender user a z va vz w.k 0 m n (waiters user ws) (items xs) w.item h w.payload w.live))))
+      deliver (full xs ws h) _ false w = let a = list user f in let z = list user b in
+        let va = valid_list user f in let vz = valid_list user b in let t = request false w in
+        let v = value false w in let m = others + length ws in
         park (length xs) ws w (buffered user 0 (items xs) (waiters user (ws ++ [ w ]))) (full xs (ws ++ [ w ]) h)
           (rw (snoc ws w,← repr user f,← repr user b)
             (BendMir.Buffer.route user a z va vz 0 m n (items xs) w.item t (waiters user ws) h w.payload v
               (BendMir.Buffer.full user a z va vz m n (items xs) w.item t (waiters user ws) h w.payload v
                 (BendMir.WaitQueue.sender user (items a) (items z) va vz (parked user w) 0 m n (waiters user ws) (items xs) h))))
-      deliver (waiting zero []) _ w = let a = list user f in let z = list user b in
-        let va = valid_list user f in let vz = valid_list user b in let t = waiter w.id w.end w.k in
-        let v = BendMir.Expiry.value user false (parked user w) in
+      deliver (waiting zero []) _ true w = let a = list user f in let z = list user b in
+        let va = valid_list user f in let vz = valid_list user b in let t = request true w in let v = value true w in
+        resume 0 0 (buffered user 0 (items []) []) (BendMir.Immediate.respond true w.k (one "Some" w.item)) f b (full [] [] refl)
+          (rw (← repr user f,← repr user b)
+            (BendMir.Buffer.no_receivers user a z va vz 0 (others + 0) n w.item t w.payload v
+              (BendMir.Buffer.full user a z va vz (others + 0) n (items []) w.item t [] refl w.payload v
+                (BendMir.Immediate.sender user a z va vz w.k 0 (others + 0) n [] (items []) w.item refl w.payload w.live))))
+      deliver (waiting zero []) _ false w = let a = list user f in let z = list user b in
+        let va = valid_list user f in let vz = valid_list user b in let t = request false w in
+        let v = value false w in
         park 0 [] w (buffered user 0 (items []) (waiters user [ w ])) (full [] [ w ] refl)
           (rw (← repr user f,← repr user b)
             (BendMir.Buffer.no_receivers user a z va vz 0 (others + 0) n w.item t w.payload v
               (BendMir.Buffer.full user a z va vz (others + 0) n (items []) w.item t [] refl w.payload v
                 (BendMir.WaitQueue.sender user (items a) (items z) va vz (parked user w) 0 (others + 0) n [] (items []) refl))))
-      deliver (waiting (suc room) []) small w = let a = list user f in let z = list user b in
-        let va = valid_list user f in let vz = valid_list user b in let t = waiter w.id w.end w.k in
-        let v = BendMir.Expiry.value user false (parked user w) in
+      deliver (waiting (suc room) []) small now w = let a = list user f in let z = list user b in
+        let va = valid_list user f in let vz = valid_list user b in let t = request now w in
+        let v = value now w in
         let eq : (suc room - 1) + 1 ≡ suc room = omega in let out = buffered user (suc room - 1) (items [ w.item ]) [] in
         resume (suc room) 0 out (answer t nothing) f b
           (std.Path.subst (λ c. Row c out 0) eq (vacant (suc room - 1) [ w.item ] (cons user w.item [] w.payload refl)))
           (rw (← repr user f,← repr user b)
             (BendMir.Buffer.no_receivers user a z va vz (suc room) (others + 0) n w.item t w.payload v
               (BendMir.Buffer.put user a z va vz (suc room) (others + 0) n w.item t [] omega small w.payload v refl)))
-      deliver (waiting cap (x ∷ xs)) _ w = let t = waiter w.id w.end w.k in let r = remove user x.id x.end f b in
+      deliver (waiting cap (x ∷ xs)) _ now w = let t = request now w in let r = remove user x.id x.end f b in
         let eq : others + length xs ≡ others + suc (length xs) - 1 = omega in
         resume cap (length xs) (BendMir.ExpireRow.listen user cap (waiters user xs)) (answer t nothing) r.0 (ready user x.k (one "Some" w.item) ∷ r.1)
           (listen cap xs) (rw (eq) (BendMir.Handoff.send_to_waiter user f b x xs cap (others + suc (length xs)) n t w.item w.payload
-            (BendMir.Expiry.value user false (parked user w))))
-      deliver (closed cap xs h bound) _ w = let t = waiter w.id w.end w.k in
+            (value now w)))
+      deliver (closed cap xs h bound) _ now w = let t = request now w in
         resume cap 0 (one "ClosedRow" (items xs)) (answer t (one "Some" w.item)) f b (closed cap xs h bound)
           (rw (← repr user f,← repr user b) (BendMir.Answer.reject user (list user f) (list user b) (valid_list user f) (valid_list user b)
-            t (others + 0) n w.item (items xs) w.payload h (BendMir.Expiry.value user false (parked user w))))
+            t (others + 0) n w.item (items xs) w.payload h (value now w)))
 
-      pop : (room : ℕ) (x : Term) (xs : List Term) → All user (x ∷ xs) → room + length (x ∷ xs) < modulus → (w : Blocked user)
+      pop : (room : ℕ) (x : Term) (xs : List Term) → All user (x ∷ xs) → room + length (x ∷ xs) < modulus → (now : Bool) (w : Blocked user)
           → Preserves (room + length (x ∷ xs)) others (recv (buffered user room (items (x ∷ xs)) [])
-              (waiter w.id w.end w.k) (others + 0) n (queue user f b))
-      pop room x xs h small w = let t = waiter w.id w.end w.k in let g = tail user x xs h in
+              (request now w) (others + 0) n (queue user f b))
+      pop room x xs h small now w = let t = request now w in let g = tail user x xs h in
         let out = buffered user (room + 1) (items xs) [] in let eq : room + 1 + length xs ≡ room + length (x ∷ xs) = omega in
         resume (room + length (x ∷ xs)) 0 out (answer t (one "Some" x)) f b
           (std.Path.subst (λ c. Row c out 0) eq (vacant (room + 1) xs g))
           (rw (← repr user f,← repr user b) (BendMir.Buffer.pop user (list user f) (list user b) (valid_list user f) (valid_list user b)
-            room (others + 0) n x t xs omega (head user x xs h) (BendMir.Expiry.value user false (parked user w)) g))
+            room (others + 0) n x t xs omega (head user x xs h) (value now w) g))
 
-      empty : (room : ℕ) (w : Blocked user) → Preserves room others (recv (buffered user room (items []) [])
-          (waiter w.id w.end w.k) (others + 0) n (queue user f b))
-      empty room w = let a = list user f in let z = list user b in let va = valid_list user f in let vz = valid_list user b in
+      empty : (room : ℕ) (now : Bool) (w : Blocked user) → Preserves room others (recv (buffered user room (items []) [])
+          (request now w) (others + 0) n (queue user f b))
+      empty room true w = let a = list user f in let z = list user b in let va = valid_list user f in let vz = valid_list user b in
+        resume room 0 (listening user room []) (BendMir.Immediate.respond true w.k nothing) f b (waiting room [])
+          (rw (← repr user f,← repr user b) (BendMir.Buffer.empty user a z va vz room (others + 0) n (request true w)
+            (value true w) (BendMir.Immediate.receiver user a z va vz w.k room (others + 0) n [] w.live)))
+      empty room false w = let a = list user f in let z = list user b in let va = valid_list user f in let vz = valid_list user b in
         park room [] w (listening user room (waiters user [ w ])) (waiting room [ w ])
-          (rw (← repr user f,← repr user b) (BendMir.Buffer.empty user a z va vz room (others + 0) n (waiter w.id w.end w.k)
-            (BendMir.Expiry.value user false (parked user w)) (BendMir.WaitQueue.receiver user (items a) (items z) va vz (parked user w) room (others + 0) n [])))
+          (rw (← repr user f,← repr user b) (BendMir.Buffer.empty user a z va vz room (others + 0) n (request false w)
+            (value false w) (BendMir.WaitQueue.receiver user (items a) (items z) va vz (parked user w) room (others + 0) n [])))
 
-      pub receive : {cap m : ℕ} {row : Term} → Row cap row m → cap < modulus → (w : Blocked user)
-          → Preserves cap others (recv row (waiter w.id w.end w.k) (others + m) n (queue user f b))
-      receive (space room [] _) _ w = let eq : suc room + 0 ≡ suc room = omega in rw (eq) (empty (suc room) w)
-      receive (space room (x ∷ xs) h) small w = pop (suc room) x xs h small w
-      receive (full [] [] _) _ w = empty 0 w
-      receive (full (x ∷ xs) [] h) small w = let eq : 0 + length (x ∷ xs) ≡ length (x ∷ xs) = omega in
-        std.Path.subst (λ c. Preserves c others (recv (buffered user 0 (items (x ∷ xs)) []) (waiter w.id w.end w.k) (others + 0) n (queue user f b))) eq
-          (pop 0 x xs h omega w)
-      receive (full [] (y ∷ ys) _) _ w = let t = waiter w.id w.end w.k in let r = remove user y.id y.end f b in
+      pub receive : {cap m : ℕ} {row : Term} → Row cap row m → cap < modulus → (now : Bool) (w : Blocked user)
+          → Preserves cap others (recv row (request now w) (others + m) n (queue user f b))
+      receive (space room [] _) _ now w = let eq : suc room + 0 ≡ suc room = omega in rw (eq) (empty (suc room) now w)
+      receive (space room (x ∷ xs) h) small now w = pop (suc room) x xs h small now w
+      receive (full [] [] _) _ now w = empty 0 now w
+      receive (full (x ∷ xs) [] h) small now w = let eq : 0 + length (x ∷ xs) ≡ length (x ∷ xs) = omega in
+        std.Path.subst (λ c. Preserves c others (recv (buffered user 0 (items (x ∷ xs)) []) (request now w) (others + 0) n (queue user f b))) eq
+          (pop 0 x xs h omega now w)
+      receive (full [] (y ∷ ys) _) _ now w = let t = request now w in let r = remove user y.id y.end f b in
         let eq : others + length ys ≡ others + suc (length ys) - 1 = omega in
         resume 0 (length ys) (buffered user 0 (items []) (waiters user ys)) (answer t (one "Some" y.item)) r.0 (ready user y.k nothing ∷ r.1)
           (full [] ys refl) (rw (eq) (BendMir.Handoff.receive_from_waiter user f b y ys 0 (others + suc (length ys)) n t
-            (BendMir.Expiry.value user false (parked user w))))
-      receive (full (x ∷ xs) (y ∷ ys) h) _ w = let t = waiter w.id w.end w.k in let r = remove user y.id y.end f b in
+            (value now w)))
+      receive (full (x ∷ xs) (y ∷ ys) h) _ now w = let t = request now w in let r = remove user y.id y.end f b in
         let eq : others + length ys ≡ others + suc (length ys) - 1 = omega in let zs = xs ++ [ y.item ] in
         let out = buffered user 0 (items zs) (waiters user ys) in let g = tail user x xs h in
         resume (length (x ∷ xs)) (length ys) out (answer t (one "Some" x)) r.0 (ready user y.k nothing ∷ r.1)
           (std.Path.subst (λ c. Row c out (length ys)) (count xs y.item) (full zs ys (both user xs [ y.item ] g (cons user y.item [] y.payload refl))))
           (rw (eq) (BendMir.Handoff.refill user f b y ys 0 (others + suc (length ys)) n t x xs
-            (BendMir.Expiry.value user false (parked user w)) (head user x xs h) g))
-      receive (waiting cap ws) _ w = let a = list user f in let z = list user b in let va = valid_list user f in let vz = valid_list user b in
+            (value now w) (head user x xs h) g))
+      receive (waiting cap ws) _ true w = let a = list user f in let z = list user b in let va = valid_list user f in let vz = valid_list user b in
+        resume cap (length ws) (listening user cap (waiters user ws)) (BendMir.Immediate.respond true w.k nothing) f b (waiting cap ws)
+          (rw (← repr user f,← repr user b) (BendMir.Buffer.listening_row user a z va vz cap (others + length ws) n
+            (request true w) (waiters user ws) (value true w)
+            (BendMir.Immediate.receiver user a z va vz w.k cap (others + length ws) n (waiters user ws) w.live)))
+      receive (waiting cap ws) _ false w = let a = list user f in let z = list user b in let va = valid_list user f in let vz = valid_list user b in
         park cap ws w (listening user cap (waiters user (ws ++ [ w ]))) (waiting cap (ws ++ [ w ]))
           (rw (snoc ws w,← repr user f,← repr user b) (BendMir.Buffer.listening_row user a z va vz cap (others + length ws) n
-            (waiter w.id w.end w.k) (waiters user ws) (BendMir.Expiry.value user false (parked user w))
+            (request false w) (waiters user ws) (value false w)
             (BendMir.WaitQueue.receiver user (items a) (items z) va vz (parked user w) cap (others + length ws) n (waiters user ws))))
-      receive (closed cap [] h bound) _ w = let t = waiter w.id w.end w.k in
+      receive (closed cap [] h bound) _ now w = let t = request now w in
         resume cap 0 (one "ClosedRow" (items [])) (answer t nothing) f b (closed cap [] h bound)
           (rw (← repr user f,← repr user b) (BendMir.Answer.empty user (list user f) (list user b) (valid_list user f) (valid_list user b)
-            t (others + 0) n (BendMir.Expiry.value user false (parked user w))))
-      receive (closed cap (x ∷ xs) h bound) _ w = let t = waiter w.id w.end w.k in let g = tail user x xs h in
+            t (others + 0) n (value now w)))
+      receive (closed cap (x ∷ xs) h bound) _ now w = let t = request now w in let g = tail user x xs h in
         resume cap 0 (one "ClosedRow" (items xs)) (answer t (one "Some" x)) f b (closed cap xs g omega)
           (rw (← repr user f,← repr user b) (BendMir.Answer.drain user (list user f) (list user b) (valid_list user f) (valid_list user b)
-            t (others + 0) n x (items xs) (head user x xs h) g (BendMir.Expiry.value user false (parked user w))))
+            t (others + 0) n x (items xs) (head user x xs h) g (value now w)))
 
       pub close : {cap m : ℕ} {row : Term} → Row cap row m → (k : Term) → is_value (book user) k ≡ true
           → Preserves cap others (BendMir.Close.close user row k (others + m) n f b)

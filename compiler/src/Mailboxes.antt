@@ -2,6 +2,7 @@ from Prim.Native.Nat use ℕ, suc, ◌+◌, ◌<◌
 from BendMir.Allocation use assignment, quantum, front, back, front_value, back_value, allocate
 from BendMir.Numbers use u32_term
 from BendMir.Bend use Book, Term, Evaluates, app, is_value, many, once, ref
+from BendMir.Calls use and_then, argument
 from BendMir.Capacity use Row, valid, deliver, receive, close
 from BendMir.Close use Blocked
 from BendMir.DriverTurn use active, callback, stop
@@ -106,7 +107,7 @@ mod _ (user : Book) where
         → Runs (three "Deliver" (width id) item cb) → Preserved
     send cb item vi h p =
       let blocked : Blocked user = record { id = id; end = forever; k = BendMir.Mail.callback (raise 6 cb); item = item; live = refl; payload = vi; } in
-      let a = deliver user others n f b x.ok x.small blocked in
+      let a = deliver user others n f b x.ok x.small std.Bool.false blocked in
       next (three "Deliver" (width id) item cb) a.0 a.1 (rw (value_width (book user) (core user) id,vi,h) refl) p a.2 a.3
         (BendMir.Mail.deliver user (rows xs) (rows ys) x.row count (others + x.waits) n q (eta (eta (callback k))) a.0
           (good xs) (good ys) (valid user x.ok) vq refl cb item vi h a.4)
@@ -115,7 +116,7 @@ mod _ (user : Book) where
         → Runs (two "Receive" (width id) cb) → Preserved
     get cb h p =
       let blocked : Blocked user = record { id = id; end = forever; k = BendMir.Mail.callback (raise 6 cb); item = nothing; live = refl; payload = refl; } in
-      let a = receive user others n f b x.ok x.small blocked in
+      let a = receive user others n f b x.ok x.small std.Bool.false blocked in
       next (two "Receive" (width id) cb) a.0 a.1 (rw (value_width (book user) (core user) id,h) refl) p a.2 a.3
         (BendMir.Mail.receive user (rows xs) (rows ys) x.row count (others + x.waits) n q (eta (eta (callback k))) a.0
           (good xs) (good ys) (valid user x.ok) vq refl cb h a.4)
@@ -127,6 +128,62 @@ mod _ (user : Book) where
       next (two "Shut" (width id) cb) a.0 a.1 (rw (value_width (book user) (core user) id,h) refl) p a.2 a.3
         (BendMir.Mail.close user (rows xs) (rows ys) x.row count (others + x.waits) n q (eta (eta (callback k))) a.0
           (good xs) (good ys) (valid user x.ok) vq refl cb h a.4)
+
+
+    pub immediate : (put : std.Bool.Bool) (item cb : Term) → is_value (book user) item ≡ true → is_value (book user) cb ≡ true
+        → Runs (BendMir.Select.message id (std.Bool.cond put (one "Some" item) nothing) 0 cb) → Preserved
+    immediate put item cb vi h p =
+      let t = std.Bool.cond put (one "Some" item) nothing in
+      let blocked : Blocked user = record { id = id; end = forever; k = BendMir.Mail.captured (raise 3 (BendMir.Mail.captured (raise 3 cb)));
+          item = item; live = refl; payload = vi; } in
+      let a = BendMir.Timed.preserve user others n f b x.ok x.small true put blocked in
+      let vt = option put item vi in
+      next (BendMir.Select.message id t 0 cb) a.0 a.1 (rw (value_width (book user) (core user) id,vt,h) refl) p a.2 a.3
+        (BendMir.Select.now user (rows xs) (rows ys) x.row count (others + x.waits) n q (eta (eta (callback k))) t cb a.0
+          (good xs) (good ys) (valid user x.ok) vq refl vt h a.4)
+      where
+        option : (put : std.Bool.Bool) (item : Term) → is_value (book user) item ≡ true
+            → is_value (book user) (std.Bool.cond put (one "Some" item) nothing) ≡ true
+        option true item h = rw (h) refl
+        option std.Bool.false _ _ = refl
+
+    abbrev paused : Term → Term → ℕ → Term
+    paused t cb ms = BendMir.Select.upon user (rows xs ++ (x.row ∷ rows ys)) id count t (others + x.waits) n q cb (eta (eta (callback k))) ms
+
+    pub suspend : (t cb : Term) (ms : ℕ) → 0 < ms → ms < modulus → is_value (book user) t ≡ true → is_value (book user) cb ≡ true
+        → Runs (BendMir.Select.message id t ms cb)
+        → Evaluates (book user) (execute (app once (ref "io.drive") (active n (one "RunTask" w) q (table (xs ++ (x ∷ ys))))) k)
+            (BendMir.Behaves.request_term BendMir.Monotonic.read (BendMir.Monotonic.reply (paused t cb ms)))
+    suspend t cb ms pos small vt h p = let bk = book user in let mail = BendMir.Select.message id t ms cb in
+      let all = rows xs ++ (x.row ∷ rows ys) in let old = boxes count all (others + x.waits) in
+      let g = both user (rows xs) (x.row ∷ rows ys) (good xs) (cons user x.row (rows ys) (valid user x.ok) (good ys)) in
+      rw (layout xs ys x) (and_then bk (BendMir.Mail.dispatch user n w mail q old k vw (rw (value_width bk (core user) id,vt,h) refl)
+        vq (boxes_value user count all (others + x.waits) g) vk p)
+        (and_then bk (BendMir.Select.suspend user all id count t (others + x.waits) n q cb (eta (eta (callback k))) ms pos small g vt vq h refl)
+          (BendMir.Monotonic.request user (paused t cb ms) refl)))
+
+    pub resume : (put : std.Bool.Bool) (item cb : Term) (ms : ℕ) (a : Alarm) (reply : BendMir.Behaves.Reply)
+        → ms < modulus → is_value (book user) item ≡ true → BendMir.Behaves.list_term reply.bytes ≡ time a
+        → (y : Cell) × (front back : List Term) × (slice : ℕ) × (y.capacity ≡ x.capacity) × All user front × All user back ×
+          Evaluates (book user) (app once (BendMir.Monotonic.reply (paused (std.Bool.cond put (one "Some" item) nothing) cb ms))
+            (BendMir.Behaves.reply_term reply))
+            (BendMir.WriteReply.finish (execute (app once (ref "io.drive") (running slice front back (table (xs ++ (y ∷ ys))))) (eta (eta (eta k)))))
+    resume put item cb ms a reply small vi stamp = let bk = book user in
+      let t = std.Bool.cond put (one "Some" item) nothing in
+      let blocked : Blocked user = record { id = id; end = BendMir.Expiry.until (BendMir.Timed.due id ms a);
+          k = BendMir.Mail.captured (raise 3 (BendMir.Mail.captured (raise 3 cb))); item = item; live = refl; payload = vi; } in
+      let p = BendMir.Timed.preserve user others n f b x.ok x.small std.Bool.false put blocked in let r = p.0 in
+      let y : Cell = record { capacity = x.capacity; small = x.small; row = r.row; waits = p.1; ok = p.2; } in
+      let g = both user (rows xs) (r.row ∷ rows ys) (good xs) (cons user r.row (rows ys) r.vr (good ys)) in
+      let s = running r.remaining r.f r.b (boxes count (rows xs ++ (r.row ∷ rows ys)) r.waits) in
+      let vs : is_value bk s ≡ true = rw (value_width bk (core user) r.remaining,next_value user r.f r.b r.vf r.vb,
+          boxes_value user count (rows xs ++ (r.row ∷ rows ys)) r.waits g) refl in
+      (y,r.f,r.b,r.remaining,refl,r.vf,r.vb,
+        (rw (layout xs ys y,← p.3) (and_then bk (BendMir.Monotonic.receive user (paused t cb ms) reply)
+          (argument bk once (ref "io.finish") refl refl (rw (stamp)
+            (and_then bk (BendMir.Select.resume user (rows xs) (rows ys) x.row count (others + x.waits) n q (eta (eta (callback k))) t cb r ms a
+                small (good xs) (good ys) (valid user x.ok) vq p.4)
+              (and_then bk (BendMir.Timed.unwrap user (eta (callback k)) s vs) (BendMir.DriverTurn.resume user k s vs))))))))
 
   abbrev pub empty : Term
   empty = table []

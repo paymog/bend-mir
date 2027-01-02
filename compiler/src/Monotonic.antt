@@ -1,0 +1,61 @@
+from BendMir.Behaves use Reply, reply_term, Request, request_term, gets_time, list_term
+from BendMir.Bend use Book, Term, Evaluates, app, applies, done, erased, in_function, is_value, lam, once, ref, step, var
+from BendMir.Calls use and_then, argument, another, called, no_more, unused
+from BendMir.ExpireRow use box, unbox
+from BendMir.Numbers use u32_term, u32_argument, zero_u32
+from BendMir.Print use eta, execute
+from BendMir.Timed use clock, continue, then_do, unwrap, words
+from BendMir.Utf8 use book, core, list_value, literal
+from BendMir.WriteReply use boxed, finish
+from std.Bool use true
+from std.List use []
+from std.Path use refl, ◌≡◌
+
+abbrev pub read : Request
+read = record { job = gets_time; a = 1; b = 0; c = 0; d = 0; bytes = []; }
+
+abbrev ask : Term
+ask = app once (app once (app once (app once (app once (app once (ref "io.linux") (ref "U32.lit1")) (u32_term 1))
+    (ref "U32.lit0")) (ref "U32.lit0")) (ref "U32.lit0")) (list_term [])
+
+abbrev extract : Term
+extract = lam once (lam erased (lam once (app once (app erased (app once (app erased (ref "IO.pure") words)
+    (app once (ref "io.received") (var 2))) (var 1)) (lam once (app once (var 1) (var 0))))))
+
+abbrev pub reply : Term → Term
+reply k = app once (ref "io.answer") (eta (then_do extract k))
+
+mod _ (user : Book) where
+  pub request : (k : Term) → is_value (book user) k ≡ true → Evaluates (book user) (execute clock k) (request_term read (reply k))
+  request k v = let bk = book user in let base = core user in
+    called bk "io.clock" _ refl (u32_argument bk base once 1 refl (literal user "U32.lit1" 1 refl)
+      (unused (ref "Unit") _ _ (another once _ k _ _ refl v (done _) no_more))) refl refl
+      (called bk "IO.bind" _ refl (unused (ref "Reply") _ _ (unused words _ _ (another once _ (box ask) _ _ refl refl (done _)
+        (another once _ extract _ _ refl refl (done _) (unused (ref "Unit") _ _ (another once _ (eta k) _ _ refl refl (done _) no_more)))))) refl refl
+        (and_then bk (unbox user ask (then_do extract k) refl)
+          (called bk "io.linux" _ refl
+            (u32_argument bk base once 1 refl (literal user "U32.lit1" 1 refl)
+            (u32_argument bk base once 1 refl (done _)
+            (u32_argument bk base once 0 refl (zero_u32 bk base)
+            (u32_argument bk base once 0 refl (zero_u32 bk base)
+            (u32_argument bk base once 0 refl (zero_u32 bk base)
+            (another once _ (list_term []) _ _ refl refl (done _)
+              (unused (ref "Unit") _ _ (another once _ _ _ _ refl refl (done _) no_more)))))))) refl refl (done _))))
+
+  pub receive : (k : Term) (r : Reply) → Evaluates (book user) (app once (reply k) (reply_term r))
+      (finish (app once k (list_term r.bytes)))
+  receive k r = let bk = book user in let v = list_value user r.bytes in
+    let h : is_value bk (boxed r) ≡ true = rw (v) refl in
+    called bk "io.answer" _ refl (another once _ (eta (then_do extract k)) _ _ refl refl (done _)
+      (another once _ (reply_term r) _ _ refl (rw (v) refl) (done _) no_more)) refl refl
+      (argument bk once (ref "io.finish") refl refl
+        (and_then bk (continue user extract k (boxed r) h)
+          (step _ _ _ (in_function once _ _ _ (in_function erased _ _ _ (applies once once _ _ h refl)))
+            (step _ _ _ (in_function once _ _ _ (applies erased erased _ _ refl refl))
+              (step _ _ _ (applies once once _ _ refl refl)
+                (rw (BendMir.Parking.drop user 1 (ref "Unit") (list_term r.bytes),BendMir.Parking.drop user 0 (eta (eta k)) (list_term r.bytes))
+                (called bk "IO.pure" _ refl (unused words _ _ (another once _ (list_term r.bytes) _ _ refl v
+                  (called bk "io.received" _ refl (another once _ (boxed r) _ _ refl h (done _) no_more) refl refl (done _))
+                  (unused (ref "Unit") _ _ (another once _ (eta (eta (eta k))) _ _ refl refl (done _) no_more)))) refl refl
+                  (and_then bk (unwrap user (eta (eta k)) (list_term r.bytes) v)
+                    (and_then bk (unwrap user (eta k) (list_term r.bytes) v) (unwrap user k (list_term r.bytes) v))))))))))
