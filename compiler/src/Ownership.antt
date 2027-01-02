@@ -1,32 +1,29 @@
 from Prim.Native.Nat use ℕ, zero, suc, ◌<◌, ◌+◌, ◌≤◌
-from BendMir.Bend use Book, Term
-from BendMir.Capacity use Row, space, full, waiting, closed
-from BendMir.Close use Blocked, release
+from BendMir.Bend use Book, Term, Evaluates, is_value, app, once, many, ref
+from BendMir.Print use execute
+from BendMir.UpdateRow use running
+from BendMir.Utf8 use book
+from BendMir.Words use bit, width
+from BendMir.Close use Blocked, release, list, valid_list
 from BendMir.Expiry use forever, until
-from BendMir.Expired use keep
+from BendMir.Expired use keep, peers, Added, same, run
 from BendMir.Ledger use Balanced, Belong, add, block, charge, close, fire, owed, total, wake
-from BendMir.Mailboxes use Cell, rows
-from BendMir.TimerScan use Alarm, Task, timer, other
+from BendMir.Mailboxes use Cell, rows, table, good, layout
+from BendMir.TimerScan use Alarm, Task, timer, other, time
 from BendMir.Wake use ready, remove
 from native.List use length
-from std.Bool use Bool
+from std.Bool use Bool, true
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Path use refl, ◌≡◌
 
 mod _ (user : Book) where
-  abbrev pub peers : {accept : Term → Bool} {cap n : ℕ} {row : Term} → Row user accept cap row n → List (Blocked user)
-  peers (space _ _ _ _) = []
-  peers (full _ ws _ _ _) = ws
-  peers (waiting _ ws) = ws
-  peers (closed _ _ _ _ _) = []
-
   abbrev pub due : List (Cell user) → Alarm → ℕ
   due [] _ = 0
-  due (x ∷ xs) a = owed user a (peers x.ok) + due xs a
+  due (x ∷ xs) a = owed user a (peers user x.ok) + due xs a
 
   abbrev pub Indexed : ℕ → List (Cell user) → Type 0
   Indexed _ [] = Unit
-  Indexed i (x ∷ xs) = Belong user i (peers x.ok) × Indexed (suc i) xs
+  Indexed i (x ∷ xs) = Belong user i (peers user x.ok) × Indexed (suc i) xs
 
   abbrev pub Valid : List (Cell user) → List (Task user) → List (Task user) → Type 0
   Valid xs f b = Indexed 0 xs × ((a : Alarm) → total user a f b ≡ due xs a)
@@ -62,14 +59,14 @@ mod _ (user : Book) where
 
   outside : (a : Alarm) (i : ℕ) (xs : List (Cell user)) → Indexed i xs → (i ≤ a.id → i + length (rows user xs) ≤ a.id) → due xs a ≡ 0
   outside _ _ [] _ _ = refl
-  outside a i (x ∷ xs) h test = omega only (foreign a i (peers x.ok) h.0 (λ eq. omega only (test (omega only eq),eq)),
+  outside a i (x ∷ xs) h test = omega only (foreign a i (peers user x.ok) h.0 (λ eq. omega only (test (omega only eq),eq)),
     outside a (suc i) xs h.1 (λ g. omega only (test (omega only g))))
 
   snoc : (id : ℕ) (ws : List (Blocked user)) (w : Blocked user) → Belong user id ws → w.id ≡ id → Belong user id (ws ++ [ w ])
   snoc _ [] _ _ e = (e,tt)
   snoc id (x ∷ xs) w h e = (h.0,snoc id xs w h.1 e)
 
-  pub allocate : (xs : List (Cell user)) (x : Cell user) (f b : List (Task user)) → Valid xs f b → peers x.ok ≡ [] → Valid (xs ++ [ x ]) f b
+  pub allocate : (xs : List (Cell user)) (x : Cell user) (f b : List (Task user)) → Valid xs f b → peers user x.ok ≡ [] → Valid (xs ++ [ x ]) f b
   allocate xs x f b h e = (join 0 xs [ x ] h.0 (rw (e) (tt,tt)),λ a. rw (split xs [ x ] a,e) (omega only (h.1 a)))
 
   pub roll : (xs : List (Cell user)) (f b : List (Task user)) → Valid xs f b → Valid xs (BendMir.TimerQueue.order user f b) []
@@ -105,6 +102,11 @@ mod _ (user : Book) where
       split_bound std.Bool.false e = let eq : BendMir.Ledger.unit (BendMir.TimerScan.matches a a) ≡ 1 = rw (BendMir.Ledger.self a) refl in
         absurd (omega only (h.1 a,eq,outside a 0 xs h.0 (λ _. omega only ((native.Bool.ltb-eq-false_iff a.id (length (rows user xs))).0 e))))
 
+  enqueue : (xs : List (Cell user)) (f b : List (Task user)) (out : List Term) → Valid xs f b → Added user (list user b) out
+      → (back0 : List (Task user)) × (list user back0 ≡ out) × Valid xs f back0
+  enqueue xs f b _ h same = (b,refl,h)
+  enqueue xs f b _ h (run fields v) = (other "RunTask" fields refl v ∷ b,refl,(h.0,λ p. omega only (h.1 p)))
+
   mod _ (xs ys : List (Cell user)) (x : Cell user) where
     abbrev id : ℕ
     id = length (rows user xs)
@@ -113,7 +115,7 @@ mod _ (user : Book) where
     rest a = due xs a + due ys a
 
     abbrev here : List (Blocked user)
-    here = peers x.ok
+    here = peers user x.ok
 
     abbrev at : (y : Cell user) → List (Task user) → List (Task user) → Type 0
     at y = Valid (xs ++ (y ∷ ys))
@@ -125,29 +127,29 @@ mod _ (user : Book) where
     balance : (f b : List (Task user)) → at x f b → Balanced user rest here f b
     balance f b h a = omega only (h.1 a,split xs (x ∷ ys) a)
 
-    replace : (y : Cell user) (f b front back : List (Task user)) → at x f b → Belong user id (peers y.ok)
-        → Balanced user rest (peers y.ok) front back → at y front back
+    replace : (y : Cell user) (f b front back : List (Task user)) → at x f b → Belong user id (peers user y.ok)
+        → Balanced user rest (peers user y.ok) front back → at y front back
     replace y f b front back h e p = let g = owned f b h in let eq : 0 + id ≡ id = omega in
       (join 0 xs (y ∷ ys) g.0 (rw (eq) (e,g.2)),λ a. omega only (p a,split xs (y ∷ ys) a))
 
-    pub park : (y : Cell user) (w : Blocked user) (f b : List (Task user)) → at x f b → w.id ≡ id → peers y.ok ≡ here ++ [ w ]
+    pub park : (y : Cell user) (w : Blocked user) (f b : List (Task user)) → at x f b → w.id ≡ id → peers user y.ok ≡ here ++ [ w ]
         → at y f (add user w.id w.end b)
     park y w f b h eq e = replace y f b f (add user w.id w.end b) h
       (rw (e) (snoc id here w (owned f b h).1 eq)) (rw (e) (block user rest here w f b (balance f b h)))
 
-    pub handoff : (y : Cell user) (w : Blocked user) (f b : List (Task user)) (item : Term) → at x f b → here ≡ w ∷ peers y.ok
+    pub handoff : (y : Cell user) (w : Blocked user) (f b : List (Task user)) (item : Term) → at x f b → here ≡ w ∷ peers user y.ok
         → let r = remove user w.id w.end f b in at y r.0 (ready user w.k item ∷ r.1)
     handoff y w f b item h e = let r = remove user w.id w.end f b in
-      let g : Belong user id (w ∷ peers y.ok) = std.Path.subst (Belong user id) e (owned f b h).1 in
+      let g : Belong user id (w ∷ peers user y.ok) = std.Path.subst (Belong user id) e (owned f b h).1 in
       replace y f b r.0 (ready user w.k item ∷ r.1) h g.1
-        (wake user rest w (peers y.ok) f b item (std.Path.subst (λ ws. Balanced user rest ws f b) e (balance f b h)))
+        (wake user rest w (peers user y.ok) f b item (std.Path.subst (λ ws. Balanced user rest ws f b) e (balance f b h)))
 
-    pub shut : (y : Cell user) (send : Bool) (f b : List (Task user)) → at x f b → peers y.ok ≡ []
+    pub shut : (y : Cell user) (send : Bool) (f b : List (Task user)) → at x f b → peers user y.ok ≡ []
         → let r = release user send here f b in at y r.0 r.1
     shut y send f b h e = let r = release user send here f b in replace y f b r.0 r.1 h (rw (e) tt)
       (rw (e) (close user rest send here f b (balance f b h)))
 
-    pub alarm : (y : Cell user) (a : Alarm) (f b : List (Task user)) → at x (timer a ∷ f) b → a.id ≡ id → peers y.ok ≡ keep user a here
+    pub alarm : (y : Cell user) (a : Alarm) (f b : List (Task user)) → at x (timer a ∷ f) b → a.id ≡ id → peers user y.ok ≡ keep user a here
         → at y f b
     alarm y a f b h eq e = let g = owned (timer a ∷ f) b h in
       let only_here : rest a ≡ 0 = omega only (outside a 0 xs g.0 (λ _. omega only eq),outside a (suc id) ys g.2 (λ p. omega only (p,eq))) in
@@ -156,3 +158,42 @@ mod _ (user : Book) where
       let found = BendMir.Ledger.expire user a here v (omega only (p a,only_here,self)) in
       replace y (timer a ∷ f) b f b h (rw (e) (std.Path.subst (λ i. Belong user i (keep user a here)) eq found.0))
         (rw (e) (fire user rest a here f b v only_here p))
+
+    pub expire : (a : Alarm) (f b : List (Task user)) (k : Term) → is_value (book user) k ≡ true → at x (timer a ∷ f) b → a.id ≡ id
+        → (y : Cell user) × (back0 : List (Task user)) × (y.capacity ≡ x.capacity) × (y.accept ≡ x.accept) × at y f back0 ×
+          Evaluates (book user) (execute (app once (app many (app once (app once (app once (ref "io.check__alarm") (bit true))
+            (table user (xs ++ (x ∷ ys)))) (width a.id)) (time a))
+            (BendMir.TimerQueue.queue user f b)) k)
+            (app once k (running 63 (list user f) (list user back0) (table user (xs ++ (y ∷ ys)))))
+    expire a f b k vk h eq =
+      let p = BendMir.Expired.expire user a x.accept (list user f) (list user b) (valid_list user f) (valid_list user b)
+            (rows user xs) (rows user ys) (length (rows user xs) + suc (length (rows user ys)))
+            (BendMir.Mailboxes.total user xs + BendMir.Mailboxes.total user ys) k (good user xs) (good user ys) vk x.ok in
+      let r = p.0 in let y : Cell user = record { accept = x.accept; capacity = x.capacity; small = x.small; row = r.row; waits = p.1; ok = p.2; } in
+      let g = enqueue (xs ++ (y ∷ ys)) f b r.b (alarm y a f b h eq p.5) p.7 in
+      let goal = λ (i n : ℕ). Evaluates (book user) (execute (app once (app many (app once (app once (app once (ref "io.check__alarm") (bit true))
+        (table user (xs ++ (x ∷ ys)))) (width i)) (time a)) (BendMir.TimerQueue.queue user f b)) k)
+        (app once k (running n (list user f) (list user g.0) (table user (xs ++ (y ∷ ys))))) in
+      (y,g.0,refl,refl,g.2,std.Path.subst (λ i. goal i 63) (std.Path.sym eq) (std.Path.subst (goal id) p.8
+        (rw (g.1,← p.6,layout user xs ys x,layout user xs ys y,← p.3,← BendMir.Close.repr user f,← BendMir.Close.repr user b) p.4)))
+
+  locate : (cells : List (Cell user)) (i : ℕ) → i < length (rows user cells)
+      → (xs ys : List (Cell user)) × (x : Cell user) × (cells ≡ xs ++ (x ∷ ys)) × (i ≡ length (rows user xs))
+  locate [] i h = absurd (omega only h)
+  locate (x ∷ ys) zero _ = ([],ys,x,refl,refl)
+  locate (x ∷ ys) (suc i) h = let p = locate ys i (omega only h) in
+    (x ∷ p.0,p.1,p.2,std.Path.ap (λ zs. x ∷ zs) p.3,std.Path.ap suc p.4)
+
+  mod _ (a : Alarm) (f b : List (Task user)) (k : Term) where
+    abbrev pub Fired : List (Cell user) → Type 0
+    Fired cells = (xs ys : List (Cell user)) × (x y : Cell user) × (back0 : List (Task user)) ×
+        (cells ≡ xs ++ (x ∷ ys)) × (a.id ≡ length (rows user xs)) × (y.capacity ≡ x.capacity) × (y.accept ≡ x.accept) ×
+        Valid (xs ++ (y ∷ ys)) f back0 ×
+        Evaluates (book user) (execute (app once (app many (app once (app once (app once (ref "io.check__alarm") (bit true))
+          (table user cells)) (width a.id)) (time a)) (BendMir.TimerQueue.queue user f b)) k)
+          (app once k (running 63 (list user f) (list user back0) (table user (xs ++ (y ∷ ys)))))
+
+    pub fire_selected : (cells : List (Cell user)) → Valid cells (timer a ∷ f) b → is_value (book user) k ≡ true → Fired cells
+    fire_selected cells h v = let p = locate cells a.id (selected cells a f b h) in
+      let r = expire p.0 p.1 p.2 a f b k v (std.Path.subst (λ zs. Valid zs (timer a ∷ f) b) p.3 h) p.4 in
+      std.Path.subst Fired (std.Path.sym p.3) (p.0,p.1,p.2,r.0,r.1,refl,p.4,r.2,r.3,r.4,r.5)

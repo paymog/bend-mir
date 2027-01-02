@@ -1,7 +1,7 @@
 from Prim.Native.Nat use ℕ, suc, ◌+◌, ◌<◌
 from BendMir.Allocation use assignment, quantum, front, back, front_value, back_value, allocate
 from BendMir.Numbers use u32_term
-from BendMir.Bend use Book, Term, Evaluates, app, is_value, many, once, ref
+from BendMir.Bend use Book, Term, Evaluates, app, is_value, once, ref
 from BendMir.Calls use and_then, argument, called, another, no_more
 from BendMir.Behaves use Replies, Reply
 from BendMir.WriteReply use finish
@@ -18,10 +18,10 @@ from BendMir.Print use execute, eta
 from BendMir.QueueOrder use All, cons, next_value
 from BendMir.Registers use modulus
 from BendMir.TimerQueue use queue
-from BendMir.TimerScan use Alarm, time, Task, two, values
+from BendMir.TimerScan use Task, two, values
 from BendMir.UpdateRow use Change, boxes, boxes_value, running, three, both
 from BendMir.Utf8 use book, core
-from BendMir.Words use bit, width, value_width
+from BendMir.Words use width, value_width
 from native.List use length
 from std.Bool use true
 from std.List use List, [], ◌∷◌, ◌++◌
@@ -63,7 +63,7 @@ mod _ (user : Book) where
   size [] ys x = omega
   size (a ∷ xs) ys x = omega only (size xs ys x)
 
-  layout : (xs ys : List Cell) (x : Cell) → table (xs ++ (x ∷ ys)) ≡
+  pub layout : (xs ys : List Cell) (x : Cell) → table (xs ++ (x ∷ ys)) ≡
       boxes (length (rows xs) + suc (length (rows ys))) (rows xs ++ (x.row ∷ rows ys)) (total xs + total ys + x.waits)
   layout xs ys x = let eq : total xs + (x.waits + total ys) ≡ total xs + total ys + x.waits = omega in
     rw (join xs (x ∷ ys),sum xs (x ∷ ys),size (rows xs) (rows ys) x.row,eq) refl
@@ -235,16 +235,3 @@ mod _ (user : Book) where
         (rw (value_width (book user) (core user) (quantum n),next_value user (front n f t) (back n b t) va vz,
           boxes_value user (suc count) (rows xs ++ [ fresh ]) (total xs) g) refl) p
         (allocate user (rows xs) cap (total xs) n f b cb (eta (eta (callback k))) (good xs) vf vb h refl))
-
-  pub expire : (a : Alarm) (xs ys : List Cell) (x : Cell) (f b : List Term) (k : Term)
-      → All user f → All user b → is_value (book user) k ≡ true
-      → (y : Cell) × (front back : List Term) × (slice : ℕ) × (y.capacity ≡ x.capacity) × (y.accept ≡ x.accept) × All user front × All user back ×
-        Evaluates (book user) (execute (app once (app many (app once (app once (app once (ref "io.check__alarm") (bit true))
-          (table (xs ++ (x ∷ ys)))) (width (length (rows xs)))) (time a))
-          (BendMir.ExpireRow.queue (BendMir.QueueOrder.items f) (BendMir.QueueOrder.items b))) k)
-          (app once k (running slice front back (table (xs ++ (y ∷ ys)))))
-  expire a xs ys x f b k vf vb vk =
-    let p = BendMir.Expired.expire user a x.accept f b vf vb (rows xs) (rows ys) (length (rows xs) + suc (length (rows ys)))
-          (total xs + total ys) k (good xs) (good ys) vk x.ok in
-    let r = p.0 in let y : Cell = record { accept = x.accept; capacity = x.capacity; small = x.small; row = r.row; waits = p.1; ok = p.2; } in
-    (y,r.f,r.b,r.remaining,refl,refl,r.vf,r.vb,(rw (layout xs ys x,layout xs ys y,← p.3) p.4))
