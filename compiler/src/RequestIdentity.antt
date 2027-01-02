@@ -1,0 +1,55 @@
+from Prim.Native.Nat use ℕ, ◌<◌
+from BendMir.Behaves use Request, list_term, number_of, few_jobs, request_term, are_words
+from BendMir.Bend use Term, tup, efq
+from BendMir.Calls use both
+from BendMir.JobCode use unique
+from BendMir.Numbers use u32_term
+from BendMir.Operators use a_u32
+from BendMir.Recognize use amount, u32_amount
+from BendMir.Registers use modulus
+from native.Bool use ltb, ltb-eq-true_iff
+from RattleLanguage.Options use all
+from std.Bool use Bool, true, false, false≢true
+from std.List use List, [], ◌∷◌
+from std.Path use refl, sym, ap, ◌∙◌, ◌≡◌
+
+abbrev left : Term → Term
+left (tup _ x _) = x
+left _ = efq
+
+abbrev right : Term → Term
+right (tup _ _ y) = y
+right _ = efq
+
+abbrev pair : Term → Bool
+pair (tup _ _ _) = true
+pair _ = false
+
+number : (m n : ℕ) → m < modulus → n < modulus → u32_term m ≡ u32_term n → m ≡ n
+number m n h k p = sym (u32_amount m h) ∙ ap (amount a_u32) p ∙ u32_amount n k
+
+abbrev Words : List ℕ → Bool
+Words = all (λ n. ltb n modulus)
+
+small : (x : ℕ) (xs : List ℕ) → Words (x ∷ xs) ≡ true → (x < modulus) × (Words xs ≡ true)
+small x xs h = let p = both _ _ h in ((ltb-eq-true_iff x modulus).0 p.0,p.1)
+
+bytes : (xs ys : List ℕ) → Words xs ≡ true → Words ys ≡ true → list_term xs ≡ list_term ys → xs ≡ ys
+bytes [] [] _ _ _ = refl
+bytes [] (_ ∷ _) _ _ p = absurd (false≢true (ap pair (ap right p)))
+bytes (_ ∷ _) [] _ _ p = absurd (false≢true (ap pair (ap right (sym p))))
+bytes (x ∷ xs) (y ∷ ys) h k p = let a = small x xs h in let b = small y ys k in let r = ap right p in
+  rw (number x y a.0 b.0 (ap left r),bytes xs ys a.1 b.1 (ap left (ap right r))) refl
+
+pub same : (q r : Request) (cb k : Term) → are_words q ≡ true → are_words r ≡ true → request_term q cb ≡ request_term r k →
+    (q ≡ r) × (cb ≡ k)
+same q r cb k h g p = let a = small q.a (q.b ∷ q.c ∷ q.d ∷ q.bytes) h in let b = small q.b (q.c ∷ q.d ∷ q.bytes) a.1 in let c = small q.c (q.d ∷ q.bytes) b.1 in let d = small q.d (q.bytes) c.1 in
+  let i = small r.a (r.b ∷ r.c ∷ r.d ∷ r.bytes) g in let j = small r.b (r.c ∷ r.d ∷ r.bytes) i.1 in let l = small r.c (r.d ∷ r.bytes) j.1 in let m = small r.d (r.bytes) l.1 in
+  let jobs = ap right p in let u = ap right jobs in let v = ap right u in let w = ap right v in let z = ap right w in let rest = ap right z in
+  let job : q.job ≡ r.job = unique (number (number_of q.job) (number_of r.job) (omega only (few_jobs q.job)) (omega only (few_jobs r.job)) (ap left jobs)) in
+  (combine q r job (number q.a r.a a.0 i.0 (ap left u)) (number q.b r.b b.0 j.0 (ap left v))
+    (number q.c r.c c.0 l.0 (ap left w)) (number q.d r.d d.0 m.0 (ap left z)) (bytes q.bytes r.bytes d.1 m.1 (ap left rest)),ap left (ap right rest))
+  where
+    combine : (x y : Request) → x.job ≡ y.job → x.a ≡ y.a → x.b ≡ y.b → x.c ≡ y.c → x.d ≡ y.d → x.bytes ≡ y.bytes → x ≡ y
+    combine x y f a b c d e = let u : x ≡ record { job = x.job; a = x.a; b = x.b; c = x.c; d = x.d; bytes = x.bytes; } = refl in
+      u ∙ (rw (f,a,b,c,d,e) refl)

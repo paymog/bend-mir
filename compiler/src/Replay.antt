@@ -1,0 +1,87 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌
+from BendMir.Bend use Book, Term, Evaluates, ref, app, once, tup, is_value
+from BendMir.Behaves use Request, Reply, Replies, request_term, reply_term, are_words, remaining
+from BendMir.Calls use both
+from BendMir.Determined use suffix, result_unique as same
+from BendMir.ProcessHistory use History, initial, advance, reply
+from BendMir.Source use Source, pause, ask, exit
+from BendMir.Utf8 use book, list_value
+from RattleLinuxInputs.Inputs use Inputs
+from RattleDenotation.Platform use Event
+from native.List use length
+from std.List use List
+from std.Bool use true, false, Bool, false≢true
+from std.Path use refl, ap, sym, subst, ◌≡◌
+from std.Option use Option, none, some, some-injective
+
+abbrev linux : Term → Bool
+linux (tup _ _ (tup _ _ (tup _ _ _))) = true
+linux _ = false
+
+abbrev extend : Option ℕ → List Event → Option ℕ
+extend none _ = none
+extend (some n) events = some (length events + n)
+
+abbrev Positive : Option ℕ → Type 0
+Positive none = Unit
+Positive (some n) = 0 < n
+
+positive : (d : Option ℕ) (es : List Event) → Positive d → Positive (extend d es)
+positive none _ _ = tt
+positive (some n) es h = omega only h
+
+mod _ (user : Book) (input : Inputs) where
+  abbrev pub budget : {x : Term} → History user input x → Option ℕ → Option ℕ
+  budget initial d = d
+  budget (advance h _) d = budget h d
+  budget (reply _ _ _ es h _ _ _ _) d = budget h (extend d es)
+
+  cancel : {x y : Term} {d : Option ℕ} → Evaluates (book user) x y → Source input (book user) d x → Source input (book user) d y
+  cancel e (pause _ v cut p h) = pause _ v cut (suffix (book user) e p h) h
+  cancel e (exit _ n b p) = exit _ n b (suffix (book user) e p refl)
+  cancel e (ask _ q cb ok v p rest) = ask _ q cb ok v (suffix (book user) e p (rw (list_value user q.bytes,v) refl)) rest
+
+  refund : (d : Option ℕ) (es : List Event) → remaining input (book user) (extend d es) es ≡ d
+  refund none _ = refl
+  refund (some n) es = ap some omega
+
+  no_cut : (d : Option ℕ) → Positive d → d ≡ some 0 → ⊥
+  no_cut none _ p = std.Option.none-ne-some _ p
+  no_cut (some n) h p = omega only (h,some-injective _ _ p)
+
+  resume : {x : Term} (q : Request) (cb : Term) (r : Reply) (es : List Event) (d : Option ℕ) → Positive d → are_words q ≡ true →
+      is_value (book user) cb ≡ true → Evaluates (book user) x (request_term q cb) → Replies input q r es → Source input (book user) d x →
+      Source input (book user) (remaining input (book user) d es) (app once cb (reply_term r))
+  resume q cb r es d pos ok v e p (pause _ _ cut _ _) = absurd (no_cut d pos cut)
+  resume q cb r es d pos ok v e p (exit _ n _ a) = absurd (false≢true (ap linux (same (book user) a refl e (rw (list_value user q.bytes,v) refl))))
+  resume q cb r es d pos ok v e p (ask _ j k supported live a rest) =
+    let eq = same (book user) a (rw (list_value user j.bytes,live) refl) e (rw (list_value user q.bytes,v) refl) in
+    let g = BendMir.RequestIdentity.same j q k cb (both _ _ supported).0 ok eq in
+    subst (λ f. Source input (book user) (remaining input (book user) d es) (app once f (reply_term r))) g.1
+      (rest r es (subst (λ job. Replies input job r es) (sym g.0) p))
+
+  pub follow : {x : Term} (h : History user input x) (d : Option ℕ) → Positive d →
+      Source input (book user) (budget h d) (ref "io.start") → Source input (book user) d x
+  follow initial _ _ s = s
+  follow (advance h e) d pos s = cancel e (follow h d pos s)
+  follow (reply q cb r es h ok v e p) d pos s = subst (λ z. Source input (book user) z (app once cb (reply_term r))) (refund d es)
+    (resume q cb r es (extend d es) (positive d es pos) (both _ _ ok).0 v e p (follow h (extend d es) (positive d es pos) s))
+
+  pub data Execution : Type 0 where
+    finite : Source input (book user) none (ref "io.start") → Execution
+    productive : ((d : ℕ) → Source input (book user) (some d) (ref "io.start")) → Execution
+
+  pub current : {x : Term} (h : History user input x) → Execution → (d : Option ℕ) × Source input (book user) d x
+  current h (finite path) = (none,follow h none tt (subst (λ z. Source input (book user) z (ref "io.start")) (sym (unbounded h)) path))
+    where
+      unbounded : {t : Term} (g : History user input t) → budget g none ≡ none
+      unbounded initial = refl
+      unbounded (advance g _) = unbounded g
+      unbounded (reply _ _ _ _ g _ _ _ _) = unbounded g
+  current h (productive paths) = let p = finite_budget h 1 in
+    (some 1,follow h (some 1) omega (subst (λ z. Source input (book user) z (ref "io.start")) (sym p.1) (paths p.0)))
+    where
+      finite_budget : {t : Term} (g : History user input t) (d : ℕ) → (n : ℕ) × (budget g (some d) ≡ some n)
+      finite_budget initial d = (d,refl)
+      finite_budget (advance g _) d = finite_budget g d
+      finite_budget (reply _ _ _ es g _ _ _ _) d = finite_budget g (length es + d)

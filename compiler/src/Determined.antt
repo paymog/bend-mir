@@ -1,0 +1,122 @@
+from Prim.Native.String use String
+from BendMir.Bend use
+    Argument, Book, Evaluates, Outcome, Quantity, Step, Term, app, applies, ann, are_values, bound, calls, casts, done,
+    field, get, hits, in_argument, in_first, in_function, in_left, in_let, in_proof, in_right, in_second, is_partial,
+    is_partial_call, is_value, lab, lam, lett, lets, live, mat, meet, meets, min, misses, needs_more, prj, reaches,
+    ref, rwt, same, spine, splits, step, stuck, substitute, tup, unannotate, walk
+from BendMir.Big use Ends, empty, more, ends_of, values_apart, spine_joins, value_of_partial, walk_on, with_more
+from BendMir.Calls use both, partial_value, is_reached, result_of
+from std.Bool use Bool, cond, false, false≢true, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some, some-injective
+from std.Path use refl, ap, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev map : (Term → Term) → Option Term → Option Term
+map f none = none
+map f (some t) = some (f t)
+
+abbrev result : Outcome → Option Term
+result (reaches t) = some t
+result _ = none
+
+abbrev reduce : Option Term → List Argument → Option Term
+reduce none _ = none
+reduce (some t) xs = result (walk t [] xs)
+
+mod _ (book : Book) where
+  abbrev fire : Term → List Argument → Option Term
+  fire (ref k) xs = reduce (get book k) xs
+  fire (app q f x) xs = fire f ((q,x) ∷ xs)
+  fire (lam _ body) ((_,x) ∷ []) = some (substitute (bound [ x ]) body)
+  fire (prj h) ((q,tup r a b) ∷ []) = some (app q (app (field r q) h a) b)
+  fire (mat k h m) ((q,lab j) ∷ []) = some (cond (same j k) h (app q m (lab j)))
+  fire _ _ = none
+
+  abbrev least : Term → Term → Option Term
+  least (lab a) (lab b) = some (lab (meet a b))
+  least _ _ = none
+
+  abbrev next : Term → Option Term
+  next (ref k) = reduce (get book k) []
+  next (ann x _) = some x
+  next (app q f x) = cond (is_value book f)
+    (cond (cond (live q) (is_value book x) true) (fire f [ (q,x) ]) (map (app q f) (next x))) (map (λ g. app q g x) (next f))
+  next (tup q x y) = cond (cond (live q) (is_value book x) true) (map (tup q x) (next y)) (map (λ z. tup q z y) (next x))
+  next (lett q x b) = cond (cond (live q) (is_value book x) true) (some (substitute (bound [ x ]) b)) (map (λ y. lett q y b) (next x))
+  next (rwt e p f) = cond (is_value book e) (some f) (map (λ t. rwt t p f) (next e))
+  next (min a b) = cond (is_value book a) (cond (is_value book b) (least a b) (map (min a) (next b))) (map (λ x. min x b) (next a))
+  next _ = none
+
+  chain : (f : Term) (xs ys : List Argument) → fire (spine f xs) ys ≡ fire f (xs ++ ys)
+  chain f [] ys = refl
+  chain f (z ∷ xs) ys = chain (app z.0 f z.1) xs ys
+
+  partial : (f : Term) (xs ys : List Argument) → is_partial_call book (spine f xs) ys ≡ true → is_partial_call book f (xs ++ ys) ≡ true
+  partial f [] ys p = p
+  partial f (z ∷ xs) ys p = (both _ _ (partial (app z.0 f z.1) xs ys p)).1
+
+  abbrev Picks : Term → Term → Type 0
+  Picks x y = (is_value book x ≡ false) × (next x ≡ some y)
+
+  saturated : (k : String) (body : Term) → get book k ≡ some body → {xs : List Argument} → Ends book false xs → are_values book xs ≡ true →
+      (v : Term) → walk body [] xs ≡ reaches v → Picks (spine (ref k) xs) v
+  saturated k body h empty _ v e = (rw (h,e) refl,rw (h,e) refl)
+  saturated k body h (more ys z before) vals v e = let good = values_apart book false ys [ z ] vals in
+    subst (λ t. Picks t v) (spine_joins (ref k) ys [ z ]) (go (saturated k body h before good.0) (walk body [] ys) refl)
+    where
+      no_value : (b : Bool) → is_value book (app z.0 (spine (ref k) ys) z.1) ≡ b → b ≡ false
+      no_value false _ = refl
+      no_value true p = let t = partial (ref k) ys [ z ] (both _ _ p).1 in absurd (false≢true (rw (h,e) at t))
+
+      go : ((u : Term) → walk body [] ys ≡ reaches u → Picks (spine (ref k) ys) u) → (o : Outcome) → walk body [] ys ≡ o → Picks (app z.0 (spine (ref k) ys) z.1) v
+      go earlier needs_more eq = let good = values_apart book false ys [ z ] vals in
+        let val = partial_value book k body ys h good.0 (ap is_partial eq) in
+        (no_value (is_value book (app z.0 (spine (ref k) ys) z.1)) refl,rw (val,(both (cond (live z.0) (is_value book z.1) true) true good.1).0,chain (ref k) ys [ z ],h,e) refl)
+      go earlier stuck eq = absurd (false≢true (ap is_reached (subst (λ o. with_more o (walk body [] (ys ++ [ z ])) [ z ] ≡ walk body [] (ys ++ [ z ])) eq (walk_on body [] ys [ z ]) ∙ e)))
+      go earlier (reaches u) eq = let g = earlier u eq in
+        let r = ap result_of (subst (λ o. with_more o (walk body [] (ys ++ [ z ])) [ z ] ≡ walk body [] (ys ++ [ z ])) eq (walk_on body [] ys [ z ]) ∙ e) in
+        (no_value (is_value book (app z.0 (spine (ref k) ys) z.1)) refl,rw (g.0,g.1) (ap some r))
+
+  not_app : (q : Quantity) (f x : Term) → is_value book f ≡ false → is_value book (app q f x) ≡ false
+  not_app q f x h = by (is_value book (app q f x)) refl
+    where
+      by : (b : Bool) → is_value book (app q f x) ≡ b → b ≡ false
+      by false _ = refl
+      by true p = absurd (false≢true (sym h ∙ value_of_partial book false f (q,x) (both _ _ p).1))
+
+  picks : {x y : Term} → Step book x y → Picks x y
+  picks (unannotate _ _) = (refl,refl)
+  picks (calls k xs body v h vals e) = saturated k body h (ends_of book false xs) vals v e
+  picks (in_function q f g x p) = let a = picks p in (not_app q f x a.0,rw (a.0,a.1) refl)
+  picks (in_argument q f x y vf l p) = let a = picks p in (rw (l,a.0) refl,rw (vf,l,a.0,a.1) refl)
+  picks (in_first q x y z l p) = let a = picks p in (rw (l,a.0) refl,rw (l,a.0,a.1) refl)
+  picks (in_second q x y z h p) = let a = picks p in (rw (h,a.0) refl,rw (h,a.1) refl)
+  picks (applies p q f x h _) = (rw (h) refl,rw (h) refl)
+  picks (splits q r h a b l v) = (rw (l,v) refl,rw (l,v) refl)
+  picks (hits q j k h m l e) = (rw (l) refl,rw (l,e) refl)
+  picks (misses q j k h m l e) = (rw (l) refl,rw (l,e) refl)
+  picks (in_let q v w f l p) = let a = picks p in (refl,rw (l,a.0,a.1) refl)
+  picks (lets q v f h _) = (refl,rw (h) refl)
+  picks (in_proof e d p f it) = let a = picks it in (refl,rw (a.0,a.1) refl)
+  picks (casts _ _) = (refl,refl)
+  picks (in_left a b c p) = let g = picks p in (refl,rw (g.0,g.1) refl)
+  picks (in_right a b c v p) = let g = picks p in (refl,rw (v,g.0,g.1) refl)
+  picks (meets _ _ _ _) = (refl,refl)
+
+  pub unique : {x y z : Term} → Step book x y → Step book x z → y ≡ z
+  unique p q = some-injective _ _ (sym (picks p).1 ∙ (picks q).1)
+
+  pub excludes : {x y : Term} → Step book x y → is_value book x ≡ true → ⊥
+  excludes p v = false≢true (sym (picks p).0 ∙ v)
+
+  pub suffix : {x y z : Term} → Evaluates book x y → Evaluates book x z → is_value book z ≡ true → Evaluates book y z
+  suffix (done _) q _ = q
+  suffix (step _ _ _ p _) (done _) v = absurd (excludes p v)
+  suffix (step _ _ _ p ps) (step _ _ z q qs) v = suffix ps (subst (λ t. Evaluates book t z) (unique q p) qs) v
+
+  pub terminal : {x y : Term} → Evaluates book x y → is_value book x ≡ true → x ≡ y
+  terminal (done _) _ = refl
+  terminal (step _ _ _ p _) v = absurd (excludes p v)
+
+  pub result_unique : {x y z : Term} → Evaluates book x y → is_value book y ≡ true → Evaluates book x z → is_value book z ≡ true → y ≡ z
+  result_unique p v q u = terminal (suffix p q u) v

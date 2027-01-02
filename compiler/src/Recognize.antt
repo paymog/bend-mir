@@ -142,10 +142,11 @@ is_itself [] = refl
 is_itself (true ∷ xs) = rw (is_itself xs) refl
 is_itself (false ∷ xs) = rw (is_itself xs) refl
 
+pub u32_amount : (n : ℕ) → n < modulus → amount a_u32 (u32_term n) ≡ n
+u32_amount n small = ap (λ xs. worth xs % modulus % modulus) (reads_back (bits n))
+    ∙ ap (λ m. m % modulus % modulus) (worth_of_bits 32 n small) ∙ omega only small
+
 -- Every number of a `U32` has the shape that the operators ask for.
 pub u32_has_shape : (n : ℕ) → n < modulus → is_shape a_u32 (u32_term n) ≡ true
 u32_has_shape n small =
-    let back : worth (bits_of (word_of (bits n))) % modulus % modulus ≡ n =
-      ap (λ xs. worth xs % modulus % modulus) (reads_back (bits n))
-        ∙ ap (λ m. m % modulus % modulus) (worth_of_bits 32 n small) ∙ omega only small in
-    subst (λ m. is_u32 m (u32_term n) ≡ true) (sym back) (rw (is_itself (bits n)) refl)
+    subst (λ m. is_u32 m (u32_term n) ≡ true) (sym (u32_amount n small)) (rw (is_itself (bits n)) refl)

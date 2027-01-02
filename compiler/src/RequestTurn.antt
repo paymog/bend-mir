@@ -182,7 +182,7 @@ mod _ (user : Book) where
     invoke _ q cb0 ok refl issued
       (λ r events p. let restored = and_then bk (BendMir.RunCall.after user m a z (saved cb) c r vf vb)
         (argument bk once (ref "io.finish") refl refl (restore_queue m a z rows k (task (saved cb) (boxed r)) c vf vb vr (λ s. restore (shared_queue a z) s rows k))) in
-        prepend input bk restored (cont0 r events p (λ h. advance (BendMir.ProcessHistory.reply q cb0 r events h issued p) restored)))
+        prepend input bk restored (cont0 r events p (λ h. advance (BendMir.ProcessHistory.reply q cb0 r events h ok refl issued p) restored)))
 
   mod _ (xs : List (Cell user)) (f b : List (Task user)) (k : Term) where
     pub scheduled : (n : ℕ) (cb c : Term) (r : Reply) → Valid user xs f b →

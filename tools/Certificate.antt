@@ -9,8 +9,9 @@ from BendMir.Declarations use evidence, extract
 from BendMir.Effects use with_base
 from BendMir.Source use Runtime, Source, exit, executions, runtime
 from BendMir.Observations use observable
-from BendMir.Bend use Evaluates, Term, ref
-from BendMir.Canonical use Plain, unique
+from BendMir.Bend use Evaluates, Term, ref, is_value
+from BendMir.Determined use result_unique
+from BendMir.Slots use Coverage, coverage
 from BendMir.Reduces use ClosedBook
 from BendMir.Scope use closed
 from BendMir.Emit use crate_of, limits
@@ -39,8 +40,8 @@ abstract_channel = BendMir.Unlinked.abstract input_book input_types refl (closed
 pub source_closed : ClosedBook book
 source_closed = closed book refl
 
-pub source_unique : {t u v : Term} → Plain u → Plain v → Evaluates book t u → Evaluates book t v → u ≡ v
-source_unique = unique book source_closed
+pub source_unique : {t u v : Term} → Evaluates book t u → is_value book u ≡ true → Evaluates book t v → is_value book v ≡ true → u ≡ v
+source_unique = result_unique book
 
 pub channel_sites : BendMir.Signatures.Rows (BendMir.Sites.Safe (with_base (user ++ extra))) user
 channel_sites = let library = with_base (user ++ extra) in
@@ -51,6 +52,9 @@ typed =
     let c = closed (with_base (user ++ extra)) refl in
     let rows = extract (evidence (with_base (user ++ extra)) types c 400000000) refl in
     runtime user extra types c refl refl rows.0 rows.1
+
+pub scheduler : (input : Inputs) → BendMir.Replay.Execution user input → Coverage user typed input
+scheduler = coverage user typed
 
 pub correct : (runs : (input : Inputs) → are_possible input ≡ true → Source input book none (ref "io.start"))
     → MeetsClaim usual_config (link x86_64 limits linux_calls [ crate_of main ]) 0

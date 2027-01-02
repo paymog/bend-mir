@@ -235,3 +235,7 @@ pub mod ProcessHistory
 pub mod JobCode
 pub mod ActionRoute
 pub mod MailMove
+pub mod Determined
+pub mod SmallStep
+pub mod RequestIdentity
+pub mod Replay

@@ -361,7 +361,7 @@ mod _ (book : Book) (strict : Bool) where
 
   -- ---- Steps, backwards
 
-  data Ends : List Argument → Type 0 where
+  pub data Ends : List Argument → Type 0 where
     empty : Ends []
     more : (ys : List Argument) (z : Argument) → Ends ys → Ends (ys ++ [ z ])
 
@@ -369,11 +369,11 @@ mod _ (book : Book) (strict : Bool) where
   one_before x empty = more [] x empty
   one_before x (more ys z it) = more (x ∷ ys) z (one_before x it)
 
-  ends_of : (xs : List Argument) → Ends xs
+  pub ends_of : (xs : List Argument) → Ends xs
   ends_of [] = empty
   ends_of (x ∷ xs) = one_before x (ends_of xs)
 
-  values_apart : (xs ys : List Argument)
+  pub values_apart : (xs ys : List Argument)
       → are_values book (xs ++ ys) ≡ true
       → (are_values book xs ≡ true) × (are_values book ys ≡ true)
   values_apart [] ys it = (refl, it)
