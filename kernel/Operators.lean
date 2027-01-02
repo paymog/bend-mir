@@ -27,9 +27,11 @@ def wordCons (n : Nat) := Sig Q1 (Enu ["WCon"]) (App Q1 (App Q0 (Ref "Word.Con.a
 
 def sameType (bk : Book) (x y : Term) := (Term.conv bk true 10000 x y).1
 
-def numericBase (bk : Book) : Bool :=
+def natBase (bk : Book) : Bool :=
   sameType bk (Ref "Nat") (tagged "Nat" ["Zero", "Succ"]) &&
-  sameType bk (arm "Nat" "Zero") unitTy && sameType bk (arm "Nat" "Succ") (Sig Q1 (Ref "Nat") unitTy) &&
+  sameType bk (arm "Nat" "Zero") unitTy && sameType bk (arm "Nat" "Succ") (Sig Q1 (Ref "Nat") unitTy)
+
+def wordBase (bk : Book) : Bool :=
   sameType bk (Ref "Bool") (tagged "Bool" ["False", "True"]) &&
   sameType bk (arm "Bool" "False") unitTy && sameType bk (arm "Bool" "True") unitTy &&
   sameType bk (Ref "U32") (tagged "U32" ["U32"]) &&
@@ -37,11 +39,13 @@ def numericBase (bk : Book) : Bool :=
   sameType bk (wordTy 0) (tagged "Word.Nil" ["WNil"]) && sameType bk (arm "Word.Nil" "WNil") unitTy &&
   (List.range 32).all fun n => sameType bk (wordTy (n+1)) (wordCons n) && sameType bk (wordArm n) (wordBody n)
 
-structure Base (bk : Book) : Prop where
+structure NatBase (bk : Book) : Prop where
   wt : Book.WellTyped bk
   nat : Conv bk (Ref "Nat") (tagged "Nat" ["Zero", "Succ"])
   zero : Conv bk (arm "Nat" "Zero") unitTy
   succ : Conv bk (arm "Nat" "Succ") (Sig Q1 (Ref "Nat") unitTy)
+
+structure Base (bk : Book) : Prop extends NatBase bk where
   bool : Conv bk (Ref "Bool") (tagged "Bool" ["False", "True"])
   off : Conv bk (arm "Bool" "False") unitTy
   on : Conv bk (arm "Bool" "True") unitTy
@@ -51,13 +55,18 @@ structure Base (bk : Book) : Prop where
   nil : Conv bk (arm "Word.Nil" "WNil") unitTy
   cell : ∀ n, n < 32 → Conv bk (wordTy (n+1)) (wordCons n) ∧ Conv bk (wordArm n) (wordBody n)
 
-theorem checked (ok : bk.check = .ok ()) (base : numericBase bk = true) : Base bk := by
+theorem checked (ok : bk.check = .ok ()) (base : natBase bk = true) :
+    NatBase bk ∧ (wordBase bk = true → Base bk) := by
   have wt := (book_check bk ok).1
   have sees : Sees bk bk := fun k d h => ⟨d.o, h, (wt _ _ h).2.2⟩
   have cv {x y} (h : sameType bk x y = true) : Conv bk x y := conv_sound sees h
-  simp only [numericBase, Bool.and_eq_true, List.all_eq_true, List.mem_range] at base
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨n,z⟩,s⟩,b⟩,f⟩,t⟩,u⟩,w⟩,e⟩,l⟩,c⟩ := base
-  exact ⟨wt, cv n, cv z, cv s, cv b, cv f, cv t, cv u, cv w, cv e, cv l,
+  simp only [natBase, Bool.and_eq_true] at base
+  obtain ⟨⟨n,z⟩,s⟩ := base
+  have natural : NatBase bk := ⟨wt, cv n, cv z, cv s⟩
+  refine ⟨natural, fun words => ?_⟩
+  simp only [wordBase, Bool.and_eq_true, List.all_eq_true, List.mem_range] at words
+  obtain ⟨⟨⟨⟨⟨⟨⟨b,f⟩,t⟩,u⟩,w⟩,e⟩,l⟩,c⟩ := words
+  exact ⟨natural, cv b, cv f, cv t, cv u, cv w, cv e, cv l,
     fun i h => ⟨cv (c i h).1, cv (c i h).2⟩⟩
 
 theorem pair (wt : Book.WellTyped bk) (v : Value bk t) (h : Typed bk [] t T) (c : Conv bk T (Sig Q1 A B)) :
@@ -72,7 +81,7 @@ theorem unit (wt : Book.WellTyped bk) (v : Value bk t) (h : Typed bk [] t T) (c 
   obtain ⟨k, hk, rfl⟩ := canon_enu wt v h c
   simp [List.mem_singleton.mp hk]
 
-theorem nat (base : Base bk) (v : Value bk t) (h : Typed bk [] t (Ref "Nat")) : ∃ n, t = width n := by
+theorem nat (base : NatBase bk) (v : Value bk t) (h : Typed bk [] t (Ref "Nat")) : ∃ n, t = width n := by
   induction t using (measure (sizeOf : Term → Nat)).wf.induction with
   | _ t ih =>
     obtain ⟨x,y,e,vx,vy,hx,hy⟩ := pair base.wt v h base.nat
@@ -138,6 +147,9 @@ def operands (k : String) : List String :=
   else if ["Nat.add", "Nat.sub", "Nat.mul", "Nat.cmp", "Nat.div", "Nat.mod", "Nat.divmod"].contains k then ["Nat", "Nat"]
   else []
 
+def numericBase (bk : Book) : Bool :=
+  natBase bk && (!(bk.defs.any fun d => (operands d.k).contains "U32") || wordBase bk)
+
 def signature : List String → Term → Bool
   | [], _ => true
   | k :: ks, All q (Ref j) B => q.live && decide (j = k) && signature ks B
@@ -171,7 +183,8 @@ theorem head {k : String} {ks : List String} (s : signature (k :: ks) T = true) 
   split at s <;> simp_all
   exact ⟨_,_,⟨rfl,rfl⟩,s.1.1,s.2⟩
 
-theorem arguments (base : Base bk) (ks : List String) (xs : List Arg) {f : Term}
+theorem arguments (base : NatBase bk) (ks : List String) (xs : List Arg) {f : Term}
+    (words : "U32" ∈ ks → Base bk)
     (vs : Values bk xs)
     (h : Typed bk [] (spine f xs) T)
     (principal : ∀ {V}, Typed bk [] f V → ∃ W, signature ks W = true ∧ Fits bk W V) :
@@ -190,8 +203,9 @@ theorem arguments (base : Base bk) (ks : List String) (xs : List Arg) {f : Term}
         obtain ⟨rfl,fa,fb⟩ := fits_all fit
         have value := vx live
         have typed := Typed.conv hx fa
-        refine ⟨⟨fun e => nat base value (e ▸ typed), fun e => u32 base value (e ▸ typed)⟩, ?_⟩
-        refine ih xs (f := App p f x) vs h ?_
+        refine ⟨⟨fun e => nat base value (e ▸ typed), fun e =>
+          u32 (words (List.mem_cons.mpr (.inl e.symm))) value (e ▸ typed)⟩, ?_⟩
+        refine ih xs (f := App p f x) (fun m => words (List.mem_cons.mpr (.inr m))) vs h ?_
         intro V hv
         obtain ⟨_,⟨A',B',rfl,hf',_⟩,fit',_⟩ := gen hv
         obtain ⟨W',s',fit''⟩ := principal hf'
@@ -233,7 +247,19 @@ theorem safe {start : Term} {k : String} {d : Def} {xs : List Arg}
     | initial => exact h
     | next _ e ih => exact pars_sr wt ih (eval_pars lv.1 e)
   obtain ⟨_,hc⟩ := subterm ht pos
-  refine arguments (checked ok base) _ xs (f := Ref k) vs hc ?_
+  obtain ⟨hn, hw⟩ := Bool.and_eq_true _ _ |>.mp base
+  obtain ⟨natural, words⟩ := checked ok hn
+  refine arguments natural _ xs (f := Ref k) ?_ vs hc ?_
+  · intro mem
+    apply words
+    have found := get
+    rw [get_find] at found
+    have key := List.find?_some found
+    change (d.k == k) = true at key
+    have used : (bk.defs.any fun d => (operands d.k).contains "U32") = true :=
+      List.any_eq_true.mpr ⟨d, List.mem_of_find?_eq_some found, by simp [eq_of_beq key, mem]⟩
+    rw [used] at hw
+    exact hw
   intro V hv
   obtain ⟨σ,fit⟩ := refType get hv
   exact ⟨_, signature_sub _ σ sg, fit⟩
