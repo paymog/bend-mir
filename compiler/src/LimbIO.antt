@@ -1,0 +1,90 @@
+from Prim.Native.Nat use ℕ, ◌<◌
+from BendMir.Bend use step, calls, bound, erased, Book, Term, Evaluates, app, once, ref, get, lab, tup
+from BendMir.Calls use argument, and_then
+from BendMir.Numbers use u32_term
+from BendMir.Print use eta, execute
+from BendMir.Behaves use exit_term
+from BendMir.Canonical use status, unchanged
+from BendMir.Diagnostic use result
+from BendMir.LimbBook use limbs
+from BendMir.LimbProgram use Output, output, source, target, source_result, target_result, Checked
+from BendMir.OutputEntry use wrap, start
+from BendMir.Parallel use Pars, Par, Closed, stay, advance, p_tup, p_lab, confluent
+from BendMir.Reduces use ClosedBook, evaluation
+from BendMir.Registers use modulus
+from BendMir.Semantics use Implements, prepend
+from BendMir.Utf8 use book
+from RattleLinuxInputs.Inputs use Inputs
+from std.Bool use false
+from std.Option use some
+from std.List use [], ◌∷◌, ◌++◌
+from std.Path use refl, subst, ◌≡◌
+
+abbrev pub main : Term → Term
+main x = wrap (app once (ref "IO.exit") x)
+
+abbrev pub program : Output → Book
+program e = [ ("io.start",start), ("main",main (target e)) ]
+
+abbrev pub compiled : Output → Book
+compiled e = limbs ++ program e
+
+pub closed : (t : Term) → BendMir.Scope.checked [ ("term",t) ] ≡ std.Bool.true → Closed t
+closed t h = BendMir.Scope.closed [ ("term",t) ] h "term" t refl
+
+pub validate : (user : Book) (t : Term) (n : ℕ) → Closed t
+    → get (book user) "io.start" ≡ some start → get (book user) "main" ≡ some (main t)
+    → Evaluates (book user) t (u32_term n)
+    → Evaluates (book user) (ref "io.start") (app once (ref "io.status") (u32_term n))
+validate user t n c first second p = let bk = book user in
+  step _ _ _ (calls "io.start" [] start start first refl refl)
+    (and_then bk (argument bk once (ref "io.finish") refl refl
+      (step _ _ _ (calls "main" [ (erased,ref "Unit"), (once,ref "io.emit") ] (main t)
+        (execute (app once (ref "IO.exit") t) (eta (ref "io.emit"))) second refl
+        (rw (c (bound [ ref "io.emit",ref "Unit" ])) refl)) (BendMir.Bend.done _)))
+      (BendMir.OutputEntry.check_status user t (eta (ref "io.emit")) n p refl))
+
+pub data Submitted : Term → Type 0 where
+  request : (x : Term) → Submitted (tup once (lab "io.linux") x)
+
+mod _ (bk : Book) where
+  tag : {x y : Term} → Submitted x → Par bk x y → Submitted y
+  tag (request _) (p_tup _ (p_lab _) p) = request _
+
+  still : {x y : Term} → Pars bk x y → Submitted x → Submitted y
+  still (stay _) h = h
+  still (advance p ps) h = still ps (tag h p)
+
+  impossible : (n : ℕ) → Submitted (exit_term n) → ⊥
+  impossible n h = elim h [ ]
+
+pub transfer : (user : Book) (e : Output) → ClosedBook (book user) → output e < modulus
+    → Evaluates (book user) (ref "io.start") (app once (ref "io.status") (u32_term (output e)))
+    → Evaluates (book (compiled e)) (ref "io.start") (app once (ref "io.status") (u32_term (output e)))
+    → (n : ℕ) → Evaluates (book user) (ref "io.start") (exit_term n) → Evaluates (book (compiled e)) (ref "io.start") (exit_term n)
+transfer user e closed small p q n h = by (native.Bool.ltb (output e) 256) refl
+  where
+    by : (b : std.Bool.Bool) → native.Bool.ltb (output e) 256 ≡ b → Evaluates (book (compiled e)) (ref "io.start") (exit_term n)
+    by std.Bool.true v = let lo = (native.Bool.ltb-eq-true_iff (output e) 256).0 v in
+      let r = and_then (book user) p (BendMir.Diagnostic.status user (output e) lo) in
+      subst (Evaluates (book (compiled e)) (ref "io.start")) (BendMir.Canonical.unique (book user) closed (status _) (status n) r h)
+        (and_then (book (compiled e)) q (BendMir.Diagnostic.status (compiled e) (output e) lo))
+    by false v = let bk = book user in
+      let r = and_then bk p (BendMir.Diagnostic.refused user (output e) ((native.Bool.ltb-eq-false_iff (output e) 256).0 v) small) in
+      let c = confluent bk (evaluation bk closed h) (evaluation bk closed r) in
+      absurd (impossible bk n (subst Submitted (std.Path.sym (unchanged bk (status n) c.1)) (still bk c.2 (request _))))
+
+mod _ (user : Book) (e : Output) (h : Checked user e) (small : output e < modulus) (c : Closed (source e)) (d : Closed (target e))
+    (first : get (book user) "io.start" ≡ some start) (second : get (book user) "main" ≡ some (main (source e))) where
+  pub original : (input : Inputs) → Implements input (book user) (ref "io.start") (result input (output e))
+  original input = prepend input (book user) (validate user (source e) (output e) c first second (source_result user e h))
+      (BendMir.Diagnostic.validate user input (output e) small)
+
+  pub translated : (input : Inputs) → Implements input (book (compiled e)) (ref "io.start") (result input (output e))
+  translated input = prepend input (book (compiled e)) (validate (compiled e) (target e) (output e) d refl refl (target_result (program e) e))
+      (BendMir.Diagnostic.validate (compiled e) input (output e) small)
+
+  pub preserve : ClosedBook (book user) → (n : ℕ) → Evaluates (book user) (ref "io.start") (exit_term n)
+      → Evaluates (book (compiled e)) (ref "io.start") (exit_term n)
+  preserve ok = transfer user e ok small (validate user (source e) (output e) c first second (source_result user e h))
+      (validate (compiled e) (target e) (output e) d refl refl (target_result (program e) e))

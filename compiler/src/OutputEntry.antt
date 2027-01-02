@@ -65,6 +65,15 @@ plan input raw_text xs = output_trace input 1 (bytes xs [])
 plan input error_line xs = output_trace input 2 (bytes xs [ 10 ])
 plan input (diagnostic _ n) xs = λ _. report input n xs
 
+mod _ (user : Book) where
+  pub check_status : (t k : Term) (n : ℕ) → BendMir.Bend.Evaluates (book user) t (u32_term n) → is_value (book user) k ≡ true
+      → BendMir.Bend.Evaluates (book user) (finish (execute (app once (ref "IO.exit") t) k)) (app once (ref "io.status") (u32_term n))
+  check_status t k n p v =
+      (called (book user) "io.finish" _ refl
+        (another once _ (BendMir.Behaves.exit_term n) _ _ refl refl
+          (called (book user) "IO.exit" _ refl (u32_argument (book user) (core user) once n refl p
+            (unused (ref "Unit") _ _ (another once _ k _ _ refl v (done _) no_more))) refl refl (done _)) no_more) refl refl (done _))
+
 mod _ (user : Book) (input : Inputs) where
   abbrev pub Valid : Mode → Type 0
   Valid (diagnostic k n) = (n < modulus) × (get (book user) k ≡ some (BendMir.Numbers.u32_term n))
@@ -91,14 +100,14 @@ mod _ (user : Book) (input : Inputs) where
   simple (diagnostic k n) ks xs (hn,g) h p = (closed_last (diagnostic k n) ks,
       λ t _ _ v _. complete user input n xs hn h (die user (ref "Unit") (ref "Unit") n xs (literal user k n g) (read user ks xs p) v))
 
+  pub computed : (t : Term) (n : ℕ) → n < modulus → Closed t → BendMir.Bend.Evaluates (book user) t (u32_term n)
+      → Ready (app once (ref "IO.exit") t) (λ _. result input n)
+  computed t n h ct p = (λ s. rw (ct s) refl, λ k _ _ v _. prepend input (book user)
+      (check_status user t k n p v) (validate user input n h))
+
   pub terminate : (name : String) (n : ℕ) → n < modulus → get (book user) name ≡ some (u32_term n)
       → Ready (app once (ref "IO.exit") (ref name)) (λ _. result input n)
-  terminate name n h g = (λ _. refl, λ k _ _ v _. prepend input (book user)
-      (called (book user) "io.finish" _ refl
-        (another once _ (BendMir.Behaves.exit_term n) _ _ refl refl
-          (called (book user) "IO.exit" _ refl (u32_argument (book user) (core user) once n refl (literal user name n g)
-            (unused (ref "Unit") _ _ (another once _ k _ _ refl v (done _) no_more))) refl refl (done _)) no_more) refl refl (done _))
-      (validate user input n h))
+  terminate name n h g = computed (ref name) n h (λ _. refl) (literal user name n g)
 
   pub returned : Ready pure (λ s. s)
   returned = (λ _. refl, λ k _ _ v next. prepend input (book user)

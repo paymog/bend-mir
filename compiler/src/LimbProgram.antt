@@ -6,7 +6,7 @@ from BendMir.Operators use comparison
 from BendMir.Canonical use unique, status
 from BendMir.Reduces use ClosedBook
 from BendMir.Behaves use exit_term
-from BendMir.Bend use Quantity, Step, in_function, applies, accepts, bound, lam, lett, lets, live, is_value, substitute, Argument, Book, Term, Evaluates, are_values, spine, app, calls, done, get, lab, many, once, ref, step, tup, walk, reaches
+from BendMir.Bend use Quantity, Step, in_argument, in_let, in_function, applies, accepts, bound, lam, lett, lets, live, is_value, substitute, Argument, Book, Term, Evaluates, are_values, spine, app, calls, done, get, lab, many, once, ref, step, tup, walk, reaches
 from BendMir.Calls use first, second
 from BendMir.Effects use with_base
 from BendMir.Extension use extended
@@ -24,17 +24,26 @@ from std.Option use some
 from std.Path use refl, subst, ◌≡◌
 
 pub data Redex : Type 0 where
+  arg : Quantity → Term → Redex → Term → Redex
+  fun_step : Quantity → Redex → Term → Term → Redex
+  binding : Quantity → Redex → Term → Term → Redex
   named : String → List Argument → Term → Redex
   beta : Quantity → Quantity → Term → Term → List Argument → Redex
   local_value : Quantity → Term → Term → Redex
 
 abbrev start : Redex → Term
+start (arg q f r _) = app q f (start r)
+start (fun_step q r _ x) = app q (start r) x
+start (binding q r _ f) = lett q (start r) f
 start (named k args _) = spine (ref k) args
 start (beta p q f x args) = spine (app q (lam p f) x) args
 start (local_value q x f) = lett q x f
 
 mod _ (bk : Book) where
   abbrev Reduces : Redex → Term → Type 0
+  Reduces (arg q f r y) t = (is_value bk f ≡ true) × (live q ≡ true) × Reduces r y × (app q f y ≡ t)
+  Reduces (fun_step q r y x) t = Reduces r y × (app q y x ≡ t)
+  Reduces (binding q r y f) t = (live q ≡ true) × Reduces r y × (lett q y f ≡ t)
   Reduces (named k args body) t = (get bk k ≡ some body) × (are_values bk args ≡ true) × (walk body [] args ≡ reaches t)
   Reduces (beta p q f x args) t = (cond (live q) (is_value bk x) true ≡ true) × (accepts p q x ≡ true)
       × (spine (substitute (bound [ x ]) f) args ≡ t)
@@ -46,6 +55,12 @@ mod _ (bk : Book) where
   lift (a ∷ args) x y h = lift args (app a.0 x a.1) (app a.0 y a.1) (in_function a.0 x y a.1 h)
 
   reduce : (r : Redex) (t : Term) → Reduces r t → Step bk (start r) t
+  reduce (arg q f r y) t h = subst (Step bk (app q f (start r))) h.3
+      (in_argument q f (start r) y h.0 h.1 (reduce r y h.2))
+  reduce (fun_step q r y x) t h = subst (Step bk (app q (start r) x)) h.1
+      (in_function q (start r) y x (reduce r y h.0))
+  reduce (binding q r y f) t h = subst (Step bk (lett q (start r) f)) h.2
+      (in_let q (start r) y f h.0 (reduce r y h.1))
   reduce (named k args body) t h = calls k args body t h.0 h.1 h.2
   reduce (beta p q f x args) t h = subst (Step bk (start (beta p q f x args))) h.2
       (lift args (app q (lam p f) x) (substitute (bound [ x ]) f) (applies p q f x h.0 h.1))

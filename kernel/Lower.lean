@@ -24,6 +24,22 @@ def unfoldCall (bk : Book) (t : Term) : Option (String × Term) := do
     return (s!"(BendMir.LimbProgram.local_value {quantity q} {emit x} {emit f})", inst f x)
   | _ => none
 
+def reduction (bk : Book) (t : Term) : Option (String × Term × String) := do
+  if let some (r,y) := unfoldCall bk t then return (r,y,"(refl,refl,refl)")
+  match t with
+  | App q f x =>
+    if isValue bk f then
+      guard q.live
+      let (r,y,h) ← reduction bk x
+      return (s!"(BendMir.LimbProgram.arg {quantity q} {emit f} {r} {emit y})", App q f y, s!"(refl,refl,{h},refl)")
+    let (r,y,h) ← reduction bk f
+    return (s!"(BendMir.LimbProgram.fun_step {quantity q} {r} {emit y} {emit x})", App q y x, s!"({h},refl)")
+  | Let q x f =>
+    guard q.live
+    let (r,y,h) ← reduction bk x
+    return (s!"(BendMir.LimbProgram.binding {quantity q} {r} {emit y} {emit f})", Let q y f, s!"(refl,{h},refl)")
+  | _ => none
+
 def word (bk : Book) (k : String) : Option Nat := do
   let d ← bk.get k
   let n := numberOf d.v
@@ -61,8 +77,7 @@ def arithmetic (bk : Book) (out : Bool) (fuel : Nat) (t : Term) : Option Arithme
       return {a with expr := s!"({op} {m} {a.expr})"}
   | false, App Q1 (Ref "U32.to__nat") x =>
     let m := numberOf x
-    guard (x == u32Term m)
-    return ⟨s!"(word {m})", "tt", n⟩
+    if x == u32Term m then return ⟨s!"(word {m})", "tt", n⟩
   | false, App Q1 (Ref "Nat.double") x =>
     let a ← arithmetic bk false n x
     return {a with expr := s!"(twice_nat {a.expr})"}
@@ -85,10 +100,10 @@ def arithmetic (bk : Book) (out : Bool) (fuel : Nat) (t : Term) : Option Arithme
     return {a with expr := s!"(more {a.expr})"}
   | false, Tup Q1 (Lab "Zero") (Lab "()") => return ⟨"(literal 0)", "tt", n⟩
   | _, _ => pure ()
-  let (r,x) ← unfoldCall bk t
+  let (r,x,h) ← reduction bk t
   let a ← arithmetic bk out n x
   let op := if out then "invoke" else "call"
-  return ⟨s!"(BendMir.LimbProgram.{op} {r} {a.expr})", s!"((refl,refl,refl),{a.valid})", a.left⟩
+  return ⟨s!"(BendMir.LimbProgram.{op} {r} {a.expr})", s!"({h},{a.valid})", a.left⟩
 termination_by fuel
 
 def establish (spec evidence : String) := s!"
@@ -101,6 +116,33 @@ implements input = {evidence}
 
 abbrev pub proven_runs : (input : Inputs) → are_possible input ≡ true → Execution input (with_base compiled_user) none (ref \"io.start\")
 proven_runs input _ = BendMir.Semantics.source input (with_base compiled_user) (implements input)"
+
+def computedExit (bk : Book) : Option String := do
+  let entry ← bk.get "io.start"
+  guard (entry.v == App Q1 (Ref "io.finish") (App Q1 (App Q0 (Ref "main") (Ref "Unit")) (Ref "io.emit")))
+  let d ← bk.get "main"
+  let Lam Q0 (Lam Q1 (App Q1 (App Q0 (App Q1 (Ref "IO.exit") t) (Var 1)) (Lam Q1 (App Q1 (Var 1) (Var 0))))) := d.v | none
+  let a ← arithmetic bk true 2000 t
+  let args := s!"user expression {a.valid} omega (BendMir.LimbIO.closed _ refl) (BendMir.LimbIO.closed _ refl) refl refl"
+  return s!"abbrev pub expression : Output
+expression = {a.expr}
+
+abbrev pub compiled_user : Book
+compiled_user = BendMir.LimbIO.compiled expression
+
+abbrev pub compiled_types : Book
+compiled_types = BendMir.LimbBook.types ++ types
+
+abbrev pub compiled_extra : Book
+compiled_extra = user ++ extra
+
+pub transfer : (n : ℕ) → Evaluates book (ref \"io.start\") (exit_term n)
+    → Evaluates (with_base compiled_user) (ref \"io.start\") (exit_term n)
+transfer = BendMir.LimbIO.preserve {args} (closed book refl)" ++
+    establish "BendMir.Diagnostic.result input (output expression)" s!"BendMir.LimbIO.translated {args} input" ++ s!"
+
+pub original_trace : (input : Inputs) → BendMir.Semantics.Implements input book (ref \"io.start\") (model input)
+original_trace input = BendMir.LimbIO.original {args} input"
 
 def proof (bk : Book) : Option String := do
   let d ← bk.get "io.start"
@@ -205,7 +247,7 @@ def scheduled (bk : Book) : Option String := do
   let (shape,h) := tree.evidence
   return establish "BendMir.Semantics.finish 0" s!"BendMir.Spawn.certify user 2000 {shape} input {h} refl"
 
-def compile (bk : Book) : String := (proof bk).getD "
+def compile (bk : Book) : String := (proof bk <|> computedExit bk).getD "
 abbrev pub compiled_user : Book
 compiled_user = user
 
