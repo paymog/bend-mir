@@ -4,9 +4,7 @@
 Compiles `main`, or a program whose exit status is the low byte of a call. AnTT checks the machine code, unless an option names one of
 the optimizers in Rattle's `verified`, whose own proofs nobody has checked here.
 """
-import pathlib, re, struct, subprocess, sys
-
-import book
+import os, pathlib, re, struct, subprocess, sys, tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CAPACITY = 2**29  # in words of 8 bytes
@@ -14,7 +12,7 @@ CAPACITY = 2**29  # in words of 8 bytes
 
 # The foreign definitions that `Effects.antt` has a body for, by the end of the name and the type.
 CLOCKS = {"mono.raw": "io.monotonic", "wall.raw": "io.wall"}
-CLOCK = "(IO -(Pair -U32 -(Pair -U32 -U32)))"
+CLOCK = '(app erased (ref "IO") (app erased (app erased (ref "Pair") (ref "U32")) (app erased (app erased (ref "Pair") (ref "U32")) (ref "U32"))))'
 
 
 def terms_in(file):
@@ -27,44 +25,58 @@ def base_terms():
     return terms_in("Base.antt")
 
 
-def reachable(text, entry):
-    found, foreign, ours = book.bodies(text), book.opaque(text), base_terms() | terms_in("Effects.antt")
-    if entry == "main" and not re.search(r"(?m)^main : \(IO ", text):
-        raise SystemExit("`main` isn't an IO program, so name a function to call")
-    terms, waiting = {}, [entry]
+def checked_book(export):
+    env = dict(os.environ, LEAN_PATH=str(ROOT / "build/kernel"), BENDTT_EXPORT=str(export))
+    subprocess.run(["lean", str(ROOT / "kernel/Export.lean")], env=env, check=True)
+    with open(str(export) + ".checked", encoding="utf8") as rows:
+        return {k: (opaque == "true", kind, body) for k, opaque, kind, body in
+                (line.rstrip("\n").split("\t") for line in rows)}
+
+
+def reachable(found, entry, numbers):
+    ours = base_terms() | terms_in("Effects.antt")
+    target = entry or "main"
+    if target not in found:
+        raise SystemExit(f"Bend did not export {target}")
+    kind = found[target][1]
+    if entry is None:
+        if not kind.startswith('(app erased (ref "IO") '):
+            raise SystemExit("`main` isn't an IO program, so name a function to call")
+        start = '(app once (ref "io.finish") (app once (app erased (ref "main") (lab "()")) (ref "io.emit")))'
+    else:
+        call = f'(ref "{entry}")'
+        for number in numbers:
+            arg = re.fullmatch(r'\(all (once|many) \(ref "U32"\) (.*)\)', kind)
+            if not arg:
+                raise SystemExit(f"{entry} does not take these U32 arguments")
+            kind = arg[2]
+            call = f"(app {arg[1]} {call} (u32_term {int(number)}))"
+        if kind != '(ref "U32")':
+            raise SystemExit(f"the call to {entry} does not return U32")
+        start = f'(tup once (lab "Exit") (tup once {call} (lab "()")))'
+    terms, waiting = {"io.start": start}, [target]
     while waiting:
         name = waiting.pop()
         if name in terms:
             continue
         clock = CLOCKS.get(name.rpartition("_3a_")[2])
-        if name in foreign and clock and foreign[name] == CLOCK:
+        if name in found and found[name][:2] == (True, CLOCK) and clock:
             terms[name] = f'(ref "{clock}")'
             continue
         if name in ours:
-            if name in found and name not in foreign and book.body(found, name) != ours[name]:
+            if name in found and not found[name][0] and found[name][2] != ours[name]:
                 raise SystemExit(f"{name} differs from the definition that the proofs use")
             continue
-        if name in foreign:
-            raise SystemExit(f"{name} is foreign code, which this compiler doesn't have")
         if name not in found:
             raise SystemExit(f"no definition of {name}")
-        terms[name] = book.body(found, name)
+        if found[name][0]:
+            raise SystemExit(f"{name} is foreign code, which this compiler doesn't have")
+        terms[name] = found[name][2]
         waiting += re.findall(r'\(ref "([^"]+)"\)', terms[name])
     return terms
 
 
-def start_term(entry, numbers):
-    """The program: `main`, or a call whose `U32` is the exit status."""
-    if entry is None:
-        return '(app once (ref "io.finish") (app once (app erased (ref "main") (lab "()")) (ref "io.emit")))'
-    call = f'(ref "{entry}")'
-    for number in numbers:
-        call = f"(app once {call} (u32_term {number}))"
-    return f'(tup once (lab "Exit") (tup once {call} (lab "()")))'
-
-
-def module(terms, entry, numbers, only_mir):
-    terms = {"io.start": start_term(entry, numbers)} | terms
+def module(terms, only_mir):
     entries = "".join(f'("{name}", {term}) ∷\n    ' for name, term in terms.items())
     return f"""from Prim.Native.Nat use ℕ
 from RattleLanguage.Syntax use Function
@@ -80,24 +92,27 @@ from std.List use List, [], ◌∷◌
 from std.Option use none, some
 from std.Path use refl, ◌≡◌
 
-abbrev user : Book
+abbrev pub user : Book
 user =
     {entries}[]
 
-abbrev book : Book
+abbrev pub book : Book
 book = with_base user
 
 {MIR if only_mir else MACHINE_CODE}"""
 
 
 # `is_compiled` has AnTT check that the compiler accepts the program.
-MACHINE_CODE = f"""abbrev main : Function
-main = elim (main_from book (routines_of book "io.start") {CAPACITY}) [
+MACHINE_CODE = f"""abbrev pub capacity : ℕ
+capacity = {CAPACITY}
+
+abbrev pub main : Function
+main = elim (main_from book (routines_of book "io.start") capacity) [
   | some f ↦ f
   | none ↦ main_of [] [] 0
 ]
 
-is_compiled : main_from book (routines_of book "io.start") {CAPACITY} ≡ some main
+pub is_compiled : main_from book (routines_of book "io.start") capacity ≡ some main
 is_compiled = refl
 
 abbrev pub value : Source
@@ -142,17 +157,20 @@ def main():
     entry, numbers = (call[0], call[1:]) if call else (None, [])
     if any(int(number) not in range(2**32) for number in numbers):
         raise SystemExit("an argument does not fit U32")
-    export = ROOT / "build/program.bendtt"
-    subprocess.run(["bend", source, "-o", str(export)], check=True)
-    export = export.read_text(encoding="utf8")
-    text = module(reachable(export, entry or "main"), entry, numbers, bool(options))
-    (ROOT / "build/program.antt").write_text(text, encoding="utf8")
-    assemble = ["bend-mir", "bash", "/work/tools/assemble.sh", "/work/build/program.antt"]
-    if not options:
-        container(*assemble, f"/work/{output}")
-        return
-    container(*assemble, "/work/build/program.numbers", "mir")
-    listing = (ROOT / "build/program.numbers").read_text()
+    with tempfile.TemporaryDirectory(dir=ROOT / "build") as temp:
+        work = pathlib.Path(temp)
+        mounted = pathlib.Path("/work") / work.relative_to(ROOT)
+        export = work / "program.bendtt"
+        subprocess.run(["bend", source, "-o", str(export)], check=True)
+        terms = reachable(checked_book(export), entry, numbers)
+        (work / "program.antt").write_text(module(terms, bool(options)), encoding="utf8")
+        assemble = ["bend-mir", "bash", "/work/tools/assemble.sh", str(mounted / "program.antt")]
+        if not options:
+            container(*assemble, str(mounted / "program"))
+            (work / "program").replace(ROOT / output)
+            return
+        container(*assemble, str(mounted / "program.numbers"), "mir")
+        listing = (work / "program.numbers").read_text()
     no_hints = b"\0" + checksum(b"\0")
     rope = b"\1" + struct.pack("<Q", len(no_hints)) + no_hints + bytes(8)
     pages = [int(number) for number in re.findall(r"\d+", listing)]

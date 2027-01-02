@@ -18,11 +18,14 @@ The compiler, the garbage collector and the loop that talks to Linux are all par
 
 [`compiler/src/Example.antt`](compiler/src/Example.antt) proves the "if" for `IO.print("hi")`, whatever Linux replies. So for that program, the theorem has no premise left about what the program does.
 
-The theorem does not say these things:
+`executable_observes` covers programs that can keep making requests. For each finite machine run, the source must be able to exit or produce a longer observation window. Every visible prefix must agree, and so must any exit. This does not prove progress or cover arbitrary silent divergence. [`Stream.antt`](compiler/src/Stream.antt) proves the premise and compiler acceptance for an infinite loop that writes `A` after every reply. This is a core example. Bend 2.0.40 omits `@unsafe` recursion from its export.
+
+[`Numeric.safe`](kernel/Operators.lean) proves that live operator arguments in Bend's checked core have the expected representations. It uses Bend's own preservation theorem, checks the numeric definitions and signatures, and proves the exact shape of `Nat` and all 32 bits of `U32`. The build checks the export with that kernel before it selects definitions.
+
+The theorems do not establish:
 
 - **How much memory a program needs.** A program that always stopped for lack of memory would also satisfy it.
-- **Anything about a program that can run forever.** The program must end for every series of replies.
-- **That operators get values of their types.** This is part of the "if". Bend's type checker should ensure it, but that is not proved here.
+- **That the Lean proof transfers to AnTT.** AnTT still assumes operator arguments fit after the build replaces effects and adds its entry point.
 - **That Linux answers.** The program only has to end if each call returns and signals interrupt it finitely many times.
 
 The proof is in AnTT, the proof language of [Rattle](https://github.com/anthropics/rattle). This repo proves the step from BendTT, Bend's core language, to MIR, Rattle's intermediate language. Rattle proves the step from MIR to machine code.
@@ -32,7 +35,8 @@ The proof is in AnTT, the proof language of [Rattle](https://github.com/anthropi
 The theorem is only as good as these parts, which are not proved:
 
 - Bend's front end, which writes the BendTT.
-- `tools/book.py` and `tools/compile_bend.py`, which read the BendTT and give it to the compiler.
+- Lean, the serialization in `kernel/Export.lean`, and the choice of definitions and entry point in `tools/compile_bend.py`. The handwritten parser in `tools/book.py` is still used to generate the effect library.
+- `tools/image.py`, which compares the file with AnTT's computed words. Each checked build specializes both theorems to its program and layout in `tools/Certificate.antt`. The certificate still requires `AreComputed` and the source execution premise.
 - `compiler/src/Bend.antt`, a copy by hand of Bend's evaluation rules.
 - `compiler/src/Behaves.antt`, which says what each request asks of Linux and what the program gets back.
 - `bend/effects.bend` and `tools/effects.py`. They write Bend's `IO` functions again, over one request to Linux. Nothing proves that they do the same as Bend's own functions.
@@ -51,12 +55,13 @@ Data types, matches, recursion, closures, partial application, `Nat`, `U32`, str
 
 ## Set up
 
-You need Docker, Python 3, and Bend (tested with 2.0.40). The build runs in an x86-64 container. This was tested on an Apple silicon Mac.
+You need Docker, Python 3.11 or later, Bend 2.0.40 and Lean 4.37.1 on `PATH`. The build runs in an x86-64 container. This was tested on an Apple silicon Mac.
 
 Run this once, from the root of the repo. It downloads Rattle's tools and source, and takes a few minutes.
 
 ```bash
 mkdir -p .toolchain build && \
+tools/check-kernel.sh && \
 curl -L https://github.com/rattle-foundation/rattle/releases/download/v0.1.0-preview.4/rattle-x86_64-linux.tar.xz | tar -xJ -C .toolchain && \
 git clone https://github.com/anthropics/rattle.git build/rattle && \
 git -C build/rattle checkout 3237c1496 && \
@@ -84,9 +89,10 @@ This prints `34`. AnTT computes the machine code and checks it. The first run ta
 
 ## Check the proof
 
-This checks everything again, without the cache. It takes less than a minute:
+Run both proof checkers from source:
 
 ```bash
+tools/check-kernel.sh && \
 docker exec -w /work/compiler bend-mir /work/.toolchain/rattle-x86_64-linux/antt check --no-cache src
 ```
 

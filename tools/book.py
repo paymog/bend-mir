@@ -148,11 +148,6 @@ def bodies(text):
     return {name: body for name, _, _, body in entries(text)}
 
 
-def opaque(text):
-    """The types of the definitions whose bodies Bend doesn't give, such as C effects."""
-    return {name: kind for name, is_opaque, kind, _ in entries(text) if is_opaque}
-
-
 def body(found, name):
     parser = Parser(found[name])
     term = parser.term([])

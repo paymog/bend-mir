@@ -31,5 +31,14 @@ if [ "${3:-}" = mir ]; then
   "$ANTT" nf --whole "${limits[@]}" src/Whole.antt mir > "$output"
 else
   : > statics
-  "$root/bootstrap/assemble.sh" "$output"
+  "$root/bootstrap/assemble.sh" "$work/program"
+  if [ -s stubs ]; then
+    echo "cannot verify a build with missing function bodies" >&2
+    exit 1
+  fi
+  python3 /work/tools/image.py
+  cp /work/tools/Certificate.antt src/
+  echo 'pub mod Certificate' >> src/Lib.antt
+  "$ANTT" check --step-limit 400000000000 --memory-limit 256GiB src/Certificate.antt
+  mv program "$output"
 fi
