@@ -1349,14 +1349,16 @@ def sleep_task(q: DriverQueue, +end: List<&2, U32>, next: DriverResume) -> IO(Na
     stamp : List<&2, U32> <- clock(1)
     defer_sleep(is_zero(time_left(end, stamp)), q, end, next)
 
-def shared_call(sleeping: Bool, polling: Bool, slice: Nat, q: DriverQueue, job: U32, a: U32, b: U32, c: U32, d: U32, data: List<&2, U32>, next: DriverResume) -> IO(Nat & DriverQueue):
+def shared_call(sleeping: Bool, polling: Bool, slice: Nat, q: DriverQueue, +job: U32, a: U32, b: U32, c: U32, d: U32, data: List<&2, U32>, next: DriverResume) -> IO(Nat & DriverQueue):
   match sleeping polling:
     case True{} _:
       sleep_task(q, data, next)
     case False{} True{}:
       poll_task(slice, q, b, c, next)
     case False{} False{}:
-      run_call(slice, q, job, a, b, c, d, data, next)
+      # Native accept and recvfrom yield even when the socket is already readable.
+      yields = Bool.or(U32.is_eq(job, 17), U32.is_eq(job, 22))
+      run_call(Bool.pick(Nat, yields, 0n, slice), q, job, a, b, c, d, data, next)
 
 def dispatch(q: DriverQueue, slice: Nat, +job: U32, a: U32, b: U32, c: U32, d: U32, data: List<&2, U32>, next: DriverResume) -> IO(Nat & DriverQueue):
   match q:
