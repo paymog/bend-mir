@@ -1,0 +1,199 @@
+from Prim.Native.Nat use bit_and, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from BendMir.Bend use Book, Evaluates, Term, app, bound, done, erased, in_let, lets, lett, once, ref, step, substitute
+from BendMir.Calls use and_then, another, called, no_more, unused
+from BendMir.Division use div_u32
+from BendMir.Effects use with_base
+from BendMir.Extension use Extends, extended
+from BendMir.LimbBook use body, limbs
+from BendMir.LimbCorrect use linked
+from BendMir.LimbValues use arg, encode
+from BendMir.Numbers use and_u32, mul_u32, same_number, shift_down_u32, shift_up_u32, u32_argument, u32_term, zero_u32
+from BendMir.Radix use Canonical, magnitude
+from BendMir.Registers use modulus
+from BendMir.WordTests use basic, eq_u32, lt_u32
+from BendMir.Words use bit, width
+from native.Bits use bit_and-le_left, two-pow-le-two-pow, two-pow-lt-two-pow
+from native.Bool use eqb, ltb, ltb-eq-false_iff, ltb-eq-true_iff
+from native.Nat use div-eq_of_lt, div-zero, mod-eq_of_lt, mul-mod-mod, mul-mod_right, pow-add
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev factor : ℕ → ℕ → ℕ → ℕ
+factor k mask p = cond (eqb (bit_and k mask) 0) 1 p
+
+abbrev times : ℕ → ℕ → ℕ
+times a b = a * b % modulus
+
+abbrev powers : ℕ → ℕ
+powers k = times (times (times (times (factor k 1 2) (factor k 2 4)) (factor k 4 16)) (factor k 8 256)) (factor k 16 65536)
+
+small : (k : ℕ) → k < 32 → powers k ≡ 2 ^ k
+small k h =
+    let end : 32 ≤ k → powers k ≡ 2 ^ k = λ bad. absurd (omega only (bad, h)) in
+    let last = range 28 refl (range 29 refl (range 30 refl (range 31 refl end))) in
+    let r24 = range 24 refl (range 25 refl (range 26 refl (range 27 refl last))) in
+    let r20 = range 20 refl (range 21 refl (range 22 refl (range 23 refl r24))) in
+    let r16 = range 16 refl (range 17 refl (range 18 refl (range 19 refl r20))) in
+    let r12 = range 12 refl (range 13 refl (range 14 refl (range 15 refl r16))) in
+    let r8 = range 8 refl (range 9 refl (range 10 refl (range 11 refl r12))) in
+    let r4 = range 4 refl (range 5 refl (range 6 refl (range 7 refl r8))) in
+    range 0 refl (range 1 refl (range 2 refl (range 3 refl r4))) omega
+  where
+    range : (i : ℕ) → powers i ≡ 2 ^ i → (i < k → powers k ≡ 2 ^ k) → i ≤ k → powers k ≡ 2 ^ k
+    range i at_i rest le = by (ltb i k) refl
+      where
+        by : (b : Bool) → ltb i k ≡ b → powers k ≡ 2 ^ k
+        by true e = rest ((ltb-eq-true_iff i k).0 e)
+        by false e = subst (λ n. powers n ≡ 2 ^ n) (omega only (le, (ltb-eq-false_iff i k).0 e)) at_i
+
+large : (k : ℕ) → 32 ≤ k → 2 ^ k % modulus ≡ 0
+large k h = let split : k ≡ 32 + (k - 32) = omega in ap (λ n. 2 ^ n % modulus) split
+    ∙ ap (λ n. n % modulus) (pow-add 2 32 (k - 32)) ∙ mul-mod_right modulus (2 ^ (k - 32))
+
+abbrev pub factor_of : ℕ → ℕ
+factor_of k = cond (ltb k 32) (powers k) 0
+
+selected : (k : ℕ) → cond (ltb k 32) (powers k) 0 ≡ 2 ^ k % modulus
+selected k = by (ltb k 32) refl
+  where
+    by : (b : Bool) → ltb k 32 ≡ b → cond b (powers k) 0 ≡ 2 ^ k % modulus
+    by true e = let h = (ltb-eq-true_iff k 32).0 e in small k h ∙ sym (mod-eq_of_lt (two-pow-lt-two-pow k 32 h))
+    by false e = sym (large k ((ltb-eq-false_iff k 32).0 e))
+
+quotient : (a k : ℕ) → a < modulus → a / (2 ^ k % modulus) ≡ a / 2 ^ k
+quotient a k ha = by (ltb k 32) refl
+  where
+    by : (b : Bool) → ltb k 32 ≡ b → a / (2 ^ k % modulus) ≡ a / 2 ^ k
+    by true e = ap (λ d. a / d) (mod-eq_of_lt (two-pow-lt-two-pow k 32 ((ltb-eq-true_iff k 32).0 e)))
+    by false e = let h = (ltb-eq-false_iff k 32).0 e in
+        ap (λ d. a / d) (large k h) ∙ div-zero a ∙ sym (div-eq_of_lt (omega only (ha, two-pow-le-two-pow 32 k h)))
+
+pub shifted_left : (a k : ℕ) → a * 2 ^ k % modulus ≡ a * factor_of k % modulus
+shifted_left a k = sym (ap (λ p. a * p % modulus) (selected k) ∙ mul-mod-mod a (2 ^ k) modulus)
+
+pub shifted_right : (a k : ℕ) → a < modulus → a / 2 ^ k ≡ a / factor_of k
+shifted_right a k h = sym (ap (λ p. a / p) (selected k) ∙ quotient a k h)
+
+factor_bound : (k mask p : ℕ) → p < modulus → factor k mask p < modulus
+factor_bound k mask p h = (elim (eqb (bit_and k mask) 0) as (λ b. cond b 1 p < modulus) [
+    | true ↦ omega
+    | false ↦ h
+  ])
+
+abbrev pick : Term → Term → Term → Term
+pick t x y = app once (app once (app once (app erased (ref "Bool.pick") (ref "U32")) t) x) y
+
+mod _ (user : Book) where
+  abbrev book : Book
+  book = linked user
+
+  has : Extends (with_base []) book
+  has = extended [] (limbs ++ user)
+
+  choose : (b : Bool) (a c : ℕ) {t x y : Term} → Evaluates book t (bit b)
+      → Evaluates book x (u32_term a) → Evaluates book y (u32_term c)
+      → Evaluates book (pick t x y) (u32_term (cond b a c))
+  choose true a c t x y = called book "Bool.pick" _ (has "Bool.pick" _ refl)
+      (unused (ref "U32") _ _ (another once _ (bit true) _ _ refl refl t
+        (u32_argument book (basic book has) once a refl x (u32_argument book (basic book has) once c refl y no_more))))
+      refl refl (done _)
+  choose false a c t x y = called book "Bool.pick" _ (has "Bool.pick" _ refl)
+      (unused (ref "U32") _ _ (another once _ (bit false) _ _ refl refl t
+        (u32_argument book (basic book has) once a refl x (u32_argument book (basic book has) once c refl y no_more))))
+      refl refl (done _)
+
+  one : Evaluates book (ref "U32.lit1") (u32_term 1)
+  one = called book "U32.lit1" _ (has "U32.lit1" _ refl) no_more refl refl (done _)
+
+  factor_run : (k mask p : ℕ) {x y : Term} → k < modulus → mask < modulus
+      → Evaluates book x (u32_term mask) → Evaluates book y (u32_term p)
+      → Evaluates book (app once (app once (app once (ref "big.factor") (u32_term k)) x) y)
+          (u32_term (factor k mask p))
+  factor_run k mask p hk hm x y = called book "big.factor" (body "big.factor") refl
+      (u32_argument book (basic book has) once k refl (done _)
+        (u32_argument book (basic book has) once mask refl x (u32_argument book (basic book has) once p refl y no_more)))
+      refl refl (choose (eqb (bit_and k mask) 0) 1 p
+        (eq_u32 book has (bit_and k mask) 0 (omega only (hk, bit_and-le_left k mask)) omega
+          (and_u32 book (basic book has) once once k mask refl refl hk hm (done _) (done _))
+          (zero_u32 book (basic book has))) one (done _))
+
+  in_binding : (f : Term) {x y : Term} → Evaluates book x y → Evaluates book (lett once x f) (lett once y f)
+  in_binding f (done _) = done _
+  in_binding f (step x z _ h rest) = step _ _ _ (in_let once x z f refl h) (in_binding f rest)
+
+  binding : (f : Term) (a : ℕ) {x y : Term}
+      → Evaluates book x (u32_term a)
+      → Evaluates book (substitute (bound [ u32_term a ]) f) y
+      → Evaluates book (lett once x f) y
+  binding f a h next = and_then book (in_binding f h) (step _ _ _ (lets once (u32_term a) f refl refl) next)
+
+  pub power_of_two : (xs : List ℕ) {x : Term} → Canonical xs → Evaluates (linked user) x (encode xs)
+      → Evaluates (linked user) (app once (ref "big.power__of__two") x) (u32_term (2 ^ magnitude xs % modulus))
+  power_of_two [] _ x = called book "big.power__of__two" (body "big.power__of__two") refl
+      (arg book [] x no_more) refl refl one
+  power_of_two (k ∷ []) (hk, _, _) x =
+      let h : k < modulus = omega in
+      let two = called book "U32.lit2" _ (has "U32.lit2" _ refl) no_more refl refl (done _) in
+      let four = called book "U32.lit4" _ (has "U32.lit4" _ refl) no_more refl refl (done _) in
+      let sixteen = called book "U32.lit16" _ (has "U32.lit16" _ refl) no_more refl refl (done _) in
+      let first = times (factor k 1 2) (factor k 2 4) in
+      let second = times first (factor k 4 16) in
+      let third = times second (factor k 8 256) in
+      let a = mul_u32 book (basic book has) once once (factor k 1 2) (factor k 2 4) refl refl
+          (factor_bound k 1 2 omega) (factor_bound k 2 4 omega)
+          (factor_run k 1 2 h omega one two) (factor_run k 2 4 h omega two four) in
+      let b = mul_u32 book (basic book has) once once first (factor k 4 16) refl refl omega
+          (factor_bound k 4 16 omega) a (factor_run k 4 16 h omega four sixteen) in
+      let c = mul_u32 book (basic book has) once once second (factor k 8 256) refl refl omega
+          (factor_bound k 8 256 omega) b (factor_run k 8 256 h omega
+            (called book "U32.lit8" _ (has "U32.lit8" _ refl) no_more refl refl (done _))
+            (called book "U32.lit256" _ (has "U32.lit256" _ refl) no_more refl refl (done _))) in
+      let d = mul_u32 book (basic book has) once once third (factor k 16 65536) refl refl omega
+          (factor_bound k 16 65536 omega) c (factor_run k 16 65536 h omega sixteen
+            (called book "U32.lit65536" _ (has "U32.lit65536" _ refl) no_more refl refl (done _))) in
+      called book "big.power__of__two" (body "big.power__of__two") refl (arg book [ k ] x no_more) refl refl
+        (binding _ (powers k) d (same_number book (basic book has)
+          (selected k ∙ ap (λ n. 2 ^ n % modulus) (let e : k ≡ magnitude [ k ] = omega in e))
+          (choose (ltb k 32) (powers k) 0
+            (lt_u32 book has k 32 h omega (done _)
+              (called book "U32.lit32" _ (has "U32.lit32" _ refl) no_more refl refl (done _)))
+            (done _) (zero_u32 book (basic book has)))))
+  power_of_two (a ∷ b ∷ xs) (_, (_, _, hp), _) x =
+      called book "big.power__of__two" (body "big.power__of__two") refl (arg book (a ∷ b ∷ xs) x no_more) refl refl
+        (same_number book (basic book has) (sym (large (magnitude (a ∷ b ∷ xs)) (omega only hp)))
+          (zero_u32 book (basic book has)))
+
+  pub shln : (a : ℕ) (xs : List ℕ) {x y : Term} → a < modulus → Canonical xs
+      → Evaluates (linked user) x (u32_term a) → Evaluates (linked user) y (encode xs)
+      → Evaluates (linked user) (app once (app once (ref "big.shln") x) y) (u32_term (a * 2 ^ magnitude xs % modulus))
+  shln a xs ha hx x y = called book "big.shln" (body "big.shln") refl
+      (u32_argument book (basic book has) once a refl x (arg book xs y no_more)) refl refl
+      (same_number book (basic book has) (mul-mod-mod a (2 ^ magnitude xs) modulus)
+        (mul_u32 book (basic book has) once once a (2 ^ magnitude xs % modulus) refl refl ha omega
+          (done _) (power_of_two xs hx (done _))))
+
+  pub shrn : (a : ℕ) (xs : List ℕ) {x y : Term} → a < modulus → Canonical xs
+      → Evaluates (linked user) x (u32_term a) → Evaluates (linked user) y (encode xs)
+      → Evaluates (linked user) (app once (app once (ref "big.shrn") x) y) (u32_term (a / 2 ^ magnitude xs))
+  shrn a xs ha hx x y = called book "big.shrn" (body "big.shrn") refl
+      (u32_argument book (basic book has) once a refl x (arg book xs y no_more)) refl refl
+      (same_number book (basic book has) (quotient a (magnitude xs) ha)
+        (div_u32 book (basic book has) once once a (2 ^ magnitude xs % modulus) refl refl ha omega
+          (done _) (power_of_two xs hx (done _))))
+
+  pub same_shln : (a : ℕ) (xs : List ℕ) {x y n : Term} → a < modulus → Canonical xs
+      → Evaluates (linked user) x (u32_term a) → Evaluates (linked user) y (encode xs)
+      → Evaluates (linked user) n (width (magnitude xs))
+      → (v : Term) × Evaluates (linked user) (app once (app once (ref "big.shln") x) y) v
+          × Evaluates (linked user) (app once (app once (ref "U32.shln") x) n) v
+  same_shln a xs ha hx x y n = (u32_term (a * 2 ^ magnitude xs % modulus), shln a xs ha hx x y,
+      shift_up_u32 book (basic book has) once once a (magnitude xs) refl refl ha x n)
+
+  pub same_shrn : (a : ℕ) (xs : List ℕ) {x y n : Term} → a < modulus → Canonical xs
+      → Evaluates (linked user) x (u32_term a) → Evaluates (linked user) y (encode xs)
+      → Evaluates (linked user) n (width (magnitude xs))
+      → (v : Term) × Evaluates (linked user) (app once (app once (ref "big.shrn") x) y) v
+          × Evaluates (linked user) (app once (app once (ref "U32.shrn") x) n) v
+  same_shrn a xs ha hx x y n = (u32_term (a / 2 ^ magnitude xs), shrn a xs ha hx x y,
+      shift_down_u32 book (basic book has) once once a (magnitude xs) refl refl ha x n)

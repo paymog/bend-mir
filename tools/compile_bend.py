@@ -80,13 +80,12 @@ def reachable(export, call, source=None):
 
 def module(terms, projection, only_mir):
     entries = "".join(f'("{name}", {term}) ∷\n    ' for name, term in terms.items())
-    return f"""from BendMir.LimbProgram use Expr, entry, literal, minus, more, number, preserve, program, times, total, twice_nat, word
+    return f"""from BendMir.LimbProgram use Output, divide, entry, left_by, literal, minus, modulo, more, narrow, output, preserve, program, right_by, times, total, twice_nat, word
 from BendMir.LimbBook use limbs
 from BendMir.Behaves use exit_term
 from BendMir.Callback use op
-from BendMir.Registers use modulus
 from BendMir.Scope use closed
-from Prim.Native.Nat use ℕ, ◌%◌
+from Prim.Native.Nat use ℕ
 from RattleLanguage.Syntax use Function
 from RattleMini.Source use Source
 from BendMir.Bend use

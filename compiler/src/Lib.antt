@@ -119,3 +119,9 @@ pub mod LimbOrder
 pub mod LimbSub
 pub mod LimbCorrect
 pub mod LimbProgram
+pub mod RadixLong
+pub mod LimbShift
+pub mod LimbBit
+pub mod LimbSmall
+pub mod LimbLong
+pub mod LimbDivide

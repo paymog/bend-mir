@@ -1,0 +1,51 @@
+from Prim.Native.Nat use ℕ, suc, zero, ◌/◌, ◌%◌
+from BendMir.Bend use Book, Evaluates, Term, app, done, once, ref, step, unannotate, bound
+from BendMir.Calls use another, called, no_more, unused
+from BendMir.Carry use stable
+from BendMir.LimbBit use bind
+from BendMir.LimbBook use body
+from BendMir.LimbCorrect use linked, Gives
+from BendMir.LimbLong use divide
+from BendMir.LimbSmall use result, small
+from BendMir.LimbValues use arg, copyable, encode, value
+from BendMir.Radix use Canonical
+from BendMir.RadixLong use divmod, divmod_exact
+from std.List use List, [], ◌∷◌
+from std.Path use refl, sym
+
+mod _ (user : Book) where
+  pub both : (xs ys : List ℕ) {x y : Term} → Canonical xs → Canonical ys
+      → Evaluates (linked user) x (encode xs) → Evaluates (linked user) y (encode ys)
+      → Evaluates (linked user) (app once (app once (ref "big.divmod") x) y) (result (divmod xs ys))
+  both xs [] hx _ x y = small user xs 0 hx omega x y
+  both xs [ zero ] _ (_, _, hp) _ _ = absurd (omega only hp)
+  both xs [ suc a ] hx (ha, _, _) x y = small user xs (suc a) hx ha x y
+  both xs (a ∷ b ∷ ds) hx (ha, hd, hp) x y =
+    let d = a ∷ b ∷ ds in
+    called (linked user) "big.divmod" (body "big.divmod") refl
+      (arg (linked user) xs x (arg (linked user) d y no_more))
+      (rw (copyable xs) refl) (rw (copyable xs) refl) (rw (copyable xs)
+        (bind user _ d (step _ _ _ (unannotate (encode d) (ref "big.Big")) (done _))
+          (rw (stable xs (bound [ encode d ])) (divide user xs d hx (ha, hd, hp) hp))))
+
+  pub quotient : (m n : ℕ) {x y : Term} → Gives user x m → Gives user y n
+      → Gives user (app once (app once (ref "big.div") x) y) (m / n)
+  quotient m n (xs, (hx, ex), x) (ys, (hy, ey), y) =
+    let qr = divmod xs ys in
+    (qr.0, (rw (sym ex, sym ey) (divmod_exact xs ys hx hy).0),
+      called (linked user) "big.div" (body "big.div") refl (arg (linked user) xs x (arg (linked user) ys y no_more)) refl refl
+        (called (linked user) "Pair.fst" _ refl
+          (unused (ref "big.Big") _ _ (unused (ref "big.Big") _ _
+            (another once _ (result qr) _ _ refl (rw (value (linked user) qr.0, value (linked user) qr.1) refl)
+              (both xs ys hx hy (done _) (done _)) no_more))) refl refl (done _)))
+
+  pub remainder : (m n : ℕ) {x y : Term} → Gives user x m → Gives user y n
+      → Gives user (app once (app once (ref "big.mod") x) y) (m % n)
+  remainder m n (xs, (hx, ex), x) (ys, (hy, ey), y) =
+    let qr = divmod xs ys in
+    (qr.1, (rw (sym ex, sym ey) (divmod_exact xs ys hx hy).1),
+      called (linked user) "big.mod" (body "big.mod") refl (arg (linked user) xs x (arg (linked user) ys y no_more)) refl refl
+        (called (linked user) "Pair.snd" _ refl
+          (unused (ref "big.Big") _ _ (unused (ref "big.Big") _ _
+            (another once _ (result qr) _ _ refl (rw (value (linked user) qr.0, value (linked user) qr.1) refl)
+              (both xs ys hx hy (done _) (done _)) no_more))) refl refl (done _)))

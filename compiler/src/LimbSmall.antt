@@ -1,0 +1,36 @@
+from Prim.Native.Nat use ℕ, suc, zero, ◌<◌
+from BendMir.Bend use Book, Evaluates, Term, app, done, once, ref
+from BendMir.Calls use another, called, no_more
+from BendMir.LimbBit use core, shared
+from BendMir.LimbBook use body
+from BendMir.LimbCalls use build
+from BendMir.LimbCorrect use linked
+from BendMir.LimbDigit use divide, pair
+from BendMir.LimbValues use arg, copyable, encode, value
+from BendMir.Naturals use couple, coupled
+from BendMir.Radix use Canonical, limb
+from BendMir.RadixDivide use digit_div, digit_div_exact, small_divmod
+from std.List use List, [], ◌∷◌
+from std.Path use refl
+
+abbrev pub result : List ℕ × List ℕ → Term
+result qr = couple (encode qr.0) (encode qr.1)
+
+mod _ (user : Book) where
+  pub small : (xs : List ℕ) (d : ℕ) {x y : Term} → Canonical xs → d < 65536
+      → Evaluates (linked user) x (encode xs) → Evaluates (linked user) y (encode (limb d []))
+      → Evaluates (linked user) (app once (app once (ref "big.divmod") x) y) (result (small_divmod xs d))
+  small xs zero hx hd x y = called (linked user) "big.divmod" (body "big.divmod") refl
+      (arg (linked user) xs x (arg (linked user) [] y no_more))
+      (rw (copyable xs) refl) (rw (copyable xs) refl) (rw (copyable xs) (done _))
+  small xs (suc a) hx hd x y =
+    let qr = digit_div xs (suc a) in
+    let h = digit_div_exact xs (suc a) hx omega hd in
+    called (linked user) "big.divmod" (body "big.divmod") refl
+      (arg (linked user) xs x (arg (linked user) [ suc a ] y no_more))
+      (rw (copyable xs) refl) (rw (copyable xs) refl) (rw (copyable xs)
+        (called (linked user) "big.digit__result" (body "big.digit__result") refl
+          (another once _ (pair qr) _ _ refl (rw (value (linked user) qr.0) refl)
+            (divide (linked user) (shared user) refl refl refl refl xs (suc a) hx omega hd (done _) (done _)) no_more) refl refl
+          (coupled (linked user) (core user) (encode qr.0) (encode (limb qr.1 [])) (value (linked user) qr.0)
+            (done _) (build (linked user) (shared user) refl refl qr.1 [] (omega only (h.1, hd)) (done _) (done _)))))

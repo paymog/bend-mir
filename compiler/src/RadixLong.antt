@@ -1,0 +1,127 @@
+from Prim.Native.Nat use zero, suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from Prim.Native.String use String
+from BendMir.Bend use same
+from BendMir.Naturals use quotient_is
+from BendMir.Radix use Canonical, Represents, limb, limb_exact, magnitude, scale_add, scale_add_exact
+from BendMir.RadixBorrow use borrow, borrow_exact, cmp, cmp_exact, compare_cases
+from BendMir.RadixDivide use bit_bounds, small_divmod, small_divmod_exact
+from native.Nat use pow-suc
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, ◌≡◌
+
+abbrev pub take : String → ℕ → List ℕ → List ℕ → ℕ × List ℕ
+take order shifted next d = cond (same order "LT") (shifted, next) (shifted + 1, borrow next d 0)
+
+abbrev pub bit : ℕ × List ℕ → List ℕ → ℕ × List ℕ
+bit wr d =
+    let next = scale_add wr.1 [] 2 (wr.0 / 32768) in
+    take (cmp next d) ((2 * wr.0) % 65536) next d
+
+abbrev pub bits : ℕ → ℕ × List ℕ → List ℕ → ℕ × List ℕ
+bits zero wr d = wr
+bits (suc n) wr d = bits n (bit wr d) d
+
+-- The low bits of the word hold the quotient prefix q.
+abbrev pub Prefix : ℕ × List ℕ → ℕ → ℕ → ℕ → Type 0
+Prefix out x d factor = (out.0 < 65536) × Canonical out.1 × (magnitude out.1 < d)
+    × (q : ℕ) × (q < factor)
+    × (out.0 + 65536 * (magnitude out.1 + d * q) ≡ factor * x + q)
+
+take_exact : (w r : ℕ) (next d : List ℕ) → w < 65536 → r < magnitude d
+    → Represents next (2 * r + 0 + w / 32768) → Canonical d
+    → Prefix (take (cmp next d) ((2 * w) % 65536) next d) (w + 65536 * r) (magnitude d) 2
+take_exact w r next d hw hr (hn, e) hd = rw (cmp_exact next d hn hd)
+    (compare_cases (magnitude next) (magnitude d)
+      (λ order. Prefix (take order ((2 * w) % 65536) next d) (w + 65536 * r) (magnitude d) 2)
+      (λ lt. (omega only hw, hn, lt, 0, omega, omega only (hw, e)))
+      (λ eq. subtract (omega only eq)) (λ gt. subtract (omega only gt)))
+  where
+    subtract : magnitude d ≤ magnitude next
+        → Prefix ((2 * w) % 65536 + 1, borrow next d 0) (w + 65536 * r) (magnitude d) 2
+    subtract ge =
+        let h = borrow_exact next d 0 hn hd omega (omega only ge) in
+        let bounds = bit_bounds w r (magnitude d) hw hr in
+        (bounds.2, h.0, omega only (h.1, ge, e, bounds.3), 1, omega, omega only (hw, h.1, ge, e))
+
+pub bit_exact : (wr : ℕ × List ℕ) (d : List ℕ) → wr.0 < 65536 → Canonical wr.1 → Canonical d
+    → magnitude wr.1 < magnitude d → Prefix (bit wr d) (wr.0 + 65536 * magnitude wr.1) (magnitude d) 2
+bit_exact wr d hw hr hd lt =
+    let h = scale_add_exact wr.1 [] 2 (wr.0 / 32768) hr tt omega omega (omega only hw) in
+    take_exact wr.0 (magnitude wr.1) _ d hw lt h hd
+
+bits_last : (n : ℕ) (wr : ℕ × List ℕ) (d : List ℕ) → bits (suc n) wr d ≡ bit (bits n wr d) d
+bits_last zero wr d = refl
+bits_last (suc n) wr d = bits_last n (bit wr d) d
+
+extend : (wr : ℕ × List ℕ) (d : List ℕ) (x factor : ℕ) → Canonical d
+    → Prefix wr x (magnitude d) factor → Prefix (bit wr d) x (magnitude d) (factor * 2)
+extend wr d x factor hd (hw, hr, lt, q, bound, e) =
+    let h = bit_exact wr d hw hr hd lt in
+    (h.0, h.1, h.2, 2 * q + h.3, omega only (bound, h.4), omega only (e, h.5))
+
+pub bits_exact : (n : ℕ) (wr : ℕ × List ℕ) (d : List ℕ) → wr.0 < 65536 → Canonical wr.1 → Canonical d
+    → magnitude wr.1 < magnitude d
+    → Prefix (bits n wr d) (wr.0 + 65536 * magnitude wr.1) (magnitude d) (2 ^ n)
+bits_exact zero wr d hw hr _ lt = (hw, hr, lt, 0, omega, omega)
+bits_exact (suc n) wr d hw hr hd lt = rw (bits_last n wr d, pow-suc 2 n)
+    (extend (bits n wr d) d (wr.0 + 65536 * magnitude wr.1) (2 ^ n) hd (bits_exact n wr d hw hr hd lt))
+
+abbrev pub long_step : List ℕ × List ℕ → ℕ → List ℕ → List ℕ × List ℕ
+long_step qr a d =
+    let wr = bits 16 (a, qr.1) d in (limb wr.0 qr.0, wr.1)
+
+abbrev pub Division : List ℕ × List ℕ → ℕ → ℕ → Type 0
+Division qr n d = Canonical qr.0 × Canonical qr.1 × (magnitude qr.1 < d)
+    × (magnitude qr.0 * d + magnitude qr.1 ≡ n)
+
+finish : (wr : ℕ × List ℕ) (high : List ℕ) (x d : ℕ) → Canonical high → Prefix wr x d 65536
+    → Division (limb wr.0 high, wr.1) (x + 65536 * (magnitude high * d)) d
+finish wr high x d hh (hw, hr, lt, q, bound, e) =
+    let low : wr.0 ≡ q = omega only (hw, bound, e) in
+    let h = limb_exact wr.0 high hw hh in
+    let product = ap (λ n. n * d) h.1 in
+    let digit = ap (λ n. n * d) low in
+    (h.0, hr, lt, omega only (product, digit, low, e))
+
+pub long_step_exact : (qr : List ℕ × List ℕ) (a : ℕ) (d : List ℕ) (n : ℕ)
+    → Division qr n (magnitude d) → a < 65536 → Canonical d
+    → Division (long_step qr a d) (a + 65536 * n) (magnitude d)
+long_step_exact qr a d n (hq, hr, lt, e) ha hd =
+    let step = finish (bits 16 (a, qr.1) d) qr.0 (a + 65536 * magnitude qr.1) (magnitude d) hq
+          (bits_exact 16 (a, qr.1) d ha hr hd lt) in
+    (step.0, step.1, step.2, omega only (step.3, e))
+
+abbrev pub long_div : List ℕ → List ℕ → List ℕ × List ℕ
+long_div [] d = ([], [])
+long_div (a ∷ xs) d = cond (same (cmp (a ∷ xs) d) "LT") ([], a ∷ xs) (long_step (long_div xs d) a d)
+
+pub long_div_exact : (x d : List ℕ) → Canonical x → Canonical d → 0 < magnitude d
+    → Division (long_div x d) (magnitude x) (magnitude d)
+long_div_exact [] d _ _ hp = (tt, tt, hp, omega)
+long_div_exact (a ∷ xs) d hx hd hp =
+    let step = long_step_exact (long_div xs d) a d (magnitude xs) (long_div_exact xs d hx.1 hd hp) hx.0 hd in
+    rw (cmp_exact (a ∷ xs) d hx hd)
+      (compare_cases (magnitude (a ∷ xs)) (magnitude d)
+        (λ order. Division (cond (same order "LT") ([], a ∷ xs) (long_step (long_div xs d) a d))
+          (magnitude (a ∷ xs)) (magnitude d))
+        (λ lt. (tt, hx, lt, omega)) (λ _. step) (λ _. step))
+
+abbrev pub divmod : List ℕ → List ℕ → List ℕ × List ℕ
+divmod x [] = small_divmod x 0
+divmod x (a ∷ []) = small_divmod x a
+divmod x (a ∷ b ∷ ys) = long_div x (a ∷ b ∷ ys)
+
+pub divmod_exact : (x d : List ℕ) → Canonical x → Canonical d
+    → Represents (divmod x d).0 (magnitude x / magnitude d)
+      × Represents (divmod x d).1 (magnitude x % magnitude d)
+divmod_exact x [] hx _ = small_divmod_exact x 0 hx omega
+divmod_exact x (a ∷ []) hx hd =
+    let e : magnitude (a ∷ []) ≡ a = omega in
+    rw e (small_divmod_exact x a hx hd.0)
+divmod_exact x (a ∷ b ∷ ys) hx hd =
+    let d = a ∷ b ∷ ys in
+    let qr = long_div x d in
+    let h = long_div_exact x d hx hd hd.2 in
+    let eq = quotient_is (magnitude x) (magnitude d) (magnitude qr.0) (magnitude qr.1) h.3 h.2 in
+    ((h.0, eq.0), (h.1, eq.1))

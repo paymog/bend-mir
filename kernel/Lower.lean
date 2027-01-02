@@ -15,6 +15,8 @@ def expression : Term → Option String
     let op ← match k, q with
       | "Nat.add", Q1 => some "total"
       | "Nat.sub", Q1 => some "minus"
+      | "Nat.div", Q1 => some "divide"
+      | "Nat.mod", Q1 => some "modulo"
       | "Nat.mul", Q2 => some "times"
       | _, _ => none
     return s!"({op} {← expression x} {← expression y})"
@@ -25,15 +27,27 @@ def expression : Term → Option String
   | Tup Q1 (Lab "Zero") (Lab "()") => some "(literal 0)"
   | _ => none
 
+def output : Term → Option String
+  | App Q1 (Ref "U32.from__nat") x => do return s!"(narrow {← expression x})"
+  | App Q1 (App Q1 (Ref k) v) x => do
+    let op ← match k with
+      | "U32.shln" => some "left_by"
+      | "U32.shrn" => some "right_by"
+      | _ => none
+    let n := numberOf v
+    guard (v == u32Term n)
+    return s!"({op} {n} {← expression x})"
+  | _ => none
+
 def proof (bk : Book) : Option String := do
   let d ← bk.get "io.start"
   let Tup Q1 (Lab "Exit") (Tup Q1 t (Lab "()")) := d.v | none
   let (Ref k, args) := t.unspine [] | none
   let defn ← bk.get k
-  let .reaches (App Q1 (Ref "U32.from__nat") x) := walk defn.v [] args | none
-  let e ← expression x
+  let .reaches x := walk defn.v [] args | none
+  let e ← output x
   let actual := args.foldr (fun (q,a) rest => s!"({quantity q}, {emit a}) ∷ {rest}") "[]"
-  return s!"abbrev pub expression : Expr
+  return s!"abbrev pub expression : Output
 expression = {e}
 
 abbrev pub compiled_user : Book
@@ -45,7 +59,7 @@ compiled_types = (\"io.start\",op) ∷ BendMir.LimbBook.types
 abbrev pub compiled_extra : Book
 compiled_extra = []
 
-pub original_exit : Evaluates book (ref \"io.start\") (exit_term (number expression % modulus))
+pub original_exit : Evaluates book (ref \"io.start\") (exit_term (output expression))
 original_exit = entry user {reprStr k} ({actual}) {emit defn.v} expression refl refl refl refl refl
 
 pub transfer : (n : ℕ) → Evaluates book (ref \"io.start\") (exit_term n)
