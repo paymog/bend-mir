@@ -74,22 +74,22 @@ mod _ (user full : Book) (ctx : List Term) (s : ℕ → Term) (start : Term) (ce
       (p : Checked source types user ctx (allocations user h.0) s t a x m.0) (cb : Term) (v : is_value (book user) cb ≡ true) where
     pub put : (item : Term) → is_value (book user) item ≡ true →
         Evaluates (book user) (action user w) (execute (send a m.0 arms x item) cb) → Next
-    put item vi e = advance p.5 m.0 x p.7 (sending user cells f b w h.0 p.5 m.0 x p.7 n k h.1 a arms cb item vi v e)
+    put item vi e = advance p.5 m.0 x p.6 (sending user cells f b w h.0 p.5 m.0 x p.6 n k h.1 a arms cb item vi v e)
 
     pub take : Evaluates (book user) (action user w) (execute (app once (app once (app erased (ref "io.mail__recv") a) (prj arms)) x) cb) → Next
-    take e = advance p.5 m.0 x p.7 (receiving user cells f b w h.0 p.5 m.0 x p.7 n k h.1 a arms cb v e)
+    take e = advance p.5 m.0 x p.6 (receiving user cells f b w h.0 p.5 m.0 x p.6 n k h.1 a arms cb v e)
 
     pub shut : Evaluates (book user) (action user w) (execute (app once (app erased (ref "io.shut") a) x) cb) → Next
-    shut e = advance p.5 m.0 x p.7 (close user cells f b w h.0 p.5 m.0 x p.7 n k h.1 a cb v e)
+    shut e = advance p.5 m.0 x p.6 (close user cells f b w h.0 p.5 m.0 x p.6 n k h.1 a cb v e)
 
     pub offer : (item : Term) (ms : ℕ) → is_value (book user) item ≡ true →
         let prefix = app once (app once (app erased (ref "io.mail__try__send") a) (pack m.0)) (prj arms) in
         Evaluates (book user) (action user w) (execute (app once (app once (app once prefix x) item) (u32_term ms)) cb)
         → Answer true (one m.0 item) (resumed (name true) a arms cb) ms
-    offer item ms vi e = (p.5,m.0,x,p.7,try_send user cells f b w h.0 p.5 m.0 x p.7 a arms cb item ms vi v e)
+    offer item ms vi e = (p.5,m.0,x,p.6,try_send user cells f b w h.0 p.5 m.0 x p.6 a arms cb item ms vi v e)
 
     pub poll : (ms : ℕ) →
         let prefix = app once (app erased (ref "io.mail__try__recv") a) (prj arms) in
         Evaluates (book user) (action user w) (execute (app once (app once prefix x) (u32_term ms)) cb)
         → Answer false nothing (resumed (name false) a arms cb) ms
-    poll ms e = (p.5,m.0,x,p.7,try_recv user cells f b w h.0 p.5 m.0 x p.7 a arms cb ms v e)
+    poll ms e = (p.5,m.0,x,p.6,try_recv user cells f b w h.0 p.5 m.0 x p.6 a arms cb ms v e)

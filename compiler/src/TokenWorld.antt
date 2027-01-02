@@ -1,4 +1,4 @@
-from Prim.Native.Nat use ℕ, zero, suc
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌
 from Prim.Native.String use String
 from BendMir.Bend use Book, Term, get, substitute, var, ref, Evaluates, is_value
 from BendMir.Opaque use chan, Returned, allocated, injective
@@ -8,7 +8,7 @@ from BendMir.Preservation use Definitions
 from BendMir.Reduces use ClosedBook
 from BendMir.Typing use Typed, Local, top, pop
 from BendMir.Words use width
-from native.List use length
+from native.List use length, length-append
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Option use none, some
 from std.Path use refl, subst, ap, ◌∙◌, ◌≡◌
@@ -23,7 +23,7 @@ from BendMir.Sites use Match, field, entry, Listed
 
 abbrev pub World : Book → List Term → List Kind → (ℕ → Term) → Type 0
 World full ctx xs s = (i : ℕ) (t : Term) → Local ctx i t → (a : Term) × (tag : String) × (cap id : ℕ) ×
-  Closed a × (t ≡ chan a) × (s i ≡ width id) × (lookup xs id ≡ some (channel cap tag)) × Listed full tag × Conv full (field tag) (entry a)
+  Closed a × (t ≡ chan a) × (s i ≡ width id) × (lookup xs id ≡ some (channel cap tag)) × (suc (i + id) ≡ length xs) × Listed full tag × Conv full (field tag) (entry a)
 
 pub empty : (full : Book) → World full [] [] var
 empty full i t h = elim h [ ]
@@ -32,15 +32,15 @@ abbrev pub bind : (ℕ → Term) → ℕ → ℕ → Term
 bind s id zero = width id
 bind s id (suc i) = s i
 
-last : (xs : List Kind) (k : Kind) → lookup (xs ++ [ k ]) (length xs) ≡ some k
+pub last : (xs : List Kind) (k : Kind) → lookup (xs ++ [ k ]) (length xs) ≡ some k
 last [] k = refl
 last (_ ∷ xs) k = last xs k
 
 pub extend : (full : Book) (ctx : List Term) (xs : List Kind) (s : ℕ → Term) → World full ctx xs s → (a : Term) (cap : ℕ) (arms : Term) (m : Match full a arms)
     → World full (chan a ∷ ctx) (xs ++ [ channel cap m.0 ]) (bind s (length xs))
-extend full ctx xs s w a cap arms m _ _ (top _ _) = (a,m.0,cap,length xs,m.1,rw (ren_closed suc a m.1) refl,refl,last xs (channel cap m.0),m.3,m.4)
+extend full ctx xs s w a cap arms m _ _ (top _ _) = (a,m.0,cap,length xs,m.1,rw (ren_closed suc a m.1) refl,refl,last xs (channel cap m.0),rw (length-append xs [ channel cap m.0 ]) omega,m.3,m.4)
 extend full ctx xs s w a cap arms m _ _ (pop _ {i = i} {b = b} h) = let v = w i b h in
-  (v.0,v.1,v.2,v.3,v.4,rw (v.5,ren_closed suc v.0 v.4) refl,v.6,BendMir.Handles.later xs [ channel cap m.0 ] v.3 _ v.7,v.8,v.9)
+  (v.0,v.1,v.2,v.3,v.4,rw (v.5,ren_closed suc v.0 v.4) refl,v.6,BendMir.Handles.later xs [ channel cap m.0 ] v.3 _ v.7,rw (length-append xs [ channel cap m.0 ]) (omega only (v.8)),v.9,v.10)
 
 mod _ (book : Book) (hidden : get book "Chan" ≡ none) (types : Book) (c : ClosedBook book) (defs : Definitions book types) where
   pub typed_handle : (full : Book) (ctx : List Term) (xs : List Kind) (s : ℕ → Term) → World full ctx xs s → (t v a : Term)
@@ -49,7 +49,7 @@ mod _ (book : Book) (hidden : get book "Chan" ≡ none) (types : Book) (c : Clos
         Pars book (substitute s t) (width id) × Listed full tag × Conv full (field tag) (entry b)
   typed_handle full ctx xs s world t v a h p r = let g = allocated book hidden types c defs h p r in let b = world g.0 g.2 g.3 in
     let path = across book (substitute s) (λ _ _ step. sub book s s step (λ i. parallel book (s i))) p in
-    (b.0,b.1,b.2,b.3,b.7,injective book hidden (rw (← b.5) g.4),subst (Pars book (substitute s t)) (ap (substitute s) g.1 ∙ b.6) path,b.8,b.9)
+    (b.0,b.1,b.2,b.3,b.7,injective book hidden (rw (← b.5) g.4),subst (Pars book (substitute s t)) (ap (substitute s) g.1 ∙ b.6) path,b.9,b.10)
 
   pub runtime_id : (user : Book) (rt : Runtime (BendMir.Utf8.book user)) → Extends book rt.full →
       (ctx : List Term) (xs : List Kind) (s : ℕ → Term) → World rt.full ctx xs s → (t v a z : Term)
