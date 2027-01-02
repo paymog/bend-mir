@@ -79,6 +79,8 @@ mod _ (capacity : ℕ) (Whole : ℕ → List Event → Type 0) (most : ℕ) wher
 
   mod _ (statics : List Block) where
     pub data Fine : Stage → List Event → Computation → Type 0 where
+      -- 256 cannot be an exit byte. It marks the end of a finite observation.
+      cutoff : (s : Stage) (h : List Event) (left : Computation) → Whole 256 h → Fine s h left
       ends : (s : Stage) (h : List Event) (status : ℕ) → status < 256 → Whole status h
           → Fine s h (pure (Value.int u8 (pos status)))
       overflows : (s : Stage) (h : List Event) (next : ⊥ → Computation)
@@ -187,6 +189,10 @@ right_larger a b = by (ltb a b) refl
     by true _ = omega
     by false is = let less = (native.Bool.ltb-eq-false_iff a b).0 is in omega only less
 
+abbrev pub horizon : {program : Program} {before after : State} → Steps program before after → ℕ
+horizon (no_steps s) = length (calls_in (trace_of s))
+horizon {before = before} (first_step _ rest) = larger (length (calls_in (trace_of before))) (horizon rest)
+
 -- ---- States from which every run ends well
 
 -- `Each` holds of each moment and each end, if the process may run at all.
@@ -225,6 +231,7 @@ mod _ (Possible : Type 0) (Each : Possible → ℕ → List Event → Type 0) wh
         → state ≡ after
 
     pub data Safe : State → Type 0 where
+      beyond : (state : State) → Good 256 (calls_in (trace_of state)) → Safe state
       safe : (state : State)
           → Proper state
           → Still state
@@ -235,28 +242,37 @@ mod _ (Possible : Type 0) (Each : Possible → ℕ → List Event → Type 0) wh
             → Safe after)
           → Safe state
 
-    proper_of : {state : State} → Safe state → Proper state
-    proper_of (safe _ it _ _) = it
+    proper_of : {state : State} → Safe state → ¬ (Good 256 (calls_in (trace_of state))) → Proper state
+    proper_of (beyond _ past) inside = absurd (inside past)
+    proper_of (safe _ it _ _) _ = it
 
-    after_step : {before after : State} → Step program before after → marked after ≤ most → Safe before → Safe after
-    after_step {before} {after} step few (safe _ proper still goes) = by (mover step) refl
+    after_step : {before after : State} → Step program before after → marked after ≤ most → Safe before
+        → ¬ (Good 256 (calls_in (trace_of before))) → Safe after
+    after_step step few (beyond _ past) inside = absurd (inside past)
+    after_step {before} {after} step few (safe _ proper still goes) _ = by (mover step) refl
       where
         by : (it : Option (ℕ × Thread)) → mover step ≡ it → Safe after
         by none is = subst Safe (still before after step refl is) (safe before proper still goes)
         by (some one) is = goes before after step one refl is few
 
   mod _ (program : Program) where
-    abbrev most_marks : {before after : State} → Steps program before after → ℕ
+    abbrev pub most_marks : {before after : State} → Steps program before after → ℕ
     most_marks (no_steps _) = 0
     most_marks (first_step {b = b} step rest) = larger (marked b) (most_marks rest)
 
-    after_steps : {before after : State} (most : ℕ) (steps : Steps program before after) → most_marks steps ≤ most
-        → Safe program most before → Safe program most after
-    after_steps most (no_steps _) few holds = holds
-    after_steps most (first_step {b = b} step rest) few holds =
+    pub after_steps : {before after : State} (most : ℕ) (steps : Steps program before after) → most_marks steps ≤ most
+        → Safe program most before
+        → ((h : List Event) → length h ≤ horizon steps → ¬ (Good 256 h))
+        → Proper program most after
+    after_steps most (no_steps _) few holds inside = proper_of program most holds (inside _ (omega))
+    after_steps {before} most (first_step {b = b} step rest) few holds inside =
         let one_ = left_larger (marked b) (most_marks rest) in
         let two_ = right_larger (marked b) (most_marks rest) in
-        after_steps most rest (omega only (few, two_)) (after_step program most step (omega only (few, one_)) holds)
+        let left = left_larger (length (calls_in (trace_of before))) (horizon rest) in
+        let right = right_larger (length (calls_in (trace_of before))) (horizon rest) in
+        after_steps most rest (omega only (few, two_))
+          (after_step program most step (omega only (few, one_)) holds (inside _ left))
+          λ h less. inside h (omega only (right, less))
 
     mod _ (most : ℕ) (run : Run program) (fair : IsFair (may_block calls_return) run)
         (few : (time : ℕ) → marked (run.state time) ≤ most)
@@ -287,11 +303,13 @@ mod _ (Possible : Type 0) (Each : Possible → ℕ → List Event → Type 0) wh
           by none is later = later (still _ _ (run.step now) here is)
           by (some one) is _ = never now one here is
 
-      cannot_go_on : {state : State} → Safe program most state → (now : ℕ) → state ≡ run.state now → ⊥
-      cannot_go_on (safe state proper still goes) now here =
+      cannot_go_on : {state : State} → Safe program most state → ((h : List Event) → ¬ (Good 256 h))
+          → (now : ℕ) → state ≡ run.state now → ⊥
+      cannot_go_on (beyond state past) inside now here = inside _ past
+      cannot_go_on (safe state proper still goes) inside now here =
           let (later, after, turn) = fair.to_threads 0 now in
           waiting state proper still
-            (λ time one is moved. cannot_go_on (goes _ _ (run.step time) one is moved (few (suc time))) (suc time) refl)
+            (λ time one is moved. cannot_go_on (goes _ _ (run.step time) one is moved (few (suc time))) inside (suc time) refl)
             (later - now) now later (omega only after) turn here
 
     -- The most interrupted calls at any moment up to `since`.
@@ -318,15 +336,16 @@ mod _ (Possible : Type 0) (Each : Possible → ℕ → List Event → Type 0) wh
     pub safe_is_correct : (main : ℕ)
         → Loads {0} program
         → ((most : ℕ) (state : State) → Starts program (main_call main) state → Safe program most state)
+        → ((h : List Event) → ¬ (Good 256 h))
         → IsCorrect program main keeps
-    safe_is_correct main may_load at_start = record {
+    safe_is_correct main may_load at_start inside = record {
       starts = may_start {0} may_load (main_call main);
       always = λ _ (first, final, starts, steps, same).
           let o = subst (λ it. Opens program 0 (calls_in it)) same
-            (proper_of program (most_marks steps) (after_steps (most_marks steps) steps (omega) (at_start (most_marks steps) first starts))).opened in
+            (after_steps (most_marks steps) steps (omega) (at_start (most_marks steps) first starts) (λ h _. inside h)).opened in
           ∣ (λ possible. (o.0, o.1, o.2 possible)) ∣₁;
       ends_well = λ outcome trace (first, starts, steps).
-          ∣ (proper_of program (most_marks steps) (after_steps (most_marks steps) steps (omega) (at_start (most_marks steps) first starts))).ends_well outcome trace refl ∣₁;
+          ∣ (after_steps (most_marks steps) steps (omega) (at_start (most_marks steps) first starts) (λ h _. inside h)).ends_well outcome trace refl ∣₁;
       terminates = λ it same run starts meets endless.
           let same_ = sym (some-injective _ _ same) in
           let own = subst (λ (a : Assumptions). IsFair (may_block a) run) same_ meets.is_fair in
@@ -334,7 +353,7 @@ mod _ (Possible : Type 0) (Each : Possible → ℕ → List Event → Type 0) wh
           let few : (time : ℕ) → marked (run.state time) ≤ most = λ time. bounded run meets.since
             (subst (λ (a : Assumptions). (time : ℕ) → meets.since ≤ time
               → count a.finitely_many (calls_at run time) ≡ count a.finitely_many (calls_at run meets.since)) same_ meets.settles) time in
-          cannot_go_on most run own few endless (at_start most (run.state 0) starts) 0 refl;
+          cannot_go_on most run own few endless (at_start most (run.state 0) starts) inside 0 refl;
       threads_return = λ _ _ never. absurd (cc only never);
       keeps_limit = tt;
     }
@@ -1002,6 +1021,8 @@ mod _ (Possible : Type 0) (Each : Possible → ℕ → List Event → Type 0) (p
       → (world : World)
       → Now s h world
       → Runs left [ pure ] world
+  fine_runs _ _ _ (cutoff s h left past) =
+      λ world has. beyond _ (subst (Good Possible Each 256) has.trace past)
   fine_runs _ _ _ (ends s h status small good) = at_end s h status small good
   fine_runs _ _ _ (overflows s h next) = at_overflow s h next
   fine_runs _ _ _ (silent s h next each) = at_silent s h next λ choice. fine_runs _ _ _ (each choice)
@@ -1057,7 +1078,7 @@ mod _ (Possible : Type 0) (Each : Possible → ℕ → List Event → Type 0) (p
       by _ (halts _ outcome never) _ = absurd (none-ne-some outcome never)
       by _ (exhausts {kind} _ never) _ = absurd (none-ne-some kind never)
 
-  at_start : (most : ℕ) (state : State) → Starts program (main_call main) state → Safe Possible Each program most state
+  pub at_start : (most : ℕ) (state : State) → Starts program (main_call main) state → Safe Possible Each program most state
   at_start most state (placement, started) =
       by_memory (initial_memory program placement) refl (starts_static program placement)
         (may_load.never_fails placement) started
@@ -1073,5 +1094,3 @@ mod _ (Possible : Type 0) (Each : Possible → ℕ → List Event → Type 0) (p
       by_memory undefined _ _ never _ = absurd (never refl)
       by_memory impossible _ _ _ never = absurd (none-ne-some state never)
 
-  pub fine_is_correct : IsCorrect program main (keeps Possible Each)
-  fine_is_correct = safe_is_correct Possible Each program main may_load at_start

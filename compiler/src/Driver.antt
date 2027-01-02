@@ -13,7 +13,7 @@ from BendMir.Emit use
     new_cell, one_deep, pad_word, split_body, two_to_32, with_room
 use BendMir.Behaves
 from BendMir.Behaves use
-    Did, Job, Runs, Replies, Reply, Request, after_bytes, are_octets, asks_again, at_once, call, fails, given_by, gives, interrupted, is_full,
+    Did, Job, RunsFor, Replies, Reply, Request, after_bytes, are_octets, asks_again, at_once, call, fails, given_by, gives, interrupted, is_full,
     is_supported, is_write, nothing_done, number_of, received_by, octets, refused, system_request, takes, takes_nothing, without_call
 use BendMir.Emit
 from BendMir.Env use Value, both, unit_value, number
@@ -47,7 +47,7 @@ from RattleLinuxInputs.Inputs use Inputs
 from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
-from std.Option use none, none-ne-some, some
+from std.Option use Option, none, none-ne-some, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 drop_next : (k : ℕ) (ns : List ℕ) → k < length ns → drop k ns ≡ get_or ns k 0 ∷ drop (suc k) ns
@@ -1751,23 +1751,26 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) (fe
         good (suc (suc (suc zero))) _ = stands_k
         good (suc (suc (suc (suc s)))) never = absurd (false≢true (sym (beyond (suc (suc (suc (suc s)))) (omega)) ∙ never))
 
-    -- Every program can end.
-    pub can_end : {t : Term} (runs : Runs input book t) → (status : ℕ) × (events : List Event) × Did input book runs status events
-    can_end (Runs.exits _ n _ _ _) = (n % 256, [], (refl, refl))
-    can_end (Runs.asks _ q _ _ _ _ _ each) =
+    pub can_end : {d : Option ℕ} {t : Term} (runs : RunsFor input book d t) → (status : ℕ) × (events : List Event) × Did input book runs status events
+    can_end (RunsFor.paused _ _ _ _ _ _) = (256, [], (refl, refl))
+    can_end (RunsFor.exits _ n _ _ _) = (n % 256, [], (refl, refl))
+    can_end (RunsFor.asks _ q _ _ _ _ _ each) =
         let it = some_reply input q in
         let later = can_end (each it.0 it.1 it.2) in
         (later.0, it.1 ++ later.1, (it.0, it.1, later.1, it.2, refl, later.2))
 
     -- From each value that the program reaches, the machine does what the program may do.
-    pub drives : {t : Term} (runs : Runs input book t) (V : Value) (H : List Event)
+    pub drives : (stop : (V : Value) (H : List Event) → Whole 256 H → Reaches V H)
+        {d : Option ℕ} {t : Term} (runs : RunsFor input book d t) (V : Value) (H : List Event)
         → BendMir.Values.Valued input book runs V
         → ((status : ℕ) (rest : List Event) → Did input book runs status rest → Whole status (H ++ rest))
         → Reaches V H
-    drives (Runs.exits _ n small_n _ _) V H is whole =
+    drives stop (RunsFor.paused _ _ _ _ _ _) V H _ whole =
+        stop V H (subst (Whole 256) (nothing_more H) (whole 256 [] (refl, refl)))
+    drives stop (RunsFor.exits _ n small_n _ _) V H is whole =
         subst (λ V. Reaches V H) (sym is)
           (exits_well n H small_n (subst (Whole (n % 256)) (nothing_more H) (whole (n % 256) [] (refl, refl))))
-    drives (Runs.asks _ q _ ok _ _ _ each) V H (K, is, after) whole =
+    drives stop (RunsFor.asks _ q _ ok _ _ _ each) V H (K, is, after) whole =
         let halves = BendMir.Calls.both (BendMir.Behaves.are_words q) (is_supported q.job q) ok in
         let low = word_low (q.a ∷ q.b ∷ q.c ∷ q.d ∷ q.bytes) halves.0 in
         subst (λ V. Reaches V H) (sym is)
@@ -1777,5 +1780,5 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) (fe
               let next = after r events it in
               let later = λ (status : ℕ) (rest : List Event) (did : Did input book (each r events it) status rest).
                   subst (Whole status) (sym (grouped H events rest)) (whole status (events ++ rest) (r, events, rest, it, refl, did)) in
-              (goes_on (H ++ events) K next.0 r next.1 (drives (each r events it) next.0 (H ++ events) next.2 later),
+              (goes_on (H ++ events) K next.0 r next.1 (drives stop (each r events it) next.0 (H ++ events) next.2 later),
                 (let end_ = can_end (each r events it) in (end_.0, end_.1, later end_.0 end_.1 end_.2))))

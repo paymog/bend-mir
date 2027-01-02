@@ -1,0 +1,117 @@
+from Prim.Native.Nat use ℕ, suc, ◌%◌, ◌-◌, ◌<◌, ◌≤◌
+from BendMir.Behaves use Did, Replies, Reply, Request, RunsFor, asks, exit_term, exits, paused, reply_term, request_term
+from BendMir.Paths use Safe, Proper, after_steps, horizon, keeps, most_marks
+from BendMir.Bend use Book, Evaluates, Term, app, once
+from RattleContracts.Link use Loads, may_start
+from RattleDenotation.Platform use Event, calls_in
+from RattleDenotation.Program use Program
+from RattleGuarantees.Guarantee use Claim, IsCorrect, MayEndAs, main_call
+from RattleMachine.Machine use Outcome, Starts, State, Steps, aborted, faulted, returned, stopped, trace_of
+from RattleLanguage.Syntax use heap_overflow, stack_overflow, type_overflow, table_overflow, user_abort
+from RattleLinuxInputs.Inputs use Inputs, are_possible
+from native.Bool use ltb, ltb-eq-true_iff
+from native.List use length, length-append
+from std.Bool use cond, false, true
+from std.List use List, [], ◌++◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use refl, subst, sym, ◌≡◌
+
+abbrev outcome_of : ℕ → Option ℕ
+outcome_of status = cond (ltb status 256) (some status) none
+
+byte : (n : ℕ) → n < 256 → outcome_of n ≡ some n
+byte n small = rw ((ltb-eq-true_iff n 256).1 small) refl
+
+mod _ (input : Inputs) (book : Book) where
+  -- A finite observation can stop before the continuation runs, even if it never returns.
+  pub data Observed : Term → Option ℕ → List Event → Type 0 where
+    initial : (t : Term) → Observed t none []
+    finished : (t : Term) (n : ℕ) → Evaluates book t (exit_term n) → Observed t (some (n % 256)) []
+    exchanged : (t : Term) (q : Request) (next : Term) (r : Reply) (first rest : List Event) (status : Option ℕ)
+        → Evaluates book t (request_term q next)
+        → Replies input q r first
+        → Observed (app once next (reply_term r)) status rest
+        → Observed t status (first ++ rest)
+
+  abbrev pub Prefix : Term → List Event → Type 0
+  Prefix t h = (status : Option ℕ) × (later : List Event) × Observed t status (h ++ later)
+
+  observed : {d : Option ℕ} {t : Term} (runs : RunsFor input book d t) (status : ℕ) (events : List Event)
+      → Did input book runs status events → Observed t (outcome_of status) events
+  observed (paused t _ _ _ _ _) status events did = rw (did.0, did.1) (initial t)
+  observed (exits t n _ it _) status events did =
+      rw (did.0, did.1, byte (n % 256) (omega)) (finished t n it)
+  observed (asks t q next _ _ it _ each) status events did =
+      subst (Observed t (outcome_of status)) (sym did.4)
+        (exchanged t q next did.0 did.1 did.2 (outcome_of status) it did.3
+          (observed (each did.0 did.1 did.3) status did.2 did.5))
+
+  past : {t : Term} (d : ℕ) (runs : RunsFor input book (some d) t) (h : List Event)
+      → Did input book runs 256 h → d ≤ length h
+  past d (paused _ _ is _ _ _) h did =
+      let same = some-injective _ _ is in omega only same
+  past d (exits _ n _ _ _) h did = let same = did.0 in absurd (omega only same)
+  past d (asks _ _ _ _ _ _ _ each) h did =
+      let later = past (d - length did.1) (each did.0 did.1 did.3) did.2 did.5 in
+      rw (did.4, length-append did.1 did.2) (omega only later)
+
+abbrev pub observable : Book → Term → Inputs → Claim {0, 0}
+observable book start input = record {
+  always = λ h. are_possible input ≡ true → Prefix input book start h;
+  ensures = λ status h. are_possible input ≡ true → Observed input book start (some status) h;
+  may_panic = false;
+  total = none;
+  detaches = true;
+  limit = none;
+}
+
+mod _ (input : Inputs) (book : Book) (start : Term) (program : Program) (main : ℕ)
+    (possible : are_possible input ≡ true)
+    (runs : (d : ℕ) → are_possible input ≡ true → RunsFor input book (some d) start) where
+  abbrev Possible : Type 0
+  Possible = are_possible input ≡ true
+
+  abbrev Each : ℕ → Possible → ℕ → List Event → Type 0
+  Each d p = Did input book (runs d p)
+
+  ends : (d : ℕ) (outcome : Outcome) (trace : List Event)
+      → MayEndAs (keeps Possible (Each d)) outcome trace → MayEndAs (observable book start input) outcome trace
+  ends d (returned v) trace (status, small, is, good) =
+      (status, small, is, λ p. subst (λ s. Observed input book start s (calls_in trace)) (byte status small)
+        (observed input book (runs d p) status _ (good p)))
+  ends d stopped trace (earlier, last, status, is, exited, good) =
+      (earlier, last, status, is, exited, λ p.
+        subst (λ s. Observed input book start s (calls_in earlier)) (byte (status % 256) (omega))
+          (observed input book (runs d p) (status % 256) _ (good p)))
+  ends d (aborted user_abort) _ it = it
+  ends d (aborted stack_overflow) _ it = it
+  ends d (aborted heap_overflow) _ it = it
+  ends d (aborted type_overflow) _ it = it
+  ends d (aborted table_overflow) _ it = it
+  ends d faulted _ it = it
+
+  mod _ (begins : (d most : ℕ) (state : State) → Starts program (main_call main) state
+      → Safe Possible (Each d) program most state) where
+    reachable : {first final : State} (steps : Steps program first final) → Starts program (main_call main) first
+        → Proper Possible (Each (suc (horizon steps))) program
+            (most_marks Possible (Each (suc (horizon steps))) program steps) final
+    reachable steps starts =
+        let d = suc (horizon steps) in
+        let most = most_marks Possible (Each d) program steps in
+        after_steps Possible (Each d) program most steps (omega) (begins d most _ starts)
+          λ h small cut. let long = past input book d (runs d possible) h (cut possible) in absurd (omega only (small, long))
+
+    pub windows_are_correct : Loads {0} program → IsCorrect program main (observable book start input)
+    windows_are_correct loads = record {
+      starts = may_start {0} loads (main_call main);
+      always = λ trace (first, final, starts, steps, same).
+        let open_ = (reachable steps starts).opened in
+        ∣ (λ p. subst (λ h. Prefix input book start (calls_in h)) same
+          (outcome_of open_.0, open_.1,
+            observed input book (runs (suc (horizon steps)) p) open_.0 (calls_in (trace_of final) ++ open_.1) (open_.2 p))) ∣₁;
+      ends_well = λ outcome trace (first, starts, steps).
+        ∣ ends (suc (horizon steps)) outcome trace ((reachable steps starts).ends_well outcome trace refl) ∣₁;
+      terminates = λ it never. absurd (none-ne-some it never);
+      threads_return = λ it never. absurd (none-ne-some it never);
+      keeps_limit = tt;
+    }

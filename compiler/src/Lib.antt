@@ -35,6 +35,7 @@ pub mod Represents
 pub mod Follow
 pub mod Blocks
 pub mod Behaves
+pub mod Observations
 pub mod Values
 pub mod Acts
 pub mod Buffers
@@ -72,3 +73,4 @@ pub mod Checks
 pub mod Accepted
 mod Evaluator
 mod Example
+mod Stream

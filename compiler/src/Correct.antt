@@ -3,7 +3,7 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌^◌
 from Prim.Native.String use String
 from BendMir.Acts use part_of
-from BendMir.Behaves use Did, Runs, does
+from BendMir.Behaves use Did, Runs, RunsFor
 from BendMir.Bend use Book, Term
 from BendMir.Blocks use AllRight, code_of, exists_in
 use BendMir.Calls
@@ -18,7 +18,7 @@ from BendMir.Inputs use HasInputs
 from BendMir.Loaded use has_inputs
 from BendMir.Loop use leaving
 from BendMir.Machine use Ends, Heap, Slots, empty, state
-from BendMir.Paths use Fine, Good, fine_is_correct, room
+from BendMir.Paths use Fine, Good, Safe, at_start, room
 from BendMir.Registers use Cases, modulus
 from BendMir.Represents use Rep
 from BendMir.Traces use some_reply
@@ -30,7 +30,8 @@ from RattleDenotation.Operations use for_frame, reserve
 from RattleDenotation.Platform use Event
 from RattleDenotation.Program use Program, enter
 from RattleGuarantees.Crates use link
-from RattleGuarantees.Guarantee use IsCorrect, main_call
+from RattleGuarantees.Guarantee use main_call
+from RattleMachine.Machine use Starts, State
 from RattleGuarantees.Verified use with_statics
 from RattleLanguage.Options use all, is_some
 from RattleLanguage.Syntax use Body, Function, Static, int, u8
@@ -51,17 +52,24 @@ from native.List use get_elem?, get_or, length, length-append
 from std.Bool use Bool, Bool-set, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl
-from std.Option use none, some
+from std.Option use Option, none, none-ne-some, some
 from std.Path use refl, subst, subst⁻¹, sym, ◌≡◌
 
--- Every run can end.
-can_end : (input : Inputs) (book : Book) {t : Term} (runs : Runs input book t)
+can_end : (input : Inputs) (book : Book) {d : Option ℕ} {t : Term} (runs : RunsFor input book d t)
     → (status : ℕ) × (events : List Event) × Did input book runs status events
-can_end _ _ (Runs.exits _ n _ _ _) = (n % 256, [], (refl, refl))
-can_end input book (Runs.asks _ q _ _ _ _ _ each) =
+can_end _ _ (RunsFor.paused _ _ _ _ _ _) = (256, [], (refl, refl))
+can_end _ _ (RunsFor.exits _ n _ _ _) = (n % 256, [], (refl, refl))
+can_end input book (RunsFor.asks _ q _ _ _ _ _ each) =
     let it = some_reply input q in
     let later = can_end input book (each it.0 it.1 it.2) in
     (later.0, it.1 ++ later.1, (it.0, it.1, later.1, it.2, refl, later.2))
+
+pub no_cut : (input : Inputs) (book : Book) {t : Term} (runs : Runs input book t)
+    → (h : List Event) → ¬ (Did input book runs 256 h)
+no_cut _ _ (RunsFor.paused _ _ never _ _ _) h did = absurd (none-ne-some 0 never)
+no_cut _ _ (RunsFor.exits _ n _ _ _) h did = let same = did.0 in absurd (omega only same)
+no_cut input book (RunsFor.asks _ _ _ _ _ _ _ each) h did =
+    no_cut input book (each did.0 did.1 did.3) did.2 did.5
 
 -- The tree of a program with this body.
 mod _ (given : List Static) (capacity : ℕ) (input : Inputs) (Whole : ℕ → List Event → Type 0) (most : ℕ) (statics : List Block)
@@ -106,7 +114,7 @@ mod _ (book : Book) (routines : List Routine) (labels : List String) (main : Str
         → Rep (index_of book) exists h (f 1) X
         → ((h : Heap) (w : Word) → Rep (index_of book) exists h w V → Good w h)
         → Ends (code_of book) Good (state (jump (closure 3) [ some 1 ]) f h []))
-      (runs : (input : Inputs) → are_possible input ≡ true → Runs input book start)
+      {d : Option ℕ} (runs : (input : Inputs) → are_possible input ≡ true → RunsFor input book d start)
       (input : Inputs)
       (possible : are_possible input ≡ true)
       (V : Value)
@@ -168,8 +176,9 @@ mod _ (book : Book) (routines : List Routine) (labels : List String) (main : Str
               (main_runs book routines labels main capacity first right_ closed fits_ program.declarations input Whole most statics
                 there parts_small turns V ends (runs input possible) valued whole (get_elem? [])))
 
-    pub is_right : Loads {0} program → IsCorrect program 0 (does book start runs input)
-    is_right loads =
+    pub safe_at : Loads {0} program → (most : ℕ) (state : State)
+        → Starts program (main_call 0) state → Safe Possible Each program most state
+    safe_at loads =
         let end_ = can_end input book (runs input possible) in
-        fine_is_correct Possible Each program refl refl capacity 0 loads (end_.0, end_.1, whole end_.0 end_.1 end_.2)
+        at_start Possible Each program refl refl capacity 0 loads (end_.0, end_.1, whole end_.0 end_.1 end_.2)
           λ most placement statics e. fine statics (known placement statics e) most

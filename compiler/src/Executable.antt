@@ -2,11 +2,12 @@
 
 from Prim.Native.Nat use ℕ
 from Prim.Native.String use String
-from BendMir.Behaves use Runs, does
+from BendMir.Behaves use Runs, RunsFor, does
+from BendMir.Observations use observable
 from BendMir.Bend use Book, ref
 from BendMir.Effects use with_base
 from BendMir.Emit use crate_of, limits, main_from, routines_of, source_of
-from BendMir.Verified use verified
+from BendMir.Verified use streaming, verified
 from Rattle.link.specs.Loading use file_of
 from Rattle.linux.specs.Claim use MeetsClaim
 from RattleGuarantees.Crates use link
@@ -33,3 +34,14 @@ pub executable_is_right : (user : Book) (main : String) (capacity : ℕ) (f : Fu
 executable_is_right user main capacity f is_compiled runs hints pieces =
     pieces_meet_claim (source_of f) [] hints limits [ crate_of f ] (does (with_base user) (ref main) runs) pieces refl
       (verified user main capacity f is_compiled runs)
+
+pub executable_observes : (user : Book) (main : String) (capacity : ℕ) (f : Function)
+    → main_from (with_base user) (routines_of (with_base user) main) capacity ≡ some f
+    → ((d : ℕ) (input : Inputs) → are_possible input ≡ true → RunsFor input (with_base user) (some d) (ref main))
+    → (hints : Hints) (pieces : List (List ℕ))
+    → AreComputed (source_of f) [] hints pieces
+    → MeetsClaim usual_config (link x86_64 limits linux_calls [ crate_of f ]) 0 (observable (with_base user) (ref main))
+        (file_of (file_from pieces))
+executable_observes user main capacity f is_compiled runs hints pieces =
+    pieces_meet_claim (source_of f) [] hints limits [ crate_of f ] (observable (with_base user) (ref main)) pieces refl
+      (streaming user main capacity f is_compiled runs)

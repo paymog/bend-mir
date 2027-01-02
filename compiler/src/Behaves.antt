@@ -3,7 +3,7 @@
 -- Bend's effects are requests, each with a function for the reply. A program `Runs` if it ends whatever
 -- Linux replies. Its evaluation then says which traces a process may have.
 
-from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌+◌, ◌<◌
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌
 from BendMir.Bend use Book, Evaluates, Term, app, is_value, lab, once, tup
 from BendMir.Big use all_fit
 from BendMir.Numbers use u32_term
@@ -199,23 +199,32 @@ mod _ (input : Inputs) where
         → Replies q r (call q received (pos n) ++ rest)
 
   mod _ (book : Book) where
-    -- A program that ends whatever Linux replies. `all_fit` is what Bend's type checker gives.
-    pub data Runs : Term → Type 0 where
-      exits : (t : Term) (n : ℕ)
+    abbrev pub remaining : Option ℕ → List Event → Option ℕ
+    remaining none _ = none
+    remaining (some d) events = some (d - length events)
+
+    -- Only visible events spend the observation budget.
+    pub data RunsFor : Option ℕ → Term → Type 0 where
+      paused : {d : Option ℕ} (t v : Term) → d ≡ some 0
+          → (it : Evaluates book t v) → all_fit it ≡ true → is_value book v ≡ true → RunsFor d t
+      exits : {d : Option ℕ} (t : Term) (n : ℕ)
           → n < modulus
           → (it : Evaluates book t (exit_term n))
           → all_fit it ≡ true
-          → Runs t
-      asks : (t : Term) (q : Request) (next : Term)
+          → RunsFor d t
+      asks : {d : Option ℕ} (t : Term) (q : Request) (next : Term)
           → (are_words q && is_supported q.job q) ≡ true
           → is_value book next ≡ true
           → (it : Evaluates book t (request_term q next))
           → all_fit it ≡ true
-          → ((r : Reply) (events : List Event) → Replies q r events → Runs (app once next (reply_term r)))
-          → Runs t
+          → ((r : Reply) (events : List Event) → Replies q r events → RunsFor (remaining d events) (app once next (reply_term r)))
+          → RunsFor d t
 
-    -- The whole trace of a process that did what the program does, and its status.
-    abbrev pub Did : {t : Term} → Runs t → (status : ℕ) → List Event → Type 0
+    abbrev pub Runs : Term → Type 0
+    Runs = RunsFor none
+
+    abbrev pub Did : {d : Option ℕ} {t : Term} → RunsFor d t → (status : ℕ) → List Event → Type 0
+    Did (paused _ _ _ _ _ _) status events = (status ≡ 256) × (events ≡ [])
     Did (exits _ n _ _ _) status events = (status ≡ n % 256) × (events ≡ [])
     Did (asks _ q _ _ _ _ _ each) status events =
         (r : Reply) × (first : List Event) × (rest : List Event) × (it : Replies q r first)
