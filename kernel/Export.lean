@@ -1,33 +1,9 @@
 import Pool
 import Projection
 
-open Term Quan Numeric
+import Encoding
 
-def quantity : Quan → String
-  | Q0 => "erased"
-  | Q1 => "once"
-  | Q2 => "many"
-
-def emit : Term → String
-  | Var i => s!"(var {i})"
-  | Ref k => s!"(ref {reprStr k})"
-  | Ann x ty => s!"(ann {emit x} {emit ty})"
-  | Let q v f => s!"(lett {quantity q} {emit v} {emit f})"
-  | Typ q => s!"(typ {emit q})"
-  | Term.Min a b => s!"(min {emit a} {emit b})"
-  | All q a b => s!"(all {quantity q} {emit a} {emit b})"
-  | Lam q f => s!"(lam {quantity q} {emit f})"
-  | App q f x => s!"(app {quantity q} {emit f} {emit x})"
-  | Sig q a b => s!"(sig {quantity q} {emit a} {emit b})"
-  | Tup q x y => s!"(tup {quantity q} {emit x} {emit y})"
-  | Prj h => s!"(prj {emit h})"
-  | Enu ks => "(enu [" ++ ", ".intercalate (ks.map reprStr) ++ "])"
-  | Lab k => s!"(lab {reprStr k})"
-  | Mat k h m => s!"(mat {reprStr k} {emit h} {emit m})"
-  | Efq => "efq"
-  | Eql a b ty => s!"(eql {emit a} {emit b} {emit ty})"
-  | Rfl => "rfl"
-  | Rwt e p f => s!"(rwt {emit e} {emit p} {emit f})"
+open Term Quan Numeric Encoding
 
 def linkEffects (bk : Book) (adapters : Book) : Except String Book := do
   let some linux := bk.get "linux" | throw "missing linux effect"
@@ -71,6 +47,9 @@ def exportBook (path : String) : IO Unit := do
     unless signature (operands d.k) d.T do throw (IO.userError s!"unexpected operator type: {d.k}")
   let linked := (← IO.getEnv "BENDTT_LINK").isSome
   let selected ← if linked then IO.ofExcept (Projection.select bk) else pure bk
+  for d in selected.defs do
+    unless Encoding.safe d.k && supported d.T && supported d.v do
+      throw (IO.userError s!"cannot encode definition: {d.k}")
   IO.FS.withFile (path ++ ".checked") .write fun out => do
     for d in selected.defs do
       out.putStrLn s!"{d.k}\t{d.o}\t{emit d.T}\t{emit d.v}"

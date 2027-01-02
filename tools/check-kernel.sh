@@ -8,6 +8,7 @@ if [[ ! -f build/kernel/BendTT.lean ]]; then
 fi
 echo '776bfba6f08e9cbebb26fb3d43fa892b80d1d74b0a57698db4bc5d6b5db5b567  build/kernel/BendTT.lean' | shasum -a 256 -c -
 lean -R build/kernel -o build/kernel/BendTT.olean build/kernel/BendTT.lean
+lean -R kernel -o build/kernel/Encoding.olean kernel/Encoding.lean
 lean -R kernel -o build/kernel/Operators.olean kernel/Operators.lean
 lean -R kernel -o build/kernel/Evaluation.olean kernel/Evaluation.lean
 lean -R kernel -o build/kernel/Responses.olean kernel/Responses.lean
