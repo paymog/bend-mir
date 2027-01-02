@@ -1,0 +1,163 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌
+from BendMir.Bend use Book, Term
+from BendMir.Calls use both
+from BendMir.Close use Blocked, release, returned, list
+from BendMir.Earliest use tick
+from BendMir.Expiry use End, forever, until, due
+from BendMir.Expired use keep
+from BendMir.QueueOrder use items
+from BendMir.TimerQueue use erase, fifo, order, result, reverse
+from BendMir.TimerScan use Alarm, Task, hit, timer, other, matches
+from BendMir.Wake use remove, ready
+from native.Bool use eqb, eqb-eq-true_iff
+from std.Bool use Bool, true, false, cond
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use refl, ◌≡◌, sym
+
+abbrev pub unit : Bool → ℕ
+unit true = 1
+unit false = 0
+
+pub same : (a b probe : Alarm) → matches a b ≡ true → matches probe b ≡ matches probe a
+same a b probe h = let p = both (eqb a.id b.id) (eqb (tick a) (tick b)) h in
+  rw ((eqb-eq-true_iff a.id b.id).0 p.0,(eqb-eq-true_iff (tick a) (tick b)).0 p.1) refl
+
+pub self : (a : Alarm) → matches a a ≡ true
+self a = rw ((eqb-eq-true_iff a.id a.id).1 refl,(eqb-eq-true_iff (tick a) (tick a)).1 refl) refl
+
+mod _ (user : Book) where
+  abbrev pub count : Alarm → List (Task user) → ℕ
+  count _ [] = 0
+  count a (x ∷ xs) = unit (hit user a x) + count a xs
+
+  plus : (a : Alarm) (xs ys : List (Task user)) → count a (xs ++ ys) ≡ count a xs + count a ys
+  plus _ [] _ = omega
+  plus a (x ∷ xs) ys = omega only (plus a xs ys)
+
+  rev : (a : Alarm) (xs : List (Task user)) → count a (reverse user xs) ≡ count a xs
+  rev _ [] = refl
+  rev a (x ∷ xs) = omega only (rev a xs,plus a (reverse user xs) [ x ])
+
+  abbrev pub total : Alarm → List (Task user) → List (Task user) → ℕ
+  total a f b = count a f + count a b
+
+  pub ordered : (a : Alarm) (f b : List (Task user)) → count a (order user f b) ≡ total a f b
+  ordered a f b = rw (plus a f (reverse user b),rev a b) refl
+
+  match : (a probe : Alarm) (x : Task user) → hit user a x ≡ true → hit user probe x ≡ matches probe a
+  match a probe (timer b) h = same a b probe h
+  match _ _ (other _ _ _ _) h = absurd (std.Bool.false≢true h)
+
+  one : (a probe : Alarm) (xs : List (Task user)) → 0 < count a xs
+      → count probe xs ≡ unit (matches probe a) + count probe (erase user a xs).1
+  one _ _ [] h = absurd (omega only h)
+  one a probe (x ∷ xs) h = split (hit user a x) refl h (one a probe xs)
+    where
+      split : (v : Bool) → hit user a x ≡ v → 0 < unit v + count a xs
+          → (0 < count a xs → count probe xs ≡ unit (matches probe a) + count probe (erase user a xs).1)
+          → count probe (x ∷ xs) ≡ unit (matches probe a) + count probe (cond {A = Bool × List (Task user)} v (true,xs) ((erase user a xs).0,x ∷ (erase user a xs).1)).1
+      split true h _ _ = rw (match a probe x h) refl
+      split false _ h p = omega only (p (omega only h))
+
+  pub cut : (a probe : Alarm) (f b : List (Task user)) → 0 < total a f b
+      → total probe f b ≡ unit (matches probe a) + total probe (result user a f b).0 (result user a f b).1
+  cut a probe f b h = rw (← ordered probe f b,← ordered probe (result user a f b).0 (result user a f b).1,← fifo user a f b)
+      (one a probe (order user f b) (rw (ordered a f b) h))
+
+  abbrev pub charge : Alarm → ℕ → End → ℕ
+  charge _ _ forever = 0
+  charge a id (until t) = unit (matches a (record t { id = id; }))
+
+  abbrev pub owed : Alarm → List (Blocked user) → ℕ
+  owed _ [] = 0
+  owed a (x ∷ xs) = charge a x.id x.end + owed a xs
+
+  abbrev pub Balanced : (Alarm → ℕ) → List (Blocked user) → List (Task user) → List (Task user) → Type 0
+  Balanced rest ws f b = (a : Alarm) → total a f b ≡ rest a + owed a ws
+
+  pay : (rest : Alarm → ℕ) (id : ℕ) (e : End) (f b : List (Task user))
+      → ((a : Alarm) → total a f b ≡ rest a + charge a id e) → (a : Alarm)
+      → total a (remove user id e f b).0 (remove user id e f b).1 ≡ rest a
+  pay rest id forever f b h a = omega only (h a)
+  pay rest id (until t) f b h a = let x = record t { id = id; } in
+    let hit_self : charge x id (until t) ≡ 1 = rw (self x) refl in
+    let positive : 0 < total x f b = omega only (hit_self,h x) in
+    omega only (h a,cut x a f b positive)
+
+  pub wake : (rest : Alarm → ℕ) (w : Blocked user) (ws : List (Blocked user)) (f b : List (Task user)) (item : Term)
+      → Balanced rest (w ∷ ws) f b → let r = remove user w.id w.end f b in Balanced rest ws r.0 (ready user w.k item ∷ r.1)
+  wake rest w ws f b item h a = omega only (pay (λ x. rest x + owed x ws) w.id w.end f b (λ x. omega only (h x)) a)
+
+  pub close : (rest : Alarm → ℕ) (send : Bool) (ws : List (Blocked user)) (f b : List (Task user))
+      → Balanced rest ws f b → let r = release user send ws f b in Balanced rest [] r.0 r.1
+  close _ _ [] _ _ h = h
+  close rest send (w ∷ ws) f b h = let r = remove user w.id w.end f b in let item = returned user send w in
+    close rest send ws r.0 (ready user w.k item ∷ r.1) (wake rest w ws f b item h)
+
+  abbrev pub add : ℕ → End → List (Task user) → List (Task user)
+  add _ forever b = b
+  add id (until t) b = timer (record t { id = id; }) ∷ b
+
+  pub encoded : (id : ℕ) (e : End) (b : List (Task user)) → items (list user (add id e b))
+      ≡ BendMir.WaitQueue.queued id e (items (list user b))
+  encoded _ forever _ = refl
+  encoded _ (until _) _ = refl
+
+  more : (a : Alarm) (id : ℕ) (e : End) (b : List (Task user)) → count a (add id e b) ≡ charge a id e + count a b
+  more _ _ forever _ = omega
+  more _ _ (until _) _ = refl
+
+  append : (a : Alarm) (ws : List (Blocked user)) (w : Blocked user) → owed a (ws ++ [ w ]) ≡ owed a ws + charge a w.id w.end
+  append _ [] _ = omega
+  append a (x ∷ xs) w = omega only (append a xs w)
+
+  pub block : (rest : Alarm → ℕ) (ws : List (Blocked user)) (w : Blocked user) (f b : List (Task user))
+      → Balanced rest ws f b → Balanced rest (ws ++ [ w ]) f (add w.id w.end b)
+  block rest ws w f b h a = omega only (h a,more a w.id w.end b,append a ws w)
+
+  abbrev pub Belong : ℕ → List (Blocked user) → Type 0
+  Belong _ [] = Unit
+  Belong id (w ∷ ws) = (w.id ≡ id) × Belong id ws
+
+  match_time : (a : Alarm) (id : ℕ) (e : End) → id ≡ a.id → due a e ≡ true → (probe : Alarm)
+      → charge probe id e ≡ unit (matches probe a)
+  match_time a id forever _ h _ = absurd (std.Bool.false≢true h)
+  match_time a id (until t) eq h probe = let x = record t { id = id; } in
+    let m : matches a x ≡ true = rw ((eqb-eq-true_iff a.id id).1 (sym eq),
+        (eqb-eq-true_iff (tick a) (tick t)).1 (sym ((eqb-eq-true_iff (tick t) (tick a)).0 h))) refl in
+    rw (same a x probe m) refl
+
+  absent : (a : Alarm) (id : ℕ) (e : End) → due a e ≡ false → charge a id e ≡ 0
+  absent _ _ forever _ = refl
+  absent a id (until t) h = rw ((native.Bool.eqb-eq-false_iff (tick a) (tick t)).1
+    (omega only ((native.Bool.eqb-eq-false_iff (tick t) (tick a)).0 h))) (split (eqb a.id id))
+    where
+      split : (v : Bool) → unit (std.Bool.◌&&◌ v false) ≡ 0
+      split true = refl
+      split false = refl
+
+  pub expire : (a : Alarm) (ws : List (Blocked user)) → Belong a.id ws → 0 < owed a ws
+      → Belong a.id (keep user a ws) × ((probe : Alarm) → owed probe ws ≡ unit (matches probe a) + owed probe (keep user a ws))
+  expire _ [] _ h = absurd (omega only h)
+  expire a (w ∷ ws) h positive = split (due a w.end) refl (expire a ws h.1)
+    where
+      split : (v : Bool) → due a w.end ≡ v → (0 < owed a ws → Belong a.id (keep user a ws) ×
+          ((probe : Alarm) → owed probe ws ≡ unit (matches probe a) + owed probe (keep user a ws)))
+          → let left = cond v ws (w ∷ keep user a ws) in Belong a.id left ×
+            ((probe : Alarm) → owed probe (w ∷ ws) ≡ unit (matches probe a) + owed probe left)
+      split true eq _ = (h.1,λ probe. rw (match_time a w.id w.end h.0 eq probe) refl)
+      split false eq ih = let p = ih (omega only (positive,absent a w.id w.end eq)) in
+        ((h.0,p.0),λ probe. omega only (p.1 probe))
+
+  pub fire : (rest : Alarm → ℕ) (a : Alarm) (ws : List (Blocked user)) (f b : List (Task user))
+      → Belong a.id ws → rest a ≡ 0 → Balanced rest ws (timer a ∷ f) b → Balanced rest (keep user a ws) f b
+  fire rest a ws f b h unique paid probe =
+    let found : 0 < owed a ws = omega only (paid a,unique, self_count) in
+    omega only (paid probe,(expire a ws h found).1 probe)
+    where
+      self_count : unit (matches a a) ≡ 1
+      self_count = rw (self a) refl
+
+  pub rotate : (rest : Alarm → ℕ) (a : Alarm) (ws : List (Blocked user)) (f b : List (Task user))
+      → Balanced rest ws (timer a ∷ f) b → Balanced rest ws f (timer a ∷ b)
+  rotate rest a ws f b h probe = omega only (h probe)

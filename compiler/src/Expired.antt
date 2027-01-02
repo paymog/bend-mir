@@ -16,7 +16,7 @@ from std.Option use Option, some, none
 from std.Path use refl, ◌≡◌
 
 mod _ (user : Book) (a : Alarm) where
-  abbrev keep : List (Blocked user) → List (Blocked user)
+  abbrev pub keep : List (Blocked user) → List (Blocked user)
   keep [] = []
   keep (w ∷ ws) = cond (due a w.end) ws (w ∷ keep ws)
 
