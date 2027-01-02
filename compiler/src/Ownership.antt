@@ -1,16 +1,24 @@
 from Prim.Native.Nat use ℕ, zero, suc, ◌<◌, ◌+◌, ◌≤◌
 from BendMir.Bend use Book, Term, Evaluates, is_value, app, once, many, ref
-from BendMir.Print use execute
+from BendMir.Print use execute, eta
+from BendMir.Allocation use assignment, quantum
+from BendMir.Behaves use Reply, Replies
+from BendMir.DriverTurn use active, stop
+from BendMir.Registers use modulus
+from BendMir.Semantics use Implements, Trace, perform
+from BendMir.WriteReply use finish
+from RattleDenotation.Platform use Event
+from RattleLinuxInputs.Inputs use Inputs
 from BendMir.UpdateRow use running
 from BendMir.Utf8 use book
 from BendMir.Words use bit, width
-from BendMir.Close use Blocked, release, list, valid_list
-from BendMir.Expiry use forever, until
-from BendMir.Expired use keep, peers, Added, same, run
+from BendMir.Close use Blocked, list, valid_list
+from BendMir.Expiry use forever, until, one, nothing
+from BendMir.Capacity use peers, Shift, stayed, handed, released, Moves, continued, blocked, add_timer
+from BendMir.Expired use keep, Added, same, run
 from BendMir.Ledger use Balanced, Belong, add, block, charge, close, fire, owed, total, wake
-from BendMir.Mailboxes use Cell, rows, table, good, layout
+from BendMir.Mailboxes use Cell, new, rows, table, good, layout
 from BendMir.TimerScan use Alarm, Task, timer, other, time
-from BendMir.Wake use ready, remove
 from native.List use length
 from std.Bool use Bool, true
 from std.List use List, [], ◌∷◌, ◌++◌
@@ -93,6 +101,19 @@ mod _ (user : Book) where
   resume xs f b zero t h = ((h.0,λ p. omega only (h.1 p)),refl,refl)
   resume xs f b (suc n) t h = ((h.0,λ p. omega only (h.1 p)),refl,refl)
 
+  pub create : (xs : List (Cell user)) (accept : Term → Bool) (cap : ℕ) (small : cap < modulus) (f b : List (Task user)) (n : ℕ) (w k cb : Term)
+      → Valid xs f b → is_value (book user) w ≡ true → is_value (book user) k ≡ true → is_value (book user) cb ≡ true
+      → Evaluates (book user) (execute w (eta stop)) (one "io.mail" (BendMir.TimerScan.two "Allocate" (BendMir.Numbers.u32_term cap) cb))
+      → let t = assignment cb (length (rows user xs)) in let ys = xs ++ [ new user accept cap small ] in
+        Valid ys (front n f t) (back n b t) ×
+        Evaluates (book user) (execute (app once (ref "io.drive") (active n (one "RunTask" w) (BendMir.TimerQueue.queue user f b) (table user xs))) k)
+          (execute (app once (ref "io.drive") (running (quantum n) (list user (front n f t)) (list user (back n b t)) (table user ys))) (eta (eta (eta k))))
+  create xs accept cap small f b n w k cb h vw vk vc p = let y = new user accept cap small in
+    let t = assignment cb (length (rows user xs)) in
+    let r = resume (xs ++ [ y ]) f b n t (allocate xs y f b h (BendMir.Capacity.no_peers user _ (BendMir.Capacity.count_peers user y.ok))) in
+    (r.0,rw (r.1,r.2,← BendMir.Close.repr user f,← BendMir.Close.repr user b)
+      (BendMir.Mailboxes.create user xs accept cap small (list user f) (list user b) n w k cb (valid_list user f) (valid_list user b) vw vk vc p))
+
   pub selected : (xs : List (Cell user)) (a : Alarm) (f b : List (Task user)) → Valid xs (timer a ∷ f) b
       → a.id < length (rows user xs)
   selected xs a f b h = (native.Bool.ltb-eq-true_iff a.id (length (rows user xs))).0 (split_bound (native.Bool.ltb a.id (length (rows user xs))) refl)
@@ -137,17 +158,52 @@ mod _ (user : Book) where
     park y w f b h eq e = replace y f b f (add user w.id w.end b) h
       (rw (e) (snoc id here w (owned f b h).1 eq)) (rw (e) (block user rest here w f b (balance f b h)))
 
-    pub handoff : (y : Cell user) (w : Blocked user) (f b : List (Task user)) (item : Term) → at x f b → here ≡ w ∷ peers user y.ok
-        → let r = remove user w.id w.end f b in at y r.0 (ready user w.k item ∷ r.1)
-    handoff y w f b item h e = let r = remove user w.id w.end f b in
-      let g : Belong user id (w ∷ peers user y.ok) = std.Path.subst (Belong user id) e (owned f b h).1 in
-      replace y f b r.0 (ready user w.k item ∷ r.1) h g.1
-        (wake user rest w (peers user y.ok) f b item (std.Path.subst (λ ws. Balanced user rest ws f b) e (balance f b h)))
+    shifted : {ws zs : List (Blocked user)} {f b a z : List (Task user)} → Shift user f b ws zs a z
+        → Belong user id ws → Balanced user rest ws f b → Belong user id zs × Balanced user rest zs a z
+    shifted (stayed _) g h = (g,h)
+    shifted {f = f} {b = b} (handed w ws item) g h = (g.1,wake user rest w ws f b item h)
+    shifted {f = f} {b = b} (released send ws) _ h = (tt,close user rest send ws f b h)
 
-    pub shut : (y : Cell user) (send : Bool) (f b : List (Task user)) → at x f b → peers user y.ok ≡ []
-        → let r = release user send here f b in at y r.0 r.1
-    shut y send f b h e = let r = release user send here f b in replace y f b r.0 r.1 h (rw (e) tt)
-      (rw (e) (close user rest send here f b (balance f b h)))
+    encoded : (i : ℕ) (e : BendMir.Expiry.End) (b : List (Task user)) → list user (add user i e b) ≡ add_timer user i e (list user b)
+    encoded _ forever _ = refl
+    encoded _ (until _) _ = refl
+
+    pub moved : (y : Cell user) (f b : List (Task user)) {ws : List (Blocked user)} {a z : List Term}
+        → Moves user id f b here ws a z → at x f b → peers user y.ok ≡ ws
+        → (u v : List (Task user)) × at y u v × (list user u ≡ a) × (list user v ≡ z)
+    moved y f b (continued zs a z n t step) h eq =
+      let p = shifted step (owned f b h).1 (balance f b h) in
+      let g = replace y f b a z h (rw (eq) p.0) (rw (eq) p.1) in
+      let r = resume (xs ++ (y ∷ ys)) a z n t g in (front n a t,back n z t,r.0,r.1,r.2)
+    moved y f b (blocked w e) h eq = (f,add user w.id w.end b,park y w f b h e eq,refl,encoded w.id w.end b)
+
+    pub turn : (f b : List (Task user)) (n : ℕ) (w k : Term) (vw : is_value (book user) w ≡ true) (vk : is_value (book user) k ≡ true)
+        → at x f b → BendMir.Mailboxes.Preserved user xs ys x f b n w k vw vk
+        → (y : Cell user) × (u v : List (Task user)) × (slice : ℕ) × (y.capacity ≡ x.capacity) × (y.accept ≡ x.accept) × at y u v ×
+          Evaluates (book user) (execute (app once (ref "io.drive") (BendMir.DriverTurn.active n (BendMir.Expiry.one "RunTask" w)
+            (BendMir.TimerQueue.queue user f b) (table user (xs ++ (x ∷ ys))))) k)
+            (execute (app once (ref "io.drive") (running slice (list user u) (list user v) (table user (xs ++ (y ∷ ys)))))
+              (BendMir.Print.eta (BendMir.Print.eta (BendMir.Print.eta k))))
+    turn f b n w k vw vk h p = let r = moved p.0 f b p.8 h refl in
+      (p.0,r.0,r.1,p.3,p.4,p.5,r.2,rw (r.3,r.4) p.9)
+
+    pub timed : (f b : List (Task user)) (n : ℕ) (w k : Term) (vw : is_value (book user) w ≡ true) (vk : is_value (book user) k ≡ true)
+        (put : Bool) (item cb : Term) (ms : ℕ) (input : Inputs) (next : Reply → Trace)
+        → at x f b → 0 < ms → (small : ms < modulus) → (vi : is_value (book user) item ≡ true) → is_value (book user) cb ≡ true
+        → (tag : put ≡ true → x.accept item ≡ true)
+        → BendMir.Mailboxes.Runs user xs ys x f b n w k vw vk (BendMir.Select.message id (std.Bool.cond put (one "Some" item) nothing) ms cb)
+        → ((r : Reply) (events : List Event) (ok : Replies input BendMir.Monotonic.read r events)
+          → let p = BendMir.Mailboxes.resume user xs ys x f b n w k vw vk put item cb ms input r events small vi tag ok in
+            (u v : List (Task user)) → at p.0 u v → list user u ≡ p.1 → list user v ≡ p.2 →
+            Implements input (book user) (finish (execute (app once (ref "io.drive")
+              (running p.3 (list user u) (list user v) (table user (xs ++ (p.0 ∷ ys))))) (eta (eta (eta k))))) (next r))
+        → Implements input (book user) (finish (execute (app once (ref "io.drive") (active n (one "RunTask" w)
+            (BendMir.TimerQueue.queue user f b) (table user (xs ++ (x ∷ ys))))) k)) (perform input BendMir.Monotonic.read next)
+    timed f b n w k vw vk put item cb ms input next h pos small vi vc tag task rest0 =
+      BendMir.Mailboxes.timed user xs ys x f b n w k vw vk put item cb ms input next pos small vi vc tag task
+        (λ r events ok. let p = BendMir.Mailboxes.resume user xs ys x f b n w k vw vk put item cb ms input r events small vi tag ok in
+          let g = moved p.0 f b p.8 h refl in
+          rw (← g.3,← g.4) (rest0 r events ok g.0 g.1 g.2 g.3 g.4))
 
     pub alarm : (y : Cell user) (a : Alarm) (f b : List (Task user)) → at x (timer a ∷ f) b → a.id ≡ id → peers user y.ok ≡ keep user a here
         → at y f b
