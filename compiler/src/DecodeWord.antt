@@ -1,19 +1,25 @@
 from Prim.Native.Nat use ℕ, bit_and, bit_or, zero, suc, ◌<◌, ◌+◌, ◌*◌, ◌%◌, ◌/◌
-from BendMir.Behaves use list_term
+from BendMir.Behaves use are_octets, list_term
 from BendMir.Bend use Book, Evaluates, Term, app, done, lab, many, once, ref, erased
-from BendMir.Calls use another, called, no_more, unused
+from BendMir.Calls use another, both, called, no_more, unused
 from BendMir.Numbers use and_u32, same_number, u32_argument, or_u32, shift_up_u32, u32_term
 from BendMir.Utf8 use book, cons, shift, core, list_value, literal
 from BendMir.Wide use masks
 from BendMir.Registers use modulus
 from BendMir.Words use value_width, width
 from std.List use List, [], ◌∷◌
+from native.Bool use ltb, ltb-eq-true_iff
+from std.Bool use true
 from native.List use drop
 from std.Path use refl, ◌≡◌, ◌∙◌
 
 abbrev pub Octets : List ℕ → Type 0
 Octets [] = Unit
 Octets (x ∷ xs) = (x < 256) × Octets xs
+
+pub bytes : (xs : List ℕ) → are_octets xs ≡ true → Octets xs
+bytes [] _ = tt
+bytes (x ∷ xs) h = let p = both (ltb x 256) (are_octets xs) h in ((ltb-eq-true_iff x 256).0 p.0,bytes xs p.1)
 
 abbrev pub read : List ℕ → ℕ → ℕ
 read [] _ = 0

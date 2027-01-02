@@ -179,3 +179,5 @@ pub mod Choice
 pub mod LimbIO
 pub mod Extrema
 pub mod Sleep
+pub mod Errno
+pub mod Entropy

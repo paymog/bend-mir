@@ -1,0 +1,159 @@
+from Prim.Native.Nat use ℕ, ◌<◌
+from BendMir.Behaves use Reply, list_term, Replies, at_once, asks_again, fails, gives, takes_nothing, takes, without_call, is_full, given_by, are_octets, entropy, is_write, retries, Request, request_term, reply_term
+from BendMir.Bend use Book, Term, app, done, once, many, erased, is_value, ref, lab, Evaluates, applies, in_function, step, lam, var
+from BendMir.Calls use and_then, another, argument, both, called, in_spine, no_more, unused
+from BendMir.DecodeWord use bytes, Octets, read, take
+from BendMir.Errno use failure, fail, message
+from BendMir.Expiry use one
+from BendMir.Extension use extended
+from BendMir.ExpireRow use box, unbox
+from BendMir.Numbers use u32_argument, u32_term, zero_u32
+from BendMir.Print use eta, execute
+from BendMir.Registers use modulus
+from BendMir.Timed use continue, then_do, unwrap
+from BendMir.Utf8 use book, core, literal, list_value
+from BendMir.Utf8Text use value
+from BendMir.WordTests use eq_u32
+from BendMir.Words use bit
+from BendMir.WriteReply use boxed, finish
+from BendMir.Semantics use Trace, Implements, perform, invoke, prepend
+from RattleLinuxInputs.Inputs use Inputs
+from RattleDenotation.Platform use Event
+from native.Bool use eqb, leb
+from native.List use length
+from std.Bool use true, false, false≢true, Bool, cond, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use none-ne-some
+from std.Path use refl, ap, sym, ◌∙◌, ◌≡◌
+
+abbrev pub request : Request
+request = record { job = entropy; a = 0; b = 4; c = 0; d = 0; bytes = []; }
+
+abbrev outcome : Bool → ℕ → List ℕ → Term
+outcome true _ xs = one "Done" (u32_term (read xs 4))
+outcome false e _ = failure e
+
+abbrev result : Bool → ℕ → List ℕ → Term
+result true e xs = outcome (eqb e 0) e xs
+result false e _ = failure (cond (eqb e 0) 5 e)
+
+abbrev pub answer : Reply → Term
+answer r = result (eqb r.value 4) r.error r.bytes
+
+mod _ (user : Book) where
+  pick : (b : Bool) (n : ℕ) {t : Term} → Evaluates (book user) t (bit b)
+      → Evaluates (book user) (app once (app once (app once (app erased (ref "Bool.pick") (ref "U32")) t) (ref "U32.lit5")) (u32_term n)) (u32_term (cond b 5 n))
+  pick true n p = called (book user) "Bool.pick" _ refl (unused (ref "U32") _ _
+      (another once _ (bit true) _ _ refl refl p (u32_argument (book user) (core user) once 5 refl (literal user "U32.lit5" 5 refl)
+        (u32_argument (book user) (core user) once n refl (done _) no_more)))) refl refl (done _)
+  pick false n p = called (book user) "Bool.pick" _ refl (unused (ref "U32") _ _
+      (another once _ (bit false) _ _ refl refl p (u32_argument (book user) (core user) once 5 refl (literal user "U32.lit5" 5 refl)
+        (u32_argument (book user) (core user) once n refl (done _) no_more)))) refl refl (done _)
+
+  decide : (b : Bool) (e : ℕ) (xs : List ℕ) {t : Term} → e < modulus → Evaluates (book user) t (bit b)
+      → Evaluates (book user) (app once (app once (app once (app erased (ref "io.outcome") (ref "U32")) t) (u32_term e)) (u32_term (read xs 4))) (outcome b e xs)
+  decide true e xs h p = let bk = book user in called bk "io.outcome" _ refl (unused (ref "U32") _ _
+      (another once _ (bit true) _ _ refl refl p (u32_argument bk (core user) once e refl (done _)
+        (u32_argument bk (core user) once (read xs 4) refl (done _) no_more)))) refl refl (done _)
+  decide false e xs h p = let bk = book user in called bk "io.outcome" _ refl (unused (ref "U32") _ _
+      (another once _ (bit false) _ _ refl refl p (u32_argument bk (core user) once e refl (done _)
+        (u32_argument bk (core user) once (read xs 4) refl (done _) no_more)))) refl refl (fail user (ref "U32") e h (done _))
+
+  short : (b : Bool) (n : ℕ) → n < modulus → cond b 5 n < modulus
+  short true n h = omega
+  short false n h = h
+
+  decode : (b : Bool) (e : ℕ) (xs : List ℕ) {t : Term} → e < modulus → Octets xs → Evaluates (book user) t (bit b)
+      → Evaluates (book user) (app once (app many (app once (ref "io.random__word") t) (u32_term e)) (list_term xs)) (result b e xs)
+  decode true e xs h oct p = let bk = book user in let base = core user in called bk "io.random__word" _ refl
+      (another once _ (bit true) _ _ refl refl p (u32_argument bk base many e refl (done _)
+        (another once _ (list_term xs) _ _ refl (list_value user xs) (done _) no_more))) refl refl
+      (called bk "io.result" _ refl (unused (ref "U32") _ _ (u32_argument bk base many e refl (done _)
+        (u32_argument bk base once (read xs 4) refl (take user xs 4 oct (done _)) no_more))) refl refl
+        (decide (eqb e 0) e xs h (eq_u32 bk (extended [] user) e 0 h omega (done _) (zero_u32 bk base))))
+  decode false e xs h oct p = let bk = book user in let base = core user in called bk "io.random__word" _ refl
+      (another once _ (bit false) _ _ refl refl p (u32_argument bk base many e refl (done _)
+        (another once _ (list_term xs) _ _ refl (list_value user xs) (done _) no_more))) refl refl
+      (fail user (ref "U32") _ (short (eqb e 0) e h)
+        (pick (eqb e 0) e (eq_u32 bk (extended [] user) e 0 h omega (done _) (zero_u32 bk base))))
+
+  pub delivered : (r : Reply) → r.error < modulus → r.value < modulus → Octets r.bytes
+      → Evaluates (book user) (app once (ref "io.random__result") (boxed r)) (answer r)
+  delivered r h n oct = called (book user) "io.random__result" _ refl
+      (another once _ (boxed r) _ _ refl (rw (list_value user r.bytes) refl) (done _) no_more) refl refl
+      (decode (eqb r.value 4) r.error r.bytes h oct (eq_u32 (book user) (extended [] user) r.value 4 n omega (done _) (literal user "U32.lit4" 4 refl)))
+
+  good : (b : Bool) (e : ℕ) (xs : List ℕ) → is_value (book user) (outcome b e xs) ≡ true
+  good true e xs = refl
+  good false e xs = rw (value user (message e)) refl
+
+  live : (b : Bool) (e : ℕ) (xs : List ℕ) → is_value (book user) (result b e xs) ≡ true
+  live true e xs = good (eqb e 0) e xs
+  live false e xs = rw (value user (message (cond (eqb e 0) 5 e))) refl
+
+abbrev Valid : Reply → Type 0
+Valid r = (r.error < modulus) × (r.value < modulus) × Octets r.bytes
+
+pub valid : (input : Inputs) {q : Request} {r : Reply} {events : List Event} → Replies input q r events → q ≡ request → Valid r
+valid input (at_once q r now) w = absurd (none-ne-some r (sym (ap (λ t. without_call input t.job t) w) ∙ now))
+valid input (asks_again _ _ _ _ _ h _) w = absurd (false≢true (sym (ap (λ t. retries t.job) w) ∙ h))
+valid input (fails _ _ _ _ _ h) _ = (omega,omega,tt)
+valid input (gives q n received _ _ h) w = let xs = given_by q n received in
+  (omega,omega,bytes xs (both (leb n q.b && eqb (length xs) n) (are_octets xs) (sym (ap (λ t. is_full t.job q n xs) w) ∙ h)).1)
+valid input (takes_nothing _ _ _ _) _ = (omega,omega,tt)
+valid input (takes _ _ _ _ _ _ write _ _) w = absurd (false≢true (sym (ap (λ t. is_write t.job) w) ∙ write))
+
+abbrev result_type : Term
+result_type = (app erased (app erased (app erased (app erased (ref "Result") (lab "Q1")) (lab "Q1")) (app erased (app erased (ref "Pair") (ref "U32")) (ref "String"))) (ref "U32"))
+
+abbrev ask : Term
+ask = app once (app once (app once (app once (app once (app once (ref "io.linux") (ref "U32.lit10")) (ref "U32.lit0")) (ref "U32.lit4")) (ref "U32.lit0")) (ref "U32.lit0")) (list_term [])
+
+abbrev extract : Term
+extract = lam once (box (app once (app erased (ref "IO.pure") result_type) (app once (ref "io.random__result") (var 0))))
+
+abbrev reply : Term → Term
+reply k = app once (ref "io.answer") (eta (then_do extract k))
+
+mod _ (user : Book) where
+  send : (k : Term) → is_value (book user) k ≡ true → Evaluates (book user) (finish (execute (ref "IO.random__u32") k)) (request_term request (reply k))
+  send k v = let bk = book user in let base = core user in
+    called bk "io.finish" _ refl (another once _ (request_term request (reply k)) _ _ refl refl
+      (and_then bk (in_spine bk [ (erased,ref "Unit"), (once,k) ] (called bk "IO.random__u32" _ refl no_more refl refl (done _)))
+      (called bk "io.random__u32" _ refl (unused (ref "Unit") _ _ (another once _ k _ _ refl v (done _) no_more)) refl refl
+      (called bk "IO.bind" _ refl (unused (ref "Reply") _ _ (unused result_type _ _ (another once _ (box ask) _ _ refl refl (done _)
+        (another once _ extract _ _ refl refl (done _) (unused (ref "Unit") _ _ (another once _ (eta k) _ _ refl refl (done _) no_more)))))) refl refl
+        (and_then bk (unbox user ask (then_do extract k) refl)
+          (called bk "io.linux" _ refl
+            (u32_argument bk base once 10 refl (literal user "U32.lit10" 10 refl)
+            (u32_argument bk base once 0 refl (zero_u32 bk base)
+            (u32_argument bk base once 4 refl (literal user "U32.lit4" 4 refl)
+            (u32_argument bk base once 0 refl (zero_u32 bk base)
+            (u32_argument bk base once 0 refl (zero_u32 bk base)
+            (another once _ (list_term []) _ _ refl refl (done _)
+              (unused (ref "Unit") _ _ (another once _ _ _ _ refl refl (done _) no_more)))))))) refl refl (done _)))))) no_more) refl refl (done _)
+
+  receive : (k : Term) (r : Reply) → Valid r → Evaluates (book user) (app once (reply k) (reply_term r))
+      (finish (app once k (answer r)))
+  receive k r ok = let bk = book user in let v = live user (eqb r.value 4) r.error r.bytes in
+    let h : is_value bk (boxed r) ≡ true = rw (list_value user r.bytes) refl in
+    called bk "io.answer" _ refl (another once _ (eta (then_do extract k)) _ _ refl refl (done _)
+      (another once _ (reply_term r) _ _ refl (rw (list_value user r.bytes) refl) (done _) no_more)) refl refl
+      (argument bk once (ref "io.finish") refl refl
+        (and_then bk (continue user extract k (boxed r) h)
+          (step _ _ _ (in_function once _ _ _ (in_function erased _ _ _ (applies once once _ _ h refl)))
+            (step _ _ _ (in_function once _ _ _ (applies erased erased _ _ refl refl))
+              (step _ _ _ (applies once once _ _ refl refl)
+                (rw (BendMir.Parking.drop user 1 (ref "Unit") (list_term r.bytes),BendMir.Parking.drop user 0 (eta (eta k)) (list_term r.bytes))
+                (called bk "IO.pure" _ refl (unused result_type _ _ (another once _ (answer r) _ _ refl v
+                  (delivered user r ok.0 ok.1 ok.2)
+                  (unused (ref "Unit") _ _ (another once _ (eta (eta (eta k))) _ _ refl refl (done _) no_more)))) refl refl
+                  (and_then bk (unwrap user (eta (eta k)) (answer r) v)
+                    (and_then bk (unwrap user (eta k) (answer r) v) (unwrap user k (answer r) v))))))))))
+
+
+  pub random : (input : Inputs) (k : Term) (next : Reply → Trace) → is_value (book user) k ≡ true
+      → ((r : Reply) (events : List Event) → Replies input request r events → Implements input (book user) (finish (app once k (answer r))) (next r))
+      → Implements input (book user) (finish (execute (ref "IO.random__u32") k)) (perform input request next)
+  random input k next v h = invoke _ request (reply k) refl refl (send k v)
+      (λ r events p. prepend input (book user) (receive k r (valid input p refl)) (h r events p))

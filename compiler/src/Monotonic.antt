@@ -1,5 +1,4 @@
-from Prim.Native.Nat use ℕ
-from BendMir.DecodeWord use Octets
+from BendMir.DecodeWord use bytes, Octets
 from BendMir.Behaves use Replies, asks_again, at_once, fails, gives, takes, takes_nothing, without_call, are_octets, given_by, is_full, is_write, Reply, reply_term, Request, request_term, gets_time, list_term
 from BendMir.Bend use Book, Term, Evaluates, app, applies, done, erased, in_function, is_value, lam, once, ref, step, var
 from BendMir.Calls use both, and_then, argument, another, called, no_more, unused
@@ -11,12 +10,11 @@ from BendMir.Utf8 use book, core, list_value, literal
 from BendMir.WriteReply use boxed, finish
 from RattleLinuxInputs.Inputs use Inputs
 from RattleDenotation.Platform use Event
-from native.Bool use ltb, ltb-eq-true_iff
 from native.List use length
 from native.Bool use eqb
 from std.Bool use true, false≢true
 from std.Option use none-ne-some
-from std.List use List, [], ◌∷◌
+from std.List use List, []
 from std.Path use refl, ap, sym, ◌∙◌, ◌≡◌
 
 abbrev pub read : Request
@@ -67,10 +65,6 @@ mod _ (user : Book) where
                   (unused (ref "Unit") _ _ (another once _ (eta (eta (eta k))) _ _ refl refl (done _) no_more)))) refl refl
                   (and_then bk (unwrap user (eta (eta k)) (list_term r.bytes) v)
                     (and_then bk (unwrap user (eta k) (list_term r.bytes) v) (unwrap user k (list_term r.bytes) v))))))))))
-
-bytes : (xs : List ℕ) → are_octets xs ≡ true → Octets xs
-bytes [] _ = tt
-bytes (x ∷ xs) h = let p = both (ltb x 256) (are_octets xs) h in ((ltb-eq-true_iff x 256).0 p.0,bytes xs p.1)
 
 pub octets : (input : Inputs) {q : Request} {r : Reply} {events : List Event} → Replies input q r events → q.job ≡ gets_time → Octets r.bytes
 octets input (at_once q r now) w = absurd (none-ne-some r (sym (ap (λ j. without_call input j q) w) ∙ now))
