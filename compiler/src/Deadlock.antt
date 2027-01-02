@@ -65,13 +65,13 @@ mod _ (user : Book) (fuel cap : ℕ) where
     certify input h entry = let bk = book user in let k = eta (ref "io.emit") in let t = resume k in
       let first = (settled bk (find bk (λ _ _. none) fuel (execute (box main) (eta stop))) _ [] h.1 tt).0 in
       let second = (settled bk (find bk (λ _ _. none) fuel (execute w (eta stop))) _ [] h.3 tt).0 in
-      let g = allocate user (ref "io.start") [] [] [] 63 (box main) k refl (begin user entry) x.accept cap small cb h.0 first in
+      let g = allocate user (ref "io.start") [] [] [] 63 (BendMir.RequestTurn.fresh (box main) refl) k (begin user entry) x.accept cap small cb h.0 first in
       let r = pop [ x ] [] [] (BendMir.Ownership.runnable user (assignment cb 0)) tt g.0 in
       let z = queue (items []) (items []) in
       let parked0 = block [] [] x y [] [] peer refl (rw (no_peers user _ (count_peers user x.ok)) refl) r in
       let live : At user (ref "io.start") [ y ] [] [] 63 (resume t) = (parked0,refl,extend user t g.2,and_then bk g.3
-        (argument bk once (ref "io.finish") refl refl (BendMir.Mail.turn user 62 w msg z (table user [ x ]) t (running 63 [] [] (table user [ y ]))
-          refl (rw (h.2) refl) refl (BendMir.AlarmTurn.cells user [ x ]) refl (BendMir.AlarmTurn.value user [ y ] [] [] refl refl) second
+        (argument bk once (ref "io.finish") refl refl (BendMir.Mail.turn user 62 (one "RunTask" w) msg z (table user [ x ]) t (running 63 [] [] (table user [ y ]))
+          refl (rw (h.2) refl) refl (BendMir.AlarmTurn.cells user [ x ]) refl (BendMir.AlarmTurn.value user [ y ] [] [] refl refl) (BendMir.RequestTurn.observed user (BendMir.RequestTurn.fresh w refl) second)
           (BendMir.Mail.receive user [] [] x.row 1 0 62 z (eta (eta (callback t))) change refl refl (valid user x.accept x.ok) refl refl recv h.2
             (BendMir.Buffer.empty user [] [] refl refl cap 0 62 (BendMir.Capacity.request user x.accept false peer)
               (BendMir.Capacity.value user x.accept false peer) (BendMir.WaitQueue.receiver user (items []) (items []) refl refl (parked user peer) cap 0 62 [])))))) in

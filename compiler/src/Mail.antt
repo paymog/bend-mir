@@ -3,8 +3,8 @@ from BendMir.Answer use recv, send
 from BendMir.Bend use bound, erased, in_function, Book, Evaluates, Term, app, applies, done, is_value, lam, once, ref, rename, step, var
 from BendMir.Calls use another, called, and_then, no_more, unused
 from BendMir.ClockWord use closed
-from BendMir.DriverTurn use active, drive, callback as loop, resume, stop
-from BendMir.ExpireRow use box, unbox
+from BendMir.DriverTurn use active, drive, callback as loop, resume
+from BendMir.ExpireRow use box
 from BendMir.Expiry use forever, one
 from BendMir.Parking use drop, raise, twice
 from BendMir.Print use eta, execute
@@ -125,32 +125,24 @@ mod _ (user : Book) (xs ys : List Term) (old : Term) (count waits n : ℕ) (q k 
           twice user old cb) p))))
 
 mod _ (user : Book) where
-  pub observe : (w mail : Term) → is_value (book user) w ≡ true → is_value (book user) mail ≡ true
-      → Evaluates (book user) (execute w (eta stop)) (one "io.mail" mail)
-      → Evaluates (book user) (app once (ref "io.observe") (one "RunTask" w)) (one "Mailing" mail)
-  observe w mail v h p = let bk = book user in
-    called bk "io.observe" _ refl (another once _ (one "RunTask" w) _ _ refl (rw (v) refl) (done _) no_more) refl refl
-      (called bk "io.view" _ refl (another once _ (box w) _ _ refl refl (done _) no_more) refl refl
-        (called bk "io.action" _ refl (another once _ (one "io.mail" mail) _ _ refl (rw (h) refl)
-          (and_then bk (unbox user w stop refl) p) no_more) refl refl (done _)))
-
   pub dispatch : (n : ℕ) (w mail q rows k : Term) → is_value (book user) w ≡ true → is_value (book user) mail ≡ true
       → is_value (book user) q ≡ true → is_value (book user) rows ≡ true → is_value (book user) k ≡ true
-      → Evaluates (book user) (execute w (eta stop)) (one "io.mail" mail)
-      → Evaluates (book user) (execute (app once (ref "io.drive") (active n (one "RunTask" w) q rows)) k)
+      → BendMir.DriverTurn.Observed user w (one "io.mail" mail)
+      → Evaluates (book user) (execute (app once (ref "io.drive") (active n w q rows)) k)
           (execute (handle rows mail n q) (eta (eta (loop k))))
   dispatch n w mail q rows k v h vq vr vk p = let bk = book user in
-    and_then bk (drive user n (one "RunTask" w) q rows k (rw (v) refl) vq vr vk)
-      (called bk "io.one__task" _ refl (another once _ (one "Mailing" mail) _ _ refl (rw (h) refl) (observe w mail v h p)
+    and_then bk (drive user n w q rows k v vq vr vk)
+      (called bk "io.one__task" _ refl (another once _ (one "Mailing" mail) _ _ refl (rw (h) refl) (and_then bk p
+        (called bk "io.action" _ refl (another once _ (one "io.mail" mail) _ _ refl (rw (h) refl) (done _) no_more) refl refl (done _)))
         (another once _ (width n) _ _ refl (value_width bk (core user) n) (done _)
           (another once _ q _ _ refl vq (done _) (another once _ rows _ _ refl vr (done _)
             (unused (ref "Unit") _ _ (another once _ (eta (loop k)) _ _ refl refl (done _) no_more)))))) refl refl (done _))
 
   pub turn : (n : ℕ) (w mail q rows k s : Term) → is_value (book user) w ≡ true → is_value (book user) mail ≡ true
       → is_value (book user) q ≡ true → is_value (book user) rows ≡ true → is_value (book user) k ≡ true → is_value (book user) s ≡ true
-      → Evaluates (book user) (execute w (eta stop)) (one "io.mail" mail)
+      → BendMir.DriverTurn.Observed user w (one "io.mail" mail)
       → Evaluates (book user) (execute (handle rows mail n q) (eta (eta (loop k)))) (app once (eta (eta (loop k))) s)
-      → Evaluates (book user) (execute (app once (ref "io.drive") (active n (one "RunTask" w) q rows)) k)
+      → Evaluates (book user) (execute (app once (ref "io.drive") (active n w q rows)) k)
           (execute (app once (ref "io.drive") s) (eta (eta (eta k))))
   turn n w mail q rows k s v h vq vr vk vs p e = let bk = book user in
     and_then bk (dispatch n w mail q rows k v h vq vr vk p) (and_then bk e

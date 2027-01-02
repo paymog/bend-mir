@@ -12,7 +12,8 @@ from BendMir.Expired use keep
 from BendMir.Ledger use add, charge, owed, self
 from BendMir.Mailboxes use Cell, rows, total, good
 from BendMir.Ownership use Valid, allocate, alarm, due, front, back, initial, continued_at, park, repark, roll, runnable
-from BendMir.Schedule use state, current
+from BendMir.Schedule use state
+from BendMir.RequestTurn use Selected, selected, active_task, live
 from BendMir.Semantics use Implements
 from BendMir.TimerScan use Task, Alarm, timer, other
 from BendMir.TimerQueue use order
@@ -27,6 +28,10 @@ mod _ (user : Book) where
   abbrev pub NonTimer : Task user → Type 0
   NonTimer (other _ _ _ _) = Unit
   NonTimer (timer _) = ⊥
+
+  pub ordinary : (s : BendMir.RequestTurn.Selected user) → NonTimer (BendMir.RequestTurn.selected user s)
+  ordinary (BendMir.RequestTurn.fresh _ _) = tt
+  ordinary (BendMir.RequestTurn.deferred _ _ _ _) = tt
 
   pub data Reach : List (Cell user) → List (Task user) → List (Task user) → Type 0 where
     entry : Reach [] [ runnable user main ] []
@@ -111,11 +116,11 @@ mod _ (user : Book) where
       (front user n a t,back user n z t,g,p.1,p.2)
     change y (blocked w e) eq r = (f,add user w.id w.end b,block xs ys x y f b w e eq r,refl,BendMir.Ownership.encoded user xs ys x w.id w.end b)
 
-    pub mailbox : (n : ℕ) (w k : Term) (vw : is_value (book user) w ≡ true) (vk : is_value (book user) k ≡ true)
-        → Reach (xs ++ (x ∷ ys)) (current user w vw ∷ f) b → (p : BendMir.Mailboxes.Preserved user xs ys x f b n w k vw vk)
+    pub mailbox : (n : ℕ) (w : Selected user) (k : Term) (vk : is_value (book user) k ≡ true)
+        → Reach (xs ++ (x ∷ ys)) (selected user w ∷ f) b → (p : BendMir.Mailboxes.Preserved user xs ys x f b n (active_task user w) k (live user w) vk)
         → (u v : List (Task user)) × Reach (xs ++ (p.0 ∷ ys)) u v × Evaluates (book user)
-          (state user (xs ++ (x ∷ ys)) (current user w vw ∷ f) b n k)
+          (state user (xs ++ (x ∷ ys)) (selected user w ∷ f) b n k)
           (state user (xs ++ (p.0 ∷ ys)) u v p.3 (eta (eta (eta k))))
-    mailbox n w k vw vk r p = let h = pop (xs ++ (x ∷ ys)) f b (current user w vw) tt r in
+    mailbox n w k vk r p = let h = pop (xs ++ (x ∷ ys)) f b (selected user w) (ordinary w) r in
       let g = change p.0 p.8 refl h in
       (g.0,g.1,g.2,argument (book user) once (ref "io.finish") refl refl (rw (g.3,g.4,repr user f,repr user b) p.9))

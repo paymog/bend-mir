@@ -7,6 +7,7 @@ from BendMir.Registers use modulus
 from BendMir.Utf8Text use Words
 from BendMir.ExpireRow use queue
 from BendMir.DriverTurn use completed, stop
+from BendMir.RequestTurn use fresh, observed
 from BendMir.ExpireRow use box
 from BendMir.Fork use fork, task, step_fork
 from BendMir.Expiry use one
@@ -151,27 +152,27 @@ mod _ (user : Book) where
         → Matches (running slice (one "RunTask" w ∷ tasks xs) (tasks ys) (boxes count rows n)) k (suc fuel) (i ∷ line xs ys) slice
     step_job fuel ih _ _ (returns w v p) xs ys slice k vk e enough =
       prepend input (book user) (argument (book user) once (ref "io.finish") refl refl
-        (completed user slice w (tasks xs) (tasks ys) (boxes count rows n) k v (values xs) (values ys)
-          (boxes_value user count rows n h) vk p)) (ih xs ys 63 (eta (eta (eta k))) refl (extend k e) (omega only enough))
+        (completed user slice (one "RunTask" w) (tasks xs) (tasks ys) (boxes count rows n) k (rw (v) refl) (values xs) (values ys)
+          (boxes_value user count rows n h) vk (observed user (fresh w v) p))) (ih xs ys 63 (eta (eta (eta k))) refl (extend k e) (omega only enough))
     step_job _ _ _ _ (exits_now w code v small p) xs ys slice k vk _ _ =
-      BendMir.StopTurn.exit user input slice w (queue (items (tasks xs)) (items (tasks ys))) (boxes count rows n) k v
+      BendMir.StopTurn.exit user input slice (fresh w v) (queue (items (tasks xs)) (items (tasks ys))) (boxes count rows n) k
         (rw (values xs,values ys) refl) (boxes_value user count rows n h) vk code small p
     step_job _ _ _ _ (fails_now w code text v small words p) xs ys slice k vk _ _ =
-      BendMir.StopTurn.fail user input slice w (queue (items (tasks xs)) (items (tasks ys))) (boxes count rows n) k v
+      BendMir.StopTurn.fail user input slice (fresh w v) (queue (items (tasks xs)) (items (tasks ys))) (boxes count rows n) k
         (rw (values xs,values ys) refl) (boxes_value user count rows n h) vk code text small words p
     step_job fuel ih _ _ (splits w c p i j v vc vp branch0 child parent) xs ys zero k vk e enough =
       let a : Work = record { work = box (task c); tree = i; job = child; } in
       let b : Work = record { work = box (box (task p)); tree = j; job = parent; } in
       prepend input (book user) (argument (book user) once (ref "io.finish") refl refl
-        (step_fork user zero w c p (tasks xs) (tasks ys) (boxes count rows n) k v vc vp (values xs) (values ys)
-          (boxes_value user count rows n h) vk branch0)) (rw (append (names xs) (names (rev ys [])) [ i,j ],← snoc ys [ a,b ])
+        (step_fork user zero (one "RunTask" w) c p (tasks xs) (tasks ys) (boxes count rows n) k (rw (v) refl) vc vp (values xs) (values ys)
+          (boxes_value user count rows n h) vk (observed user (fresh w v) branch0))) (rw (append (names xs) (names (rev ys [])) [ i,j ],← snoc ys [ a,b ])
             (ih xs (b ∷ a ∷ ys) 63 (eta (eta (eta k))) refl (extend k e) (omega only enough)))
     step_job fuel ih _ _ (splits w c p i j v vc vp branch0 child parent) xs ys (suc slice) k vk e enough =
       let a : Work = record { work = box (task c); tree = i; job = child; } in
       let b : Work = record { work = box (box (task p)); tree = j; job = parent; } in
       prepend input (book user) (argument (book user) once (ref "io.finish") refl refl
-        (step_fork user (suc slice) w c p (tasks xs) (tasks ys) (boxes count rows n) k v vc vp (values xs) (values ys)
-          (boxes_value user count rows n h) vk branch0)) (rw (append (names xs) (names (rev ys [])) [ i ],← snoc ys [ a ])
+        (step_fork user (suc slice) (one "RunTask" w) c p (tasks xs) (tasks ys) (boxes count rows n) k (rw (v) refl) vc vp (values xs) (values ys)
+          (boxes_value user count rows n h) vk (observed user (fresh w v) branch0))) (rw (append (names xs) (names (rev ys [])) [ i ],← snoc ys [ a ])
             (ih (b ∷ xs) (a ∷ ys) slice (eta (eta (eta k))) refl (extend k e) (omega only enough)))
 
     take_job : (fuel : ℕ) → ((m : ℕ) → suc m ≡ fuel → Rest m) → (x : Work) (xs ys : List Work) (slice : ℕ) (k : Term)

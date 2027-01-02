@@ -6,9 +6,8 @@ from BendMir.Bend use Book, Term, Evaluates, app, done, is_value, once, ref
 from BendMir.Calls use and_then, argument, another, called, no_more
 from BendMir.Close use list, valid_list
 from BendMir.Dispatch use shared_queue, share
-from BendMir.DriverTurn use active, callback, stop
+from BendMir.DriverTurn use active, callback
 from BendMir.ExpireRow use queue
-from BendMir.Expiry use one
 from BendMir.IdleScan use Slot, first, poll as polling
 from BendMir.IdleTurn use choose, back, counts, delay, queue_of, scanned, slot, wait_for
 from BendMir.Mailboxes use Cell, table
@@ -18,15 +17,14 @@ from BendMir.Print use eta, execute
 from BendMir.QueueOrder use items
 from BendMir.Registers use modulus
 from BendMir.Repark use callback as prepared
-from BendMir.RequestTurn use deliver, launch, next, saved, scheduled
+from BendMir.RequestTurn use Selected, action, active_task, launch, next, saved, scheduled
 from BendMir.RunCall use task
 from BendMir.Semantics use Trace, Implements, invoke, prepend, perform
 from BendMir.SharedPoll use poll, waiting, valid, paused, after, start, sample, decide, again, idle, ready
 from BendMir.SharedSleep use wrap, strip
 from BendMir.SleepTurn use park
 from BendMir.Timed use due
-from BendMir.TimerScan use Alarm, Task, time
-from BendMir.UpdateRow use three
+from BendMir.TimerScan use Alarm, Task
 from BendMir.Utf8 use book, list_value
 from BendMir.WriteReply use finish, boxed
 from RattleLinuxInputs.Inputs use Inputs
@@ -87,25 +85,16 @@ mod _ (user : Book) (input : Inputs) (xs : List (Cell user)) (f b : List (Slot u
             (park user input xs f b k a (held a r) 8 (retry r now) (rw (list_value user r.bytes,v) refl)
               (owns (first user f a) a r h) (parks r events p eq now ev g)))
 
-      pub turn : (w : Term) → is_value (book user) k ≡ true → is_value (book user) w ≡ true
-          → Evaluates (book user) (execute w (eta stop)) (request_term q cb) → shared_queue (list user u) (list user z) ≡ true
+      pub turn : (w : Selected user) → is_value (book user) k ≡ true
+          → Evaluates (book user) (action user w) (request_term q cb) → shared_queue (list user u) (list user z) ≡ true
           → q.job ≡ poll_one → q.b < modulus → q.c < modulus → Returns → Parks
-          → Implements input (book user) (finish (execute (app once (ref "io.drive") (active n (one "RunTask" w) q0 rows)) k))
+          → Implements input (book user) (finish (execute (app once (ref "io.drive") (active n (active_task user w) q0 rows)) k))
               (perform input (poll q.b q.c) model)
-      turn w vk vw e busy job fd events returns parks = let bk = book user in let c = paused n q0 (saved cb) (wrap 2 base) in
+      turn w vk e busy job fd events returns parks = let bk = book user in let c = paused n q0 (saved cb) (wrap 2 base) in
         invoke _ (poll q.b q.c) c (rw ((ltb-eq-true_iff q.b modulus).1 fd,(ltb-eq-true_iff q.c modulus).1 events) refl) refl
           (called bk "io.finish" _ refl (another once _ (request_term (poll q.b q.c) c) _ _ refl refl
-            (and_then bk (launch user n w (list user u) (list user z) rows k q cb vw v (valid_list user u) (valid_list user z) (cells user xs) vk e)
+            (and_then bk (launch user n w (list user u) (list user z) rows k q cb v (valid_list user u) (valid_list user z) (cells user xs) vk e)
               (rw (share (list user u) (list user z) n q (saved cb) busy)
                 (start user n q0 q (saved cb) (wrap 2 base) (rw (valid_list user u,valid_list user z) refl) (rw (v) refl) refl job))) no_more) refl refl (done _))
           (λ r ev p. let bounds = valid input p refl in prepend input bk (after user n q0 (saved cb) (wrap 2 base) r bounds.0 bounds.1)
             (branch returns parks r ev p (waiting r) refl))
-
-mod _ (user : Book) where
-  pub observe : (a : Alarm) (r : Reply) (cb : Term) → is_value (book user) cb ≡ true
-      → Evaluates (book user) (app once (ref "io.observe") (three "Polled" (time a) (boxed r) (saved cb)))
-          (app once (ref "io.action") (app once cb (BendMir.Behaves.reply_term r)))
-  observe a r cb v = let bk = book user in
-    called bk "io.observe" _ refl (another once _ (three "Polled" (time a) (boxed r) (saved cb)) _ _ refl (rw (list_value user r.bytes,v) refl) (done _) no_more) refl refl
-      (called bk "io.view" _ refl (another once _ (task (saved cb) (boxed r)) _ _ refl refl (done _) no_more) refl refl
-        (argument bk once (ref "io.action") refl refl (deliver user cb r stop v refl)))

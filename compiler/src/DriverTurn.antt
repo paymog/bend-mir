@@ -55,24 +55,20 @@ mod _ (user : Book) where
         (step _ _ _ (in_function once _ _ _ (in_function erased _ _ _ (applies once once _ _ v refl)))
           (unbox user (app once (ref "io.drive") s) (eta (eta k)) refl)))))
 
-  pub observe : (w : Term) → is_value (book user) w ≡ true → Evaluates (book user) (execute w (eta stop)) (tup once (lab "io.done") unit)
-      → Evaluates (book user) (app once (ref "io.observe") (one "RunTask" w)) finished
-  observe w h p = let bk = book user in called bk "io.observe" _ refl
-      (another once _ (one "RunTask" w) _ _ refl (rw (h) refl) (done _) no_more) refl refl
-      (called bk "io.view" _ refl (another once _ (box w) _ _ refl refl (done _) no_more) refl refl
-        (called bk "io.action" _ refl (another once _ (tup once (lab "io.done") unit) _ _ refl refl
-          (and_then bk (unbox user w stop refl) p) no_more) refl refl (done _)))
+  abbrev pub Observed : Term → Term → Type 0
+  Observed t x = Evaluates (book user) (app once (ref "io.observe") t) (app once (ref "io.action") x)
 
   pub completed : (n : ℕ) (w : Term) (f b : List Term) (rows k : Term) → is_value (book user) w ≡ true → All user f → All user b
       → is_value (book user) rows ≡ true → is_value (book user) k ≡ true
-      → Evaluates (book user) (execute w (eta stop)) (tup once (lab "io.done") unit)
-      → Evaluates (book user) (execute (app once (ref "io.drive") (active n (one "RunTask" w) (queue (items f) (items b)) rows)) k)
+      → Observed w (tup once (lab "io.done") unit)
+      → Evaluates (book user) (execute (app once (ref "io.drive") (active n w (queue (items f) (items b)) rows)) k)
           (execute (app once (ref "io.drive") (slice f b rows)) (eta (eta (eta k))))
   completed n w f b rows k h vf vb vr vk p = let bk = book user in let q = queue (items f) (items b) in
     let vq : is_value bk q ≡ true = rw (vf,vb) refl in let s = slice f b rows in
     let v : is_value bk s ≡ true = rw (next_value user f b vf vb,vr) refl in
-    and_then bk (drive n (one "RunTask" w) q rows k (rw (h) refl) vq vr vk)
-      (called bk "io.one__task" _ refl (another once _ finished _ _ refl refl (observe w h p)
+    and_then bk (drive n w q rows k h vq vr vk)
+      (called bk "io.one__task" _ refl (another once _ finished _ _ refl refl (and_then bk p (called bk "io.action" _ refl
+        (another once _ (tup once (lab "io.done") unit) _ _ refl refl (done _) no_more) refl refl (done _)))
         (another once _ (width n) _ _ refl (value_width bk (core user) n) (done _)
           (another once _ q _ _ refl vq (done _) (another once _ rows _ _ refl vr (done _)
             (unused (ref "Unit") _ _ (another once _ (eta (callback k)) _ _ refl refl (done _) no_more)))))) refl refl

@@ -3,7 +3,7 @@ from BendMir.Bend use Book, Term, Evaluates, is_value, app, once, many, ref
 from BendMir.Print use execute, eta
 from BendMir.Allocation use assignment, quantum
 from BendMir.Behaves use Reply, Replies
-from BendMir.DriverTurn use active, stop
+from BendMir.DriverTurn use active
 from BendMir.Registers use modulus
 from BendMir.Semantics use Implements, Trace, perform
 from BendMir.WriteReply use finish
@@ -103,10 +103,10 @@ mod _ (user : Book) where
 
   pub create : (xs : List (Cell user)) (accept : Term → Bool) (cap : ℕ) (small : cap < modulus) (f b : List (Task user)) (n : ℕ) (w k cb : Term)
       → Valid xs f b → is_value (book user) w ≡ true → is_value (book user) k ≡ true → is_value (book user) cb ≡ true
-      → Evaluates (book user) (execute w (eta stop)) (one "io.mail" (BendMir.TimerScan.two "Allocate" (BendMir.Numbers.u32_term cap) cb))
+      → BendMir.DriverTurn.Observed user w (one "io.mail" (BendMir.TimerScan.two "Allocate" (BendMir.Numbers.u32_term cap) cb))
       → let t = assignment cb (length (rows user xs)) in let ys = xs ++ [ new user accept cap small ] in
         Valid ys (front n f t) (back n b t) ×
-        Evaluates (book user) (execute (app once (ref "io.drive") (active n (one "RunTask" w) (BendMir.TimerQueue.queue user f b) (table user xs))) k)
+        Evaluates (book user) (execute (app once (ref "io.drive") (active n w (BendMir.TimerQueue.queue user f b) (table user xs))) k)
           (execute (app once (ref "io.drive") (running (quantum n) (list user (front n f t)) (list user (back n b t)) (table user ys))) (eta (eta (eta k))))
   create xs accept cap small f b n w k cb h vw vk vc p = let y = new user accept cap small in
     let t = assignment cb (length (rows user xs)) in
@@ -191,7 +191,7 @@ mod _ (user : Book) where
     pub turn : (f b : List (Task user)) (n : ℕ) (w k : Term) (vw : is_value (book user) w ≡ true) (vk : is_value (book user) k ≡ true)
         → at x f b → BendMir.Mailboxes.Preserved user xs ys x f b n w k vw vk
         → (y : Cell user) × (u v : List (Task user)) × (slice : ℕ) × (y.capacity ≡ x.capacity) × (y.accept ≡ x.accept) × at y u v ×
-          Evaluates (book user) (execute (app once (ref "io.drive") (BendMir.DriverTurn.active n (BendMir.Expiry.one "RunTask" w)
+          Evaluates (book user) (execute (app once (ref "io.drive") (BendMir.DriverTurn.active n w
             (BendMir.TimerQueue.queue user f b) (table user (xs ++ (x ∷ ys))))) k)
             (execute (app once (ref "io.drive") (running slice (list user u) (list user v) (table user (xs ++ (y ∷ ys)))))
               (BendMir.Print.eta (BendMir.Print.eta (BendMir.Print.eta k))))
@@ -208,7 +208,7 @@ mod _ (user : Book) where
             (u v : List (Task user)) → at p.0 u v → list user u ≡ p.1 → list user v ≡ p.2 →
             Implements input (book user) (finish (execute (app once (ref "io.drive")
               (running p.3 (list user u) (list user v) (table user (xs ++ (p.0 ∷ ys))))) (eta (eta (eta k))))) (next r))
-        → Implements input (book user) (finish (execute (app once (ref "io.drive") (active n (one "RunTask" w)
+        → Implements input (book user) (finish (execute (app once (ref "io.drive") (active n w
             (BendMir.TimerQueue.queue user f b) (table user (xs ++ (x ∷ ys))))) k)) (perform input BendMir.Monotonic.read next)
     timed f b n w k vw vk put item cb ms input next h pos small vi vc tag task rest0 =
       BendMir.Mailboxes.timed user xs ys x f b n w k vw vk put item cb ms input next pos small vi vc tag task

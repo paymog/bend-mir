@@ -10,7 +10,7 @@ from RattleLinuxInputs.Inputs use Inputs
 from RattleDenotation.Platform use Event
 from BendMir.Capacity use Moves, peers, Row, valid, deliver, receive, close
 from BendMir.Close use Blocked
-from BendMir.DriverTurn use active, callback, stop
+from BendMir.DriverTurn use active, callback
 from BendMir.Expiry use forever, one, nothing
 from BendMir.Mail use turn
 from BendMir.Parking use raise
@@ -86,12 +86,12 @@ mod _ (user : Book) where
     vq = rw (values user f,values user b) refl
 
     abbrev pub Runs : Term → Type 0
-    Runs mail = Evaluates (book user) (execute w (eta stop)) (one "io.mail" mail)
+    Runs mail = BendMir.DriverTurn.Observed user w (one "io.mail" mail)
 
     abbrev pub Preserved : Type 0
     Preserved = (y : Cell) × (a z : List Term) × (slice : ℕ) × (y.capacity ≡ x.capacity) × (y.accept ≡ x.accept) × All user a × All user z ×
       Moves user id f b (peers user x.ok) (peers user y.ok) a z ×
-      Evaluates (book user) (execute (app once (ref "io.drive") (active n (one "RunTask" w) q (table (xs ++ (x ∷ ys))))) k)
+      Evaluates (book user) (execute (app once (ref "io.drive") (active n w q (table (xs ++ (x ∷ ys))))) k)
         (execute (app once (ref "io.drive") (running slice a z (table (xs ++ (y ∷ ys))))) (eta (eta (eta k))))
 
     next : (mail : Term) (r : Change user) (m : ℕ) → is_value (book user) mail ≡ true → Runs mail
@@ -160,7 +160,7 @@ mod _ (user : Book) where
 
     pub suspend : (t cb : Term) (ms : ℕ) → 0 < ms → ms < modulus → is_value (book user) t ≡ true → is_value (book user) cb ≡ true
         → Runs (BendMir.Select.message id t ms cb)
-        → Evaluates (book user) (execute (app once (ref "io.drive") (active n (one "RunTask" w) q (table (xs ++ (x ∷ ys))))) k)
+        → Evaluates (book user) (execute (app once (ref "io.drive") (active n w q (table (xs ++ (x ∷ ys))))) k)
             (BendMir.Behaves.request_term BendMir.Monotonic.read (BendMir.Monotonic.reply (paused t cb ms)))
     suspend t cb ms pos small vt h p = let bk = book user in let mail = BendMir.Select.message id t ms cb in
       let all = rows xs ++ (x.row ∷ rows ys) in let old = boxes count all (others + x.waits) in
@@ -202,7 +202,7 @@ mod _ (user : Book) where
           → let p = resume put item cb ms input r events small vi tag ok in
             Implements input (book user) (finish (execute (app once (ref "io.drive")
               (running p.3 p.1 p.2 (table (xs ++ (p.0 ∷ ys))))) (eta (eta (eta k))))) (next_trace r))
-        → Implements input (book user) (finish (execute (app once (ref "io.drive") (active n (one "RunTask" w) q (table (xs ++ (x ∷ ys))))) k))
+        → Implements input (book user) (finish (execute (app once (ref "io.drive") (active n w q (table (xs ++ (x ∷ ys))))) k))
             (perform input BendMir.Monotonic.read next_trace)
     timed put item cb ms input next_trace pos small vi h tag p rest =
       let t = std.Bool.cond put (one "Some" item) nothing in let vt = option put item vi in
@@ -221,8 +221,8 @@ mod _ (user : Book) where
 
   pub create : (xs : List Cell) (accept : Term → std.Bool.Bool) (cap : ℕ) (small : cap < modulus) (f b : List Term) (n : ℕ) (w k cb : Term)
       → All user f → All user b → is_value (book user) w ≡ true → is_value (book user) k ≡ true → is_value (book user) cb ≡ true
-      → Evaluates (book user) (execute w (eta stop)) (one "io.mail" (two "Allocate" (u32_term cap) cb))
-      → Evaluates (book user) (execute (app once (ref "io.drive") (active n (one "RunTask" w)
+      → BendMir.DriverTurn.Observed user w (one "io.mail" (two "Allocate" (u32_term cap) cb))
+      → Evaluates (book user) (execute (app once (ref "io.drive") (active n w
           (BendMir.ExpireRow.queue (BendMir.QueueOrder.items f) (BendMir.QueueOrder.items b)) (table xs))) k)
         (execute (app once (ref "io.drive") (running (quantum n) (front n f (assignment cb (length (rows xs))))
           (back n b (assignment cb (length (rows xs)))) (table (xs ++ [ new accept cap small ])))) (eta (eta (eta k))))

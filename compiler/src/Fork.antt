@@ -4,7 +4,6 @@ from BendMir.Bend use Book, Evaluates, Term, app, applies, done, erased, is_valu
 from BendMir.Calls use and_then, another, called, function, no_more, unused
 from BendMir.DriverTurn use active, drive, resume, callback, stop
 from BendMir.ExpireRow use box, queue, unbox
-from BendMir.Expiry use one
 from BendMir.Print use eta, execute
 from BendMir.QueueOrder use items, All, cons, next_value
 from BendMir.TimerScan use two, cancel
@@ -43,16 +42,6 @@ mod _ (user : Book) where
       (called bk "io.spawn" _ refl (unused a _ _ (another once _ act _ _ refl v (done _)
         (unused (ref "Unit") _ _ (another once _ k _ _ refl h (done _) no_more)))) refl refl (done _))
 
-  pub observe : (w c p : Term) → is_value (book user) w ≡ true → is_value (book user) c ≡ true → is_value (book user) p ≡ true
-      → Evaluates (book user) (execute w (eta stop)) (fork c p)
-      → Evaluates (book user) (app once (ref "io.observe") (one "RunTask" w)) (forked c p)
-  observe w c p h vc vp e = let bk = book user in called bk "io.observe" _ refl
-      (another once _ (one "RunTask" w) _ _ refl (rw (h) refl) (done _) no_more) refl refl
-      (called bk "io.view" _ refl (another once _ (box w) _ _ refl refl (done _) no_more) refl refl
-        (called bk "io.action" _ refl (another once _ (fork c p) _ _ refl (rw (vc,vp) refl)
-          (and_then bk (unbox user w stop refl) e) no_more) refl refl
-          (done _)))
-
   pub launch : (t k : Term) → is_value (book user) t ≡ true → is_value (book user) k ≡ true → Evaluates (book user) (execute (task t) k) (app once t token)
   launch t k v h = called (book user) "io.task" _ refl (another once _ t _ _ refl v (done _)
       (unused (ref "Unit") _ _ (another once _ k _ _ refl h (done _) no_more))) refl refl (done _)
@@ -70,8 +59,8 @@ mod _ (user : Book) where
   pub step_fork : (n : ℕ) (w c p : Term) (f b : List Term) (rows k : Term)
       → is_value (book user) w ≡ true → is_value (book user) c ≡ true → is_value (book user) p ≡ true
       → All user f → All user b → is_value (book user) rows ≡ true → is_value (book user) k ≡ true
-      → Evaluates (book user) (execute w (eta stop)) (fork c p)
-      → Evaluates (book user) (execute (app once (ref "io.drive") (active n (one "RunTask" w) (queue (items f) (items b)) rows)) k)
+      → BendMir.DriverTurn.Observed user w (fork c p)
+      → Evaluates (book user) (execute (app once (ref "io.drive") (active n w (queue (items f) (items b)) rows)) k)
           (execute (app once (ref "io.drive") (scheduled n f b c p rows)) (eta (eta (eta k))))
   step_fork n w c p f b rows k vw vc vp vf vb vr vk e = let bk = book user in
     let q = queue (items f) (items b) in let vq : is_value bk q ≡ true = rw (vf,vb) refl in
@@ -79,8 +68,9 @@ mod _ (user : Book) where
     let a = front n f t in let z = back n more t in let va = front_value user n f t vf in let vz = back_value user n more t h in
     let s = scheduled n f b c p rows in
     let v : is_value bk s ≡ true = rw (value_width bk (core user) (quantum n),next_value user a z va vz,vr) refl in
-    and_then bk (drive user n (one "RunTask" w) q rows k (rw (vw) refl) vq vr vk)
-      (called bk "io.one__task" _ refl (another once _ (forked c p) _ _ refl (rw (vc,vp) refl) (observe w c p vw vc vp e)
+    and_then bk (drive user n w q rows k vw vq vr vk)
+      (called bk "io.one__task" _ refl (another once _ (forked c p) _ _ refl (rw (vc,vp) refl) (and_then bk e (called bk "io.action" _ refl
+        (another once _ (fork c p) _ _ refl (rw (vc,vp) refl) (done _) no_more) refl refl (done _)))
         (another once _ (width n) _ _ refl (value_width bk (core user) n) (done _)
           (another once _ q _ _ refl vq (done _) (another once _ rows _ _ refl vr (done _)
             (unused (ref "Unit") _ _ (another once _ (eta (callback k)) _ _ refl refl (done _) no_more)))))) refl refl

@@ -6,9 +6,8 @@ from BendMir.Calls use and_then, argument, another, called, no_more
 from BendMir.ClockWord use valid
 from BendMir.Close use list, valid_list
 from BendMir.Dispatch use path, share, shared_queue
-from BendMir.DriverTurn use active, callback, stop
+from BendMir.DriverTurn use active, callback
 from BendMir.ExpireRow use queue
-from BendMir.Expiry use one
 from BendMir.IdleScan use Slot, first
 from BendMir.IdleTurn use choose as mode, back, counts, delay, parked, physical, queue_of, scanned, slot, wait_for
 from BendMir.Mailboxes use Cell, table
@@ -18,7 +17,7 @@ from BendMir.Parking use sleep
 from BendMir.Print use eta, execute
 from BendMir.QueueOrder use items
 from BendMir.Repark use callback as prepared
-from BendMir.RequestTurn use handler, launch, next, saved
+from BendMir.RequestTurn use Selected, action as observed, active_task, handler, launch, next, saved
 from BendMir.RunCall use task
 from BendMir.Semantics use Trace, Implements, invoke, prepend, perform
 from BendMir.SharedSleep use again, wrap, strip, paused, action, start, after
@@ -89,14 +88,14 @@ mod _ (user : Book) where
               (called bk "io.finish" _ refl (another once _ (request_term (sleep a) c) _ _ refl refl (done _) no_more) refl refl (done _))
               (λ r events p. let g = BendMir.RequestTurn.after user xs front tail k 0 cb (wrap 7 base) r h (strip user 7 base) in prepend input bk g.1 (on_late r events p g.0))
 
-      pub turn : (n : ℕ) (w : Term) (late : Reply → Trace) (early : Trace) → Valid user xs front tail → is_value (book user) k ≡ true → is_value (book user) w ≡ true
-          → Evaluates (book user) (execute w (eta stop)) (request_term (sleep a) cb) → shared_queue (list user front) (list user tail) ≡ true
+      pub turn : (n : ℕ) (w : Selected user) (late : Reply → Trace) (early : Trace) → Valid user xs front tail → is_value (book user) k ≡ true
+          → Evaluates (book user) (observed user w) (request_term (sleep a) cb) → shared_queue (list user front) (list user tail) ≡ true
           → ((r : Reply) (events : List Event) → Replies input (sleep a) r events → let out = runnable user (task (saved cb) (boxed r)) ∷ tail in Valid user xs front out → Implements input (book user) (next user xs 63 front out k) (late r))
           → (let out = t ∷ back user (first user f a) b in Valid user xs (scanned user f) out → Implements input (book user) (next user xs 63 (scanned user f) out k) early)
-          → Implements input (book user) (finish (execute (app once (ref "io.drive") (active n (one "RunTask" w) z rows)) k))
+          → Implements input (book user) (finish (execute (app once (ref "io.drive") (active n (active_task user w) z rows)) k))
               (perform input read (λ r. mode (due a r.bytes) (perform input (sleep a) late) (delay input (wait_for user (first user f a) b) early)))
-      turn n w late early h vk vw e busy on_late on_early =
-        shared_turn n (one "RunTask" w) late early h (launch user n w (list user front) (list user tail) rows k (sleep a) cb vw v
+      turn n w late early h vk e busy on_late on_early =
+        shared_turn n (active_task user w) late early h (launch user n w (list user front) (list user tail) rows k (sleep a) cb v
           (valid_list user front) (valid_list user tail) (cells user xs) vk e) busy on_late on_early
 
       pub retry : (n : ℕ) (late : Reply → Trace) (early : Trace) → Valid user xs front tail → is_value (book user) k ≡ true

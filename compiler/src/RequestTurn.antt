@@ -19,7 +19,10 @@ from BendMir.Repark use prepare, callback as prepared
 from BendMir.RunCall use task, reply, state
 from BendMir.Semantics use Implements, Trace, invoke, prepend, perform
 from BendMir.Timed use unwrap
-from BendMir.TimerScan use Task
+from BendMir.TimerScan use Task, Alarm, time
+from BendMir.IdleScan use run, poll
+from BendMir.IdleTurn use slot
+from BendMir.UpdateRow use three
 from BendMir.UpdateRow use running
 from BendMir.Utf8 use book, core, list_value
 from BendMir.Words use width, value_width, unit
@@ -41,15 +44,6 @@ abbrev pub handler : Term → Term → Term
 handler rows k = eta (prepared rows (eta (callback k)))
 
 mod _ (user : Book) where
-  pub observe : (w : Term) (q : Request) (cb : Term) → is_value (book user) w ≡ true → is_value (book user) cb ≡ true
-      → Evaluates (book user) (execute w (eta stop)) (request_term q cb)
-      → Evaluates (book user) (app once (ref "io.observe") (one "RunTask" w)) (asking q (saved cb))
-  observe w q cb h v e = let bk = book user in called bk "io.observe" _ refl
-      (another once _ (one "RunTask" w) _ _ refl (rw (h) refl) (done _) no_more) refl refl
-      (called bk "io.view" _ refl (another once _ (box w) _ _ refl refl (done _) no_more) refl refl
-        (called bk "io.action" _ refl (another once _ (request_term q cb) _ _ refl (rw (list_value user q.bytes,v) refl)
-          (and_then bk (unbox user w stop refl) e) no_more) refl refl (done _)))
-
   pub begin : (n : ℕ) (w : Term) (f b : List Term) (rows k : Term) (q : Request) (cb : Term)
       → is_value (book user) w ≡ true → is_value (book user) cb ≡ true → All user f → All user b
       → is_value (book user) rows ≡ true → is_value (book user) k ≡ true → Evaluates (book user) (app once (ref "io.observe") w) (asking q cb)
@@ -69,14 +63,6 @@ mod _ (user : Book) where
           (and_then bk (unbox user (dispatch n z q cb) (prepared rows (eta (callback k))) refl)
             (route user f b n q cb (handler rows k) vf vb v refl))))
 
-  pub launch : (n : ℕ) (w : Term) (f b : List Term) (rows k : Term) (q : Request) (cb : Term)
-      → is_value (book user) w ≡ true → is_value (book user) cb ≡ true → All user f → All user b
-      → is_value (book user) rows ≡ true → is_value (book user) k ≡ true → Evaluates (book user) (execute w (eta stop)) (request_term q cb)
-      → Evaluates (book user) (execute (app once (ref "io.drive") (active n (one "RunTask" w) (queue (items f) (items b)) rows)) k)
-          (execute (path f b n q (saved cb)) (eta (handler rows k)))
-  launch n w f b rows k q cb vw v vf vb vr vk e =
-    begin n (one "RunTask" w) f b rows k q (saved cb) (rw (vw) refl) (rw (v) refl) vf vb vr vk (observe w q cb vw v e)
-
   pub deliver : (cb : Term) (r : Reply) (k : Term) → is_value (book user) cb ≡ true → is_value (book user) k ≡ true
       → Evaluates (book user) (execute (task (saved cb) (boxed r)) k) (app once cb (reply_term r))
   deliver cb r k v h = let bk = book user in
@@ -87,6 +73,51 @@ mod _ (user : Book) where
         (called bk "io.continue" _ refl (another once _ cb _ _ refl v (done _)
           (another once _ (boxed r) _ _ refl (rw (list_value user r.bytes) refl) (done _)
             (unused (ref "Unit") _ _ (another once _ (eta (eta k)) _ _ refl refl (done _) no_more)))) refl refl (done _)))
+
+  pub data Selected : Type 0 where
+    fresh : (w : Term) → is_value (book user) w ≡ true → Selected
+    deferred : (a : Alarm) (r : Reply) (cb : Term) → is_value (book user) cb ≡ true → Selected
+
+  abbrev pub selected : Selected → Task user
+  selected (fresh w v) = slot user (run w v)
+  selected (deferred a r cb v) = slot user (poll a (boxed r) (saved cb) (rw (list_value user r.bytes) refl) (rw (v) refl))
+
+  abbrev pub action : Selected → Term
+  action (fresh w _) = execute w (eta stop)
+  action (deferred _ r cb _) = app once cb (reply_term r)
+
+  abbrev pub active_task : Selected → Term
+  active_task s = BendMir.TimerScan.task user (selected s)
+
+  pub live : (s : Selected) → is_value (book user) (active_task s) ≡ true
+  live (fresh _ v) = rw (v) refl
+  live (deferred _ r _ v) = rw (list_value user r.bytes,v) refl
+
+  pub view : (s : Selected) → Evaluates (book user) (app once (ref "io.observe") (active_task s)) (app once (ref "io.action") (action s))
+  view (fresh w h) = let bk = book user in called bk "io.observe" _ refl
+      (another once _ (one "RunTask" w) _ _ refl (rw (h) refl) (done _) no_more) refl refl
+      (called bk "io.view" _ refl (another once _ (box w) _ _ refl refl (done _) no_more) refl refl
+        (argument bk once (ref "io.action") refl refl (unbox user w stop refl)))
+  view (deferred a r cb v) = let bk = book user in
+    called bk "io.observe" _ refl (another once _ (three "Polled" (time a) (boxed r) (saved cb)) _ _ refl (rw (list_value user r.bytes,v) refl) (done _) no_more) refl refl
+      (called bk "io.view" _ refl (another once _ (task (saved cb) (boxed r)) _ _ refl refl (done _) no_more) refl refl
+        (argument bk once (ref "io.action") refl refl (deliver cb r stop v refl)))
+
+  pub observed : (s : Selected) {x : Term} → Evaluates (book user) (action s) x → BendMir.DriverTurn.Observed user (active_task s) x
+  observed s e = and_then (book user) (view s) (argument (book user) once (ref "io.action") refl refl e)
+
+  pub observe : (s : Selected) (q : Request) (cb : Term) → is_value (book user) cb ≡ true → Evaluates (book user) (action s) (request_term q cb)
+      → Evaluates (book user) (app once (ref "io.observe") (active_task s)) (asking q (saved cb))
+  observe s q cb v e = let bk = book user in and_then bk (view s)
+    (called bk "io.action" _ refl (another once _ (request_term q cb) _ _ refl (rw (list_value user q.bytes,v) refl) e no_more) refl refl (done _))
+
+  pub launch : (n : ℕ) (w : Selected) (f b : List Term) (rows k : Term) (q : Request) (cb : Term)
+      → is_value (book user) cb ≡ true → All user f → All user b
+      → is_value (book user) rows ≡ true → is_value (book user) k ≡ true → Evaluates (book user) (action w) (request_term q cb)
+      → Evaluates (book user) (execute (app once (ref "io.drive") (active n (active_task w) (queue (items f) (items b)) rows)) k)
+          (execute (path f b n q (saved cb)) (eta (handler rows k)))
+  launch n w f b rows k q cb v vf vb vr vk e =
+    begin n (active_task w) f b rows k q (saved cb) (live w) (rw (v) refl) vf vb vr vk (observe w q cb v e)
 
 abbrev pub regular_job : List Term → List Term → Request → Type 0
 regular_job f b q = shared_queue f b ≡ true → (eqb (number_of q.job) 11 ≡ false) × (eqb (number_of q.job) 23 ≡ false)
@@ -159,13 +190,13 @@ mod _ (user : Book) where
         (and_then bk e (request n a z q cb rows k vf vb v standard)) no_more) refl refl (done _))
         (λ r events p. let g = after m cb (cont a z rows k) r h (λ s. restore (shared_queue a z) s rows k) in prepend input bk g.1 (cont0 r events p g.0))
 
-    pub turn : (input : Inputs) (n : ℕ) (w : Term) (q : Request) (cb : Term) (model : Reply → Trace)
-        → Valid user xs f b → is_value (book user) k ≡ true → is_value (book user) w ≡ true → is_value (book user) cb ≡ true
-        → Evaluates (book user) (execute w (eta stop)) (request_term q cb) → (are_words q && is_supported q.job q) ≡ true → regular_job (list user f) (list user b) q
+    pub turn : (input : Inputs) (n : ℕ) (w : Selected user) (q : Request) (cb : Term) (model : Reply → Trace)
+        → Valid user xs f b → is_value (book user) k ≡ true → is_value (book user) cb ≡ true
+        → Evaluates (book user) (action user w) (request_term q cb) → (are_words q && is_supported q.job q) ≡ true → regular_job (list user f) (list user b) q
         → ((r : Reply) (events : List Event) → Replies input q r events → let m = remaining (list user f) (list user b) n q in let t = task (saved cb) (boxed r) in
             Valid user xs (front user m f t) (back user m b t) → Implements input (book user) (next xs (quantum m) (front user m f t) (back user m b t) k) (model r))
-        → Implements input (book user) (finish (execute (app once (ref "io.drive") (active n (one "RunTask" w)
+        → Implements input (book user) (finish (execute (app once (ref "io.drive") (active n (active_task user w)
             (queue (items (list user f)) (items (list user b))) (table user xs))) k)) (perform input q model)
-    turn input n w q cb model h vk vw v e ok standard cont0 =
-      route_turn input n (one "RunTask" w) q cb model h v (launch user n w (list user f) (list user b) (table user xs) k q cb vw v
+    turn input n w q cb model h vk v e ok standard cont0 =
+      route_turn input n (active_task user w) q cb model h v (launch user n w (list user f) (list user b) (table user xs) k q cb v
         (valid_list user f) (valid_list user b) (cells user xs) vk e) ok standard cont0

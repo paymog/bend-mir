@@ -6,7 +6,6 @@ from BendMir.Bend use Book, Term, Evaluates, done, is_value
 from BendMir.Close use list
 from BendMir.Dispatch use shared_queue
 from BendMir.Drain use Emit, extend
-from BendMir.DriverTurn use stop
 from BendMir.IdleScan use Slot, first, park, poll as polling
 from BendMir.IdleTurn use back, choose, delay, queue_of, scanned, slot, wait_for
 from BendMir.Mailboxes use Cell
@@ -14,12 +13,10 @@ from BendMir.Monotonic use read
 from BendMir.Ownership use front, back as later
 from BendMir.Parking use sleep
 from BendMir.Prefix use At, resume
-from BendMir.Print use eta, execute
-from BendMir.Reachable use Reach, invariant, pop, push, run, scan, scan_front
+from BendMir.Reachable use Reach, ordinary, invariant, pop, push, run, scan, scan_front
 from BendMir.Registers use modulus
-from BendMir.RequestTurn use next, saved
+from BendMir.RequestTurn use next, saved, Selected, selected, action
 from BendMir.RunCall use task
-from BendMir.Schedule use current
 from BendMir.Semantics use Trace, Implements, perform, prepend
 from BendMir.SharedPoll use poll, waiting
 from BendMir.TimerScan use Alarm, Task
@@ -86,10 +83,10 @@ mod _ (user : Book) (input : Inputs) (xs : List (Cell user)) (k : Term) (cb : Te
       defer g e rest = proceed 63 (scanned user f) (pause a ∷ pending a) early
         (push xs (scanned user f) (pending a) (park a (saved cb) (rw (v) refl)) tt (scanned_queue (first user f a) g)) e rest
 
-      pub start : (source : Term) (n : ℕ) (w : Term) (vw : is_value (book user) w ≡ true) → At user source xs (current user w vw ∷ u) z n k
-          → Evaluates (book user) (execute w (eta stop)) (request_term (sleep a) cb) → busy → Late → Early → Implements input (book user) source sleeping
-      start source n w vw h e shared l p = let g = pop xs u z (current user w vw) tt h.0 in
-        prepend input (book user) h.3 (BendMir.SleepTurn.turn user input xs f b k a cb v n w late early (invariant user g) h.1 vw e shared
+      pub start : (source : Term) (n : ℕ) (w : Selected user) → At user source xs (selected user w ∷ u) z n k
+          → Evaluates (book user) (action user w) (request_term (sleep a) cb) → busy → Late → Early → Implements input (book user) source sleeping
+      start source n w h e shared l p = let g = pop xs u z (selected user w) (ordinary user w) h.0 in
+        prepend input (book user) h.3 (BendMir.SleepTurn.turn user input xs f b k a cb v n w late early (invariant user g) h.1 e shared
           (λ r events ok _. wake g h.2 l r events ok) (λ _. defer g h.2 p))
 
       pub retry : (source : Term) (n : ℕ) → At user source xs (pause a ∷ u) z n k → busy → Late → Early → Implements input (book user) source sleeping
@@ -100,16 +97,16 @@ mod _ (user : Book) (input : Inputs) (xs : List (Cell user)) (k : Term) (cb : Te
     abbrev held : Alarm → Reply → Task user
     held a r = slot user (polling a (boxed r) (saved cb) (rw (list_value user r.bytes) refl) (rw (v) refl))
 
-    pub check : (source : Term) (n : ℕ) (w : Term) (vw : is_value (book user) w ≡ true) (q : Request) (success : Reply → Trace) (retrying : Reply → Reply → Trace)
-        (h : At user source xs (current user w vw ∷ u) z n k) → Evaluates (book user) (execute w (eta stop)) (request_term q cb)
+    pub check : (source : Term) (n : ℕ) (w : Selected user) (q : Request) (success : Reply → Trace) (retrying : Reply → Reply → Trace)
+        (h : At user source xs (selected user w ∷ u) z n k) → Evaluates (book user) (action user w) (request_term q cb)
         → busy → q.job ≡ poll_one → q.b < modulus → q.c < modulus
         → ((r : Reply) (events : List Event) → Replies input (poll q.b q.c) r events → waiting r ≡ false → Answer n u z r (success r))
         → ((r : Reply) (events : List Event) → Replies input (poll q.b q.c) r events → waiting r ≡ true → (now : Reply) (ev : List Event) → Replies input read now ev →
             let a = BendMir.Timed.due 0 1 now.bytes in Continue 63 (scanned user f) (held a r ∷ pending a) (retrying r now))
         → Implements input (book user) source (perform input (poll q.b q.c) (λ r. choose (waiting r)
             (perform input read (λ now. let a = BendMir.Timed.due 0 1 now.bytes in delay input (wait_for user (first user f a) b) (retrying r now))) (success r)))
-    check source n w vw q success retrying h e shared job fd flags yes0 no0 = let g = pop xs u z (current user w vw) tt h.0 in
-      prepend input (book user) h.3 (BendMir.PollTurn.turn user input xs f b k cb v n q (invariant user g) success retrying w h.1 vw e shared job fd flags
+    check source n w q success retrying h e shared job fd flags yes0 no0 = let g = pop xs u z (selected user w) (ordinary user w) h.0 in
+      prepend input (book user) h.3 (BendMir.PollTurn.turn user input xs f b k cb v n q (invariant user g) success retrying w h.1 e shared job fd flags
         (λ r events p ready _. let t = task (saved cb) (boxed r) in proceed (quantum n) (front user n u t) (later user n z t) (success r)
           (run xs u z n t g) h.2 (yes0 r events p ready))
         (λ r events p wait now ev ok _. let a = BendMir.Timed.due 0 1 now.bytes in
