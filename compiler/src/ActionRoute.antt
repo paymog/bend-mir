@@ -45,7 +45,7 @@ mod _ (user : Book) (rt : Runtime (book user)) (input : Inputs) (source : Term) 
         Evaluates (book user) source (request_term BendMir.Monotonic.read next) → Sleep q cb
 
   pub data Disposition (q : Request) (cb : Term) : Type 1 where
-    run : is_supported q.job q ≡ true → Delivery user input source f b n w k xs q cb → Disposition q cb
+    run : is_supported q.job q ≡ true → Delivery user input source f b n k xs q cb → Disposition q cb
     defer : shared_queue (list user f) (list user b) ≡ true → q.job ≡ Job.sleeps → Sleep q cb → Disposition q cb
     check : shared_queue (list user f) (list user b) ≡ true → q.job ≡ Job.poll_one → Poll q cb → Disposition q cb
 
@@ -65,7 +65,8 @@ mod _ (user : Book) (rt : Runtime (book user)) (input : Inputs) (source : Term) 
       Evaluates (book user) (action user w) (request_term q cb) → Route (list user f) (list user b) q → Disposition q cb
     choose q cb ok v e (regular g) = let sent = submitted (fields q) cb v.0 e g in
       let allowed = BendMir.Replay.permitted user input q (callback user f b n k xs (fields q) cb) hist run0 ok refl sent in
-      run allowed (BendMir.Events.request user input source f b n w k xs h q cb (rw (ok,allowed) refl) sent)
+      run allowed (BendMir.Events.request user input source f b n k xs
+        (BendMir.Reachable.pop xs f b (selected user w) (BendMir.Reachable.ordinary user w) h.0) h.2 q cb (rw (ok,allowed) refl) sent)
     choose q cb _ v e (sleep g id) = defer g id (by_stamp (BendMir.Stamp.classify q.bytes))
       where
         by_stamp : BendMir.Stamp.Form q.bytes → Sleep q cb

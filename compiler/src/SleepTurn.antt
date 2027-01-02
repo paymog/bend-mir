@@ -30,7 +30,7 @@ from BendMir.WriteReply use finish, boxed
 from RattleLinuxInputs.Inputs use Inputs
 from RattleDenotation.Platform use Event
 from std.Bool use true, false, Bool
-from std.List use List, [], ◌∷◌
+from std.List use List, ◌∷◌
 from std.Option use Option, none, some
 from std.Path use refl, ◌≡◌
 
@@ -117,14 +117,3 @@ mod _ (user : Book) where
       retry n late early h vk busy on_late on_early =
         shared_turn n (two "Parked" (time a) (saved cb)) (sleep a) refl refl late early h (again user a n (list user front) (list user tail) rows cb k
           (valid_list user front) (valid_list user tail) (cells user xs) v vk) busy on_late on_early
-
-  pub alone : (input : Inputs) (xs : List (Cell user)) (k : Term) (a : Alarm) (n : ℕ) (cb : Term) (model : Reply → Trace)
-      → Valid user xs [] [] → is_value (book user) k ≡ true → is_value (book user) cb ≡ true
-      → ((r : Reply) (events : List Event) → Replies input (sleep a) r events → let t = task (saved cb) (boxed r) in
-          let u = BendMir.Ownership.front user n [] t in let z = BendMir.Ownership.back user n [] t in
-          Valid user xs u z → Tracked user input (next user xs (BendMir.Allocation.quantum n) u z k) (model r))
-      → Tracked user input (finish (execute (app once (ref "io.drive") (active n (two "Parked" (time a) (saved cb))
-          (queue (items []) (items [])) (table user xs))) k)) (perform input (sleep a) model)
-  alone input xs k a n cb model h vk v cont hist = BendMir.RequestTurn.route_turn user xs [] [] k input n (two "Parked" (time a) (saved cb))
-    (sleep a) cb model h v (again user a n [] [] (table user xs) cb k refl refl (cells user xs) v vk)
-    (rw (bounded (sleep a).bytes (valid a.hi a.lo a.ns)) refl) (λ bad. absurd (std.Bool.false≢true bad)) (λ r events ok valid lift. cont r events ok valid (lift hist))

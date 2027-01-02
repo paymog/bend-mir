@@ -8,9 +8,7 @@ from BendMir.Numbers use u32_term
 from BendMir.Reachable use change, pop, ordinary
 from BendMir.Registers use modulus
 from BendMir.RequestTurn use active_task, live, Selected, selected, action
-from BendMir.Schedule use state
-from BendMir.Semantics use Trace, perform
-from BendMir.ProcessHistory use Tracked
+from BendMir.ProcessHistory use History
 from BendMir.Tags use pack
 from BendMir.TimedAdapter use name, immediate
 from RattleDenotation.Platform use Event
@@ -54,23 +52,23 @@ mod _ (user full : Book) (ctx : List Term) (s : ℕ → Term) (start : Term) (ce
   now put item cb (cap,tag,x,p,(xs,ys,row,e,size,accept,req)) = advance cap tag x p
     (xs,ys,row,e,size,accept,immediate user xs row w ys f b n k h.1 put item cb req)
 
-  pub timed : (put : Bool) (item cb : Term) (ms : ℕ) (a : Answer put item cb ms) (input : Inputs) (model : Reply → Trace) → 0 < ms → (small : ms < modulus)
-      → ((r : Reply) (events : List Event) (ok : Replies input read r events) →
-          let xs = a.4.0 in let ys = a.4.1 in let row = a.4.2 in let req = a.4.6 in
-          let before : At user start (xs ++ (row ∷ ys)) (selected user w ∷ f) b n k = (rw (← a.4.3) h.0,h.1,h.2,rw (← a.4.3) h.3) in
-          let p = BendMir.Mailboxes.resume user xs ys row f b n (active_task user w) k (live user w) h.1 put item cb ms input r events small req.0 req.2 ok in
-          let g = change user xs ys row f b p.0 p.8 refl (p.4,p.5) (pop (xs ++ (row ∷ ys)) f b (selected user w) (ordinary user w) before.0) in
-          let rows = xs ++ (p.0 ∷ ys) in let target = state user rows g.0 g.1 p.3 (resume k) in
-          (next : At user target rows g.0 g.1 p.3 (resume k)) → allocations user h.0 ≡ allocations user next.0 →
-          World full ctx (allocations user next.0) s → Tracked user input target (model r))
-      → Tracked user input start (perform input read model)
-  timed put item cb ms (cap,tag,x,handle,(xs,ys,row,e,_,_,req)) input model pos small rest =
+  pub timed : (put : Bool) (item cb : Term) (ms : ℕ) (a : Answer put item cb ms) (input : Inputs) → 0 < ms → (small : ms < modulus) →
+      let xs = a.4.0 in let ys = a.4.1 in let row = a.4.2 in let req = a.4.6 in
+      let c = BendMir.Mailboxes.handler user xs ys row f b n (active_task user w) k (live user w) h.1 put item cb ms in
+      Evaluates (book user) start (BendMir.Behaves.request_term read c) ×
+      ((hist : History user input start) (r : Reply) (es : List Event) (ok : Replies input read r es) →
+        let before : At user start (xs ++ (row ∷ ys)) (selected user w ∷ f) b n k = (rw (← a.4.3) h.0,h.1,h.2,rw (← a.4.3) h.3) in
+        let p = BendMir.Mailboxes.resume user xs ys row f b n (active_task user w) k (live user w) h.1 put item cb ms input r es small req.0 req.2 ok in
+        let g = change user xs ys row f b p.0 p.8 refl (p.4,p.5) (pop (xs ++ (row ∷ ys)) f b (selected user w) (ordinary user w) before.0) in
+        (result : BendMir.Events.Returned user input start k hist c r es (xs ++ (p.0 ∷ ys)) g.0 g.1 p.3) ×
+          (allocations user h.0 ≡ allocations user result.3.0) × World full ctx (allocations user result.3.0) s)
+  timed put item cb ms (cap,tag,x,handle,(xs,ys,row,e,_,_,req)) input pos small =
     let before : At user start (xs ++ (row ∷ ys)) (selected user w ∷ f) b n k = (rw (← e) h.0,h.1,h.2,rw (← e) h.3) in
-    BendMir.Events.timed user input start f b n w k xs ys row before put item cb ms model pos small req
-      (λ r events ok next.
-        let p = BendMir.Mailboxes.resume user xs ys row f b n (active_task user w) k (live user w) h.1 put item cb ms input r events small req.0 req.2 ok in
-        let same = stable user h.0 ∙ ap (layout user) e ∙ replace user xs ys row p.0 (p.4,p.5) ∙ sym (stable user next.0) in
-        rest r events ok next same (rw (← same) world))
+    let z = BendMir.Events.sample user input start f b n w k xs ys row before put item cb ms pos small req in
+    (z.0,λ hist r es ok. let result = z.1 hist r es ok in
+      let p = BendMir.Mailboxes.resume user xs ys row f b n (active_task user w) k (live user w) h.1 put item cb ms input r es small req.0 req.2 ok in
+      let same = stable user h.0 ∙ ap (layout user) e ∙ replace user xs ys row p.0 (p.4,p.5) ∙ sym (stable user result.3.0) in
+      (result,same,rw (← same) world))
 
   mod _ (source types : Book) (t a x arms : Term) (m : Match full a arms)
       (p : Checked source types user ctx (allocations user h.0) s t a x m.0) (cb : Term) (v : is_value (book user) cb ≡ true) where

@@ -212,17 +212,3 @@ mod _ (user : Book) where
     after n cb c r h strip = let g = scheduled n cb c r h strip in let bk = book user in
       (g.0,and_then bk (BendMir.RunCall.after user n (list user f) (list user b) (saved cb) c r (valid_list user f) (valid_list user b))
         (argument bk once (ref "io.finish") refl refl g.1))
-
-    pub route_turn : (input : Inputs) (n : ℕ) (w : Term) (q : Request) (cb : Term) (model : Reply → Trace)
-        → Valid user xs f b → is_value (book user) cb ≡ true
-        → Evaluates (book user) (execute (app once (ref "io.drive") (active n w (queue (items (list user f)) (items (list user b))) (table user xs))) k)
-            (execute (path (list user f) (list user b) n (fields q) (saved cb)) (eta (handler (table user xs) k))) → (are_words q && is_supported q.job q) ≡ true → regular_job (list user f) (list user b) (fields q)
-        → ((r : Reply) (events : List Event) → Replies input q r events → let m = remaining (list user f) (list user b) n (fields q) in let t = task (saved cb) (boxed r) in
-            Valid user xs (front user m f t) (back user m b t) →
-            (History user input (finish (execute (app once (ref "io.drive") (active n w (queue (items (list user f)) (items (list user b))) (table user xs))) k)) → History user input (next xs (quantum m) (front user m f t) (back user m b t) k)) → Implements input (book user) (next xs (quantum m) (front user m f t) (back user m b t) k) (model r))
-        → Implements input (book user) (finish (execute (app once (ref "io.drive") (active n w
-            (queue (items (list user f)) (items (list user b))) (table user xs))) k)) (perform input q model)
-    route_turn input n w q cb model h v e ok standard cont0 = let a = list user f in let z = list user b in
-      regular_turn input n w a z (table user xs) k q cb model (valid_list user f) (valid_list user b) (cells user xs) v e ok standard
-        (λ r events p lift. let m = remaining a z n (fields q) in let g = resume user xs f b m (task (saved cb) (boxed r)) h in
-          rw (← g.1,← g.2) (cont0 r events p g.0 (rw (g.1,g.2) lift)))

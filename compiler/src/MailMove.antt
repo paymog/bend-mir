@@ -90,7 +90,8 @@ mod _ (user : Book) where
       apply p = let g = mail user source xs ys row f b n w k h p in (p,g.0,g.1,g.2,replace user xs ys row p.0 (p.4,p.5))
 
       abbrev pub Effect : Command → Type 0
-      Effect (wait put x cb (suc ms) _ _ _) = BendMir.TimedAdapter.Checked user xs row w put x cb (suc ms)
+      Effect (wait put x cb (suc ms) small _ _) = (req : BendMir.TimedAdapter.Checked user xs row w put x cb (suc ms)) ×
+        ((input : Inputs) → BendMir.Events.Sample user input source f b n w k xs ys row h put x cb (suc ms) small req)
       Effect _ = Updated
 
       apply_command : (c : Command) → allowed row.accept c ≡ true → Runs (encode c id) → Effect c
@@ -98,14 +99,9 @@ mod _ (user : Book) where
       apply_command (take cb v) _ e = apply (BendMir.Mailboxes.get user xs ys row f b n (active_task user w) k (live user w) h.1 cb v (observed user w e))
       apply_command (close cb v) _ e = apply (BendMir.Mailboxes.shut user xs ys row f b n (active_task user w) k (live user w) h.1 cb v (observed user w e))
       apply_command (wait put x cb zero small v u) ok e = apply (BendMir.TimedAdapter.immediate user xs row w ys f b n k h.1 put x cb (v,u,accepts row put x cb 0 small v u ok,e))
-      apply_command (wait put x cb (suc ms) small v u) ok e = (v,u,accepts row put x cb (suc ms) small v u ok,e)
-
-      pub clock : (input : RattleLinuxInputs.Inputs.Inputs) (put : Bool) (x cb : Term) (ms : ℕ) (small : suc ms < modulus)
-          (v : is_value (book user) x ≡ true) (u : is_value (book user) cb ≡ true)
-          (effect : Effect (wait put x cb (suc ms) small v u)) (model : BendMir.Behaves.Reply → BendMir.Semantics.Trace) →
-          BendMir.Events.Wait user input source f b n w k xs ys row h put x cb (suc ms) model small effect →
-          BendMir.ProcessHistory.Tracked user input source (BendMir.Semantics.perform input BendMir.Monotonic.read model)
-      clock input put x cb ms small v u effect model = BendMir.Events.timed user input source f b n w k xs ys row h put x cb (suc ms) model omega small effect
+      apply_command (wait put x cb (suc ms) small v u) ok e =
+        let req : BendMir.TimedAdapter.Checked user xs row w put x cb (suc ms) = (v,u,accepts row put x cb (suc ms) small v u ok,e) in
+        (req,λ input. BendMir.Events.sample user input source f b n w k xs ys row h put x cb (suc ms) omega small req)
 
       pub data Status (c : Command) : Type 0 where
         wrong : allowed row.accept c ≡ false → Status c

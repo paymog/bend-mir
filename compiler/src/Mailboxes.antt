@@ -196,6 +196,17 @@ mod _ (user : Book) where
                 (BendMir.Monotonic.octets input permitted refl) small (good xs) (good ys) (valid user x.accept x.ok) vq p.4)
               (and_then bk (BendMir.Timed.unwrap user (eta (callback k)) s vs) (BendMir.DriverTurn.resume user k s vs)))))))
 
+    abbrev pub handler : std.Bool.Bool → Term → Term → ℕ → Term
+    handler put item cb ms = BendMir.Monotonic.reply (paused (std.Bool.cond put (one "Some" item) nothing) cb ms)
+
+    pub sample : (put : std.Bool.Bool) (item cb : Term) (ms : ℕ) → 0 < ms → ms < modulus → is_value (book user) item ≡ true →
+        is_value (book user) cb ≡ true → Runs (BendMir.Select.message id (std.Bool.cond put (one "Some" item) nothing) ms cb) →
+        Evaluates (book user) (finish (execute (app once (ref "io.drive") (active n w q (table (xs ++ (x ∷ ys))))) k))
+          (BendMir.Behaves.request_term BendMir.Monotonic.read (handler put item cb ms))
+    sample put item cb ms pos small vi h p = let t = std.Bool.cond put (one "Some" item) nothing in
+      called (book user) "io.finish" _ refl (another once _ (BendMir.Behaves.request_term BendMir.Monotonic.read (handler put item cb ms)) _ _ refl refl
+        (suspend t cb ms pos small (option put item vi) h p) no_more) refl refl (BendMir.Bend.done _)
+
     pub timed : (put : std.Bool.Bool) (item cb : Term) (ms : ℕ) (input : Inputs) (next_trace : Reply → Trace)
         → 0 < ms → (small : ms < modulus) → (vi : is_value (book user) item ≡ true) → is_value (book user) cb ≡ true
         → (tag : put ≡ true → x.accept item ≡ true) → Runs (BendMir.Select.message id (std.Bool.cond put (one "Some" item) nothing) ms cb)
@@ -206,11 +217,7 @@ mod _ (user : Book) where
         → Tracked user input (finish (execute (app once (ref "io.drive") (active n w q (table (xs ++ (x ∷ ys))))) k))
             (perform input BendMir.Monotonic.read next_trace)
     timed put item cb ms input next_trace pos small vi h tag p rest =
-      let t = std.Bool.cond put (one "Some" item) nothing in let vt = option put item vi in
-      let reply = BendMir.Monotonic.reply (paused t cb ms) in
-      issue user input _ BendMir.Monotonic.read reply refl refl
-        (called (book user) "io.finish" _ refl (another once _ (BendMir.Behaves.request_term BendMir.Monotonic.read reply) _ _ refl refl
-          (suspend t cb ms pos small vt h p) no_more) refl refl (BendMir.Bend.done _))
+      issue user input _ BendMir.Monotonic.read (handler put item cb ms) refl refl (sample put item cb ms pos small vi h p)
         (λ r events ok. prefix user input (resume put item cb ms input r events small vi tag ok).9 (rest r events ok))
 
   abbrev pub empty : Term
