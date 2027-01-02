@@ -6,7 +6,7 @@ from BendMir.ClockWord use inside
 from BendMir.Diagnostic use die, read, halt, complete, report
 from BendMir.Semantics use Implements
 from RattleLinuxInputs.Inputs use Inputs
-from BendMir.ExpireRow use changed, queue, expire
+from BendMir.ExpireRow use scheduled, queue, expire
 from BendMir.Print use eta, execute
 from BendMir.QueueOrder use All, cons, head, tail, dequeue, go, items, next, next_value, reverse, reversed
 from BendMir.TimerScan use Alarm, time, two, cancel
@@ -99,6 +99,7 @@ mod _ (user : Book) where
   pub record Change : Type 0 where
     pub row : Term
     pub waits : ℕ
+    pub remaining : ℕ
     pub f : List Term
     pub b : List Term
     pub vr : is_value (book user) row ≡ true
@@ -107,13 +108,13 @@ mod _ (user : Book) where
 
   mod _ (r : Change) where
     abbrev pub update : Term
-    update = changed r.row (width r.waits) (queue (items r.f) (items r.b))
+    update = scheduled r.remaining r.row (width r.waits) (queue (items r.f) (items r.b))
 
     pub value : is_value (book user) update ≡ true
-    value = rw (r.vr, value_width (book user) (core user) r.waits, r.vf, r.vb) refl
+    value = rw (r.vr, value_width (book user) (core user) r.remaining, value_width (book user) (core user) r.waits, r.vf, r.vb) refl
 
     abbrev pub state : List Term → List Term → ℕ → Term
-    state left right count = slice r.f r.b (boxes count (reverse left (r.row ∷ right)) r.waits)
+    state left right count = running r.remaining r.f r.b (boxes count (reverse left (r.row ∷ right)) r.waits)
 
     pub changed_row : (left right : List Term) (count : ℕ) (k : Term) {x : Term}
         → All user left → All user right → is_value (book user) k ≡ true → Evaluates (book user) x update
@@ -131,11 +132,11 @@ mod _ (user : Book) where
         (and_then bk (function bk once (eta k) (function bk erased (ref "Unit")
           (step _ _ _ (unannotate _ _) (and_then bk (inside user once _ (go user "DriverRow" left (r.row ∷ right) l ok) refl)
             (step _ _ _ (lets once (items rows) _ good refl) (done _))))))
-          (rw (cancel user (items rows) (items r.f), cancel user (items rows) (items r.b), cancel user (items rows) (width count), cancel user (items rows) (width r.waits))
+          (rw (cancel user (items rows) (items r.f), cancel user (items rows) (items r.b), cancel user (items rows) (width count), cancel user (items rows) (width r.waits), cancel user (items rows) (width r.remaining))
           (called bk "IO.pure" _ refl (unused (ref "DriverSlice") _ _
-            (another once _ (state left right count) _ _ refl (rw (next_value user r.f r.b r.vf r.vb,valid) refl)
-              (prepare 63 r.f r.b r.vf r.vb (boxes count rows r.waits) valid (done _)) (unused (ref "Unit") _ _ (another once _ (eta k) _ _ refl refl (done _) no_more)))) refl refl
-            (step _ _ _ (applies once once _ _ (rw (next_value user r.f r.b r.vf r.vb,valid) refl) refl)
+            (another once _ (state left right count) _ _ refl (rw (value_width bk (core user) r.remaining, next_value user r.f r.b r.vf r.vb,valid) refl)
+              (prepare r.remaining r.f r.b r.vf r.vb (boxes count rows r.waits) valid (done _)) (unused (ref "Unit") _ _ (another once _ (eta k) _ _ refl refl (done _) no_more)))) refl refl
+            (step _ _ _ (applies once once _ _ (rw (value_width bk (core user) r.remaining, next_value user r.f r.b r.vf r.vb,valid) refl) refl)
               (rw (BendMir.TimerScan.cancel user (state left right count) k) (done _))))))
 
     locate : (xs prev : List Term) (old : Term) (ys : List Term) (count : ℕ) (f k : Term)
@@ -152,7 +153,7 @@ mod _ (user : Book) where
               (another once _ (width count) _ _ refl (value_width bk (core user) count) (done _)
                 (another once _ f _ _ refl vf (done _) (unused (ref "Unit") _ _ (another once _ k _ _ refl vk (done _) no_more))))))) refl refl
         (and_then bk (changed_row prev ys count (eta k) l (tail user old ys full) refl p)
-          (step _ _ _ (applies once once _ _ (rw (next_value user r.f r.b r.vf r.vb,
+          (step _ _ _ (applies once once _ _ (rw (value_width bk (core user) r.remaining, next_value user r.f r.b r.vf r.vb,
             boxes_value count (reverse prev (r.row ∷ ys)) r.waits (reversed user prev (r.row ∷ ys) l (cons user r.row ys r.vr (tail user old ys full)))) refl) refl)
             (rw (cancel user (state prev ys count) k) (done _))))
     locate (x ∷ xs) prev old ys count f k full l vf vk p =
@@ -164,9 +165,9 @@ mod _ (user : Book) where
         → All user (xs ++ (old ∷ ys)) → is_value (book user) f ≡ true → is_value (book user) k ≡ true
         → Evaluates (book user) (app once f old) update
         → Evaluates (book user) (execute (at_row (xs ++ (old ∷ ys)) (length xs) [] count f) k)
-            (app once k (slice r.f r.b (boxes count (xs ++ (r.row ∷ ys)) r.waits)))
+            (app once k (running r.remaining r.f r.b (boxes count (xs ++ (r.row ∷ ys)) r.waits)))
     replace xs old ys count f k h vf vk p = std.Path.subst (λ rows. Evaluates (book user)
-        (execute (at_row (xs ++ (old ∷ ys)) (length xs) [] count f) k) (app once k (slice r.f r.b (boxes count rows r.waits))))
+        (execute (at_row (xs ++ (old ∷ ys)) (length xs) [] count f) k) (app once k (running r.remaining r.f r.b (boxes count rows r.waits))))
         (reverse_twice xs [] (r.row ∷ ys)) (locate xs [] old ys count f k h refl vf vk p)
 
     pub alarm : (xs : List Term) (old : Term) (ys : List Term) (count n : ℕ) (a : Alarm) (f b k : Term)
@@ -175,7 +176,7 @@ mod _ (user : Book) where
         → Evaluates (book user) (expire user f b vf vb old a n) update
         → Evaluates (book user) (execute (app once (app many (app once (app once (app once (ref "io.check__alarm") (bit true))
             (boxes count (xs ++ (old ∷ ys)) n)) (width (length xs))) (time a)) (queue f b)) k)
-          (app once k (slice r.f r.b (boxes count (xs ++ (r.row ∷ ys)) r.waits)))
+          (app once k (running r.remaining r.f r.b (boxes count (xs ++ (r.row ∷ ys)) r.waits)))
     alarm xs old ys count n a f b k vf vb l vo g vk e =
       let rows = xs ++ (old ∷ ys) in
       let full = both xs (old ∷ ys) l (cons user old ys vo g) in
@@ -190,5 +191,5 @@ mod _ (user : Book) where
               (unused (ref "Unit") _ _ (another once _ k _ _ refl vk (done _) no_more))))))) refl refl
         (and_then bk (replace xs old ys count body (eta k) full refl refl
           (step _ _ _ (applies once once _ old vo refl) (rw (cancel user old (width n), cancel user old f, cancel user old b) e)))
-          (step _ _ _ (applies once once _ _ (rw (next_value user r.f r.b r.vf r.vb, boxes_value count fresh r.waits ready) refl) refl)
-            (rw (cancel user (slice r.f r.b (boxes count fresh r.waits)) k) (done _))))
+          (step _ _ _ (applies once once _ _ (rw (value_width bk (core user) r.remaining, next_value user r.f r.b r.vf r.vb, boxes_value count fresh r.waits ready) refl) refl)
+            (rw (cancel user (running r.remaining r.f r.b (boxes count fresh r.waits)) k) (done _))))

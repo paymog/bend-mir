@@ -1,4 +1,4 @@
-from Prim.Native.Nat use suc
+from Prim.Native.Nat use ℕ, zero, suc
 from BendMir.Behaves use Reply, reply_term, Request, request_term, sleeps
 from BendMir.Bend use bound, substitute, under, Book, Evaluates, Term, app, applies, done, erased, in_function, is_value, lam, once, ref, rename, step, var
 from BendMir.Calls use and_then, argument, another, called, no_more, unused
@@ -16,7 +16,15 @@ from std.Bool use true
 from std.List use List, [], ◌∷◌
 from std.Option use Option, some, none
 from BendMir.Substitution use substitute_renamed, rename_substituted
-from std.Path use sym, ◌∙◌, refl, ◌≡◌
+from std.Path use ap, sym, ◌∙◌, refl, ◌≡◌
+
+abbrev pub raise : ℕ → Term → Term
+raise zero t = t
+raise (suc n) t = rename suc (raise n t)
+
+abbrev pub env : ℕ → Term → ℕ → Term
+env zero v = bound [ v ]
+env (suc n) v = under (env n v)
 
 abbrev pub pair : Term
 pair = app erased (app erased (ref "Pair") (ref "Nat")) (ref "DriverQueue")
@@ -108,8 +116,13 @@ mod _ (user : Book) where
 
   pub lift : (env : Prim.Native.Nat.ℕ → Term) (t : Term) → substitute (under env) (rename suc t) ≡ rename suc (substitute env t)
   lift env t = substitute_renamed (under env) suc t ∙ sym (rename_substituted suc env t)
+
+  pub drop : (n : ℕ) (v t : Term) → substitute (env n v) (raise (suc n) t) ≡ raise n t
+  drop zero v t = cancel user v t
+  drop (suc n) v t = lift (env n v) (raise (suc n) t) ∙ ap (rename suc) (drop n v t)
+
   pub twice : (v t : Term) → substitute (under (under (bound [ v ]))) (rename suc (rename suc (rename suc t))) ≡ rename suc (rename suc t)
-  twice v t = rw (lift (under (bound [ v ])) (rename suc (rename suc t)), lift (bound [ v ]) (rename suc t), cancel user v t) refl
+  twice = drop 2
 
   pub wake : (s k : Term) (r : Reply) → is_value (book user) s ≡ true
       → Evaluates (book user) (app once (resume s k) (reply_term r)) (finalize (app once k s))

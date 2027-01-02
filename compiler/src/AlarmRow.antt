@@ -5,7 +5,7 @@ from BendMir.ExpireRow use after, box, buffered, listening, listen, live, receiv
 from BendMir.Print use execute
 from BendMir.QueueOrder use All, cons, items
 from BendMir.TimerScan use Alarm, time
-from BendMir.UpdateRow use Change, alarm, boxes, slice, update
+from BendMir.UpdateRow use Change, alarm, boxes, running, update
 from BendMir.Utf8 use book
 from BendMir.Words use bit, width
 from native.List use length
@@ -16,10 +16,10 @@ from std.Path use refl, ◌≡◌
 
 mod _ (user : Book) (f b : List Term) (vf : All user f) (vb : All user b) where
   abbrev pub outcome : Bool → Option (Waiter user) → (row : Term) → is_value (book user) row ≡ true → ℕ → Change user
-  outcome _ none row h n = record { row = row; waits = n; f = f; b = b; vr = h; vf = vf; vb = vb; }
+  outcome _ none row h n = record { row = row; remaining = 63; waits = n; f = f; b = b; vr = h; vf = vf; vb = vb; }
   outcome send (some w) row h n =
       let task = one "RunTask" (box (box (wake w.k (returned user send w)))) in
-      record { row = row; waits = n - 1; f = f; b = task ∷ b; vr = h; vf = vf; vb = cons user task b refl vb; }
+      record { row = row; remaining = 63; waits = n - 1; f = f; b = task ∷ b; vr = h; vf = vf; vb = cons user task b refl vb; }
 
   linked : (send : Bool) (r : Option (Waiter user)) (row : Term) (h : is_value (book user) row ≡ true) (n : ℕ)
       → after user send r row n (items f) (items b) ≡ update user (outcome send r row h n)
@@ -30,7 +30,7 @@ mod _ (user : Book) (f b : List Term) (vf : All user f) (vb : All user b) where
     abbrev pub Runs : Term → Change user → Type 0
     Runs old r = Evaluates (book user) (execute (app once (app many (app once (app once (app once (ref "io.check__alarm") (bit true))
         (boxes count (xs ++ (old ∷ ys)) n)) (width (length xs))) (time a)) (queue (items f) (items b))) k)
-          (app once k (slice r.f r.b (boxes count (xs ++ (r.row ∷ ys)) r.waits)))
+          (app once k (running r.remaining r.f r.b (boxes count (xs ++ (r.row ∷ ys)) r.waits)))
 
     pub send : (room : ℕ) (data0 : Term) (ws : List (Waiter user)) (v : is_value (book user) data0 ≡ true)
         → Runs (buffered user room data0 ws) (outcome true (first user a ws).1 (buffered user room data0 (first user a ws).0)

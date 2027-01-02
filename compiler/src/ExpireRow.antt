@@ -21,8 +21,11 @@ box f = lam erased (lam once (app once (app erased (rename suc (rename suc f)) (
 abbrev pub queue : Term → Term → Term
 queue = two "DriverQueue"
 
+abbrev pub scheduled : ℕ → Term → Term → Term → Term
+scheduled n row waits q = tup once (lab "Changed") (tup once row (tup once waits (tup once (width n) (tup once q unit))))
+
 abbrev pub changed : Term → Term → Term → Term
-changed row n q = tup once (lab "Changed") (tup once row (tup once n (tup once (width 63) (tup once q unit))))
+changed = scheduled 63
 
 abbrev pub expire_task : Term → Term → ℕ → Term → Term
 expire_task t row n q = app once (app once (app once (app once (ref "io.expire__task") t) row) (width n)) q

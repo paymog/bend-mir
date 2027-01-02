@@ -1,0 +1,92 @@
+from Prim.Native.Nat use ℕ, suc
+from BendMir.Allocation use front, back, front_value, back_value, quantum, continue, run
+from BendMir.Bend use Book, Evaluates, Term, app, applies, done, erased, is_value, lam, once, ref, rename, step
+from BendMir.Calls use and_then, another, called, function, no_more, unused
+from BendMir.DriverTurn use active, drive, resume, callback, stop
+from BendMir.ExpireRow use box, queue, unbox
+from BendMir.Expiry use one
+from BendMir.Print use eta, execute
+from BendMir.QueueOrder use items, All, cons, next_value
+from BendMir.TimerScan use two, cancel
+from BendMir.UpdateRow use running, prepare
+from BendMir.Utf8 use book, core
+from BendMir.Words use width, value_width
+from BendMir.WriteTrace use token
+from std.Bool use true
+from std.List use List, ◌∷◌
+from std.Path use refl, ◌≡◌
+
+abbrev pub child : Term → Term
+child act = lam once (execute (rename suc act) stop)
+
+abbrev pub parent : Term → Term
+parent k = lam once (app once (rename suc k) token)
+
+abbrev pub task : Term → Term
+task k = app once (ref "io.task") k
+
+abbrev pub fork : Term → Term → Term
+fork c p = two "io.fork" c p
+
+abbrev pub forked : Term → Term → Term
+forked c p = two "Forked" (task c) (task p)
+
+abbrev pub scheduled : ℕ → List Term → List Term → Term → Term → Term → Term
+scheduled n f b c p rows = running (quantum n) (front n f (box (task p))) (back n (run (task c) ∷ b) (box (task p))) rows
+
+mod _ (user : Book) where
+  pub spawn : (a act k : Term) → is_value (book user) act ≡ true → is_value (book user) k ≡ true
+      → Evaluates (book user) (execute (app once (app erased (ref "IO.spawn") a) act) k) (fork (child act) (parent k))
+  spawn a act k v h = let bk = book user in
+    and_then bk (function bk once k (function bk erased (ref "Unit") (function bk once act (function bk erased a
+      (called bk "IO.spawn" _ refl no_more refl refl (done _))))))
+      (called bk "io.spawn" _ refl (unused a _ _ (another once _ act _ _ refl v (done _)
+        (unused (ref "Unit") _ _ (another once _ k _ _ refl h (done _) no_more)))) refl refl (done _))
+
+  pub observe : (w c p : Term) → is_value (book user) w ≡ true → is_value (book user) c ≡ true → is_value (book user) p ≡ true
+      → Evaluates (book user) (execute w (eta stop)) (fork c p)
+      → Evaluates (book user) (app once (ref "io.observe") (one "RunTask" w)) (forked c p)
+  observe w c p h vc vp e = let bk = book user in called bk "io.observe" _ refl
+      (another once _ (one "RunTask" w) _ _ refl (rw (h) refl) (done _) no_more) refl refl
+      (called bk "io.view" _ refl (another once _ (box w) _ _ refl refl (done _) no_more) refl refl
+        (called bk "io.action" _ refl (another once _ (fork c p) _ _ refl (rw (vc,vp) refl)
+          (and_then bk (unbox user w stop refl) e) no_more) refl refl
+          (done _)))
+
+  pub launch : (t k : Term) → is_value (book user) t ≡ true → is_value (book user) k ≡ true → Evaluates (book user) (execute (task t) k) (app once t token)
+  launch t k v h = called (book user) "io.task" _ refl (another once _ t _ _ refl v (done _)
+      (unused (ref "Unit") _ _ (another once _ k _ _ refl h (done _) no_more))) refl refl (done _)
+
+  pub started : (act k : Term) → is_value (book user) k ≡ true → Evaluates (book user)
+      (execute (box (task (child act))) k) (execute act stop)
+  started act k h = let bk = book user in and_then bk (unbox user _ k h) (and_then bk (launch (child act) (eta k) refl refl)
+      (step _ _ _ (applies once once _ _ refl refl) (rw (cancel user token act) (done _))))
+
+  pub resumed : (p k : Term) → is_value (book user) k ≡ true → Evaluates (book user)
+      (execute (box (box (task (parent p)))) k) (app once p token)
+  resumed p k h = let bk = book user in and_then bk (unbox user _ k h) (and_then bk (unbox user _ (eta k) refl)
+      (and_then bk (launch (parent p) (eta (eta k)) refl refl) (step _ _ _ (applies once once _ _ refl refl) (rw (cancel user token p) (done _)))))
+
+  pub step_fork : (n : ℕ) (w c p : Term) (f b : List Term) (rows k : Term)
+      → is_value (book user) w ≡ true → is_value (book user) c ≡ true → is_value (book user) p ≡ true
+      → All user f → All user b → is_value (book user) rows ≡ true → is_value (book user) k ≡ true
+      → Evaluates (book user) (execute w (eta stop)) (fork c p)
+      → Evaluates (book user) (execute (app once (ref "io.drive") (active n (one "RunTask" w) (queue (items f) (items b)) rows)) k)
+          (execute (app once (ref "io.drive") (scheduled n f b c p rows)) (eta (eta (eta k))))
+  step_fork n w c p f b rows k vw vc vp vf vb vr vk e = let bk = book user in
+    let q = queue (items f) (items b) in let vq : is_value bk q ≡ true = rw (vf,vb) refl in
+    let t = box (task p) in let more = run (task c) ∷ b in let h = cons user (run (task c)) b refl vb in
+    let a = front n f t in let z = back n more t in let va = front_value user n f t vf in let vz = back_value user n more t h in
+    let s = scheduled n f b c p rows in
+    let v : is_value bk s ≡ true = rw (value_width bk (core user) (quantum n),next_value user a z va vz,vr) refl in
+    and_then bk (drive user n (one "RunTask" w) q rows k (rw (vw) refl) vq vr vk)
+      (called bk "io.one__task" _ refl (another once _ (forked c p) _ _ refl (rw (vc,vp) refl) (observe w c p vw vc vp e)
+        (another once _ (width n) _ _ refl (value_width bk (core user) n) (done _)
+          (another once _ q _ _ refl vq (done _) (another once _ rows _ _ refl vr (done _)
+            (unused (ref "Unit") _ _ (another once _ (eta (callback k)) _ _ refl refl (done _) no_more)))))) refl refl
+        (called bk "IO.pure" _ refl (unused (ref "DriverSlice") _ _ (another once _ s _ _ refl v
+          (prepare user (quantum n) a z va vz rows vr (continue user n f more t vf h refl
+            (called bk "io.enqueue" _ refl (another once _ q _ _ refl vq (done _)
+              (another once _ (run (task c)) _ _ refl refl (done _) no_more)) refl refl (done _))))
+          (unused (ref "Unit") _ _ (another once _ (eta (eta (callback k))) _ _ refl refl (done _) no_more)))) refl refl
+          (step _ _ _ (applies once once _ _ v refl) (rw (cancel user s (eta (callback k))) (resume user k s v)))))
