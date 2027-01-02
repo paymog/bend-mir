@@ -1,0 +1,23 @@
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌*◌
+from Prim.Native.String use String
+from BendMir.Bend use Term, Book, Evaluates, app, once, ref, var, bound, done
+from BendMir.Calls use and_then
+from BendMir.ClockWord use closed
+from BendMir.LimbCase use Cases, source
+from BendMir.Naturals use add_gives, same_width
+from BendMir.Utf8 use book, core
+from BendMir.Words use width
+from std.List use [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+abbrev pub body : String → ℕ → Term
+body k d = app once (app once (ref "Nat.add") (app once (ref k) (var 0))) (width d)
+
+mod _ (user : Book) (k : String) (z d : ℕ) (h : Cases user k [] (width z) (body k d)) where
+  pub run : (n : ℕ) {t : Term} → Evaluates (book user) t (width n) → Evaluates (book user) (app once (ref k) t) (width (z + n * d))
+  run zero p = and_then (book user) (source user k [] 0 (width z) (body k d) h p)
+    (rw (closed z (bound [])) (same_width (book user) (core user) {m = z} omega (done _)))
+  run (suc n) p = and_then (book user) (source user k [] (suc n) (width z) (body k d) h p)
+    (let prev : BendMir.LimbCase.previous (suc n) ≡ n = omega in
+      rw (prev,closed d (bound [ width n ])) (same_width (book user) (core user) {m = z + n * d + d} omega
+        (add_gives (book user) (core user) once once (z + n * d) d refl refl (run n (done _)) (done _))))

@@ -57,13 +57,13 @@ structure Arithmetic where
   valid : String
   left : Nat
 
--- Limit certificate search, not the program's recursion or the size of a limb value.
 def constantBranch (bk : Book) (out : Bool) (fuel : Nat) (t : Term) : Option Arithmetic := do
   guard out
   let Ref k := t | none
   let v ← word bk k
   return ⟨s!"(BendMir.LimbProgram.constant {reprStr k} {v})", "refl", fuel⟩
 
+-- Limit certificate search, not the program's recursion or the size of a limb value.
 def arithmetic (bk : Book) (env : List String) (out : Bool) (fuel : Nat) (t : Term) : Option Arithmetic := do
   let n+1 := fuel | none
   match out, t with
@@ -136,7 +136,16 @@ def arithmetic (bk : Book) (env : List String) (out : Bool) (fuel : Nat) (t : Te
     let App Q1 (Ref k) x := t | none
     let d ← bk.get k
     let Prj (Mat "Zero" (Mat "()" z Efq) (Mat "Succ" (Prj (Lam q (Mat "()" s Efq))) Efq)) := d.v | none
-    guard (q.live && !(Projection.refs d.v).contains k)
+    guard q.live
+    let arms := s!"({quantity q},{emit z},{emit s},refl,refl,refl,refl,(λ _. refl))"
+    if (Projection.refs d.v).contains k then
+      guard (!out)
+      let App Q1 (App Q1 (Ref "Nat.add") (App Q1 (Ref f) (Var 0))) step := s | none
+      let base := sizeOfNat z
+      let stride := sizeOfNat step
+      guard (k == f && base < 2^32 && stride < 2^32 && isWidth base z && isWidth stride step)
+      let a ← arithmetic bk env false n x
+      return ⟨s!"(BendMir.LimbProgram.additive {reprStr k} {base} {stride} {a.expr})", s!"({arms},{a.valid})", a.left⟩
     let a ← arithmetic bk env false n x
     let name := s!"saved{env.length}"
     let b ← constantBranch bk out (min n a.left) z <|> arithmetic bk env out (min n a.left) z
@@ -144,7 +153,7 @@ def arithmetic (bk : Book) (env : List String) (out : Bool) (fuel : Nat) (t : Te
     let c ← constantBranch bk out (min n b.left) s <|> arithmetic bk (pred :: env) out (min n b.left) s
     let op := if out then "inspect_word" else "inspect_nat"
     return ⟨s!"(let {name} = {a.expr} in BendMir.LimbProgram.{op} {reprStr k} {name} {b.expr} {c.expr})",
-      s!"(({quantity q},{emit z},{emit s},refl,refl,refl,refl,(λ _. refl)),{a.valid},{b.valid},{c.valid})", c.left⟩
+      s!"({arms},{a.valid},{b.valid},{c.valid})", c.left⟩
   if let some a := matched then return a
   let (r,x,h) ← reduction bk t
   let a ← arithmetic bk env out n x
@@ -169,9 +178,12 @@ def computedExit (bk : Book) : Option String := do
   let d ← bk.get "main"
   let Lam Q0 (Lam Q1 (App Q1 (App Q0 (App Q1 (Ref "IO.exit") t) (Var 1)) (Lam Q1 (App Q1 (Var 1) (Var 0))))) := d.v | none
   let a ← arithmetic bk [] true 2000 t
-  let args := s!"user expression {a.valid} omega (BendMir.LimbIO.closed _ refl) (BendMir.LimbIO.closed _ refl) refl refl"
+  let args := s!"user expression checked_expression (BendMir.LimbIO.closed _ refl) (BendMir.LimbIO.closed _ refl) refl refl"
   return s!"abbrev pub expression : Output
 expression = {a.expr}
+
+pub checked_expression : BendMir.LimbProgram.Checked user expression
+checked_expression = {a.valid}
 
 abbrev pub compiled_user : Book
 compiled_user = BendMir.LimbIO.compiled expression
@@ -197,6 +209,9 @@ def proof (bk : Book) : Option String := do
   return s!"abbrev pub expression : Output
 expression = {a.expr}
 
+pub checked_expression : BendMir.LimbProgram.Checked user expression
+checked_expression = {a.valid}
+
 abbrev pub compiled_user : Book
 compiled_user = limbs ++ program expression
 
@@ -207,12 +222,12 @@ abbrev pub compiled_extra : Book
 compiled_extra = []
 
 pub original_exit : Evaluates book (ref \"io.start\") (exit_term (output expression))
-original_exit = entry user expression {a.valid} refl refl
+original_exit = entry user expression checked_expression refl refl
 
 pub transfer : (n : ℕ) → Evaluates book (ref \"io.start\") (exit_term n)
     → Evaluates (with_base compiled_user) (ref \"io.start\") (exit_term n)
-transfer = preserve user book (closed book refl) expression {a.valid} original_exit" ++ establish "BendMir.Semantics.finish (output expression)"
-    "BendMir.Semantics.end _ (output expression) omega (transfer (output expression) original_exit)"
+transfer = preserve user book (closed book refl) expression checked_expression original_exit" ++ establish "BendMir.Semantics.finish (output expression)"
+    "BendMir.Semantics.end _ (output expression) (BendMir.LimbProgram.small expression) (transfer (output expression) original_exit)"
 
 def textValues {α : Type} (read : Term → Option α) : Term → Option (List α)
   | Tup Q1 (Lab "SNil") (Lab "()") => some []
@@ -224,17 +239,20 @@ def letters (bk : Book) := textValues fun x => do
   let Ref k := x | none
   return (k, ← word bk k)
 
-def liveWord (bk : Book) (operand : Term) : Term → Option (String × String)
+def liveWord (bk : Book) (operand : Term) (helper : Option String) : Term → Option (String × (String → String))
   | Ref k => do
-    return (s!"(BendMir.WordExpr.word {reprStr k} {← word bk k})", "(omega,refl)")
+    return (s!"(BendMir.WordExpr.word {reprStr k} {← word bk k})", fun _ => "(omega,refl)")
   | App Q1 (App Q1 (Ref op) x) y => do
     guard (["U32.add", "U32.sub", "U32.mul", "U32.div", "U32.mod", "U32.and", "U32.or", "U32.xor"].contains op)
-    let (a,h) ← liveWord bk operand x
-    let (b,g) ← liveWord bk operand y
-    return (s!"(BendMir.WordExpr.binary BendMir.WordExpr.op_{(op.drop 4).toString} {a} {b})", s!"({h},{g})")
+    let (a,h) ← liveWord bk operand helper x
+    let (b,g) ← liveWord bk operand helper y
+    return (s!"(BendMir.WordExpr.binary BendMir.WordExpr.op_{(op.drop 4).toString} {a} {b})", fun p => s!"({h p},{g p})")
   | t => do
-    guard (t == operand)
-    return ("BendMir.WordExpr.input", "tt")
+    if t == operand then return ("BendMir.WordExpr.input", fun _ => "tt")
+    let App Q1 (Ref k) x := t | none
+    guard (helper == some k)
+    let (a,h) ← liveWord bk operand helper x
+    return (s!"(BendMir.WordExpr.lifted {reprStr k} arithmetic_plan {a})", fun p => s!"({p},{h p})")
 
 def action? : Term → Option Term
   | Lam Q0 (Lam Q1 (App Q1 (App Q0 act (Var 1)) (Lam Q1 (App Q1 (Var 1) (Var 0))))) => some act
@@ -249,19 +267,22 @@ def liveArithmetic (bk : Book) : Option String := do
   guard (entry.v == App Q1 (Ref "io.finish") (App Q1 (App Q0 (Ref "main") (Ref "Unit")) (Ref "io.emit")))
   let main ← bk.get "main"
   let (act, body) ← boundAction main.v
-  let App Q1 (Ref "IO.exit") (App Q1 (Ref k) operand) ← action? body | none
-  let d ← bk.get k
-  let Lam Q1 (Let Q2 (App Q1 (Ref "U32.to__nat") (Var 0)) code) := d.v | none
-  let a ← arithmetic bk ["reply"] true 2000 code
-  let (name,more) ← match act, operand with
-    | Ref "IO.now", App Q1 (Ref "U32.from__nat") (Var 2) => some ("LiveExit", "refl")
-    | App Q1 (App Q0 (Ref "IO.try") (Ref "U32")) f, Var 2 => do
+  let App Q1 (Ref "IO.exit") status ← action? body | none
+  let (name,more,operand) ← match act with
+    | Ref "IO.now" => some ("LiveExit", "refl", App Q1 (Ref "U32.from__nat") (Var 2))
+    | App Q1 (App Q0 (Ref "IO.try") (Ref "U32")) f => do
       guard (action? f == some (Ref "IO.random__u32"))
-      some ("RandomExit", "refl refl")
-    | _, _ => none
-  let expr := s!"(BendMir.WordExpr.lifted {reprStr k} arithmetic_plan)"
-  let orig := s!"(BendMir.LiveNat.original user {reprStr k} arithmetic_plan valid_plan refl refl)"
-  let impl := s!"(BendMir.LiveNat.compiled changed user {reprStr k} arithmetic_plan valid_plan refl refl)"
+      some ("RandomExit", "refl refl", Var 2)
+    | _ => none
+  let (k,q,code) ← (Projection.refs status).findSome? fun k => do
+    let d ← bk.get k
+    let Lam Q1 (Let q (App Q1 (Ref "U32.to__nat") (Var 0)) code) := d.v | none
+    guard q.live
+    return (k,q,code)
+  let (expr,witness) ← liveWord bk operand (some k) status
+  let a ← arithmetic bk ["reply"] true 2000 code
+  let orig := witness s!"(BendMir.LiveNat.original user {reprStr k} {quantity q} arithmetic_plan refl valid_plan refl refl)"
+  let impl := witness s!"(BendMir.LiveNat.compiled changed user {reprStr k} {quantity q} arithmetic_plan refl valid_plan refl refl)"
   return s!"abbrev pub arithmetic_plan : BendMir.LiveNat.Plan
 arithmetic_plan reply = {a.expr}
 
@@ -269,7 +290,7 @@ pub valid_plan : BendMir.LiveNat.Valid user arithmetic_plan
 valid_plan reply _ = ({a.valid},refl,refl)
 
 abbrev pub changed : Book
-changed = BendMir.LiveNat.replace {reprStr k} arithmetic_plan user
+changed = BendMir.LiveNat.replace {quantity q} {reprStr k} arithmetic_plan user
 
 abbrev pub compiled_user : Book
 compiled_user = limbs ++ changed
@@ -293,14 +314,14 @@ def actions (bk : Book) : Term → Option (String × String)
   | Lam Q0 (Lam Q1 (App Q1 (App Q0 (App Q1 (App Q1 (App Q0 (App Q0 (Ref "IO.bind") (Ref "Nat")) (Ref "Unit")) f) (Lam Q1 body)) (Var 1)) (Lam Q1 (App Q1 (Var 1) (Var 0))))) => do
     let some (Ref "IO.now") := action? f | none
     let App Q1 (Ref "IO.exit") code ← action? body | none
-    let (e,h) ← liveWord bk (App Q1 (Ref "U32.from__nat") (Var 2)) code
-    return (s!"(λ (_ : BendMir.Semantics.Trace). BendMir.LiveExit.plan input {e})", s!"(BendMir.LiveExit.ready user input {e} {h} refl)")
+    let (e,h) ← liveWord bk (App Q1 (Ref "U32.from__nat") (Var 2)) none code
+    return (s!"(λ (_ : BendMir.Semantics.Trace). BendMir.LiveExit.plan input {e})", s!"(BendMir.LiveExit.ready user input {e} {h "tt"} refl)")
   | Lam Q0 (Lam Q1 (App Q1 (App Q0 (App Q1 (App Q1 (App Q0 (App Q0 (Ref "IO.bind") (Ref "U32")) (Ref "Unit")) f) (Lam Q1 g)) (Var 1)) (Lam Q1 (App Q1 (Var 1) (Var 0))))) => do
     let App Q1 (App Q0 (Ref "IO.try") (Ref "U32")) act ← action? f | none
     let some (Ref "IO.random__u32") := action? act | none
     let App Q1 (Ref "IO.exit") code ← action? g | none
-    let (e,h) ← liveWord bk (Var 2) code
-    return (s!"(λ (_ : BendMir.Semantics.Trace). BendMir.RandomExit.plan input {e})", s!"(BendMir.RandomExit.ready user input {e} {h} refl refl)")
+    let (e,h) ← liveWord bk (Var 2) none code
+    return (s!"(λ (_ : BendMir.Semantics.Trace). BendMir.RandomExit.plan input {e})", s!"(BendMir.RandomExit.ready user input {e} {h "tt"} refl refl)")
   | Lam Q0 (Lam Q1 (App Q1 (App Q0 (App Q1 (App Q1 (App Q0 (App Q0 (Ref "IO.bind") (Ref "Unit")) (Ref "Unit")) f) (Lam Q1 g)) (Var 1)) (Lam Q1 (App Q1 (Var 1) (Var 0))))) => do
     let a ← actions bk f
     let b ← actions bk g

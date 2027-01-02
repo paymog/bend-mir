@@ -1,4 +1,4 @@
-from Prim.Native.Nat use ℕ, ◌<◌
+from Prim.Native.Nat use ℕ
 from BendMir.Bend use step, calls, bound, erased, Book, Term, Evaluates, app, once, ref, get, lab, tup
 from BendMir.Calls use argument, and_then
 from BendMir.Numbers use u32_term
@@ -11,7 +11,6 @@ from BendMir.LimbProgram use Output, output, source, target, source_result, targ
 from BendMir.OutputEntry use wrap, start
 from BendMir.Parallel use Pars, Par, Closed, stay, advance, p_tup, p_lab, confluent
 from BendMir.Reduces use ClosedBook, evaluation
-from BendMir.Registers use modulus
 from BendMir.Semantics use Implements, prepend
 from BendMir.Utf8 use book
 from RattleLinuxInputs.Inputs use Inputs
@@ -76,11 +75,11 @@ requested bk fuel cl ok n h = let r = extract (pending bk (find bk (λ _ _. none
   let c = confluent bk (evaluation bk cl h) (evaluation bk cl r.2) in
   impossible bk n (subst Submitted (std.Path.sym (unchanged bk (status n) c.1)) (still bk c.2 r.1))
 
-pub transfer : (user : Book) (e : Output) → ClosedBook (book user) → output e < modulus
+pub transfer : (user : Book) (e : Output) → ClosedBook (book user)
     → Evaluates (book user) (ref "io.start") (app once (ref "io.status") (u32_term (output e)))
     → Evaluates (book (compiled e)) (ref "io.start") (app once (ref "io.status") (u32_term (output e)))
     → (n : ℕ) → Evaluates (book user) (ref "io.start") (exit_term n) → Evaluates (book (compiled e)) (ref "io.start") (exit_term n)
-transfer user e closed small p q n h = by (native.Bool.ltb (output e) 256) refl
+transfer user e closed p q n h = by (native.Bool.ltb (output e) 256) refl
   where
     by : (b : std.Bool.Bool) → native.Bool.ltb (output e) 256 ≡ b → Evaluates (book (compiled e)) (ref "io.start") (exit_term n)
     by std.Bool.true v = let lo = (native.Bool.ltb-eq-true_iff (output e) 256).0 v in
@@ -88,21 +87,21 @@ transfer user e closed small p q n h = by (native.Bool.ltb (output e) 256) refl
       subst (Evaluates (book (compiled e)) (ref "io.start")) (BendMir.Canonical.unique (book user) closed (status _) (status n) r h)
         (and_then (book (compiled e)) q (BendMir.Diagnostic.status (compiled e) (output e) lo))
     by false v = let bk = book user in
-      let r = and_then bk p (BendMir.Diagnostic.refused user (output e) ((native.Bool.ltb-eq-false_iff (output e) 256).0 v) small) in
+      let r = and_then bk p (BendMir.Diagnostic.refused user (output e) ((native.Bool.ltb-eq-false_iff (output e) 256).0 v) (BendMir.LimbProgram.small e)) in
       let c = confluent bk (evaluation bk closed h) (evaluation bk closed r) in
       absurd (impossible bk n (subst Submitted (std.Path.sym (unchanged bk (status n) c.1)) (still bk c.2 (request _))))
 
-mod _ (user : Book) (e : Output) (h : Checked user e) (small : output e < modulus) (c : Closed (source e)) (d : Closed (target e))
+mod _ (user : Book) (e : Output) (h : Checked user e) (c : Closed (source e)) (d : Closed (target e))
     (first : get (book user) "io.start" ≡ some start) (second : get (book user) "main" ≡ some (main (source e))) where
   pub original : (input : Inputs) → Implements input (book user) (ref "io.start") (result input (output e))
   original input = prepend input (book user) (validate user (source e) (output e) c first second (source_result user e h))
-      (BendMir.Diagnostic.validate user input (output e) small)
+      (BendMir.Diagnostic.validate user input (output e) (BendMir.LimbProgram.small e))
 
   pub translated : (input : Inputs) → Implements input (book (compiled e)) (ref "io.start") (result input (output e))
   translated input = prepend input (book (compiled e)) (validate (compiled e) (target e) (output e) d refl refl (target_result (program e) user e h))
-      (BendMir.Diagnostic.validate (compiled e) input (output e) small)
+      (BendMir.Diagnostic.validate (compiled e) input (output e) (BendMir.LimbProgram.small e))
 
   pub preserve : ClosedBook (book user) → (n : ℕ) → Evaluates (book user) (ref "io.start") (exit_term n)
       → Evaluates (book (compiled e)) (ref "io.start") (exit_term n)
-  preserve ok = transfer user e ok small (validate user (source e) (output e) c first second (source_result user e h))
+  preserve ok = transfer user e ok (validate user (source e) (output e) c first second (source_result user e h))
       (validate (compiled e) (target e) (output e) d refl refl (target_result (program e) user e h))
