@@ -1,0 +1,112 @@
+-- A trace specification contains neither kernel terms nor compiler runs.
+from Prim.Native.Nat use ℕ, ◌<◌, ◌%◌
+from BendMir.Behaves use Did, calls_return, does, Replies, Reply, Request, are_words, exit_term, is_supported, reply_term, request_term
+from BendMir.Bend use Book, Evaluates, Term, app, is_value, once, ref
+from BendMir.Calls use and_then
+from BendMir.Registers use modulus
+from BendMir.Source use Runtime, Source, ask, checked, executions, exit, resume
+from RattleDenotation.Platform use Event
+from RattleLinuxInputs.Inputs use Inputs, are_possible
+from Rattle.linux.specs.Claim use MeetsClaim
+from Rattle.linux.specs.Settings use inputs_of
+from RattleBehavior.Budget use RuntimeConfig
+from RattleDenotation.Program use Program
+from RattleGuarantees.Guarantee use Claim
+from RattleLanguage.Syntax use FunctionId
+from X86User.Abi.Elf use File
+from std.Logic use ∥∥₁_map
+from std.Bool use false, true, ◌&&◌
+from std.List use List, [], ◌++◌
+from std.Option use none, some
+from std.Path use ◌≡◌
+
+abbrev pub Trace : Type 1
+Trace = ℕ → List Event → Type 0
+
+abbrev pub finish : ℕ → Trace
+finish n status events = (status ≡ n % 256) × (events ≡ [])
+
+mod _ (input : Inputs) where
+  abbrev pub perform : Request → (Reply → Trace) → Trace
+  perform q next status events =
+      (r : Reply) × (first : List Event) × (rest : List Event) × Replies input q r first
+        × (events ≡ first ++ rest) × next r status rest
+
+  mod _ (book : Book) where
+    pub data Implements : Term → Trace → Type 1 where
+      end : (t : Term) (n : ℕ) → n < modulus → Evaluates book t (exit_term n) → Implements t (finish n)
+      invoke : (t : Term) (q : Request) (k : Term) {next : Reply → Trace}
+          → (are_words q && is_supported q.job q) ≡ true → is_value book k ≡ true
+          → Evaluates book t (request_term q k)
+          → ((r : Reply) (first : List Event) → Replies input q r first → Implements (app once k (reply_term r)) (next r))
+          → Implements t (perform q next)
+
+    pub prepend : {x y : Term} {s : Trace} → Evaluates book x y → Implements y s → Implements x s
+    prepend p (end _ n h v) = end _ n h (and_then book p v)
+    prepend p (invoke _ q k a b v rest) = invoke _ q k a b (and_then book p v) rest
+
+    abbrev pub source : {t : Term} {s : Trace} → Implements t s → Source input book none t
+    source (end _ n h v) = exit _ n h v
+    source (invoke _ q k a b v rest) = ask _ q k a b v (λ r events reply. source (rest r events reply))
+
+    mod _ (rt : Runtime book) where
+      abbrev Active : Term → Type 0
+      Active t = BendMir.Typing.Typed rt.full rt.types [] t BendMir.Callback.op
+
+      pub sound : {t : Term} {s : Trace} (p : Implements t s) (h : Active t) (n : ℕ) (events : List Event)
+          → Did input book (checked input book rt (source p) h) n events → s n events
+      sound (end _ _ _ _) _ _ _ run = run
+      sound (invoke _ q k _ _ v rest) h n events (r, first, tail, reply, eq, run) =
+          (r, first, tail, reply, eq, sound (rest r first reply) (resume input book rt q k v h r) n tail run)
+
+      pub complete : {t : Term} {s : Trace} (p : Implements t s) (h : Active t) (n : ℕ) (events : List Event)
+          → s n events → Did input book (checked input book rt (source p) h) n events
+      complete (end _ _ _ _) _ _ _ run = run
+      complete (invoke _ q k _ _ v rest) h n events (r, first, tail, reply, eq, run) =
+          (r, first, tail, reply, eq, complete (rest r first reply) (resume input book rt q k v h r) n tail run)
+
+abbrev pub specification : (Inputs → Trace) → Inputs → Claim {0, 0}
+specification model input = record {
+  always = λ events. are_possible input ≡ true → (n : ℕ) × (tail : List Event) × model input n (events ++ tail);
+  ensures = λ n events. are_possible input ≡ true → model input n events;
+  may_panic = false;
+  total = some calls_return;
+  detaches = true;
+  limit = none;
+}
+
+pub executable : (book : Book) (rt : Runtime book) (model : Inputs → Trace)
+    (proof : (input : Inputs) → Implements input book (ref "io.start") (model input))
+    {config : RuntimeConfig} {program : Program} {main : FunctionId} {image : File}
+    → MeetsClaim config program main
+        (does book (ref "io.start") (λ input _. executions input book rt (source input book (proof input)))) image
+    → MeetsClaim config program main (specification model) image
+executable book rt model proof checked_file = record {
+  loads = checked_file.loads;
+  no_writable_code = checked_file.no_writable_code;
+  locals_size = checked_file.locals_size;
+  locals_need_it = checked_file.locals_need_it;
+  runs = λ host launch may_hang start valid initial allocator.
+    let run = checked_file.runs host launch may_hang start valid initial allocator in
+    let input = inputs_of launch in
+    let show = sound input book rt (proof input) rt.entry in
+    record {
+      is_defined = run.is_defined;
+      keeps_to_subset = run.keeps_to_subset;
+      has_rights = run.has_rights;
+      waits_for_return = run.waits_for_return;
+      follows_table = run.follows_table;
+      is_explained = run.is_explained;
+      has_cause = run.has_cause;
+      ends = run.ends;
+      keeps = λ now seen.
+        let c = run.keeps now seen in
+        record {
+          has_not_crashed = c.has_not_crashed;
+          may_panic = c.may_panic;
+          always = ∥∥₁_map c.always λ h possible. let w = h possible in (w.0, w.1, show w.0 _ w.2);
+          ensures = λ n done. ∥∥₁_map (c.ensures n done) λ h possible. show n _ (h possible);
+          limit = c.limit;
+        };
+    };
+}

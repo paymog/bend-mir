@@ -55,6 +55,15 @@ else
   python3 /work/tools/image.py
   cp /work/tools/{Reduction,Certificate}.antt src/
   printf 'pub mod %s\n' Reduction Image Certificate >> src/Lib.antt
+  if grep -q '^abbrev pub proven_runs :' src/Whole.antt; then
+    cat >> src/Certificate.antt <<'ANTT'
+
+pub established : MeetsClaim usual_config (link x86_64 limits linux_calls [ crate_of main ]) 0
+    (BendMir.Semantics.specification Build.Whole.model) (file_of image)
+established = BendMir.Semantics.executable book typed Build.Whole.model Build.Whole.implements
+    (correct Build.Whole.proven_runs)
+ANTT
+  fi
   "$ANTT" check "${limits[@]}" src/Certificate.antt
   mv program "$output"
 fi

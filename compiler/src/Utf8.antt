@@ -1,0 +1,131 @@
+from Prim.Native.Nat use ℕ, ◌<◌, ◌+◌, ◌/◌, ◌%◌, ◌^◌
+from Prim.Native.String use String
+from BendMir.Base use base
+from BendMir.Behaves use list_term
+from BendMir.Bend use Book, Evaluates, Term, app, done, get, is_value, lab, many, once, ref, tup
+from BendMir.Calls use another, called, first, no_more, second
+from BendMir.Effects use with_base
+from BendMir.Extension use Extends, extended
+from BendMir.Numbers use add_u32, and_u32, same_number, shift_down_u32, u32_argument, u32_term
+from BendMir.Registers use modulus
+from BendMir.Wide use masks
+from BendMir.WordTests use basic, lt_u32
+from BendMir.Words use bit, unit, width
+from native.Bool use ltb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+abbrev pub push : Term → Term → Term
+push x xs = tup once (lab "Con") (tup once x (tup once xs unit))
+
+abbrev pub continuation : ℕ → ℕ
+continuation a = 128 + a % 64
+
+abbrev pub short : ℕ → List ℕ → List ℕ
+short a xs = (192 + a / 64) ∷ continuation a ∷ xs
+
+abbrev pub medium : ℕ → List ℕ → List ℕ
+medium a xs = (224 + a / 4096) ∷ continuation (a / 64) ∷ continuation a ∷ xs
+
+abbrev pub long : ℕ → List ℕ → List ℕ
+long a xs = (240 + a / 262144) ∷ continuation (a / 4096) ∷ continuation (a / 64) ∷ continuation a ∷ xs
+
+abbrev pub encode : ℕ → List ℕ → List ℕ
+encode a xs = cond (ltb a 128) (a ∷ xs) (cond (ltb a 2048) (short a xs) (cond (ltb a 65536) (medium a xs) (long a xs)))
+
+abbrev pub less : ℕ → String → Term
+less a k = app once (app once (ref "U32.is__lt") (u32_term a)) (ref k)
+
+abbrev stage : String → Term → ℕ → List ℕ → Term
+stage k t a xs = app once (app many (app once (ref k) t) (u32_term a)) (list_term xs)
+
+mod _ (user : Book) where
+  abbrev pub book : Book
+  book = with_base user
+
+  abbrev pub core : Extends base book
+  core = basic book (extended [] user)
+
+  pub list_value : (xs : List ℕ) → is_value book (list_term xs) ≡ true
+  list_value [] = refl
+  list_value (a ∷ xs) = rw (list_value xs) refl
+
+  pub literal : (k : String) (n : ℕ) → get book k ≡ some (u32_term n) → Evaluates book (ref k) (u32_term n)
+  literal k n h = called book k _ h no_more refl refl (done _)
+
+  pub test : (a n : ℕ) (k : String) → a < modulus → n < modulus → get book k ≡ some (u32_term n)
+      → Evaluates book (less a k) (bit (ltb a n))
+  test a n k ha hn h = lt_u32 book (extended [] user) a n ha hn (done _) (literal k n h)
+
+  pub cons : (a : ℕ) (xs : List ℕ) {t u : Term} → Evaluates book t (u32_term a) → Evaluates book u (list_term xs)
+      → Evaluates book (push t u) (list_term (a ∷ xs))
+  cons a xs x y = second book once (lab "Con") refl (BendMir.Calls.and_then book (first book once _ refl x)
+      (second book once (u32_term a) refl (first book once unit refl y)))
+
+  bits : (a : ℕ) {x : Term} → a < modulus → Evaluates book x (u32_term a)
+      → Evaluates book (app many (ref "io.bits") x) (u32_term (continuation a))
+  bits a ha x = called book "io.bits" _ refl (u32_argument book core many a refl x no_more) refl refl
+      (same_number book core {m = (a % 64 + 128) % modulus} omega
+        (add_u32 book core once once (a % 64) 128 refl refl omega omega
+          (same_number book core (masks 6 a) (and_u32 book core once once a 63 refl refl ha omega (done _) (literal "U32.lit63" 63 refl)))
+          (literal "U32.lit128" 128 refl)))
+
+  pub shift : (a n : ℕ) → a < modulus → Evaluates book (app once (app once (ref "U32.shrn") (u32_term a)) (width n)) (u32_term (a / 2 ^ n))
+  shift a n h = shift_down_u32 book core once once a n refl refl h (done _) (done _)
+
+  three : (a : ℕ) (xs : List ℕ) (b : Bool) → a < 1114112 → Evaluates book (less a "U32.lit65536") (bit b)
+      → Evaluates book (stage "io.three" (less a "U32.lit65536") a xs) (list_term (cond b (medium a xs) (long a xs)))
+  three a xs true h t = called book "io.three" _ refl
+      (another once _ (bit true) _ _ refl refl t (u32_argument book core many a refl (done _)
+        (another once _ (list_term xs) _ _ refl (list_value xs) (done _) no_more))) refl refl
+      (cons (224 + a / 4096) (continuation (a / 64) ∷ (continuation a ∷ xs))
+        (same_number book core {m = (a / 4096 + 224) % modulus} omega
+          (add_u32 book core once once (a / 4096) 224 refl refl omega omega (shift a 12 omega) (literal "U32.lit224" 224 refl)))
+        (cons (continuation (a / 64)) (continuation a ∷ xs) (bits (a / 64) omega (shift a 6 omega))
+          (cons (continuation a) xs (bits a omega (done _))
+          (done _))))
+  three a xs false h t = called book "io.three" _ refl
+      (another once _ (bit false) _ _ refl refl t (u32_argument book core many a refl (done _)
+        (another once _ (list_term xs) _ _ refl (list_value xs) (done _) no_more))) refl refl
+      (cons (240 + a / 262144) (continuation (a / 4096) ∷ (continuation (a / 64) ∷ (continuation a ∷ xs)))
+        (same_number book core {m = (a / 262144 + 240) % modulus} omega
+          (add_u32 book core once once (a / 262144) 240 refl refl omega omega (shift a 18 omega) (literal "U32.lit240" 240 refl)))
+        (cons (continuation (a / 4096)) (continuation (a / 64) ∷ (continuation a ∷ xs)) (bits (a / 4096) omega (shift a 12 omega))
+          (cons (continuation (a / 64)) (continuation a ∷ xs) (bits (a / 64) omega (shift a 6 omega))
+          (cons (continuation a) xs (bits a omega (done _))
+          (done _)))))
+
+  two : (a : ℕ) (xs : List ℕ) (b : Bool) → a < 1114112 → Evaluates book (less a "U32.lit2048") (bit b)
+      → Evaluates book (stage "io.two" (less a "U32.lit2048") a xs) (list_term (cond b (short a xs) (cond (ltb a 65536) (medium a xs) (long a xs))))
+  two a xs true h t = called book "io.two" _ refl
+      (another once _ (bit true) _ _ refl refl t (u32_argument book core many a refl (done _)
+        (another once _ (list_term xs) _ _ refl (list_value xs) (done _) no_more))) refl refl
+      (cons (192 + a / 64) (continuation a ∷ xs)
+        (same_number book core {m = (a / 64 + 192) % modulus} omega
+          (add_u32 book core once once (a / 64) 192 refl refl omega omega (shift a 6 omega) (literal "U32.lit192" 192 refl)))
+        (cons (continuation a) xs (bits a omega (done _))
+          (done _)))
+  two a xs false h t = called book "io.two" _ refl
+      (another once _ (bit false) _ _ refl refl t (u32_argument book core many a refl (done _)
+        (another once _ (list_term xs) _ _ refl (list_value xs) (done _) no_more))) refl refl
+      (three a xs (ltb a 65536) h (test a 65536 "U32.lit65536" omega omega refl))
+
+  one : (a : ℕ) (xs : List ℕ) (b : Bool) → a < 1114112 → Evaluates book (less a "U32.lit128") (bit b)
+      → Evaluates book (stage "io.one" (less a "U32.lit128") a xs) (list_term (cond b (a ∷ xs) (cond (ltb a 2048) (short a xs) (cond (ltb a 65536) (medium a xs) (long a xs)))))
+  one a xs true h t = called book "io.one" _ refl
+      (another once _ (bit true) _ _ refl refl t (u32_argument book core many a refl (done _)
+        (another once _ (list_term xs) _ _ refl (list_value xs) (done _) no_more))) refl refl
+      (done _)
+  one a xs false h t = called book "io.one" _ refl
+      (another once _ (bit false) _ _ refl refl t (u32_argument book core many a refl (done _)
+        (another once _ (list_term xs) _ _ refl (list_value xs) (done _) no_more))) refl refl
+      (two a xs (ltb a 2048) h (test a 2048 "U32.lit2048" omega omega refl))
+
+  pub letter : (a : ℕ) (xs : List ℕ) {x y : Term} → a < 1114112
+      → Evaluates book x (u32_term a) → Evaluates book y (list_term xs)
+      → Evaluates book (app once (app many (ref "io.letter") x) y) (list_term (encode a xs))
+  letter a xs h x y = called book "io.letter" _ refl
+      (u32_argument book core many a refl x (another once _ (list_term xs) _ _ refl (list_value xs) y no_more)) refl refl
+      (one a xs (ltb a 128) h (test a 128 "U32.lit128" omega omega refl))

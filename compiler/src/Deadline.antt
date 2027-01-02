@@ -1,0 +1,98 @@
+from Prim.Native.Nat use ℕ, ◌<◌, ◌+◌, ◌*◌, ◌%◌, ◌/◌
+from BendMir.Behaves use list_term
+from BendMir.Bend use Book, Evaluates, Term, app, bound, done, lets, lett, many, once, ref, step, substitute, erased
+from BendMir.Calls use another, called, no_more, unused, and_then
+from BendMir.Carry use binding
+from BendMir.ClockWord use stamp, valid, inside
+from BendMir.DecodeWord use word, decode, little, encode
+from BendMir.Division use div_u32, mod_u32
+from BendMir.Extension use extended
+from BendMir.Numbers use u32_term, u32_argument, same_number, mul_u32, add_u32
+from BendMir.Utf8 use book, core, list_value, literal, cons
+from BendMir.Registers use modulus
+from BendMir.WordTests use lt_u32
+from BendMir.Words use bit
+from native.Bool use ltb, ltb-eq-true_iff, ltb-eq-false_iff
+from std.Bool use true, false, Bool, cond
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+abbrev pub nanos : ℕ → ℕ → ℕ
+nanos ms ns = ns + ms % 1000 * 1000000
+
+abbrev pub seconds : ℕ → ℕ → ℕ → ℕ
+seconds ms lo ns = (lo + ms / 1000 + nanos ms ns / 1000000000) % modulus
+
+abbrev pub upper : ℕ → ℕ → ℕ → ℕ
+upper hi lo sec = (hi + cond (ltb sec lo) 1 0) % modulus
+
+abbrev pub deadline : ℕ → ℕ → ℕ → ℕ → List ℕ
+deadline ms hi lo ns = let sec = seconds ms lo ns in stamp (upper hi lo sec) sec (nanos ms ns % 1000000000)
+
+abbrev pub instant : ℕ → ℕ → ℕ → ℕ
+instant hi lo ns = (hi * modulus + lo) * 1000000000 + ns
+
+pub exact : (ms hi lo ns : ℕ) → ms < modulus → hi < modulus → lo < modulus → ns < 1000000000
+    → instant (upper hi lo (seconds ms lo ns)) (seconds ms lo ns) (nanos ms ns % 1000000000)
+        ≡ (instant hi lo ns + ms * 1000000) % (modulus * modulus * 1000000000)
+exact ms hi lo ns m h l n = split (ltb (seconds ms lo ns) lo) refl
+  where
+    split : (b : Bool) → ltb (seconds ms lo ns) lo ≡ b
+        → instant ((hi + cond b 1 0) % modulus) (seconds ms lo ns) (nanos ms ns % 1000000000)
+            ≡ (instant hi lo ns + ms * 1000000) % (modulus * modulus * 1000000000)
+    split true e = omega only (m,h,l,n,(ltb-eq-true_iff (seconds ms lo ns) lo).0 e)
+    split false e = omega only (m,h,l,n,(ltb-eq-false_iff (seconds ms lo ns) lo).0 e)
+
+mod _ (user : Book) where
+  let_word : (body : Term) (a : ℕ) {x y : Term} → Evaluates (book user) x (u32_term a)
+      → Evaluates (book user) (substitute (bound [ u32_term a ]) body) y → Evaluates (book user) (lett once x body) y
+  let_word body a h next = and_then (book user) (inside user body h) (step _ _ _ (lets once (u32_term a) body refl refl) next)
+
+  pick : (b : Bool) {t : Term} → Evaluates (book user) t (bit b)
+      → Evaluates (book user) (app once (app once (app once (app erased (ref "Bool.pick") (ref "U32")) t) (ref "U32.lit1")) (ref "U32.lit0")) (u32_term (cond b 1 0))
+  pick true p = called (book user) "Bool.pick" _ refl (unused (ref "U32") _ _
+      (another once _ (bit true) _ _ refl refl p (u32_argument (book user) (core user) once 1 refl (literal user "U32.lit1" 1 refl)
+        (u32_argument (book user) (core user) once 0 refl (literal user "U32.lit0" 0 refl) no_more)))) refl refl (done _)
+  pick false p = called (book user) "Bool.pick" _ refl (unused (ref "U32") _ _
+      (another once _ (bit false) _ _ refl refl p (u32_argument (book user) (core user) once 1 refl (literal user "U32.lit1" 1 refl)
+        (u32_argument (book user) (core user) once 0 refl (literal user "U32.lit0" 0 refl) no_more)))) refl refl (done _)
+
+  pub compute : (ms hi lo ns : ℕ) → ms < modulus → hi < modulus → lo < modulus → ns < 1000000000
+      → Evaluates (book user) (app many (app many (ref "io.deadline") (u32_term ms)) (list_term (stamp hi lo ns))) (list_term (deadline ms hi lo ns))
+  compute ms hi lo ns m h l n =
+    let bk = book user in
+    let c = core user in
+    let xs = stamp hi lo ns in
+    let v = valid hi lo ns in
+    let frac = nanos ms ns in
+    let f : frac < modulus = omega in
+    let sec = seconds ms lo ns in
+    let s : sec < modulus = omega in
+    let top = upper hi lo sec in
+    let small : top < modulus = omega in
+    let z = literal user "U32.lit0" 0 refl in
+    let thousand = literal user "U32.lit1000" 1000 refl in
+    let billion = literal user "U32.lit1000000000" 1000000000 refl in
+    called bk "io.deadline" _ refl (u32_argument bk c many ms refl (done _)
+      (another many _ (list_term xs) _ _ refl (list_value user xs) (done _) no_more)) refl refl
+      (binding bk _ frac (same_number bk c {m = (ns + ms % 1000 * 1000000 % modulus) % modulus} omega
+        (add_u32 bk c once once ns (ms % 1000 * 1000000 % modulus) refl refl omega omega
+          (same_number bk c (decode ns [ 0, 0, 0, 0 ] omega) (word user xs 8 v))
+          (mul_u32 bk c once once (ms % 1000) 1000000 refl refl omega omega
+            (mod_u32 bk c once once ms 1000 refl refl m omega (done _) thousand) (literal user "U32.lit1000000" 1000000 refl))))
+        (binding bk _ lo (same_number bk c (decode lo (little hi (little ns [ 0, 0, 0, 0 ])) l) (word user xs 0 v))
+          (binding bk _ sec (same_number bk c {m = ((lo + ms / 1000) % modulus + frac / 1000000000) % modulus} omega
+            (add_u32 bk c once once ((lo + ms / 1000) % modulus) (frac / 1000000000) refl refl omega omega
+              (add_u32 bk c once once lo (ms / 1000) refl refl l omega (done _) (div_u32 bk c once once ms 1000 refl refl m omega (done _) thousand))
+              (div_u32 bk c once once frac 1000000000 refl refl f omega (done _) billion)))
+            (let_word _ top (add_u32 bk c once once hi (cond (ltb sec lo) 1 0) refl refl h (bounded (ltb sec lo))
+              (same_number bk c (decode hi (little ns [ 0, 0, 0, 0 ]) h) (word user xs 4 v))
+              (pick (ltb sec lo) (lt_u32 bk (extended [] user) sec lo s l (done _) (done _))))
+              (encode user sec (little top (little (frac % 1000000000) [ 0, 0, 0, 0 ])) s (done _)
+                (encode user top (little (frac % 1000000000) [ 0, 0, 0, 0 ]) small (done _)
+                  (encode user (frac % 1000000000) [ 0, 0, 0, 0 ] omega (mod_u32 bk c once once frac 1000000000 refl refl f omega (done _) billion)
+                    (cons user 0 [ 0, 0, 0 ] z (cons user 0 [ 0, 0 ] z (cons user 0 [ 0 ] z (cons user 0 [] z (done _))))))))))))
+    where
+      bounded : (b : Bool) → cond b 1 0 < modulus
+      bounded true = omega
+      bounded false = omega

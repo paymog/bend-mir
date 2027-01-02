@@ -125,3 +125,14 @@ pub mod LimbBit
 pub mod LimbSmall
 pub mod LimbLong
 pub mod LimbDivide
+pub mod Utf8
+pub mod Utf8Text
+pub mod Diagnostic
+pub mod Print
+pub mod WriteReply
+pub mod WriteTrace
+pub mod OutputEntry
+pub mod Semantics
+pub mod DecodeWord
+pub mod ClockWord
+pub mod Deadline

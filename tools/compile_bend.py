@@ -88,6 +88,9 @@ from BendMir.Scope use closed
 from Prim.Native.Nat use ℕ
 from RattleLanguage.Syntax use Function
 from RattleMini.Source use Source
+from RattleLinuxInputs.Inputs use Inputs, are_possible
+from BendMir.Source use Source as Execution
+from std.Bool use true
 from BendMir.Bend use
     Book, Evaluates, all, ann, app, efq, enu, eql, erased, get, lab, lam, lett, many, mat, min, once, prj, ref, rfl,
     rwt, sig, tup, typ, var

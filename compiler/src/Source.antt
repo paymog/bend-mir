@@ -65,13 +65,13 @@ mod _ (input : Inputs) (book : Book) where
         apply once {b = op} (callback rt.full rt.types rt.interface q k end_ty)
           (reply rt.full rt.types rt.layout (typed_number rt.full rt.types rt.words) r)
 
-    pub checked : {d : Option ℕ} {t : Term} → Source d t → Active t → RunsFor input book d t
+    abbrev pub checked : {d : Option ℕ} {t : Term} → Source d t → Active t → RunsFor input book d t
     checked (pause t v cutoff p value) h = paused t v cutoff p (safe p h) value
     checked (exit t n small p) h = exits t n small p (safe p h)
     checked (ask t q k valid value p each) h = asks t q k valid value p (safe p h)
         (λ r events answer. checked (each r events answer) (resume q k p h r))
 
-    pub executions : {d : Option ℕ} → Source d (ref "io.start") → RunsFor input book d (ref "io.start")
+    abbrev pub executions : {d : Option ℕ} → Source d (ref "io.start") → RunsFor input book d (ref "io.start")
     executions source = checked source rt.entry
 
 pub runtime : (user extra types : Book) → ClosedBook (with_base (user ++ extra)) →
