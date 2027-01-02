@@ -92,10 +92,10 @@ mod _ (user : Book) where
       (another once _ (task x) _ _ refl (value x) (done _)
         (another once _ (cut (false,xs)) _ _ refl (rw (values xs) refl) p no_more))) refl refl (done _)
 
-  cancel : (v k : Term) → substitute (bound [ v ]) (rename suc k) ≡ k
+  pub cancel : (v k : Term) → substitute (bound [ v ]) (rename suc k) ≡ k
   cancel v k = substitute_renamed (bound [ v ]) suc k ∙ substitute_var k
 
-  bind : (body : Term) (b : Bool) {x y : Term} → Evaluates (book user) x (bit b)
+  pub bind : (body : Term) (b : Bool) {x y : Term} → Evaluates (book user) x (bit b)
       → Evaluates (book user) (substitute (bound [ bit b ]) body) y → Evaluates (book user) (lett many x body) y
   bind body b h next = and_then (book user) (inside user many body h refl) (step _ _ _ (lets many (bit b) body refl refl) next)
 
