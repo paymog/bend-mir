@@ -4,7 +4,7 @@ from Prim.Native.String use String
 from BendMir.Canonical use unique, status
 from BendMir.Reduces use ClosedBook
 from BendMir.Behaves use exit_term
-from BendMir.Bend use Argument, Book, Term, Evaluates, are_values, spine, app, calls, done, get, lab, many, once, ref, step, tup, walk, reaches
+from BendMir.Bend use Quantity, Step, in_function, applies, accepts, bound, lam, lett, lets, live, is_value, substitute, Argument, Book, Term, Evaluates, are_values, spine, app, calls, done, get, lab, many, once, ref, step, tup, walk, reaches
 from BendMir.Calls use first, second
 from BendMir.Effects use with_base
 from BendMir.Extension use extended
@@ -16,17 +16,47 @@ from BendMir.Numbers use same_number, shift_up_u32, shift_down_u32, u32_term, to
 from BendMir.Registers use modulus
 from BendMir.WordTests use basic
 from BendMir.Words use width, unit
-from std.Bool use true
+from std.Bool use cond, true
 from std.List use List, [], ◌∷◌
 from std.Option use some
 from std.Path use refl, subst, ◌≡◌
+
+pub data Redex : Type 0 where
+  named : String → List Argument → Term → Redex
+  beta : Quantity → Quantity → Term → Term → List Argument → Redex
+  local_value : Quantity → Term → Term → Redex
+
+abbrev start : Redex → Term
+start (named k args _) = spine (ref k) args
+start (beta p q f x args) = spine (app q (lam p f) x) args
+start (local_value q x f) = lett q x f
+
+mod _ (bk : Book) where
+  abbrev Reduces : Redex → Term → Type 0
+  Reduces (named k args body) t = (get bk k ≡ some body) × (are_values bk args ≡ true) × (walk body [] args ≡ reaches t)
+  Reduces (beta p q f x args) t = (cond (live q) (is_value bk x) true ≡ true) × (accepts p q x ≡ true)
+      × (spine (substitute (bound [ x ]) f) args ≡ t)
+  Reduces (local_value q x f) t = (cond (live q) (is_value bk x) true ≡ true) × (accepts q q x ≡ true)
+      × (substitute (bound [ x ]) f ≡ t)
+
+  lift : (args : List Argument) (x y : Term) → Step bk x y → Step bk (spine x args) (spine y args)
+  lift [] _ _ h = h
+  lift (a ∷ args) x y h = lift args (app a.0 x a.1) (app a.0 y a.1) (in_function a.0 x y a.1 h)
+
+  reduce : (r : Redex) (t : Term) → Reduces r t → Step bk (start r) t
+  reduce (named k args body) t h = calls k args body t h.0 h.1 h.2
+  reduce (beta p q f x args) t h = subst (Step bk (start (beta p q f x args))) h.2
+      (lift args (app q (lam p f) x) (substitute (bound [ x ]) f) (applies p q f x h.0 h.1))
+  reduce (local_value q x f) t h = subst (Step bk (lett q x f)) h.2 (lets q x f h.0 h.1)
 
 pub data Expr : Type 0 where
   word literal : ℕ → Expr
   more twice_nat : Expr → Expr
   total times minus divide modulo : Expr → Expr → Expr
+  call : Redex → Expr → Expr
 
 abbrev pub number : Expr → ℕ
+number (call _ x) = number x
 number (word n) = n % modulus
 number (literal n) = n % modulus
 number (more x) = number x + 1
@@ -38,6 +68,7 @@ number (divide x y) = number x / number y
 number (modulo x y) = number x % number y
 
 abbrev pub original : Expr → Term
+original (call r _) = start r
 original (word n) = app once (ref "U32.to__nat") (u32_term (n % modulus))
 original (literal n) = width (n % modulus)
 original (more x) = tup once (lab "Succ") (tup once (original x) unit)
@@ -49,6 +80,7 @@ original (divide x y) = app once (app once (ref "Nat.div") (original x)) (origin
 original (modulo x y) = app once (app once (ref "Nat.mod") (original x)) (original y)
 
 abbrev pub lower : Expr → Term
+lower (call _ x) = lower x
 lower (word n) = app once (ref "big.from__word") (u32_term (n % modulus))
 lower (literal n) = app once (ref "big.from__word") (u32_term (n % modulus))
 lower (more x) = app once (ref "big.succ") (lower x)
@@ -62,18 +94,22 @@ lower (modulo x y) = app once (app once (ref "big.mod") (lower x)) (lower y)
 pub data Output : Type 0 where
   narrow : Expr → Output
   left_by right_by : ℕ → Expr → Output
+  invoke : Redex → Output → Output
 
 abbrev pub output : Output → ℕ
+output (invoke _ e) = output e
 output (narrow e) = number e % modulus
 output (left_by a e) = (a % modulus) * factor_of (number e) % modulus
 output (right_by a e) = (a % modulus) / factor_of (number e)
 
 abbrev pub source : Output → Term
+source (invoke r _) = start r
 source (narrow e) = app once (ref "U32.from__nat") (original e)
 source (left_by a e) = app once (app once (ref "U32.shln") (u32_term (a % modulus))) (original e)
 source (right_by a e) = app once (app once (ref "U32.shrn") (u32_term (a % modulus))) (original e)
 
 abbrev pub target : Output → Term
+target (invoke _ e) = target e
 target (narrow e) = app once (ref "big.to__word") (lower e)
 target (left_by a e) = app once (app once (ref "big.shln") (u32_term (a % modulus))) (lower e)
 target (right_by a e) = app once (app once (ref "big.shrn") (u32_term (a % modulus))) (lower e)
@@ -82,20 +118,41 @@ abbrev pub finish : Term → Term
 finish x = tup once (lab "Exit") (tup once x unit)
 
 mod _ (user : Book) where
-  pub before : (x : Expr) → Evaluates (with_base user) (original x) (width (number x))
-  before (word n) = to_nat_u32 (with_base user) (basic (with_base user) (extended [] user)) once (n % modulus) refl omega (done _)
-  before (literal n) = done _
-  before (more x) = same_width (with_base user) (basic (with_base user) (extended [] user)) {m = Prim.Native.Nat.suc (number x)} omega
-      (succ (with_base user) (basic (with_base user) (extended [] user)) (before x))
-  before (twice_nat x) = same_width (with_base user) (basic (with_base user) (extended [] user)) {m = number x + number x} omega
-      (double_gives (with_base user) (basic (with_base user) (extended [] user)) once (number x) refl (before x))
-  before (total x y) = add_gives (with_base user) (basic (with_base user) (extended [] user)) once once (number x) (number y) refl refl (before x) (before y)
-  before (times x y) = mul_gives (with_base user) (basic (with_base user) (extended [] user)) once many (number x) (number y) refl refl (before x) (before y)
-  before (minus x y) = sub_gives (with_base user) (basic (with_base user) (extended [] user)) once once (number x) (number y) refl refl (before x) (before y)
-  before (divide x y) = div_gives (with_base user) (basic (with_base user) (extended [] user)) once once (number x) (number y) refl refl (before x) (before y)
-  before (modulo x y) = mod_gives (with_base user) (basic (with_base user) (extended [] user)) once once (number x) (number y) refl refl (before x) (before y)
+  abbrev pub Valid : Expr → Type 0
+  Valid (word _) = Unit
+  Valid (literal _) = Unit
+  Valid (more x) = Valid x
+  Valid (twice_nat x) = Valid x
+  Valid (total x y) = Valid x × Valid y
+  Valid (times x y) = Valid x × Valid y
+  Valid (minus x y) = Valid x × Valid y
+  Valid (divide x y) = Valid x × Valid y
+  Valid (modulo x y) = Valid x × Valid y
+  Valid (call r x) = Reduces (with_base user) r (original x) × Valid x
+
+  abbrev pub Checked : Output → Type 0
+  Checked (narrow e) = Valid e
+  Checked (left_by _ e) = Valid e
+  Checked (right_by _ e) = Valid e
+  Checked (invoke r e) = Reduces (with_base user) r (source e) × Checked e
+
+  pub before : (x : Expr) → Valid x → Evaluates (with_base user) (original x) (width (number x))
+  before (word n) _ = to_nat_u32 (with_base user) (basic (with_base user) (extended [] user)) once (n % modulus) refl omega (done _)
+  before (literal n) _ = done _
+  before (more x) h = same_width (with_base user) (basic (with_base user) (extended [] user)) {m = Prim.Native.Nat.suc (number x)} omega
+      (succ (with_base user) (basic (with_base user) (extended [] user)) (before x h))
+  before (twice_nat x) h = same_width (with_base user) (basic (with_base user) (extended [] user)) {m = number x + number x} omega
+      (double_gives (with_base user) (basic (with_base user) (extended [] user)) once (number x) refl (before x h))
+  before (total x y) h = add_gives (with_base user) (basic (with_base user) (extended [] user)) once once (number x) (number y) refl refl (before x h.0) (before y h.1)
+  before (times x y) h = mul_gives (with_base user) (basic (with_base user) (extended [] user)) once many (number x) (number y) refl refl (before x h.0) (before y h.1)
+  before (minus x y) h = sub_gives (with_base user) (basic (with_base user) (extended [] user)) once once (number x) (number y) refl refl (before x h.0) (before y h.1)
+  before (divide x y) h = div_gives (with_base user) (basic (with_base user) (extended [] user)) once once (number x) (number y) refl refl (before x h.0) (before y h.1)
+  before (modulo x y) h = mod_gives (with_base user) (basic (with_base user) (extended [] user)) once once (number x) (number y) refl refl (before x h.0) (before y h.1)
+
+  before (call r x) h = step _ _ _ (reduce (with_base user) r (original x) h.0) (before x h.1)
 
   pub after : (x : Expr) → Gives user (lower x) (number x)
+  after (call _ x) = after x
   after (word n) = of_u32 user (n % modulus) omega (done _)
   after (literal n) = of_u32 user (n % modulus) omega (done _)
   after (more x) = next user (number x) (after x)
@@ -106,19 +163,22 @@ mod _ (user : Book) where
   after (divide x y) = quotient user (number x) (number y) (after x) (after y)
   after (modulo x y) = remainder user (number x) (number y) (after x) (after y)
 
-  pub source_result : (e : Output) → Evaluates (with_base user) (source e) (u32_term (output e))
-  source_result (narrow e) = from_nat_u32 (with_base user) (basic (with_base user) (extended [] user)) once (number e) refl (before e)
+  pub source_result : (e : Output) → Checked e → Evaluates (with_base user) (source e) (u32_term (output e))
+  source_result (narrow e) h = from_nat_u32 (with_base user) (basic (with_base user) (extended [] user)) once (number e) refl (before e h)
 
-  source_result (left_by a e) = same_number (with_base user) (basic (with_base user) (extended [] user))
+  source_result (left_by a e) h = same_number (with_base user) (basic (with_base user) (extended [] user))
       (shifted_left (a % modulus) (number e))
       (shift_up_u32 (with_base user) (basic (with_base user) (extended [] user)) once once (a % modulus) (number e)
-        refl refl omega (done _) (before e))
-  source_result (right_by a e) = same_number (with_base user) (basic (with_base user) (extended [] user))
+        refl refl omega (done _) (before e h))
+  source_result (right_by a e) h = same_number (with_base user) (basic (with_base user) (extended [] user))
       (shifted_right (a % modulus) (number e) omega)
       (shift_down_u32 (with_base user) (basic (with_base user) (extended [] user)) once once (a % modulus) (number e)
-        refl refl omega (done _) (before e))
+        refl refl omega (done _) (before e h))
+
+  source_result (invoke r e) h = step _ _ _ (reduce (with_base user) r (source e) h.0) (source_result e h.1)
 
   pub target_result : (e : Output) → Evaluates (linked user) (target e) (u32_term (output e))
+  target_result (invoke _ e) = target_result e
   target_result (narrow e) = low user (number e) (after e)
 
   target_result (left_by a e) = by (after e)
@@ -142,14 +202,11 @@ pub exits : (b : Book) (x : Term) (n : ℕ) → get b "io.start" ≡ some (finis
 exits b x n g w h = step _ _ _ (calls "io.start" [] (finish x) (finish x) g refl w)
     (second b once (lab "Exit") refl (first b once unit refl h))
 
-pub entry : (user : Book) (name : String) (args : List Argument) (body : Term) (e : Output)
-    → get (with_base user) "io.start" ≡ some (finish (spine (ref name) args))
-    → walk (finish (spine (ref name) args)) [] [] ≡ reaches (finish (spine (ref name) args))
-    → get (with_base user) name ≡ some body → are_values (with_base user) args ≡ true
-    → walk body [] args ≡ reaches (source e)
+pub entry : (user : Book) (e : Output) → Checked user e
+    → get (with_base user) "io.start" ≡ some (finish (source e))
+    → walk (finish (source e)) [] [] ≡ reaches (finish (source e))
     → Evaluates (with_base user) (ref "io.start") (exit_term (output e))
-entry user name args body e start w g vs h = exits (with_base user) (spine (ref name) args) _ start w
-    (step _ _ _ (calls name args body (source e) g vs h) (source_result user e))
+entry user e h start w = exits (with_base user) (source e) _ start w (source_result user e h)
 
 abbrev pub program : Output → Book
 program e = [ ("io.start", finish (target e)) ]
@@ -158,6 +215,7 @@ pub translated : (e : Output) → Evaluates (linked (program e)) (ref "io.start"
 translated e = exits (linked (program e)) (target e) _ refl (rw (fixed e) refl) (target_result (program e) e)
   where
     unchanged : (x : Expr) → BendMir.Bend.substitute (BendMir.Bend.bound []) (lower x) ≡ lower x
+    unchanged (call _ x) = unchanged x
     unchanged (word n) = refl
     unchanged (literal n) = refl
     unchanged (more x) = rw (unchanged x) refl
@@ -169,6 +227,7 @@ translated e = exits (linked (program e)) (target e) _ refl (rw (fixed e) refl) 
     unchanged (modulo x y) = rw (unchanged x, unchanged y) refl
 
     fixed : (o : Output) → BendMir.Bend.substitute (BendMir.Bend.bound []) (target o) ≡ target o
+    fixed (invoke _ e) = fixed e
     fixed (narrow e) = rw (unchanged e) refl
     fixed (left_by a e) = rw (unchanged e) refl
     fixed (right_by a e) = rw (unchanged e) refl

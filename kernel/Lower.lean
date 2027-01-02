@@ -5,39 +5,75 @@ namespace Lower
 open Term Quan Evaluation Encoding Numeric
 
 -- The kernel walk is only a candidate. AnTT checks the original body, call, and both results.
-def expression : Term → Option String
-  | App Q1 (Ref "U32.to__nat") x => do
-    let n := numberOf x
-    guard (x == u32Term n)
-    return s!"(word {n})"
-  | App Q1 (Ref "Nat.double") x => do return s!"(twice_nat {← expression x})"
-  | App q (App Q1 (Ref k) x) y => do
-    let op ← match k, q with
+def arguments (args : List Arg) :=
+  args.foldr (fun (q,v) rest => s!"({quantity q}, {emit v}) ∷ {rest}") "[]"
+
+def unfoldCall (bk : Book) (t : Term) : Option (String × Term) := do
+  match t.unspine [] with
+  | (Ref k, args) =>
+    let d ← bk.get k
+    guard (!d.o && areValues bk args)
+    let .reaches x := walk d.v [] args | none
+    return (s!"(BendMir.LimbProgram.named {reprStr k} ({arguments args}) {emit d.v})", x)
+  | (Lam p f, (q,x)::args) =>
+    guard (ready bk q x && accepts p q x)
+    return (s!"(BendMir.LimbProgram.beta {quantity p} {quantity q} {emit f} {emit x} ({arguments args}))",
+      Term.spine (inst f x) args)
+  | (Let q x f, []) =>
+    guard (ready bk q x && accepts q q x)
+    return (s!"(BendMir.LimbProgram.local_value {quantity q} {emit x} {emit f})", inst f x)
+  | _ => none
+
+structure Arithmetic where
+  expr : String
+  valid : String
+  left : Nat
+
+-- Limit certificate search, not the program's recursion or the size of a limb value.
+def arithmetic (bk : Book) (out : Bool) (fuel : Nat) (t : Term) : Option Arithmetic := do
+  let n+1 := fuel | none
+  match out, t with
+  | true, App Q1 (Ref "U32.from__nat") x =>
+    let a ← arithmetic bk false n x
+    return {a with expr := s!"(narrow {a.expr})"}
+  | true, App Q1 (App Q1 (Ref k) v) x =>
+    if k == "U32.shln" || k == "U32.shrn" then
+      let m := numberOf v
+      guard (v == u32Term m)
+      let a ← arithmetic bk false n x
+      let op := if k == "U32.shln" then "left_by" else "right_by"
+      return {a with expr := s!"({op} {m} {a.expr})"}
+  | false, App Q1 (Ref "U32.to__nat") x =>
+    let m := numberOf x
+    guard (x == u32Term m)
+    return ⟨s!"(word {m})", "tt", n⟩
+  | false, App Q1 (Ref "Nat.double") x =>
+    let a ← arithmetic bk false n x
+    return {a with expr := s!"(twice_nat {a.expr})"}
+  | false, App q (App Q1 (Ref k) x) y =>
+    let op := match k, q with
       | "Nat.add", Q1 => some "total"
       | "Nat.sub", Q1 => some "minus"
       | "Nat.div", Q1 => some "divide"
       | "Nat.mod", Q1 => some "modulo"
       | "Nat.mul", Q2 => some "times"
       | _, _ => none
-    return s!"({op} {← expression x} {← expression y})"
-  | Tup Q1 (Lab "Succ") (Tup Q1 x (Lab "()")) => do
-    let n := sizeOfNat x
-    if n + 1 < 2^32 && isWidth n x then return s!"(literal {n + 1})"
-    return s!"(more {← expression x})"
-  | Tup Q1 (Lab "Zero") (Lab "()") => some "(literal 0)"
-  | _ => none
-
-def output : Term → Option String
-  | App Q1 (Ref "U32.from__nat") x => do return s!"(narrow {← expression x})"
-  | App Q1 (App Q1 (Ref k) v) x => do
-    let op ← match k with
-      | "U32.shln" => some "left_by"
-      | "U32.shrn" => some "right_by"
-      | _ => none
-    let n := numberOf v
-    guard (v == u32Term n)
-    return s!"({op} {n} {← expression x})"
-  | _ => none
+    if let some name := op then
+      let a ← arithmetic bk false n x
+      let b ← arithmetic bk false (min a.left n) y
+      return ⟨s!"({name} {a.expr} {b.expr})", s!"({a.valid},{b.valid})", b.left⟩
+  | false, Tup Q1 (Lab "Succ") (Tup Q1 x (Lab "()")) =>
+    let m := sizeOfNat x
+    if m + 1 < 2^32 && isWidth m x then return ⟨s!"(literal {m + 1})", "tt", n⟩
+    let a ← arithmetic bk false n x
+    return {a with expr := s!"(more {a.expr})"}
+  | false, Tup Q1 (Lab "Zero") (Lab "()") => return ⟨"(literal 0)", "tt", n⟩
+  | _, _ => pure ()
+  let (r,x) ← unfoldCall bk t
+  let a ← arithmetic bk out n x
+  let op := if out then "invoke" else "call"
+  return ⟨s!"(BendMir.LimbProgram.{op} {r} {a.expr})", s!"((refl,refl,refl),{a.valid})", a.left⟩
+termination_by fuel
 
 def establish (spec evidence : String) := s!"
 
@@ -53,13 +89,9 @@ proven_runs input _ = BendMir.Semantics.source input (with_base compiled_user) (
 def proof (bk : Book) : Option String := do
   let d ← bk.get "io.start"
   let Tup Q1 (Lab "Exit") (Tup Q1 t (Lab "()")) := d.v | none
-  let (Ref k, args) := t.unspine [] | none
-  let defn ← bk.get k
-  let .reaches x := walk defn.v [] args | none
-  let e ← output x
-  let actual := args.foldr (fun (q,a) rest => s!"({quantity q}, {emit a}) ∷ {rest}") "[]"
+  let a ← arithmetic bk true 2000 t
   return s!"abbrev pub expression : Output
-expression = {e}
+expression = {a.expr}
 
 abbrev pub compiled_user : Book
 compiled_user = limbs ++ program expression
@@ -71,7 +103,7 @@ abbrev pub compiled_extra : Book
 compiled_extra = []
 
 pub original_exit : Evaluates book (ref \"io.start\") (exit_term (output expression))
-original_exit = entry user {reprStr k} ({actual}) {emit defn.v} expression refl refl refl refl refl
+original_exit = entry user expression {a.valid} refl refl
 
 pub transfer : (n : ℕ) → Evaluates book (ref \"io.start\") (exit_term n)
     → Evaluates (with_base compiled_user) (ref \"io.start\") (exit_term n)
