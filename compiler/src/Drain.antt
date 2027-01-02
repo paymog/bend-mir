@@ -3,7 +3,7 @@ from Prim.Native.Nat use ℕ, ◌<◌, zero, suc, ◌+◌, ◌≤◌
 from BendMir.Bend use Book, Term, Evaluates, app, calls, erased, get, lam, var, done, is_value, lab, once, ref, tup
 from BendMir.Calls use and_then, argument, called, another, unused, no_more
 from BendMir.Diagnostic use report, halt, result
-from BendMir.Behaves use exit_term, request_term, Reply, are_words, is_supported
+from BendMir.Behaves use exit_term, request_term, Reply, Replies, are_words, is_supported
 from BendMir.Registers use modulus
 from BendMir.Utf8Text use Words
 from BendMir.ExpireRow use queue
@@ -23,6 +23,7 @@ from BendMir.Words use unit, width
 from BendMir.WriteReply use finish, unwrap
 from BendMir.WriteTrace use token
 from RattleLinuxInputs.Inputs use Inputs
+from RattleDenotation.Platform use Event
 from std.Option use some
 from std.Bool use true, false, cond, Bool, ◌&&◌
 from native.Bool use eqb
@@ -114,7 +115,7 @@ mod _ (user : Book) where
     writes : (w cb : Term) (fd : ℕ) (data0 : List ℕ) (x y : Tree) → is_value (book user) w ≡ true → is_value (book user) cb ≡ true
         → (are_words (output fd data0) && is_supported BendMir.Behaves.writes (output fd data0)) ≡ true
         → Evaluates (book user) (execute w (eta stop)) (request_term (output fd data0) cb)
-        → ((r : Reply) → r.error < modulus → Job (box (BendMir.RunCall.task (saved cb) (boxed r))) (cond (eqb r.error 0) x y))
+        → ((input : Inputs) (r : Reply) (events : List Event) → Replies input (output fd data0) r events → Job (box (BendMir.RunCall.task (saved cb) (boxed r))) (cond (eqb r.error 0) x y))
         → Job w (send fd data0 x y)
     splits : (w c p : Term) (i j : Tree) → is_value (book user) w ≡ true → is_value (book user) c ≡ true → is_value (book user) p ≡ true
         → Evaluates (book user) (execute w (eta stop)) (fork c p)
@@ -240,7 +241,7 @@ mod _ (user : Book) where
         (λ r. fifo input n fuel (line xs ys ++ [ cond (eqb r.error 0) x y ]) 63)
         (values xs) (values ys) vt vc (launch user m (fresh w v) u z t k (fields q) cb vc (values xs) (values ys) vt vk call) ok (λ _. (refl,refl))
         (λ r events legal _. let j = cond (eqb r.error 0) x y in
-          let a : Work = record { work = box (BendMir.RunCall.task (saved cb) (boxed r)); tree = j; job = cont r (BendMir.Output.bounded input legal refl); } in
+          let a : Work = record { work = box (BendMir.RunCall.task (saved cb) (boxed r)); tree = j; job = cont input r events legal; } in
           rw (normal (tasks xs) (tasks ys) m fd data0,append (names xs) (names (rev ys [])) [ j ],← snoc ys [ a ])
             (ih xs (a ∷ ys) 63 (eta (eta (eta k))) refl (extend k e) (omega only (enough,within (eqb r.error 0) x y)) (rw (snoc ys [ a ],← append (names xs) (names (rev ys [])) [ j ]) (pick (λ t0. eligible fuel (line xs ys ++ [ t0 ]) 63) (eqb r.error 0) x y safe))))
     step_job fuel ih _ _ (writes w cb fd data0 x y v vc ok call cont) xs ys (suc slice) k vk e enough safe =
@@ -250,7 +251,7 @@ mod _ (user : Book) where
         (λ r. fifo input n fuel (cond (eqb r.error 0) x y ∷ line xs ys) slice)
         (values xs) (values ys) vt vc (launch user m (fresh w v) u z t k (fields q) cb vc (values xs) (values ys) vt vk call) ok (λ _. (refl,refl))
         (λ r events legal _. let j = cond (eqb r.error 0) x y in
-          let a : Work = record { work = box (BendMir.RunCall.task (saved cb) (boxed r)); tree = j; job = cont r (BendMir.Output.bounded input legal refl); } in
+          let a : Work = record { work = box (BendMir.RunCall.task (saved cb) (boxed r)); tree = j; job = cont input r events legal; } in
           rw (normal (tasks xs) (tasks ys) m fd data0)
             (ih (a ∷ xs) ys slice (eta (eta (eta k))) refl (extend k e) (omega only (enough,within (eqb r.error 0) x y)) (pick (λ t0. eligible fuel (t0 ∷ line xs ys) slice) (eqb r.error 0) x y safe)))
     step_job fuel ih _ _ (splits w c p i j v vc vp branch0 child parent) xs ys zero k vk e enough safe =

@@ -342,9 +342,9 @@ transfer n h = absurd (BendMir.LimbIO.requested book 4096 (closed book refl) ref
 pub original_trace : (input : Inputs) → BendMir.Semantics.Implements input book (ref \"io.start\") (model input)
 original_trace input = BendMir.OutputEntry.run user input (BendMir.{name}.ready user input {expr} {orig} {more}) refl refl"
 
-def closedValue (bk : Book) (t : Term) : Option Term := do
+def closedValue (bk : Book) (t : Term) (fuel : Nat := 100000) : Option Term := do
   guard (ren Nat.succ t == t)
-  let (v, left) := Term.val bk true 100000 Q2 t
+  let (v, left) := Term.val bk true fuel Q2 t
   guard (left != 0)
   return v
 
@@ -422,23 +422,23 @@ def actions (bk : Book) : Term → Option Actions
         return s!"(BendMir.Buffered.text input fd {fd} ({ns}) {tail} (refl,refl) {← rest})" }
   | _ => none
 
-def printed (bk : Book) : Option String := do
-  let entry ← bk.get "io.start"
-  guard (entry.v == App Q1 (Ref "io.finish") (App Q1 (App Q0 (Ref "main") (Ref "Unit")) (Ref "io.emit")))
-  let d ← bk.get "main"
-  let a ← actions bk d.v
-  let body := establish s!"{a.spec} (BendMir.Semantics.finish 0)" s!"BendMir.OutputEntry.run user input {a.proof} refl refl"
-  let some p := a.stream (some "(BendMir.Buffered.stop_at input fd 0)") | return body
-  return body ++ s!"
+def withStream (body p : String) := body ++ s!"
 
 abbrev pub stream : (input : Inputs) (fd : ℕ) → BendMir.Buffered.Stream input fd (model input)
 stream input fd = {p}"
+
+def printed (bk : Book) (main : Term) : Option String := do
+  let a ← actions bk main
+  let body := establish s!"{a.spec} (BendMir.Semantics.finish 0)" s!"BendMir.OutputEntry.run user input {a.proof} refl refl"
+  let some p := a.stream (some "(BendMir.Buffered.stop_at input fd 0)") | return body
+  return withStream body p
 
 -- This predicts only the tree shape. AnTT derives each fork and completion from the linked book.
 inductive Jobs where
   | done
   | fork (child parent : Jobs)
   | sleep (ms : Nat) (next : Jobs)
+  | query (next : Jobs)
   | output (fd : Nat) (xs : List Nat) (line : Bool) (next : Jobs)
   | exit (code : Nat)
   | die (code : Nat) (xs : List Nat)
@@ -454,6 +454,9 @@ def Jobs.evidence (resumed : Bool) : Jobs → String × String
   | .sleep ms next =>
     let (t,h) := next.evidence true
     (s!"(BendMir.Drain.nap {ms} {t})", s!"(omega,refl,{h})")
+  | .query next =>
+    let (t,h) := next.evidence true
+    (s!"(BendMir.Drain.send 1 [] {t} BendMir.Drain.leaf)", s!"(BendMir.Spawn.silent refl refl refl refl {h})")
   | .output fd xs line next =>
     let (t,h) := next.evidence true
     let ns := xs.foldr (fun x rest => s!"{x} ∷ {rest}") "[]"
@@ -468,6 +471,7 @@ def jobs (bk : Book) : Nat → Term → Jobs → Option (Jobs × Nat)
   | 0, _, _ => none
   | n+1, Lam Q0 (Lam Q1 (App Q1 (App Q0 action (Var 1)) (Lam Q1 (App Q1 (Var 1) (Var 0))))), rest => do
     match action with
+    | Ref "IO.thread__count" => return (.query rest,n)
     | Ref k =>
       let d ← bk.get k
       guard (!d.o)
@@ -477,23 +481,56 @@ def jobs (bk : Book) : Nat → Term → Jobs → Option (Jobs × Nat)
       let _ ← word bk key
       return (rest,n)
     | App Q1 (Ref "IO.sleep") (Ref key) => return (.sleep (← word bk key) rest,n)
-    | App Q1 (Ref "IO.exit") (Ref key) => return (.exit (← word bk key),n)
+    | App Q1 (Ref "IO.exit") x => return (.exit (← valueWord (← closedValue bk x)),n)
     | App Q1 (App Q1 (App Q0 (Ref "IO.die") (Ref "Unit")) (Ref key)) xs =>
       return (.die (← word bk key) ((← letters bk xs).map Prod.snd),n)
     | App Q1 (Ref op) xs =>
       if op == "IO.print" || op == "IO.write" || op == "IO.print__err" then do
-        let codes := (← letters bk xs).map Prod.snd
+        let codes ← (letters bk xs).map (·.map Prod.snd) <|> (closedValue bk xs 2000000 >>= textValues valueWord)
         return (.output (if op == "IO.print__err" then 2 else 1) codes (op != "IO.write") rest,n)
       else none
     | App Q1 (App Q0 (Ref "IO.spawn") _) child =>
       let (c,left) ← jobs bk n child .done
       return (.fork c rest,left)
+    | App Q1 (App Q1 (App Q0 (App Q0 (Ref "IO.bind") (Ref "U32")) _) first) (Lam Q1 next) =>
+      let some (Ref "IO.thread__count") := action? first | none
+      let (tail,left) ← jobs bk n (inst next (u32Term 1)) rest
+      return (.query tail,left)
     | App Q1 (App Q1 (App Q0 (App Q0 (Ref "IO.bind") (Ref "Unit")) _) first) (Lam Q1 next) =>
       let (tail,left) ← jobs bk n next rest
       jobs bk (min left n) first tail
     | _ => none
   | _, _, _ => none
 termination_by fuel _ _ => fuel
+
+def Jobs.direct : Jobs → Option (String × String × String)
+  | .done => some ("(BendMir.Semantics.finish 0)", "(BendMir.Spawn.final user 4096 input 0 omega refl)", "(BendMir.Buffered.stop_at input fd 0)")
+  | .exit n => do
+    guard (n < 256)
+    return (s!"(BendMir.Semantics.finish {n})", s!"(BendMir.Spawn.final user 4096 input {n} omega refl)", s!"(BendMir.Buffered.stop_at input fd {n})")
+  | .query next => do
+    let (spec,p,h) ← next.direct
+    return (s!"(BendMir.WriteTrace.output_trace input 1 [] {spec})", s!"(BendMir.Spawn.query user 4096 input refl refl {p})",
+      s!"(BendMir.Buffered.text input fd 1 [] [] (refl,refl) {h})")
+  | .output fd xs line next => do
+    let (spec,p,h) ← next.direct
+    let ns := xs.foldr (fun x rest => s!"{x} ∷ {rest}") "[]"
+    let tail := if line then "[ 10 ]" else "[]"
+    let chunk := s!"(BendMir.Utf8Text.bytes ({ns}) {tail})"
+    return (s!"(BendMir.WriteTrace.output_trace input {fd} {chunk} {spec})",
+      s!"(BendMir.Spawn.print user 4096 input {fd} {chunk} omega (refl,refl) refl {p})",
+      s!"(BendMir.Buffered.text input fd {fd} ({ns}) {tail} (refl,refl) {h})")
+  | _ => none
+
+def direct (bk : Book) : Option String := do
+  let entry ← bk.get "io.start"
+  guard (entry.v == App Q1 (Ref "io.finish") (App Q1 (App Q0 (Ref "main") (Ref "Unit")) (Ref "io.emit")))
+  let main := (← bk.get "main").v
+  if let some p := printed bk main then return p
+  guard (bk.get "IO.thread__count").isSome
+  let (tree,_) ← jobs bk 2000 main .done
+  let (spec,p,h) ← tree.direct
+  return withStream (establish spec p) h
 
 def blockedReceive (bk : Book) (t : Term) : Option String := do
   let (App Q1 (App Q0 (Ref "Chan.new") _) (Ref key), body) ← boundAction t | none
@@ -504,18 +541,18 @@ def blockedReceive (bk : Book) (t : Term) : Option String := do
 def Jobs.noSleep : Jobs → Bool
   | .sleep .. => false
   | .fork c p => c.noSleep && p.noSleep
-  | .output _ _ _ t => t.noSleep
+  | .query t | .output _ _ _ t => t.noSleep
   | _ => true
 
 -- Keep enough turns for a failed standard write and its fallback before a sleeping child runs.
 def Jobs.finishes : Jobs → Nat → Bool
-  | .output _ _ _ t, n+1 => t.finishes n
+  | .query t, n+1 | .output _ _ _ t, n+1 => t.finishes n
   | .done, _ => true
   | _, _ => false
 
 def Jobs.isolated : Jobs → Nat → Bool
   | .sleep _ t, slice => t.isolated ((slice + 62) % 64)
-  | .output _ _ _ t, slice => t.isolated ((slice + 63) % 64)
+  | .query t, slice | .output _ _ _ t, slice => t.isolated ((slice + 63) % 64)
   | .fork c p, slice => (c.noSleep && p.noSleep) || (slice >= 2 && p.finishes (slice - 2) && c.isolated 63)
   | _, _ => true
 
@@ -595,6 +632,6 @@ compiled_extra = extra
 
 pub transfer : (n : ℕ) → Evaluates book (ref \"io.start\") (exit_term n)
     → Evaluates (with_base compiled_user) (ref \"io.start\") (exit_term n)
-transfer _ h = h" ++ (printed bk <|> scheduled bk <|> quiet bk).getD ""
+transfer _ h = h" ++ (quiet bk <|> direct bk <|> scheduled bk).getD ""
 
 end Lower

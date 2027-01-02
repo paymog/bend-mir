@@ -64,14 +64,47 @@ resume _ = rfl
 abbrev action : Term → Term
 action w = execute w (eta stop)
 
+mod _ (input : Inputs) where
+  immediate : {q : Request} {r z : Reply} {es : List Event} → Replies input q r es → without_call input q.job q ≡ some z → (r ≡ z) × (es ≡ [])
+  immediate (at_once q r h) e = (some-injective _ _ (sym h ∙ e),refl)
+  immediate (asks_again _ _ _ _ h _ _) e = absurd (none-ne-some _ (sym h ∙ e))
+  immediate (refused _ _ _ h _ _) e = absurd (none-ne-some _ (sym h ∙ e))
+  immediate (gives _ _ _ h _ _) e = absurd (none-ne-some _ (sym h ∙ e))
+  immediate (takes_nothing _ _ h _) e = absurd (none-ne-some _ (sym h ∙ e))
+  immediate (takes _ _ _ _ _ h _ _ _) e = absurd (none-ne-some _ (sym h ∙ e))
+
 mod _ (user : Book) (fuel : ℕ) where
   abbrev run : Term → Option (Term × std.List.List BendMir.Evaluator.Claimed)
   run w = summary (book user) (find (book user) (λ _ _. none) fuel w)
 
-  pub data Output (a : Term) (fd : ℕ) (xs : List ℕ) (x y : Tree) (Rest : Type 0) : Type 0 where
+  abbrev callback_of : Term → Term
+  callback_of a = elim (run a) [ some p ↦ project p.0 | none ↦ rfl ]
+
+
+  mod _ (input : Inputs) where
+    pub final : (n : ℕ) {a : Term} → n < 256 → run a ≡ some (exit_term n,[]) → Implements input (book user) a (status_of n)
+    final n {a} h p = end _ n (omega only h) (settled (book user) (find (book user) (λ _ _. none) fuel a) _ [] p tt).0
+
+    pub query : {a : Term} {s : Trace} → run a ≡ some (request_term (output 1 []) (callback_of a),[]) → is_value (book user) (callback_of a) ≡ true →
+      Implements input (book user) (app once (callback_of a) (reply_term nothing_done)) s →
+      Implements input (book user) a (BendMir.WriteTrace.output_trace input 1 [] s)
+    query {a} p v next = invoke _ (output 1 []) (callback_of a) refl v
+      (settled (book user) (find (book user) (λ _ _. none) fuel a) _ [] p tt).0
+      (λ r es ok. rw ((immediate input ok refl).0) next)
+
+    pub print : (fd : ℕ) (xs : List ℕ) {a : Term} {s : Trace} → fd < modulus → BendMir.Utf8Text.Valid xs →
+      run a ≡ some (request_term (output fd xs) (callback (eta (resume (run a)))),[]) →
+      Implements input (book user) (finish (app once (resume (run a)) token)) s →
+      Implements input (book user) a (BendMir.WriteTrace.output_trace input fd xs s)
+    print fd xs {a} h valid p = BendMir.WriteTrace.at_request user input fd xs (resume (run a)) h valid
+      (settled (book user) (find (book user) (λ _ _. none) fuel a) _ [] p tt).0
+
+  pub data Output (a : Term) (fd : ℕ) (xs : List ℕ) (x y : Tree) (Rest : Term → Type 0) : Type 0 where
+    silent : fd ≡ 1 → xs ≡ [] → run a ≡ some (request_term (output 1 []) (callback_of a),[]) → is_value (book user) (callback_of a) ≡ true
+        → Rest (app once (callback_of a) (reply_term nothing_done)) → Output a fd xs x y Rest
     standard : y ≡ fallback
         → (are_words (output fd xs) && is_supported BendMir.Behaves.writes (output fd xs)) ≡ true
-        → run a ≡ some (request_term (output fd xs) (callback (eta (resume (run a)))),[]) → Rest → Output a fd xs x y Rest
+        → run a ≡ some (request_term (output fd xs) (callback (eta (resume (run a)))),[]) → Rest (finish (app once (resume (run a)) token)) → Output a fd xs x y Rest
     rejected : send fd xs x y ≡ denied → run a ≡ some (request_term (output 2 (bytes BendMir.Diagnostic.message [ 10 ])) BendMir.Diagnostic.stop,[]) → Output a fd xs x y Rest
     warning : (n : ℕ) (msg : List ℕ) → send fd xs x y ≡ reported n msg → n < modulus
         → (are_words (output 2 (bytes msg [ 10 ])) && is_supported BendMir.Behaves.writes (output 2 (bytes msg [ 10 ]))) ≡ true
@@ -85,15 +118,19 @@ mod _ (user : Book) (fuel : ℕ) where
     (is_value (book user) r.0 ≡ true) × (is_value (book user) r.1 ≡ true)
       × (run a ≡ some (fork r.0 r.1,[])) × Checks x (action (box (task r.0))) × Checks y (action (box (box (task r.1))))
   Checks (nap ms x) a = let k = clocked (run a) in (ms < modulus) × (run a ≡ some (request_term BendMir.Monotonic.read (BendMir.Solo.clock ms k),[])) × Checks x (finish (app once k token))
-  Checks (send fd xs x y) a = Output a fd xs x y (Checks x (finish (app once (resume (run a)) token)))
+  Checks (send fd xs x y) a = Output a fd xs x y (Checks x)
 
   verify : (a w : Term) {v : Term} → Evaluates (book user) (action w) a → run a ≡ some (v,[]) → Evaluates (book user) (action w) v
   verify a w h p = and_then (book user) h (settled (book user) (find (book user) (λ _ _. none) fuel a) _ [] p tt).0
 
-  dispatch : (a : Term) (fd : ℕ) (xs : List ℕ) (x y : Tree) (rest : Type 0) → Output a fd xs x y rest
-      → (rest → (u : Term) → is_value (book user) u ≡ true → Evaluates (book user) (action u) (finish (app once (resume (run a)) token)) → Job user u x)
+  dispatch : (a : Term) (fd : ℕ) (xs : List ℕ) (x y : Tree) (rest : Term → Type 0) → Output a fd xs x y rest
+      → ((t : Term) → rest t → (u : Term) → is_value (book user) u ≡ true → Evaluates (book user) (action u) t → Job user u x)
       → (w : Term) → is_value (book user) w ≡ true → Evaluates (book user) (action w) a → Job user w (send fd xs x y)
-  dispatch a fd xs x y _ (standard eq ok h r) cont w v p = rw (eq) (write user w (resume (run a)) fd xs x v ok (verify a w p h) (cont r))
+  dispatch a fd xs x y _ (silent f e h vk r) cont w v p = let cb = callback_of a in
+    rw (f,e) (BendMir.Drain.writes w cb 1 [] x y v vk refl (verify a w p h)
+      (λ input z es ok. rw ((immediate input ok refl).0) (cont _ r (BendMir.SendJob.resumed cb nothing_done) refl
+        (BendMir.SendJob.delivered user cb nothing_done vk))))
+  dispatch a fd xs x y _ (standard eq ok h r) cont w v p = rw (eq) (write user w (resume (run a)) fd xs x v ok (verify a w p h) (cont _ r))
   dispatch a _ _ _ _ _ (rejected eq h) _ w v p = rw (eq) (last user w (bytes BendMir.Diagnostic.message [ 10 ]) v refl (verify a w p h))
   dispatch a _ _ _ _ _ (warning n msg eq small ok h) _ w v p = rw (eq) (tell user w n msg small v ok (verify a w p h))
 
@@ -106,7 +143,7 @@ mod _ (user : Book) (fuel : ℕ) where
       (job x (action c) h.3 c refl (done _)) (job y (action d) h.4 d refl (done _))
   job (nap ms x) a h w v p = let k = clocked (run a) in
     sleeping w k ms x v h.0 (verify a w p h.1) (λ r. job x (finish (app once k token)) h.2 (BendMir.Solo.restored k r) refl (BendMir.Solo.action user k r))
-  job (send fd xs x y) a h w v p = dispatch a fd xs x y _ h (job x (finish (app once (resume (run a)) token))) w v p
+  job (send fd xs x y) a h w v p = dispatch a fd xs x y _ h (job x) w v p
 
   pub certify : (t : Tree) (input : Inputs) → eligible (cost t) [ t ] 63 ≡ true → Checks t (action (box main)) → get (book user) "io.start" ≡ some start
       → Implements input (book user) (ref "io.start") (model input t)
@@ -130,14 +167,6 @@ mod _ (user : Book) (fuel : ℕ) where
       (BendMir.Diagnostic.validate user input n p.0)
 
 mod _ (input : Inputs) where
-  immediate : {q : Request} {r z : Reply} {es : List Event} → Replies input q r es → without_call input q.job q ≡ some z → (r ≡ z) × (es ≡ [])
-  immediate (at_once q r h) e = (some-injective _ _ (sym h ∙ e),refl)
-  immediate (asks_again _ _ _ _ h _ _) e = absurd (none-ne-some _ (sym h ∙ e))
-  immediate (refused _ _ _ h _ _) e = absurd (none-ne-some _ (sym h ∙ e))
-  immediate (gives _ _ _ h _ _) e = absurd (none-ne-some _ (sym h ∙ e))
-  immediate (takes_nothing _ _ h _) e = absurd (none-ne-some _ (sym h ∙ e))
-  immediate (takes _ _ _ _ _ h _ _ _) e = absurd (none-ne-some _ (sym h ∙ e))
-
   abbrev pub quiet : ℕ → ℕ → Trace
   quiet zero n = status_of n
   quiet (suc i) n = perform input (output 1 []) (λ _. quiet i n)
@@ -148,20 +177,17 @@ mod _ (input : Inputs) where
 
   pub exact : (i n status : ℕ) (es : List Event) → quiet i n status es → status_of n status es
   exact zero n status es h = h
-  exact (suc i) n status es (r,a,b,ok,e,h) = rw (e,(immediate ok refl).1) (exact i n status b h)
+  exact (suc i) n status es (r,a,b,ok,e,h) = rw (e,(immediate input ok refl).1) (exact i n status b h)
 
 mod _ (user : Book) (fuel : ℕ) (n : ℕ) where
-  abbrev callback_of : Term → Term
-  callback_of a = elim (run user fuel a) [ some p ↦ project p.0 | none ↦ rfl ]
-
   abbrev pub Quiet : ℕ → Term → Type 0
   Quiet zero a = run user fuel a ≡ some (exit_term n,[])
-  Quiet (suc i) a = let k = callback_of a in
+  Quiet (suc i) a = let k = callback_of user fuel a in
     (run user fuel a ≡ some (request_term (output 1 []) k,[])) × (is_value (book user) k ≡ true) × Quiet i (app once k (reply_term nothing_done))
 
   pub replay : (input : Inputs) → n < 256 → (i : ℕ) (a : Term) → Quiet i a → Implements input (book user) a (quiet input i n)
-  replay input h zero a p = end _ n (omega only h) (settled (book user) (find (book user) (λ _ _. none) fuel a) _ [] p tt).0
-  replay input h (suc i) a p = let k = callback_of a in
+  replay input h zero a p = final user fuel input n h p
+  replay input h (suc i) a p = let k = callback_of user fuel a in
     invoke _ (output 1 []) k refl p.1 (settled (book user) (find (book user) (λ _ _. none) fuel a) _ [] p.0 tt).0
       (λ r es ok. rw ((immediate input ok refl).0) (replay input h i (app once k (reply_term nothing_done)) p.2))
 

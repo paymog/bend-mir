@@ -57,17 +57,23 @@ mod _ (user : Book) where
       complete false = done _
 
   mod _ (input : Inputs) where
-    pub perform : (fd : ℕ) (xs : List ℕ) (k : Term) {t : Term} {s : Trace} → fd < modulus → Valid xs
+    pub at_request : (fd : ℕ) (xs : List ℕ) (k : Term) {t : Term} {s : Trace} → fd < modulus → Valid xs
         → Evaluates (book user) t (request_term (output fd xs) (callback (eta k)))
         → Implements input (book user) (finish (app once k token)) s
-        → Implements input (book user) (finish t) (output_trace input fd xs s)
-    perform fd xs k {t} {s} h v p next = invoke _ (output fd xs) (callback (eta k))
-        (rw ((ltb-eq-true_iff fd modulus).1 h, v.0) refl) refl (forward fd xs k p)
+        → Implements input (book user) t (output_trace input fd xs s)
+    at_request fd xs k {t} {s} h v p next = invoke _ (output fd xs) (callback (eta k))
+        (rw ((ltb-eq-true_iff fd modulus).1 h, v.0) refl) refl p
         (λ r events reply. prepend input (book user) (answer k r (bounded input reply refl)) (go (eqb r.error 0)))
       where
         go : (b : Bool) → Implements input (book user) (result k b) (continue input b s)
         go true = next
         go false = failure user input (eta (eta (eta (eta (eta (eta k)))))) refl
+
+    pub perform : (fd : ℕ) (xs : List ℕ) (k : Term) {t : Term} {s : Trace} → fd < modulus → Valid xs
+        → Evaluates (book user) t (request_term (output fd xs) (callback (eta k)))
+        → Implements input (book user) (finish (app once k token)) s
+        → Implements input (book user) (finish t) (output_trace input fd xs s)
+    perform fd xs k h v p = at_request fd xs k h v (forward fd xs k p)
 
     pub stdout : (xs : List ℕ) (k : Term) {x : Term} {s : Trace} → Words xs → is_value (book user) k ≡ true
         → Evaluates (book user) x (text xs) → Implements input (book user) (finish (app once k token)) s
