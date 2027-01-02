@@ -1,0 +1,77 @@
+from Prim.Native.Nat use ℕ, ◌<◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, bit_and, bit_or, bit_xor
+from Prim.Native.String use String
+from BendMir.Bend use Book, Term, Evaluates, app, get, once, ref, substitute
+from BendMir.Division use div_u32, mod_u32
+from BendMir.Numbers use u32_term, add_u32, sub_u32, mul_u32, and_u32, or_u32, xor_u32
+from BendMir.Operators use small_wrapped, small_left, small_over, small_and, small_or, small_xor
+from BendMir.Registers use modulus
+from BendMir.Utf8 use book, core, literal
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+pub data Op : Type 0 where
+  op_add op_sub op_mul op_div op_mod op_and op_or op_xor : Op
+
+abbrev pub name : Op → String
+name op_add = "U32.add"
+name op_sub = "U32.sub"
+name op_mul = "U32.mul"
+name op_div = "U32.div"
+name op_mod = "U32.mod"
+name op_and = "U32.and"
+name op_or = "U32.or"
+name op_xor = "U32.xor"
+
+abbrev pub apply : Op → ℕ → ℕ → ℕ
+apply op_add a b = (a + b) % modulus
+apply op_sub a b = (a + (modulus - b)) % modulus
+apply op_mul a b = (a * b) % modulus
+apply op_div a b = a / b
+apply op_mod a b = a % b
+apply op_and a b = bit_and a b
+apply op_or a b = bit_or a b
+apply op_xor a b = bit_xor a b
+
+pub data Expr : Type 0 where
+  input : Expr
+  word : String → ℕ → Expr
+  binary : Op → Expr → Expr → Expr
+
+abbrev pub term : Expr → Term → Term
+term input v = v
+term (word key _) _ = ref key
+term (binary op x y) v = app once (app once (ref (name op)) (term x v)) (term y v)
+
+abbrev pub number : Expr → ℕ → ℕ
+number input n = n
+number (word _ m) _ = m
+number (binary op x y) n = apply op (number x n) (number y n)
+
+pub subst : (e : Expr) (v : Term) (s : ℕ → Term) → substitute s (term e v) ≡ term e (substitute s v)
+subst input _ _ = refl
+subst (word _ _) _ _ = refl
+subst (binary op x y) v s = rw (subst x v s,subst y v s) refl
+
+mod _ (user : Book) where
+  abbrev pub Valid : Expr → Type 0
+  Valid input = Unit
+  Valid (word key m) = (m < modulus) × (get (book user) key ≡ some (u32_term m))
+  Valid (binary _ x y) = Valid x × Valid y
+
+  abbrev pub Gives : Term → ℕ → Type 0
+  Gives t m = (m < modulus) × Evaluates (book user) t (u32_term m)
+
+  combine : (op : Op) (x y : Term) (a b : ℕ) → Gives x a → Gives y b → Gives (app once (app once (ref (name op)) x) y) (apply op a b)
+  combine op_add x y a b p q = (small_wrapped _,add_u32 (book user) (core user) once once a b refl refl p.0 q.0 p.1 q.1)
+  combine op_sub x y a b p q = (small_wrapped _,sub_u32 (book user) (core user) once once a b refl refl p.0 q.0 p.1 q.1)
+  combine op_mul x y a b p q = (small_wrapped _,mul_u32 (book user) (core user) once once a b refl refl p.0 q.0 p.1 q.1)
+  combine op_div x y a b p q = (small_over a b p.0,div_u32 (book user) (core user) once once a b refl refl p.0 q.0 p.1 q.1)
+  combine op_mod x y a b p q = (small_left a b p.0,mod_u32 (book user) (core user) once once a b refl refl p.0 q.0 p.1 q.1)
+  combine op_and x y a b p q = (small_and a b p.0 q.0,and_u32 (book user) (core user) once once a b refl refl p.0 q.0 p.1 q.1)
+  combine op_or x y a b p q = (small_or a b p.0 q.0,or_u32 (book user) (core user) once once a b refl refl p.0 q.0 p.1 q.1)
+  combine op_xor x y a b p q = (small_xor a b p.0 q.0,xor_u32 (book user) (core user) once once a b refl refl p.0 q.0 p.1 q.1)
+
+  pub evaluate : (e : Expr) (v : Term) (n : ℕ) → Valid e → Gives v n → Gives (term e v) (number e n)
+  evaluate input _ _ _ p = p
+  evaluate (word key m) _ _ h _ = (h.0,literal user key m h.1)
+  evaluate (binary op x y) v n h p = combine op (term x v) (term y v) (number x n) (number y n) (evaluate x v n h.0 p) (evaluate y v n h.1 p)

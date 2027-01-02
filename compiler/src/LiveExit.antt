@@ -1,0 +1,68 @@
+from Prim.Native.Nat use ℕ, suc, ◌%◌
+from BendMir.Bend use Book, Term, Evaluates, app, applies, bound, done, erased, get, in_function, lam, once, ref, step, under, var
+from BendMir.Calls use and_then, argument, another, called, unused, no_more
+from BendMir.ClockWord use milliseconds, closed
+from BendMir.Clocks use now, read
+from BendMir.Diagnostic use result, validate
+from BendMir.Monotonic use query
+from BendMir.Numbers use from_nat_u32
+from BendMir.Operators use small_wrapped
+from BendMir.OutputEntry use Ready, check_status, wrap
+from BendMir.Parallel use Closed, ren_closed
+from BendMir.Print use eta, execute
+from BendMir.Registers use modulus
+from BendMir.Semantics use Implements, Trace, prepend, perform
+from BendMir.Timed use unwrap
+from BendMir.TimerScan use cancel
+from BendMir.Bend use rename
+from BendMir.Utf8 use book, core
+from BendMir.WordExpr use Expr, Valid, evaluate, term, number, subst
+from BendMir.Words use value_width, width
+from BendMir.WriteReply use finish
+from RattleLinuxInputs.Inputs use Inputs
+from std.List use [], ◌∷◌
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+abbrev narrow : Term → Term
+narrow t = app once (ref "U32.from__nat") t
+
+abbrev body : Expr → Term
+body e = lam once (wrap (app once (ref "IO.exit") (term e (narrow (var 2)))))
+
+abbrev next : Term → Term → Term
+next f k = lam once (execute (app once (rename suc f) (var 0)) (eta (rename suc k)))
+
+abbrev pub program : Expr → Term
+program e = app once (app once (app erased (app erased (ref "IO.bind") (ref "Nat")) (ref "Unit")) (wrap (ref "IO.now"))) (body e)
+
+abbrev pub plan : Inputs → Expr → Trace
+plan input e = perform input (query 1) (λ r. result input (number e (milliseconds r.bytes % modulus)))
+
+mod _ (user : Book) (input : Inputs) (e : Expr) (valid : Valid user e) where
+  after : (k : Term) (n : ℕ) → Implements input (book user) (finish (app once (eta (next (body e) k)) (width n))) (result input (number e (n % modulus)))
+  after k n = let bk = book user in let v = value_width bk (core user) n in
+    let p = evaluate user e (narrow (width n)) (n % modulus) valid (small_wrapped n,from_nat_u32 bk (core user) once n refl (done _)) in
+    let t = term e (narrow (width n)) in let a = app once (ref "IO.exit") t in
+    let c : Closed a = λ s. rw (subst e (narrow (width n)) s,closed n s) refl in
+    let start : Evaluates bk (app once (eta (next (body e) k)) (width n)) (execute (app once (body e) (width n)) (eta k)) =
+      and_then bk (unwrap user (next (body e) k) (width n) v) (step _ _ _ (applies once once _ _ v refl)
+        (rw (cancel user (width n) (body e),BendMir.WriteReply.cancel user (width n) k) (done _))) in
+    let g : Evaluates bk (execute (app once (body e) (width n)) (eta k)) (execute a (eta (eta k))) =
+      step _ _ _ (in_function once _ _ _ (in_function erased _ _ _ (applies once once _ _ v refl)))
+        (rw (subst e (narrow (var 2)) (under (under (bound [ width n ]))),ren_closed suc (width n) (closed n),ren_closed suc (width n) (closed n))
+          (step _ _ _ (in_function once _ _ _ (applies erased erased _ _ refl refl))
+            (rw (c (under (bound [ ref "Unit" ]))) (step _ _ _ (applies once once _ _ refl refl)
+              (rw (c (bound [ eta k ])) (done _)))))) in
+    prepend input bk (and_then bk (argument bk once (ref "io.finish") refl refl (and_then bk start g))
+      (check_status user t (eta (eta k)) (number e (n % modulus)) p.1 refl)) (validate user input _ p.0)
+
+  pub ready : get (book user) "IO.now" ≡ some (ref "io.now") → Ready user input (program e) (λ _. plan input e)
+  ready alias = let bk = book user in let fixed : Closed (body e) = λ s. rw (subst e (narrow (var 2)) (under (under (under s)))) refl in
+    (λ s. rw (fixed s) refl, λ k _ _ vk _. prepend input bk (argument bk once (ref "io.finish") refl refl
+      (called bk "IO.bind" _ refl (unused (ref "Nat") _ _ (unused (ref "Unit") _ _
+        (another once _ (wrap (ref "IO.now")) _ _ refl refl (done _) (another once _ (body e) _ _ refl refl (done _)
+          (unused (ref "Unit") _ _ (another once _ k _ _ refl vk (done _) no_more)))))) refl refl
+        (step _ _ _ (in_function once _ _ _ (applies erased erased _ _ refl refl)) (step _ _ _ (applies once once _ _ refl refl) (done _)))))
+      (read user input now "IO.now" (eta (next (body e) k)) (λ r. result input (number e (milliseconds r.bytes % modulus))) alias refl
+        (λ r _ _. after k (milliseconds r.bytes))))

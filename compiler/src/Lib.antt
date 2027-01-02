@@ -200,3 +200,5 @@ pub mod Events
 pub mod AlarmHistory
 pub mod ParkHistory
 pub mod Slots
+pub mod WordExpr
+pub mod LiveExit

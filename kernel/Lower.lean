@@ -193,7 +193,31 @@ def letters (bk : Book) : Term → Option (List (String × Nat))
     return (k,← word bk k) :: (← letters bk xs)
   | _ => none
 
+def liveWord (bk : Book) : Term → Option (String × String)
+  | App Q1 (Ref "U32.from__nat") (Var 2) => some ("BendMir.WordExpr.input", "tt")
+  | Ref k => do
+    return (s!"(BendMir.WordExpr.word {reprStr k} {← word bk k})", "(omega,refl)")
+  | App Q1 (App Q1 (Ref op) x) y => do
+    guard (["U32.add", "U32.sub", "U32.mul", "U32.div", "U32.mod", "U32.and", "U32.or", "U32.xor"].contains op)
+    let (a,h) ← liveWord bk x
+    let (b,g) ← liveWord bk y
+    return (s!"(BendMir.WordExpr.binary BendMir.WordExpr.op_{(op.drop 4).toString} {a} {b})", s!"({h},{g})")
+  | _ => none
+
+def action? : Term → Option Term
+  | Lam Q0 (Lam Q1 (App Q1 (App Q0 act (Var 1)) (Lam Q1 (App Q1 (Var 1) (Var 0))))) => some act
+  | _ => none
+
+def boundAction (t : Term) : Option (Term × Term) := do
+  let App Q1 (App Q1 (App Q0 (App Q0 (Ref "IO.bind") _) _) f) (Lam Q1 g) ← action? t | none
+  return (← action? f, g)
+
 def actions (bk : Book) : Term → Option (String × String)
+  | Lam Q0 (Lam Q1 (App Q1 (App Q0 (App Q1 (App Q1 (App Q0 (App Q0 (Ref "IO.bind") (Ref "Nat")) (Ref "Unit")) f) (Lam Q1 body)) (Var 1)) (Lam Q1 (App Q1 (Var 1) (Var 0))))) => do
+    let some (Ref "IO.now") := action? f | none
+    let App Q1 (Ref "IO.exit") code ← action? body | none
+    let (e,h) ← liveWord bk code
+    return (s!"(λ (_ : BendMir.Semantics.Trace). BendMir.LiveExit.plan input {e})", s!"(BendMir.LiveExit.ready user input {e} {h} refl)")
   | Lam Q0 (Lam Q1 (App Q1 (App Q0 (App Q1 (App Q1 (App Q0 (App Q0 (Ref "IO.bind") (Ref "Unit")) (Ref "Unit")) f) (Lam Q1 g)) (Var 1)) (Lam Q1 (App Q1 (Var 1) (Var 0))))) => do
     let a ← actions bk f
     let b ← actions bk g
@@ -270,14 +294,6 @@ def jobs (bk : Book) : Nat → Term → Jobs → Option (Jobs × Nat)
     | _ => none
   | _, _, _ => none
 termination_by fuel _ _ => fuel
-
-def action? : Term → Option Term
-  | Lam Q0 (Lam Q1 (App Q1 (App Q0 act (Var 1)) (Lam Q1 (App Q1 (Var 1) (Var 0))))) => some act
-  | _ => none
-
-def boundAction (t : Term) : Option (Term × Term) := do
-  let App Q1 (App Q1 (App Q0 (App Q0 (Ref "IO.bind") _) _) f) (Lam Q1 g) ← action? t | none
-  return (← action? f, g)
 
 def blockedReceive (bk : Book) (t : Term) : Option String := do
   let (App Q1 (App Q0 (Ref "Chan.new") _) (Ref key), body) ← boundAction t | none
