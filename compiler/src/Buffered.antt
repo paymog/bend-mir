@@ -10,7 +10,7 @@ from BendMir.WriteTrace use output_trace, continue
 from native.Bool use eqb, eqb-eq-true_iff
 from std.Bool use Bool, true, false, cond, ◌&&◌
 from BendMir.Descriptor use project, append, clean
-from BendMir.Output use delivered, write_exact
+from BendMir.Output use delivered, write_exact, complete, shortfall
 from BendMir.Print use output
 from BendMir.Utf8Text use bytes, Valid, valid_bytes
 from RattleDenotation.Platform use Event, replied
@@ -27,7 +27,8 @@ mod _ (input : Inputs) where
   abbrev pub Failed : ℕ → List Event → Type 0
   Failed n es = (n ≡ 1) × (before first rest : List Event) × (dst : ℕ) × (xs : List ℕ) × (r : Reply) ×
     (clean before ≡ true) × Replies input (output dst xs) r first × (eqb r.error 0 ≡ false) ×
-    (es ≡ before ++ (first ++ rest)) × BendMir.Diagnostic.lost input n rest
+    (es ≡ before ++ (first ++ rest)) × BendMir.Diagnostic.lost input n rest ×
+    (missing : List ℕ) × (delivered first ++ missing ≡ octets xs) × (missing ≡ [] → ⊥)
 
 mod _ (input : Inputs) (fd : ℕ) where
   pub data Buffer : List ℕ → List ℕ → List Event → List ℕ → Type 0 where
@@ -42,8 +43,8 @@ mod _ (input : Inputs) (fd : ℕ) where
     delivered es ++ left ≡ pending ++ xs
   exact (stop pending) = sym (append-nil pending)
   exact (enqueue pending xs rest es left h) = exact h ∙ append_assoc pending xs rest
-  exact (flush xs pending rest r es tail left oct p ok h) = let w = write_exact input p refl in
-    let e = sym (append-nil (delivered es)) ∙ ap (λ a. delivered es ++ a) (sym (w.2 ok)) ∙ w.1 ∙ oct in
+  exact (flush xs pending rest r es tail left oct p ok h) =
+    let e = complete input p refl ok ∙ oct in
     rw (join es tail,e,append_assoc xs (delivered tail) left,exact h,append_assoc xs pending rest) refl
 
   pub synced : {xs : List ℕ} {es : List Event} → Buffer [] xs es [] → delivered es ≡ xs
@@ -68,10 +69,10 @@ mod _ (input : Inputs) (fd : ℕ) where
     where
       branch : (d : Bool) → eqb r.error 0 ≡ d → continue input d s n b → (d && clean b) ≡ false →
         (s n b → clean b ≡ false → Failed input n b) → Failed input n es
-      branch false eq q _ _ = (q.5.0,[],a,b,dst,chunk,r,refl,ok,eq,e,q)
+      branch false eq q _ _ = let w = shortfall input ok refl eq in (q.5.0,[],a,b,dst,chunk,r,refl,ok,eq,e,q,w.0,w.1,w.2)
       branch true eq q bad0 more = let t = more q bad0 in
         (t.0,a ++ t.1,t.2,t.3,t.4,t.5,t.6,rw (BendMir.Descriptor.success input ok refl t.1,eq) t.7,t.8,t.9,
-          e ∙ ap (λ tail. a ++ tail) t.10 ∙ sym (append_assoc a t.1 (t.2 ++ t.3)),t.11)
+          e ∙ ap (λ tail. a ++ tail) t.10 ∙ sym (append_assoc a t.1 (t.2 ++ t.3)),t.11,t.12,t.13,t.14)
 
   add : (dst : ℕ) (chunk rest : List ℕ) (r : Reply) (es tail : List Event) → octets chunk ≡ chunk →
       Replies input (output dst chunk) r es → r.error ≡ 0 → Buffer [] rest tail [] →
@@ -131,8 +132,7 @@ mod _ (input host : Inputs) where
   order (exit _) pending actual h n es p _ = rw (p.1,append-nil pending) (synced host 1 h)
   order (write dst chunk rest {s = s} oct d) pending actual f n es (r,a,b,ok,e,p) good =
     let proof = BendMir.Calls.both (eqb r.error 0) (clean b) (sym (BendMir.Descriptor.success input ok refl b) ∙ sym (ap clean e) ∙ good) in
-    let w = write_exact input ok refl in
-    let full = sym (append-nil (delivered a)) ∙ ap (λ x. delivered a ++ x) (sym (w.2 ((eqb-eq-true_iff r.error 0).0 proof.0))) ∙ w.1 ∙ oct in
+    let full = complete input ok refl ((eqb-eq-true_iff r.error 0).0 proof.0) ∙ oct in
     let more : (q : List ℕ) (t : List Event) → Flush d q t → delivered t ≡ q ++ delivered b = λ pending0 actual0 h. order d pending0 actual0 h n b (std.Path.subst (λ x. continue input x s n b) proof.0 p) proof.1 in
     rw (e,join a b,full) (barrier_order host (eqb dst 1) dst pending chunk (delivered b) actual (Flush d) f more)
 

@@ -5,7 +5,7 @@ from BendMir.Calls use both
 from BendMir.Descriptor use clean, success, project, append
 from BendMir.Diagnostic use accepted, acknowledged, message
 from BendMir.Drain use Tree, cost, positive, nap, leaf, branch, send, exits, fails, model
-from BendMir.Output use delivered, write_exact
+from BendMir.Output use delivered, complete, shortfall
 from BendMir.Print use output
 from BendMir.Quantum use State, active, loop, resume, awake, batch, ready, weight, push, Run, done, pop, emit, spawn, write, exit, halt, equivalent
 from BendMir.Semantics use Trace, specification, map_trace
@@ -19,8 +19,8 @@ from RattleDenotation.Platform use Event
 from RattleLinuxInputs.Inputs use Inputs
 from native.List use length
 from native.Bool use eqb, ltb, eqb-eq-true_iff
-from std.Bool use Bool, true, false, cond
-from std.List use List, [], ◌∷◌, ◌++◌, append-nil
+from std.Bool use false≢true, Bool, true, false, cond
+from std.List use List, [], ◌∷◌, ◌++◌, append_assoc, append-nil
 from std.Path use refl, sym, subst, ap, ◌≡◌, ◌∙◌
 
 abbrev pub Log : Type 0
@@ -111,8 +111,7 @@ mod _ (input : Inputs) where
   full : (fd : ℕ) (xs : List ℕ) (r : Reply) (a b : List Event) → Replies input (output fd xs) r a → clean (a ++ b) ≡ true →
     (eqb r.error 0 ≡ true) × (clean b ≡ true) × (delivered a ≡ octets xs)
   full fd xs r a b ok good = let p = both (eqb r.error 0) (clean b) (sym (success input ok refl b) ∙ good) in
-    let w = write_exact input ok refl in
-    (p.0,p.1,sym (append-nil (delivered a)) ∙ ap (λ tail. delivered a ++ tail) (sym (w.2 ((eqb-eq-true_iff r.error 0).0 p.0))) ∙ w.1)
+    (p.0,p.1,complete input ok refl ((eqb-eq-true_iff r.error 0).0 p.0))
 
   terminal : (n : ℕ) (valid : Bool) (status : ℕ) (es : List Event) → accepted input n valid status es → clean es ≡ true →
     (status ≡ code n valid) × Matches es (refused valid)
@@ -170,14 +169,54 @@ mod _ (host : Inputs) where
   order [] pending es h = synced host 1 h ∙ sym (append-nil pending)
   order ((fd,xs) ∷ l) pending es h = barrier_order host (eqb fd 1) fd pending xs (merged l) es (Flush l) h (order l)
 
+mod _ (input : Inputs) where
+  abbrev pub Failure : Log → List Event → Type 0
+  Failure l es = (before after : Log) × (first failed rest : List Event) × (fd : ℕ) × (xs : List ℕ) × (r : Reply) ×
+    (l ≡ before ++ ((fd,octets xs) ∷ after)) × (es ≡ first ++ (failed ++ rest)) × (clean first ≡ true) × Matches first before ×
+    Replies input (output fd xs) r failed × (eqb r.error 0 ≡ false) × (missing : List ℕ) × (delivered failed ++ missing ≡ octets xs) × (missing ≡ [] → ⊥)
+
+  before_write : (fd : ℕ) (xs chunk : List ℕ) (r : Reply) (a b : List Event) (l : Log) →
+    Replies input (output fd xs) r a → octets xs ≡ chunk → clean (a ++ b) ≡ false →
+    (eqb r.error 0 ≡ true → clean b ≡ false → Failure l b) → Failure ((fd,chunk) ∷ l) (a ++ b)
+  before_write fd xs chunk r a b l ok oct bad more = by (eqb r.error 0) refl
+    where
+      by : (v : Bool) → eqb r.error 0 ≡ v → Failure ((fd,chunk) ∷ l) (a ++ b)
+      by false eq = let w = shortfall input ok refl eq in
+        ([],l,[],a,b,fd,xs,r,rw (oct) refl,refl,refl,empty,ok,eq,w.0,w.1,w.2)
+      by true eq =
+        let tail = sym (success input ok refl b) ∙ bad in
+        let p = more eq (rw (eq) at tail) in
+        let e = complete input ok refl ((eqb-eq-true_iff r.error 0).0 eq) ∙ oct in
+        ((fd,chunk) ∷ p.0,p.1,a ++ p.2,p.3,p.4,p.5,p.6,p.7,rw (p.8) refl,
+          rw (p.9,append_assoc a p.2 (p.3 ++ p.4)) refl,rw (success input ok refl p.2,eq) p.10,
+          prepend input fd xs chunk r a p.2 p.0 ok e p.11,p.12,p.13,p.14,p.15,p.16)
+
+  invalid : (v n : ℕ) (d : Bool) (es : List Event) → accepted input v d n es → clean es ≡ false → Failure (refused d) es
+  invalid v n true es h bad = absurd (false≢true (sym bad ∙ ap clean h.1))
+  invalid v n false es (r,a,b,ok,e,p) bad = rw (e) (before_write 2 _ _ r a b [] ok (valid_bytes message [ 10 ] (refl,refl)).1
+    (rw (← e) bad) (λ _ not_clean. absurd (false≢true (sym not_clean ∙ ap clean p.1))))
+
+  pub failed : {s : State} {n m : ℕ} {l : Log} {es : List Event} → Schedule s n l → Run input m s es → clean es ≡ false → Failure l es
+  failed finish (done _) bad = absurd (false≢true (sym bad))
+  failed (start _ _ h) (pop _ _ _ r) bad = failed h r bad
+  failed (drop _ _ h) (emit _ _ _ r) bad = failed h r bad
+  failed (fork _ _ _ _ h) (spawn _ _ _ _ _ r) bad = failed h r bad
+  failed {m = m} (print i fd xs x y q {l = l} h) (write _ _ _ _ _ _ r a b ok run) bad =
+    before_write fd xs _ r a b l ok refl bad (λ eq tail. failed h (subst (λ z. Run input m (resume i (cond z x y) q) b) eq run) tail)
+  failed (stop _ v _) (exit _ _ _ es h) bad = invalid v _ (ltb v 256) es h bad
+  failed {m = m} (die _ v xs _) (halt _ _ _ _ es (r,a,b,ok,e,h)) bad = rw (e) (before_write 2 _ _ r a b _ ok
+    (valid_bytes xs [ 10 ] (refl,refl)).1 (rw (← e) bad) (λ eq tail. invalid v m (ltb v 256) b
+      (subst (λ z. acknowledged input v z m b) eq h) tail))
+
 abbrev pub observed : (tree : Tree) → Plan (loop [ tree ]) → Inputs → Trace
 observed tree p input n es = Run input n (loop [ tree ]) es × (clean es ≡ true →
-  (n ≡ p.0) × Matches es p.1 × ((host : Inputs) (actual : List Event) → Flush host p.1 [] actual → delivered actual ≡ delivered es))
+  (n ≡ p.0) × Matches es p.1 × ((host : Inputs) (actual : List Event) → Flush host p.1 [] actual → delivered actual ≡ delivered es)) ×
+  (clean es ≡ false → Failure input p.1 es)
 
 mod _ (tree : Tree) (p : Plan (loop [ tree ])) where
   pub observe : (input : Inputs) (n : ℕ) (es : List Event) → Run input n (loop [ tree ]) es → observed tree p input n es
-  observe input n es run = (run,λ good. let q = successful input run good in let e = unique q.1 p.2 in
-    (e.0,subst (Matches es) e.1 q.2,λ host actual f. order host p.1 [] actual f ∙ sym (q.2.0 ∙ ap merged e.1)))
+  observe input n es run = (run,(λ good. let q = successful input run good in let e = unique q.1 p.2 in
+    (e.0,subst (Matches es) e.1 q.2,λ host actual f. order host p.1 [] actual f ∙ sym (q.2.0 ∙ ap merged e.1))),failed input p.2 run)
 
   pub possible : (input : Inputs) → (es : List Event) × observed tree p input p.0 es × (clean es ≡ true)
   possible input = let r = realize input p.2 in (r.0,observe input p.0 r.0 r.1,r.2)

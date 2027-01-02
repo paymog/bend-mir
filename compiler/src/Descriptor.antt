@@ -1,12 +1,11 @@
 from Prim.Native.Nat use ℕ, suc, zero
-from BendMir.Behaves use Request, Reply, Replies, writes, if_any, without_call, is_write, asks_again, at_once, fails, gives, takes_nothing, takes
+from BendMir.Behaves use Request, Reply, Replies, writes, without_call, is_write, asks_again, at_once, fails, gives, takes_nothing, takes
 from RattleDenotation.Platform use Event, requested, replied
 from RattleLinuxInputs.Inputs use Inputs
 from native.List use get_or
 from native.Bool use eqb
 from std.Bool use Bool, true, false, cond, false≢true, ◌&&◌
 from RattleIntegers.Integer use ℤ, negsuc, pos
-from std.Option use some, none-ne-some
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Path use refl, ◌≡◌, sym, ap, ◌∙◌
 
@@ -61,14 +60,10 @@ clean [] = true
 clean (replied _ r ∷ es) = good r.result && clean es
 clean (_ ∷ es) = clean es
 
-empty_ok : (xs : List ℕ) (r : Reply) → if_any xs ≡ some r → eqb r.error 0 ≡ true
-empty_ok [] r p = rw (← std.Option.some-injective _ r p) refl
-empty_ok (_ ∷ _) r p = absurd (none-ne-some r p)
-
 mod _ (input : Inputs) where
   pub success : {q : Request} {r : Reply} {es : List Event} → Replies input q r es → q.job ≡ writes →
     (tail : List Event) → clean (es ++ tail) ≡ (eqb r.error 0 && clean tail)
-  success (at_once q r p) w tail = rw (empty_ok q.bytes r (sym (ap (λ j. without_call input j q) w) ∙ p)) refl
+  success (at_once q r p) w tail = rw ((BendMir.Output.succeeded q.bytes r (sym (ap (λ j. without_call input j q) w) ∙ p)).1) refl
   success (asks_again _ _ _ _ _ _ h) w tail = success h w tail
   success (fails q m _ _ bad _) w tail = rw ((native.Bool.eqb-eq-false_iff (suc m) 0).1 (λ e. omega only e)) (by (eqb m 3) (sym (ap (λ j. eqb m 3 && BendMir.Behaves.retries j) w) ∙ bad))
     where
