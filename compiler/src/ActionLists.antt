@@ -1,0 +1,73 @@
+from Prim.Native.Nat use ℕ, suc, zero, ◌<◌, ◌+◌
+from Prim.Native.String use String
+from BendMir.ActionForm use Has, split, terminal, singleton_label, numeric
+from BendMir.Bend use Book, Term, app, once, lab, ref, tup, sig, var, enu
+from BendMir.Behaves use list_term
+from BendMir.Callback use one
+from BendMir.Classify use tag
+from BendMir.Extension use value
+from BendMir.Numbers use u32_term
+from BendMir.Parallel use Conv, inst, stay
+from BendMir.Registers use modulus
+from BendMir.Source use Runtime
+from BendMir.Typing use Member, here, there, widen, by_conv
+from BendMir.Utf8Text use Words, text
+from BendMir.Words use unit
+from std.List use List, [], ◌∷◌
+from std.Path use refl, sym, subst, ap, ◌∙◌, ◌≡◌
+
+pub join : {x a b y z : Term} → x ≡ tup once a b → a ≡ y → b ≡ z → x ≡ tup once y z
+join {b = b} {y = y} p q r = p ∙ ap (λ t. tup once t b) q ∙ ap (tup once y) r
+
+abbrev depth : Term → ℕ
+depth (tup _ x y) = suc (depth x + depth y)
+depth _ = 0
+
+abbrev chr : ℕ → Term
+chr n = tup once (lab "Chr") (tup once (u32_term n) unit)
+
+mod _ (bk : Book) (rt : Runtime bk) where
+  character : {x : Term} → Has bk rt x (ref "Char") → (n : ℕ) × (n < modulus) × (x ≡ chr n)
+  character h = let p = split bk rt h rt.interface.char in let e = singleton_label bk rt p.3 in
+    let t = subst (λ a. Has bk rt p.1 (app once (ref "Char.arms") a)) e p.4 in
+    let r = split bk rt t rt.interface.chr in let n = numeric bk rt r.3 in
+    (n.0,n.1,join p.2 e (join r.2 n.2 (terminal bk rt r.4)))
+
+  mod _ (ty head payload : Term) (nil cons : String) (item : ℕ → Term) (encode : List ℕ → Term)
+      (base : Conv rt.full ty (sig once (enu [ nil,cons ]) payload))
+      (empty : Conv rt.full (inst payload (lab nil)) one)
+      (cell : Conv rt.full (inst payload (lab cons)) (sig once head (sig once ty one)))
+      (fixed : (x : Term) → inst (sig once ty one) x ≡ sig once ty one)
+      (read : (x : Term) → Has bk rt x head → (n : ℕ) × (n < modulus) × (x ≡ item n))
+      (end0 : encode [] ≡ tup once (lab nil) unit)
+      (more : (n : ℕ) (ns : List ℕ) → encode (n ∷ ns) ≡ tup once (lab cons) (tup once (item n) (tup once (encode ns) unit))) where
+    abbrev Result : Term → Type 0
+    Result x = (xs : List ℕ) × Words xs × (x ≡ encode xs)
+
+    parse : (fuel : ℕ) (x : Term) → depth x < fuel → Has bk rt x ty → Result x
+    parse zero x bad _ = absurd (omega only bad)
+    parse (suc fuel) x limit h = let p = split bk rt h base in
+      let l = tag rt.full rt.types rt.closed rt.definitions (value bk rt.full rt.includes p.0 p.3.0) p.3.1 (_,stay _,stay _) in
+      let e = p.2 ∙ ap (λ a. tup once a p.1) l.2 in
+      subst Result (sym e) (branch (parse fuel) l.0 p.1 l.1 (subst (λ a. Has bk rt p.1 (inst payload a)) l.2 p.4) (subst (λ t. depth t < suc fuel) e limit))
+      where
+        branch : ((x : Term) → depth x < fuel → Has bk rt x ty → Result x) → (k : String) (y : Term) → Member k [ nil,cons ] → Has bk rt y (inst payload (lab k))
+            → depth (tup once (lab k) y) < suc fuel → Result (tup once (lab k) y)
+        branch rec _ _ (here _ _) h _ = ([],tt,ap (tup once (lab nil)) (terminal bk rt (h.0,widen h.1 (by_conv empty))) ∙ sym end0)
+        branch rec _ _ (there _ (here _ _)) h limit = let a = split bk rt h cell in let m = read a.0 a.3 in
+          let b = split bk rt (subst (Has bk rt a.1) (fixed a.0) a.4) (_,stay _,stay _) in
+          let lt : depth (tup once (lab cons) (tup once a.0 (tup once b.0 b.1))) < suc fuel = subst (λ t. depth (tup once (lab cons) t) < suc fuel) (a.2 ∙ ap (tup once a.0) b.2) limit in
+          let t = rec b.0 (omega only lt) b.3 in
+          (m.0 ∷ t.0,(m.1,t.1),ap (tup once (lab cons)) (join a.2 m.2 (join b.2 t.2 (terminal bk rt b.4))) ∙ sym (more m.0 t.0))
+        branch rec _ _ (there _ (there _ m)) _ _ = elim m [ ]
+
+    collect : (x : Term) → Has bk rt x ty → Result x
+    collect x h = parse (suc (depth x)) x omega h
+
+  pub string : (x : Term) → Has bk rt x (ref "String") → (xs : List ℕ) × Words xs × (x ≡ text xs)
+  string = collect (ref "String") (ref "Char") (app once (ref "String.arms") (var 0)) "SNil" "SCon" chr text
+    rt.interface.string rt.interface.snil rt.interface.scon (λ _. refl) (λ _ h. character h) refl (λ _ _. refl)
+
+  pub words : (x : Term) → Has bk rt x BendMir.ReplyFields.bytes → (xs : List ℕ) × Words xs × (x ≡ list_term xs)
+  words = collect BendMir.ReplyFields.bytes (ref "U32") (app once BendMir.ReplyFields.arms (var 0)) "Nil" "Con" u32_term list_term
+    rt.layout.1 rt.layout.2 rt.layout.3 (λ _. refl) (λ _ h. numeric bk rt h) refl (λ _ _. refl)

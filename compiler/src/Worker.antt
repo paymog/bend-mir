@@ -1,0 +1,60 @@
+from Prim.Native.Nat use ℕ
+from BendMir.AlarmTurn use cells
+from BendMir.Arguments use head
+from BendMir.Bend use Book, Term, app, erased, once, ref, Evaluates
+from BendMir.Callback use op
+from BendMir.Behaves use Reply, Request, reply_term, request_term, Replies
+from RattleLinuxInputs.Inputs use Inputs
+from RattleDenotation.Platform use Event
+from BendMir.Calls use and_then, argument, in_spine
+from BendMir.Close use list, valid_list
+from BendMir.DriverTurn use drive, callback
+from BendMir.ExpireRow use queue
+from BendMir.Extension use run
+from BendMir.Generation use gen_app, gen_ref
+from BendMir.Mailboxes use Cell, table
+from BendMir.Prefix use At
+from BendMir.Preservation use preserved
+from BendMir.Print use eta
+from BendMir.QueueOrder use items
+from BendMir.Reduces use evaluation
+from BendMir.RequestTurn use Selected, action, active_task, live, selected, view
+from BendMir.Source use Runtime, action_signature
+from BendMir.Subtyping use fits_all
+from BendMir.TimerScan use Task
+from BendMir.Typing use Typed, widen
+from BendMir.Utf8 use book
+from BendMir.Words use width
+from std.List use [], List, ◌∷◌
+from std.Path use refl, subst
+
+mod _ (user : Book) (rt : Runtime (book user)) where
+  pub active : (source : Term) (xs : List (Cell user)) (f b : List (Task user)) (n : ℕ) (w : Selected user) (k : Term) →
+      At user source xs (selected user w ∷ f) b n k → Typed rt.full rt.types [] source op → Typed rt.full rt.types [] (action user w) op
+  active source xs f b n w k h typed = let bk = book user in
+    let q = queue (items (list user f)) (items (list user b)) in let rows = table user xs in
+    let args = [ (once,width n), (once,q), (once,rows), (erased,ref "Unit"), (once,eta (callback k)) ] in
+    let path = and_then bk h.3 (argument bk once (ref "io.finish") refl refl
+      (and_then bk (drive user n (active_task user w) q rows k (live user w) (rw (valid_list user f,valid_list user b) refl) (cells user xs) h.1)
+        (in_spine bk args (argument bk once (ref "io.one__task") refl refl (view user w))))) in
+    let t = preserved rt.full rt.types rt.definitions typed (evaluation rt.full rt.closed (run bk rt.full rt.includes path).0) in
+    let ty = gen_app rt.full rt.types t in
+    let a = app once (ref "io.action") (action user w) in
+    let task = head rt.full rt.types (app once (ref "io.one__task") a) args (ty.0,ty.2.1) in
+    let v = gen_app rt.full rt.types (gen_app rt.full rt.types task.1).2.1 in
+    let fn = gen_ref rt.full rt.types v.2.0 in
+    let fit = fits_all rt.full (subst (λ x. BendMir.Typing.Fits rt.full (BendMir.Bend.substitute fn.1 x) (BendMir.Bend.all once v.0 v.1))
+      (action_signature rt.types rt.driver fn.0 fn.2) fn.3) in
+    widen v.2.1 fit.1
+
+mod _ (user : Book) (input : Inputs) where
+  pub data History : Term → Type 0 where
+    initial : History (ref "io.start")
+    advance : {source t : Term} → History source → Evaluates (book user) source t → History t
+    reply : {source : Term} (q : Request) (cb : Term) (r : Reply) (events : List Event) → History source →
+        Evaluates (book user) source (request_term q cb) → Replies input q r events → History (app once cb (reply_term r))
+
+  pub typed : (rt : Runtime (book user)) {t : Term} → History t → Typed rt.full rt.types [] t op
+  typed rt initial = rt.entry
+  typed rt (advance h e) = preserved rt.full rt.types rt.definitions (typed rt h) (evaluation rt.full rt.closed (run (book user) rt.full rt.includes e).0)
+  typed rt (reply q cb r events h e p) = BendMir.Source.resume input (book user) rt q cb e (typed rt h) r

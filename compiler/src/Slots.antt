@@ -1,5 +1,9 @@
 from Prim.Native.Nat use ℕ, zero, suc
-from BendMir.Bend use Book, Term, is_value
+from BendMir.Bend use Book, Term, Evaluates, is_value
+from BendMir.Source use Runtime
+from BendMir.ActionMove use Outcome, turn
+from BendMir.Worker use History
+from RattleLinuxInputs.Inputs use Inputs
 from BendMir.Capacity use Shift, stayed, handed, released
 from BendMir.Close use Blocked, release, returned
 from BendMir.ExpireRow use box
@@ -131,7 +135,7 @@ mod _ (user : Book) where
         dispatch (clock a) u z g = timer0 a u z g
         dispatch (sleeper a cb v) u z g = rest a cb v u z g
 
-    pub dispatch : (f b : List (Task user)) → At user source xs f b n k
+    dispatch : (f b : List (Task user)) → At user source xs f b n k
         → (At user source xs [] [] n k → Goal)
         → ((s : Selected user) (u z : List (Slot user)) → Head (BendMir.RequestTurn.selected user s) u z → Goal)
         → ((a : Alarm) (u z : List (Slot user)) → Head (BendMir.TimerScan.timer a) u z → Goal)
@@ -143,3 +147,14 @@ mod _ (user : Book) where
         rotated : (f : List (Task user)) → At user source xs f [] n k → Goal
         rotated [] g = empty g
         rotated (_ ∷ _) g = cases g worker timer0 rest
+
+    pub select : (rt : Runtime (book user)) (input : Inputs) → History user input source → (f b : List (Task user)) → At user source xs f b n k
+        → (At user source xs [] [] n k → Goal)
+        → ((s : Selected user) (u z : List (Slot user)) → Head (BendMir.RequestTurn.selected user s) u z →
+            ((x : Term) → Evaluates (book user) (BendMir.RequestTurn.action user s) x → is_value (book user) x ≡ true →
+              Outcome user rt input source xs (queue_of user u) (queue_of user z) n s k x) → Goal)
+        → ((a : Alarm) (u z : List (Slot user)) → Head (BendMir.TimerScan.timer a) u z → Goal)
+        → ((a : Alarm) (cb : Term) (v : is_value (book user) cb ≡ true) (u z : List (Slot user)) → Head (slot user (BendMir.IdleScan.park a (BendMir.RequestTurn.saved cb) (rw (v) refl))) u z → Goal)
+        → Goal
+    select rt input hist f b h empty worker = dispatch f b h empty
+      (λ s u z g. worker s u z g (λ _ e v. turn user rt input source xs (queue_of user u) (queue_of user z) n s k g hist e v))

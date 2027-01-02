@@ -3,7 +3,7 @@ from Prim.Native.Nat use ℕ, ◌<◌
 from BendMir.Arguments use Signatures
 from BendMir.Behaves use
     Replies, Reply, Request, RunsFor, are_words, asks, exit_term, exits, is_supported, paused, remaining, reply_term, request_term
-from BendMir.Bend use Book, Evaluates, Term, app, get, is_value, once, ref, var
+from BendMir.Bend use Book, Evaluates, Term, all, app, get, is_value, once, ref, var
 from BendMir.Big use all_fit
 from BendMir.Callback use Interface, callback, op
 from BendMir.Effects use with_base
@@ -22,8 +22,21 @@ from RattleDenotation.Platform use Event
 from RattleLinuxInputs.Inputs use Inputs
 from std.Bool use true, ◌&&◌
 from std.List use List, [], ◌++◌
-from std.Option use Option, some
-from std.Path use ◌∙◌, ◌≡◌
+from std.Option use Option, some, none, some-injective
+from std.Path use sym, ◌∙◌, ◌≡◌
+
+abbrev pub action_type : Term
+action_type = all once op (ref "DriverAction")
+
+abbrev expected : Option Term → Option Term
+expected none = none
+expected (some _) = some action_type
+
+abbrev pub Driver : Book → Type 0
+Driver types = get types "io.action" ≡ expected (get types "io.action")
+
+pub action_signature : (types : Book) → Driver types → (t : Term) → get types "io.action" ≡ some t → t ≡ action_type
+action_signature types ok t eq = some-injective t action_type (sym eq ∙ ok ∙ std.Path.ap expected eq)
 
 pub record Runtime (book : Book) : Type 0 where
   pub full : Book
@@ -36,6 +49,7 @@ pub record Runtime (book : Book) : Type 0 where
   pub words : WordBase full
   pub interface : Interface full
   pub layout : Layout full
+  pub driver : Driver types
   pub entry : Typed full types [] (ref "io.start") op
 
 mod _ (input : Inputs) (book : Book) where
@@ -75,8 +89,8 @@ mod _ (input : Inputs) (book : Book) where
     executions source = checked source rt.entry
 
 pub runtime : (user extra types : Book) → ClosedBook (with_base (user ++ extra)) →
-    get types "io.start" ≡ some op → Rows Signature types → Rows (Declared (with_base (user ++ extra)) types) types → Runtime (with_base user)
-runtime user extra types closed_book start sigs typed = record {
+    get types "io.start" ≡ some op → Driver types → Rows Signature types → Rows (Declared (with_base (user ++ extra)) types) types → Runtime (with_base user)
+runtime user extra types closed_book start driver sigs typed = record {
     full = with_base (user ++ extra);
     types = types;
     includes = extended user extra;
@@ -87,5 +101,6 @@ runtime user extra types closed_book start sigs typed = record {
     words = words (user ++ extra) closed_book;
     interface = interface (user ++ extra) closed_book;
     layout = layout (user ++ extra) closed_book;
+    driver = driver;
     entry = reference "io.start" op var start;
   }

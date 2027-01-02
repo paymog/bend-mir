@@ -48,8 +48,27 @@ mod _ (user : Book) (closed : ClosedBook (with_base user)) where
 
   pub interface : Interface (with_base user)
   interface = record {
+    char = expand "Char" [] refl refl;
+    chr = expand "Char.arms" [ (once, lab "Chr") ] refl refl;
+    string = expand "String" [] refl refl;
+    snil = expand "String.arms" [ (once, lab "SNil") ] refl refl;
+    scon = expand "String.arms" [ (once, lab "SCon") ] refl refl;
+    unit_type = expand "Unit" [] refl refl;
+    unit_arm = expand "Unit.arms" [ (once, lab "Unit") ] refl refl;
+    mail_type = expand "DriverMail" [] refl refl;
+    timed = expand "DriverMail.arms" [ (once, lab "Timed") ] refl refl;
+    allocate = expand "DriverMail.arms" [ (once, lab "Allocate") ] refl refl;
+    deliver = expand "DriverMail.arms" [ (once, lab "Deliver") ] refl refl;
+    receive = expand "DriverMail.arms" [ (once, lab "Receive") ] refl refl;
+    shut = expand "DriverMail.arms" [ (once, lab "Shut") ] refl refl;
     io = expand "IO.OP" [ (erased, ref "Unit") ] refl refl;
+    emit = expand "IO.OP.arms" [ (erased, ref "Unit"), (once, lab "Emit") ] refl refl;
+    halt = expand "IO.OP.arms" [ (erased, ref "Unit"), (once, lab "Halt") ] refl refl;
+    exit = expand "IO.OP.arms" [ (erased, ref "Unit"), (once, lab "Exit") ] refl refl;
     linux = expand "IO.OP.arms" [ (erased, ref "Unit"), (once, lab "io.linux") ] refl refl;
+    fork = expand "IO.OP.arms" [ (erased, ref "Unit"), (once, lab "io.fork") ] refl refl;
+    done = expand "IO.OP.arms" [ (erased, ref "Unit"), (once, lab "io.done") ] refl refl;
+    mail = expand "IO.OP.arms" [ (erased, ref "Unit"), (once, lab "io.mail") ] refl refl;
   }
 
   pub layout : Layout (with_base user)

@@ -1,7 +1,8 @@
 from Prim.Native.Nat use ℕ
 from BendMir.AlarmTurn use cells
 from BendMir.Allocation use quantum
-from BendMir.Bend use Book, Term, Evaluates, app, calls, done, get, is_value, lab, once, ref, step, tup
+from BendMir.DriverTurn use Return, returned
+from BendMir.Bend use Book, Term, Evaluates, app, calls, done, get, is_value, once, ref, step
 from BendMir.Calls use argument, another, called, no_more, unused
 from BendMir.Close use list, valid_list
 from BendMir.Drain use main, start
@@ -17,7 +18,6 @@ from BendMir.TimerQueue use order
 from BendMir.TimerScan use Task
 from BendMir.UpdateRow use running
 from BendMir.Utf8 use book
-from BendMir.Words use unit
 from BendMir.WriteReply use finish
 from std.Bool use true
 from std.List use List, [], ◌∷◌, ◌++◌
@@ -58,10 +58,10 @@ mod _ (user : Book) where
 
   mod _ (xs : List (Cell user)) (f b : List (Task user)) (n : ℕ) (w : Selected user) (k : Term) where
     pub complete : Valid user xs f b → is_value (book user) k ≡ true
-        → Evaluates (book user) (action user w) (tup once (lab "io.done") unit)
+        → (r : Return) → Evaluates (book user) (action user w) (returned r)
         → Valid user xs f b × Evaluates (book user) (state xs (selected user w ∷ f) b n k) (next user xs 63 f b k)
-    complete h vk e = (h,argument (book user) once (ref "io.finish") refl refl
-      (completed user n (active_task user w) (list user f) (list user b) (table user xs) k (live user w) (valid_list user f) (valid_list user b) (cells user xs) vk (observed user w e)))
+    complete h vk r e = (h,argument (book user) once (ref "io.finish") refl refl
+      (completed user n (active_task user w) (list user f) (list user b) (table user xs) k (live user w) (valid_list user f) (valid_list user b) (cells user xs) vk r (observed user w e)))
 
     pub split : (c p : Term) → Valid user xs f b → is_value (book user) k ≡ true
         → is_value (book user) c ≡ true → is_value (book user) p ≡ true → Evaluates (book user) (action user w) (fork c p)

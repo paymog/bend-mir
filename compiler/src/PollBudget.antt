@@ -74,7 +74,7 @@ pub typed : Runtime app
 typed =
     let c = closed app refl in
     let rows = extract (evidence app types c 160) refl in
-    runtime user [] types c refl rows.0 rows.1
+    runtime user [] types c refl refl rows.0 rows.1
 
 pub source : (input : Inputs) → Source input app none (ref "io.start")
 source input =

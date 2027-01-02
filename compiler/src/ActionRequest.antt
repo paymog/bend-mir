@@ -1,0 +1,46 @@
+from Prim.Native.Nat use ℕ, ◌<◌
+from BendMir.ActionForm use Has, split, terminal, numeric
+from BendMir.ActionLists use join, words
+from BendMir.Bend use Book, Term, all, once, ref, tup, lab
+from BendMir.Behaves use Request, are_words, list_term, number_of, request_term
+from BendMir.Callback use fields, op
+from BendMir.Numbers use u32_term
+from BendMir.Parallel use stay
+from BendMir.Registers use modulus
+from BendMir.Source use Runtime
+from BendMir.Utf8Text use Words
+from BendMir.Words use unit
+from native.Bool use ltb, ltb-eq-true_iff
+from std.Bool use true
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+abbrev pub raw : ℕ → ℕ → ℕ → ℕ → ℕ → List ℕ → Term → Term
+raw j a b c d xs k = tup once (u32_term j) (tup once (u32_term a) (tup once (u32_term b) (tup once (u32_term c)
+  (tup once (u32_term d) (tup once (list_term xs) (tup once k unit))))))
+
+pub bounded : (xs : List ℕ) → Words xs → RattleLanguage.Options.all (λ n. ltb n modulus) xs ≡ true
+bounded [] _ = refl
+bounded (n ∷ ns) h = rw ((ltb-eq-true_iff n modulus).1 h.0,bounded ns h.1) refl
+
+mod _ (bk : Book) (rt : Runtime bk) where
+  abbrev pub Packet : Term → Type 0
+  Packet x = (j a b c d : ℕ) × (xs : List ℕ) × (k : Term) × (j < modulus) × Words (a ∷ b ∷ c ∷ d ∷ xs) ×
+    Has bk rt k (all once (ref "io.Raw") op) × (x ≡ raw j a b c d xs k)
+
+  pub packet : {x : Term} → Has bk rt x fields → Packet x
+  packet h =
+    let p0 = split bk rt h (_,stay _,stay _) in let j = numeric bk rt p0.3 in
+    let p1 = split bk rt p0.4 (_,stay _,stay _) in let a = numeric bk rt p1.3 in
+    let p2 = split bk rt p1.4 (_,stay _,stay _) in let b = numeric bk rt p2.3 in
+    let p3 = split bk rt p2.4 (_,stay _,stay _) in let c = numeric bk rt p3.3 in
+    let p4 = split bk rt p3.4 (_,stay _,stay _) in let d = numeric bk rt p4.3 in
+    let p5 = split bk rt p4.4 (_,stay _,stay _) in let xs = words bk rt p5.0 p5.3 in
+    let p6 = split bk rt p5.4 (_,stay _,stay _) in
+    (j.0,a.0,b.0,c.0,d.0,xs.0,p6.0,j.1,(a.1,(b.1,(c.1,(d.1,xs.1)))),p6.3,
+      join p0.2 j.2 (join p1.2 a.2 (join p2.2 b.2 (join p3.2 c.2 (join p4.2 d.2 (join p5.2 xs.2 (join p6.2 refl (terminal bk rt p6.4))))))))
+
+  pub request : {x : Term} (p : Packet x) (job : BendMir.Behaves.Job) → p.0 ≡ number_of job →
+      (q : Request) × (q.job ≡ job) × (are_words q ≡ true) × (tup once (lab "io.linux") x ≡ request_term q p.6)
+  request p job eq = (record { job = job; a = p.1; b = p.2; c = p.3; d = p.4; bytes = p.5; },refl,
+    bounded (p.1 ∷ p.2 ∷ p.3 ∷ p.4 ∷ p.5) p.8,rw (p.10,eq) refl)

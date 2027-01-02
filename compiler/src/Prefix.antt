@@ -1,6 +1,7 @@
 from Prim.Native.Nat use ℕ, ◌<◌
 from BendMir.Allocation use quantum, assignment
-from BendMir.Bend use Book, Term, Evaluates, get, is_value, lab, once, ref, tup
+from BendMir.DriverTurn use Return, returned
+from BendMir.Bend use Book, Term, Evaluates, get, is_value, once, ref
 from BendMir.Calls use and_then, argument
 from BendMir.Capacity use count_peers, no_peers
 from BendMir.Close use repr
@@ -20,7 +21,6 @@ from BendMir.Semantics use Implements, prepend
 from BendMir.TimerQueue use order
 from BendMir.TimerScan use Task, two
 from BendMir.Utf8 use book
-from BendMir.Words use unit
 from BendMir.WriteReply use unwrap
 from RattleLinuxInputs.Inputs use Inputs
 from native.List use length
@@ -53,8 +53,8 @@ mod _ (user : Book) (source : Term) where
     removed : Reach user xs f b
     removed = pop xs f b (selected user w) (BendMir.Reachable.ordinary user w) h.0
 
-    pub finish : Evaluates (book user) (action user w) (tup once (lab "io.done") unit) → At user source xs f b 63 (resume k)
-    finish e = (removed,refl,extend user k h.2,and_then (book user) h.3 (complete user xs f b n w k (invariant user removed) h.1 e).1)
+    pub finish : (r : Return) → Evaluates (book user) (action user w) (returned r) → At user source xs f b 63 (resume k)
+    finish r e = (removed,refl,extend user k h.2,and_then (book user) h.3 (complete user xs f b n w k (invariant user removed) h.1 r e).1)
 
     pub spawn : (c p : Term) → is_value (book user) c ≡ true → is_value (book user) p ≡ true
         → Evaluates (book user) (action user w) (fork c p)

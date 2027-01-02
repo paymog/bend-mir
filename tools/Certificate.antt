@@ -50,7 +50,7 @@ pub typed : Runtime book
 typed =
     let c = closed (with_base (user ++ extra)) refl in
     let rows = extract (evidence (with_base (user ++ extra)) types c 400000000) refl in
-    runtime user extra types c refl rows.0 rows.1
+    runtime user extra types c refl refl rows.0 rows.1
 
 pub correct : (runs : (input : Inputs) → are_possible input ≡ true → Source input book none (ref "io.start"))
     → MeetsClaim usual_config (link x86_64 limits linux_calls [ crate_of main ]) 0

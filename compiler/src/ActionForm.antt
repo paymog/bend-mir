@@ -1,0 +1,82 @@
+from Prim.Native.Nat use ℕ, ◌<◌
+from Prim.Native.String use String
+from BendMir.Bend use Book, Term, is_value, app, enu, once, lab, ref, tup, sig, Evaluates
+from BendMir.Behaves use exit_term
+from BendMir.Callback use op, arms, task, fields, one
+from BendMir.Calls use both
+from BendMir.Classify use parts, tag
+from BendMir.Extension use run, value
+from BendMir.Numbers use u32_term
+from BendMir.Operators use a_u32
+from BendMir.Parallel use Conv, inst, stay
+from BendMir.Preservation use preserved
+from BendMir.Recognize use amount, shape_is
+from BendMir.Reduces use evaluation
+from BendMir.Registers use modulus
+from BendMir.Source use Runtime
+from BendMir.Typing use Member, here, there, Typed, widen, by_conv
+from BendMir.WordForm use word_form
+from BendMir.Words use unit
+from std.Bool use true
+from std.List use [], ◌∷◌
+from std.Path use refl, sym, subst, ap, ◌∙◌, ◌≡◌
+
+mod _ (bk : Book) (rt : Runtime bk) where
+  abbrev pub Has : Term → Term → Type 0
+  Has x a = (is_value bk x ≡ true) × Typed rt.full rt.types [] x a
+
+  pub split : {x t a b : Term} → Has x t → Conv rt.full t (sig once a b) →
+      (u v : Term) × (x ≡ tup once u v) × Has u a × Has v (inst b u)
+  split {x = x} h c = let p = parts rt.full rt.types rt.closed rt.definitions (value bk rt.full rt.includes x h.0) h.1 c in
+    let v = both _ _ (sym (ap (is_value bk) p.2) ∙ h.0) in (p.0,p.1,p.2,(v.0,p.5),(v.1,p.6))
+
+  pub singleton_label : {x : Term} {k : String} → Has x (enu [ k ]) → x ≡ lab k
+  singleton_label {x = x} {k = j} h = let p = tag rt.full rt.types rt.closed rt.definitions (value bk rt.full rt.includes x h.0) h.1 (_,stay _,stay _) in
+    p.2 ∙ ap lab (singleton p.1)
+    where
+      singleton : {k : String} → Member k [ j ] → k ≡ j
+      singleton (here _ _) = refl
+      singleton (there _ m) = elim m [ ]
+
+  pub terminal : {x : Term} → Has x one → x ≡ unit
+  terminal h = singleton_label h
+
+  pub unit_value : {x : Term} → Has x (ref "Unit") → x ≡ tup once (lab "Unit") unit
+  unit_value h = let p = split h rt.interface.unit_type in let e = singleton_label p.3 in
+    let t = subst (λ a. Has p.1 (app once (ref "Unit.arms") a)) e p.4 in
+    rw (p.2,e,terminal (t.0,widen t.1 (by_conv rt.interface.unit_arm))) refl
+
+  pub numeric : {x : Term} → Has x (ref "U32") → (n : ℕ) × (n < modulus) × (x ≡ u32_term n)
+  numeric {x = x} h = let p = shape_is a_u32 x (word_form rt.full rt.types rt.closed rt.definitions rt.words x
+      (value bk rt.full rt.includes x h.0) h.1) in (amount a_u32 x,p.1,p.0)
+
+  pub data View : Term → Type 0 where
+    emit : View (tup once (lab "Emit") (tup once (tup once (lab "Unit") unit) unit))
+    halt : (n : ℕ) (x : Term) → n < modulus → Has x (ref "String") → View (tup once (lab "Halt") (tup once (u32_term n) (tup once x unit)))
+    exit : (n : ℕ) → n < modulus → View (exit_term n)
+    linux : (x : Term) → Has x fields → View (tup once (lab "io.linux") x)
+    fork : (x y : Term) → Has x task → Has y task → View (tup once (lab "io.fork") (tup once x (tup once y unit)))
+    done : View (tup once (lab "io.done") unit)
+    mail : (x : Term) → Has x (ref "DriverMail") → View (tup once (lab "io.mail") (tup once x unit))
+
+  branch : {k : String} {x : Term} → Member k [ "Emit", "Halt", "Exit", "io.linux", "io.fork", "io.done", "io.mail" ] → Has x (app once arms (lab k)) → View (tup once (lab k) x)
+  branch (here _ _) h = let p = split h rt.interface.emit in
+    rw (p.2,unit_value p.3,terminal p.4) emit
+  branch (there _ (here _ _)) h = let p = split h rt.interface.halt in
+    let r = split p.4 (_,stay _,stay _) in let n = numeric p.3 in rw (p.2,n.2,r.2,terminal r.4) (halt _ _ n.1 r.3)
+  branch (there _ (there _ (here _ _))) h = let p = split h rt.interface.exit in
+    let n = numeric p.3 in rw (p.2,n.2,terminal p.4) (exit _ n.1)
+  branch (there _ (there _ (there _ (here _ _)))) h = linux _ (h.0,widen h.1 (by_conv rt.interface.linux))
+  branch (there _ (there _ (there _ (there _ (here _ _))))) h = let p = split h rt.interface.fork in
+    let r = split p.4 (_,stay _,stay _) in rw (p.2,r.2,terminal r.4) (fork _ _ p.3 r.3)
+  branch (there _ (there _ (there _ (there _ (there _ (here _ _)))))) h = rw (terminal (h.0,widen h.1 (by_conv rt.interface.done))) done
+  branch (there _ (there _ (there _ (there _ (there _ (there _ (here _ _))))))) h = let p = split h rt.interface.mail in
+    rw (p.2,terminal p.4) (mail _ p.3)
+  branch (there _ (there _ (there _ (there _ (there _ (there _ (there _ m))))))) h = elim m [ ]
+
+  pub classify : {t x : Term} → Typed rt.full rt.types [] t op → Evaluates bk t x → is_value bk x ≡ true → View x
+  classify h e v = let ty = preserved rt.full rt.types rt.definitions h (evaluation rt.full rt.closed (run bk rt.full rt.includes e).0) in
+    let p = split (v,ty) rt.interface.io in
+    let l = tag rt.full rt.types rt.closed rt.definitions (value bk rt.full rt.includes p.0 p.3.0) p.3.1 (_,stay _,stay _) in
+    let r = branch l.1 (subst (λ t. Has p.1 (app once arms t)) l.2 p.4) in
+    subst View (sym (p.2 ∙ ap (λ t. tup once t p.1) l.2)) r

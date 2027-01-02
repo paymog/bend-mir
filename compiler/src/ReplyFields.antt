@@ -7,10 +7,10 @@ from BendMir.Preservation use reverse
 from BendMir.Typing use Typed, by_conv, here, label, pair, there, widen
 from std.List use List, [], ◌∷◌
 
-abbrev bytes : Term
+abbrev pub bytes : Term
 bytes = app erased (app erased (ref "List") (lab "Q2")) (ref "U32")
 
-abbrev arms : Term
+abbrev pub arms : Term
 arms = app erased (app erased (ref "List.arms") (lab "Q2")) (ref "U32")
 
 abbrev one : Term

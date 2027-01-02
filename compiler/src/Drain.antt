@@ -219,7 +219,7 @@ mod _ (user : Book) where
     step_job fuel ih _ _ (returns w v p) xs ys slice k vk e enough ok =
       prepend input (book user) (argument (book user) once (ref "io.finish") refl refl
         (completed user slice (one "RunTask" w) (tasks xs) (tasks ys) (boxes count rows n) k (rw (v) refl) (values xs) (values ys)
-          (boxes_value user count rows n h) vk (observed user (fresh w v) p))) (ih xs ys 63 (eta (eta (eta k))) refl (extend k e) (omega only enough) ok)
+          (boxes_value user count rows n h) vk BendMir.DriverTurn.ended (observed user (fresh w v) p))) (ih xs ys 63 (eta (eta (eta k))) refl (extend k e) (omega only enough) ok)
     step_job _ _ _ _ (exits_now w code v small p) xs ys slice k vk _ _ _ =
       BendMir.StopTurn.exit user input slice (fresh w v) (queue (items (tasks xs)) (items (tasks ys))) (boxes count rows n) k
         (rw (values xs,values ys) refl) (boxes_value user count rows n h) vk code small p

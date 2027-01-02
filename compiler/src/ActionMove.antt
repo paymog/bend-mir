@@ -1,0 +1,55 @@
+from Prim.Native.Nat use ℕ, ◌<◌
+from BendMir.ActionForm use Has, View, classify, emit, done, fork, halt, exit, mail, linux
+from BendMir.ActionLists use string
+from BendMir.ActionRequest use Packet, packet
+from BendMir.Allocation use quantum
+from BendMir.Behaves use exit_term
+from BendMir.Bend use Book, Term, Evaluates, is_value, lab, tup, once
+from BendMir.Diagnostic use result, report
+from BendMir.DriverTurn use Return, returned, emitted, ended
+from BendMir.Events use fail
+from BendMir.ExpireRow use box
+from BendMir.Expiry use one
+from BendMir.Fork use task
+from BendMir.Mailboxes use Cell
+from BendMir.Ownership use front, back, runnable
+from BendMir.Prefix use At, resume, spawn, finish
+from BendMir.Registers use modulus
+from BendMir.RequestTurn use Selected, action, selected
+from BendMir.Semantics use Implements
+from BendMir.Source use Runtime
+from BendMir.TimerScan use Task
+from BendMir.Utf8 use book
+from BendMir.Utf8Text use Words
+from RattleLinuxInputs.Inputs use Inputs
+from std.Bool use true
+from std.List use List, ◌∷◌
+from std.Path use subst, ◌≡◌
+
+mod _ (user : Book) (rt : Runtime (book user)) (input : Inputs) (source : Term) (xs : List (Cell user))
+    (f b : List (Task user)) (n : ℕ) (w : Selected user) (k : Term) where
+  abbrev Next : Term → Term → Type 0
+  Next c p = At user source xs (front user n f (box (task p))) (back user n (runnable user (task c) ∷ b) (box (task p))) (quantum n) (resume k)
+
+  pub data Outcome : Term → Type 1 where
+    finished : (r : Return) → At user source xs f b 63 (resume k) → Outcome (returned r)
+    spawned : (c p : Term) → Has (book user) rt c BendMir.Callback.task → Has (book user) rt p BendMir.Callback.task → Next c p → Outcome (BendMir.Fork.fork c p)
+    exited : (code : ℕ) → code < modulus → Implements input (book user) source (result input code) → Outcome (exit_term code)
+    failed : (code : ℕ) (text : List ℕ) → code < modulus → Words text → Implements input (book user) source (report input code text) → Outcome (BendMir.Diagnostic.halt code text)
+    submitted : (x : Term) → Packet (book user) rt x → Outcome (tup once (lab "io.linux") x)
+    posted : (x : Term) → BendMir.ActionMail.View (book user) rt x → Outcome (one "io.mail" x)
+
+  mod _ (h : At user source xs (selected user w ∷ f) b n k) where
+    dispatch : {x : Term} → View (book user) rt x → Evaluates (book user) (action user w) x → Outcome x
+    dispatch emit e = finished emitted (finish user source xs f b n w k h emitted e)
+    dispatch done e = finished ended (finish user source xs f b n w k h ended e)
+    dispatch (fork c p v u) e = spawned c p v u (spawn user source xs f b n w k h c p v.0 u.0 e)
+    dispatch (exit code small) e = exited code small (BendMir.Events.exit user input source f b n w k xs h code small e)
+    dispatch (halt code x small v) e = let t = string (book user) rt x v in
+      subst (λ z. Outcome (tup once (lab "Halt") (tup once (BendMir.Numbers.u32_term code) (tup once z BendMir.Words.unit)))) (std.Path.sym t.2)
+        (failed code t.0 small t.1 (fail user input source f b n w k xs h code t.0 small t.1 (rw (← t.2) e)))
+    dispatch (linux x v) e = submitted x (packet (book user) rt v)
+    dispatch (mail x v) e = posted x (BendMir.ActionMail.classify (book user) rt v)
+
+    pub turn : {x : Term} → BendMir.Worker.History user input source → Evaluates (book user) (action user w) x → is_value (book user) x ≡ true → Outcome x
+    turn t e v = dispatch (classify (book user) rt (BendMir.Worker.active user rt source xs f b n w k h (BendMir.Worker.typed user input rt t)) e v) e

@@ -1,0 +1,63 @@
+from Prim.Native.Nat use ℕ, ◌<◌
+from Prim.Native.String use String
+from BendMir.ActionForm use Has, split, terminal, numeric
+from BendMir.ActionLists use join
+from BendMir.Bend use Book, Term, all, app, once, lab, ref, tup
+from BendMir.Callback use io, optional, response
+from BendMir.Classify use tag
+from BendMir.Extension use value
+from BendMir.NatForm use number
+from BendMir.Numbers use u32_term
+from BendMir.Operators use a_nat
+from BendMir.Parallel use stay
+from BendMir.Recognize use amount
+from BendMir.Registers use modulus
+from BendMir.Source use Runtime
+from BendMir.TimerScan use two
+from BendMir.Typing use Member, here, there
+from BendMir.UpdateRow use three
+from BendMir.Words use width, unit
+from std.List use [], ◌∷◌
+from std.Path use refl, sym, subst, ap, ◌∙◌, ◌≡◌
+
+mod _ (bk : Book) (rt : Runtime bk) where
+  id : {x : Term} → Has bk rt x (ref "Nat") → x ≡ width (amount a_nat x)
+  id {x = x} h = number rt.full rt.types rt.closed rt.definitions rt.naturals x (value bk rt.full rt.includes x h.0) h.1
+
+  pub data View : Term → Type 0 where
+    timed : (i : ℕ) (x : Term) (ms : ℕ) (cb : Term) → Has bk rt x optional → ms < modulus → Has bk rt cb (all once (ref "DriverAnswer") io)
+        → View (tup once (lab "Timed") (tup once (width i) (tup once x (tup once (u32_term ms) (tup once cb unit)))))
+    allocate : (n : ℕ) (cb : Term) → n < modulus → Has bk rt cb (all once (ref "Nat") io) → View (two "Allocate" (u32_term n) cb)
+    deliver : (i : ℕ) (x cb : Term) → Has bk rt x (ref "DriverPayload") → Has bk rt cb response → View (three "Deliver" (width i) x cb)
+    receive : (i : ℕ) (cb : Term) → Has bk rt cb response → View (two "Receive" (width i) cb)
+    shut : (i : ℕ) (cb : Term) → Has bk rt cb io → View (two "Shut" (width i) cb)
+
+  branch : {k : String} {x : Term} → Member k [ "Timed", "Allocate", "Deliver", "Receive", "Shut" ] → Has bk rt x (app once (ref "DriverMail.arms") (lab k)) → View (tup once (lab k) x)
+  branch (here _ _) h = let p = split bk rt h rt.interface.timed in
+    let a = split bk rt p.4 (_,stay _,stay _) in let b = split bk rt a.4 (_,stay _,stay _) in
+    let c = split bk rt b.4 (_,stay _,stay _) in let n = numeric bk rt b.3 in
+    subst (λ x. View (tup once (lab "Timed") x)) (sym (join p.2 (id p.3) (join a.2 refl (join b.2 n.2 (join c.2 refl (terminal bk rt c.4))))))
+      (timed _ _ _ _ a.3 n.1 c.3)
+  branch (there _ (here _ _)) h = let p = split bk rt h rt.interface.allocate in
+    let a = split bk rt p.4 (_,stay _,stay _) in let n = numeric bk rt p.3 in
+    subst (λ x. View (tup once (lab "Allocate") x)) (sym (join p.2 n.2 (join a.2 refl (terminal bk rt a.4))))
+      (allocate _ _ n.1 a.3)
+  branch (there _ (there _ (here _ _))) h = let p = split bk rt h rt.interface.deliver in
+    let a = split bk rt p.4 (_,stay _,stay _) in let b = split bk rt a.4 (_,stay _,stay _) in
+    subst (λ x. View (tup once (lab "Deliver") x)) (sym (join p.2 (id p.3) (join a.2 refl (join b.2 refl (terminal bk rt b.4)))))
+      (deliver _ _ _ a.3 b.3)
+  branch (there _ (there _ (there _ (here _ _)))) h = let p = split bk rt h rt.interface.receive in
+    let a = split bk rt p.4 (_,stay _,stay _) in
+    subst (λ x. View (tup once (lab "Receive") x)) (sym (join p.2 (id p.3) (join a.2 refl (terminal bk rt a.4))))
+      (receive _ _ a.3)
+  branch (there _ (there _ (there _ (there _ (here _ _))))) h = let p = split bk rt h rt.interface.shut in
+    let a = split bk rt p.4 (_,stay _,stay _) in
+    subst (λ x. View (tup once (lab "Shut") x)) (sym (join p.2 (id p.3) (join a.2 refl (terminal bk rt a.4))))
+      (shut _ _ a.3)
+  branch (there _ (there _ (there _ (there _ (there _ m))))) _ = elim m [ ]
+
+  pub classify : {x : Term} → Has bk rt x (ref "DriverMail") → View x
+  classify h = let p = split bk rt h rt.interface.mail_type in
+    let l = tag rt.full rt.types rt.closed rt.definitions (value bk rt.full rt.includes p.0 p.3.0) p.3.1 (_,stay _,stay _) in
+    let r = branch l.1 (subst (λ t. Has bk rt p.1 (app once (ref "DriverMail.arms") t)) l.2 p.4) in
+    subst View (sym (p.2 ∙ ap (λ t. tup once t p.1) l.2)) r
