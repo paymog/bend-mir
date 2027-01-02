@@ -1,9 +1,19 @@
 from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌, zero, suc
+from BendMir.Bend use once, ref, Book, Term, Evaluates, is_value
+from BendMir.Calls use and_then, argument
+from BendMir.Close use list, valid_list
+from BendMir.ExpireRow use queue
+from BendMir.Mailboxes use table, total, good, Cell, rows, new, Preserved
+from BendMir.MissingRow use timed_error, error
+from BendMir.Print use eta, execute
+from BendMir.QueueOrder use items
+from BendMir.Semantics use Trace, Implements, prepend
+from BendMir.Words use value_width, width
+from BendMir.Utf8 use core, book
+from RattleLinuxInputs.Inputs use Inputs
 from BendMir.ActionMail use View, deliver, receive, shut, timed, allocate, empty, full
 from BendMir.Allocation use assignment, quantum
-from BendMir.Bend use Book, Term, Evaluates, is_value
 from BendMir.Expiry use nothing, one
-from BendMir.Mailboxes use Cell, rows, new, Preserved
 from BendMir.Numbers use u32_term
 from BendMir.Origins use Kind, lookup, layout, replace, allocations, stable, Refers
 from BendMir.Tags use accepts as tagged
@@ -15,8 +25,6 @@ from BendMir.Select use message
 from BendMir.Source use Runtime
 from BendMir.TimerScan use Task, two
 from BendMir.UpdateRow use three
-from BendMir.Utf8 use book
-from BendMir.Words use width
 from native.List use length
 from std.Bool use Bool, true, false, cond, false≢true
 from std.List use List, [], ◌∷◌, ◌++◌
@@ -45,6 +53,17 @@ mod _ (user : Book) where
       allowed row.accept (wait put x cb ms small v h) ≡ true → put ≡ true → row.accept x ≡ true
   accepts row true x cb ms small v h ok _ = ok
   accepts row false x cb ms small v h _ bad = absurd (false≢true bad)
+
+  abbrev pub failure : Inputs → Command → Trace
+  failure input (wait _ _ _ ms _ _ _) = timed_error input ms
+  failure input _ = error input
+
+  value : (c : Command) (i : ℕ) → is_value (book user) (encode c i) ≡ true
+  value (send x cb v h) i = rw (value_width (book user) (core user) i,v,h) refl
+  value (take cb v) i = rw (value_width (book user) (core user) i,v) refl
+  value (close cb v) i = rw (value_width (book user) (core user) i,v) refl
+  value (wait true x cb ms _ v h) i = rw (value_width (book user) (core user) i,v,h) refl
+  value (wait false x cb ms _ _ h) i = rw (value_width (book user) (core user) i,h) refl
 
   outside : (xs : List (Cell user)) (i : ℕ) → lookup (layout user xs) i ≡ none → length (rows user xs) ≤ i
   outside [] i _ = omega
@@ -100,8 +119,27 @@ mod _ (user : Book) where
           decide true eq = accepted eq (apply_command c eq e)
 
     mod _ (cells : List (Cell user)) where
-      pub data Result : Term → Type 0 where
-        missing : (c : Command) (i : ℕ) → length (rows user cells) ≤ i → Result (encode c i)
+      abbrev q : Term
+      q = queue (items (list user f)) (items (list user b))
+
+      vq : is_value (book user) q ≡ true
+      vq = rw (valid_list user f,valid_list user b) refl
+
+      abbrev next : Term
+      next = eta (eta (BendMir.DriverTurn.callback k))
+
+      mod _ (input : Inputs) (i : ℕ) (bound : length (rows user cells) ≤ i) where
+        absent : (c : Command) → Implements input (book user)
+            (BendMir.WriteReply.finish (execute (BendMir.Mail.handle (table user cells) (encode c i) n q) next)) (failure input c)
+        absent (send x cb v u) = BendMir.MissingRow.send user input (rows user cells) i (length (rows user cells)) (total user cells) n q next bound (good user cells) vq refl x cb v u
+        absent (take cb v) = BendMir.MissingRow.take user input (rows user cells) i (length (rows user cells)) (total user cells) n q next bound (good user cells) vq refl cb v
+        absent (close cb v) = BendMir.MissingRow.close user input (rows user cells) i (length (rows user cells)) (total user cells) n q next bound (good user cells) vq refl cb v
+        absent (wait true x cb ms small v u) = BendMir.MissingRow.timed user input (rows user cells) i (length (rows user cells)) (total user cells) n q next bound (good user cells) vq refl (one "Some" x) cb ms small (rw (v) refl) u
+        absent (wait false x cb ms small _ u) = BendMir.MissingRow.timed user input (rows user cells) i (length (rows user cells)) (total user cells) n q next bound (good user cells) vq refl nothing cb ms small refl u
+
+      pub data Result : Term → Type 1 where
+        missing : (c : Command) (i : ℕ) → length (rows user cells) ≤ i →
+            ((input : Inputs) → Implements input (book user) source (failure input c)) → Result (encode c i)
         found : (c : Command) (xs ys : List (Cell user)) (row : Cell user) → cells ≡ xs ++ (row ∷ ys) →
             (h : Before (xs ++ (row ∷ ys))) → Status xs ys row h c → Result (encode c (length (rows user xs)))
         created : (cap : ℕ) (cb : Term) (small : cap < modulus) →
@@ -114,7 +152,10 @@ mod _ (user : Book) where
         resolve c i e = by_kind (lookup (layout user cells) i) refl
           where
             by_kind : (o : Option Kind) → lookup (layout user cells) i ≡ o → Result (encode c i)
-            by_kind none eq = missing c i (outside cells i eq)
+            by_kind none eq = let bad = outside cells i eq in let bk = book user in
+              let path = BendMir.Mail.dispatch user n (active_task user w) (encode c i) q (table user cells) k (live user w) (value c i)
+                vq (BendMir.AlarmTurn.cells user cells) h.1 (observed user w e) in
+              missing c i bad (λ input. prepend input bk (and_then bk h.3 (argument bk once (ref "io.finish") refl refl path)) (absent input i bad c))
             by_kind (some kind) eq = let g = BendMir.Handles.locate user cells i kind eq in
               let p = subst Before g.3 h in
               subst (λ j. Result (encode c j)) (std.Path.sym g.4) (found c g.0 g.1 g.2 g.3 p

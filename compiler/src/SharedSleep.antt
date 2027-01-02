@@ -1,3 +1,4 @@
+from BendMir.Fields use fields
 from Prim.Native.Nat use ℕ, suc, zero
 from BendMir.AlarmMatch use small, zero as is_zero
 from BendMir.AlarmTurn use due
@@ -51,10 +52,10 @@ mod _ (user : Book) where
   strip (suc n) k s h = and_then (book user) (unwrap user (wrap n k) s h) (strip n k s h)
 
   pub start : (a : Alarm) (n : ℕ) (z cb k : Term) → is_value (book user) z ≡ true → is_value (book user) cb ≡ true → is_value (book user) k ≡ true
-      → Evaluates (book user) (execute (shared n z (sleep a) cb) k) (request_term read (paused a z cb k))
+      → Evaluates (book user) (execute (shared n z (fields (sleep a)) cb) k) (request_term read (paused a z cb k))
   start a n z cb k vz v vk = let bk = book user in let base = core user in let q = sleep a in
-    called bk "io.shared__call" _ refl (another once _ (bit true) _ _ refl refl (check user q "U32.lit11" 11 omega refl)
-      (another once _ (bit false) _ _ refl refl (check user q "U32.lit23" 23 omega refl)
+    called bk "io.shared__call" _ refl (another once _ (bit true) _ _ refl refl (check user (fields q) "U32.lit11" 11 omega refl)
+      (another once _ (bit false) _ _ refl refl (check user (fields q) "U32.lit23" 23 omega refl)
         (another once _ (width n) _ _ refl (value_width bk base n) (done _)
           (another once _ z _ _ refl vz (done _) (u32_argument bk base many 11 refl (done _)
         (u32_argument bk base once q.a refl (done _)
@@ -72,7 +73,7 @@ mod _ (user : Book) where
   submit : (a : Alarm) (z cb k : Term) → is_value (book user) z ≡ true → is_value (book user) cb ≡ true
       → Evaluates (book user) (execute (app once (app once (app once (app once (app once (app once (app once (app once (app once (ref "io.run__call") (width 0)) z) (ref "U32.lit11")) (ref "U32.lit0")) (ref "U32.lit0")) (ref "U32.lit0")) (ref "U32.lit0")) (time a)) cb) (wrap 5 k)) (action true a z cb k)
   submit a z cb k vz v = let bk = book user in let base = core user in
-    BendMir.RunCall.submit user 0 z (sleep a) cb (wrap 5 k) (ref "U32.lit11") (ref "U32.lit0") (ref "U32.lit0") (ref "U32.lit0") (ref "U32.lit0")
+    BendMir.RunCall.submit user 0 z (fields (sleep a)) cb (wrap 5 k) (ref "U32.lit11") (ref "U32.lit0") (ref "U32.lit0") (ref "U32.lit0") (ref "U32.lit0")
       (literal user "U32.lit11" 11 refl) (zero_u32 bk base) (zero_u32 bk base) (zero_u32 bk base) (zero_u32 bk base) vz v refl
 
   decide : (a : Alarm) (z cb k : Term) (xs : List ℕ) → is_value (book user) z ≡ true → is_value (book user) cb ≡ true → Octets xs
@@ -105,10 +106,10 @@ mod _ (user : Book) where
   pub again : (a : Alarm) (n : ℕ) (f b : List Term) (rows cb k : Term) → All user f → All user b → is_value (book user) rows ≡ true
       → is_value (book user) cb ≡ true → is_value (book user) k ≡ true → Evaluates (book user)
           (execute (app once (ref "io.drive") (active n (two "Parked" (time a) (saved cb)) (queue (items f) (items b)) rows)) k)
-          (execute (path f b n (sleep a) (saved cb)) (eta (handler rows k)))
+          (execute (path f b n (fields (sleep a)) (saved cb)) (eta (handler rows k)))
   again a n f b rows cb k vf vb vr v vk = let bk = book user in let base = core user in let t = two "Parked" (time a) (saved cb) in
     let h : is_value bk t ≡ true = rw (v) refl in
-    begin user n t f b rows k (sleep a) (saved cb) h (rw (v) refl) vf vb vr vk
+    begin user n t f b rows k (fields (sleep a)) (saved cb) h (rw (v) refl) vf vb vr vk
       (called bk "io.observe" _ refl (another once _ t _ _ refl h (done _) no_more) refl refl
         (second bk once (BendMir.Bend.lab "Requesting") refl
           (and_then bk (first bk once _ refl (literal user "U32.lit11" 11 refl))

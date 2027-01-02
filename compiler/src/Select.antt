@@ -62,15 +62,13 @@ mod _ (user : Book) where
             (unused (ref "Unit") _ _ (another once _ (eta k) _ _ refl refl (done _) no_more)))))) refl refl
           (open_wait id ms cb (then_do f k) refl)))
 
-  pub apply : (xs ys : List Term) (old : Term) (count waits n : ℕ) (q k item w : Term) (r : Change user)
-      → All user xs → All user ys → is_value (book user) old ≡ true → is_value (book user) q ≡ true
-      → is_value (book user) k ≡ true → is_value (book user) w ≡ true
-      → Evaluates (book user) (timed item old w waits n q) (update user r)
-      → Evaluates (book user) (execute (app once (choose (items (xs ++ (old ∷ ys))) (length xs) count item waits n q) w) k)
-          (app once k (running r.remaining r.f r.b (boxes count (xs ++ (r.row ∷ ys)) r.waits)))
-  apply xs ys old count waits n q k item w r l g v vq vk h p =
-    let rows = items (xs ++ (old ∷ ys)) in let id = length xs in
-    let f = lam once (apply_row (rename suc item) (var 0) (rename suc w) (rename suc (width waits)) (rename suc (width n)) (rename suc q)) in
+  abbrev pub operation : Term → Term → ℕ → ℕ → Term → Term
+  operation item w waits n q = lam once (apply_row (rename suc item) (var 0) (rename suc w) (rename suc (width waits)) (rename suc (width n)) (rename suc q))
+
+  pub lookup : (all : List Term) (id count waits n : ℕ) (q k item w : Term) → is_value (book user) k ≡ true → is_value (book user) w ≡ true →
+      Evaluates (book user) (execute (app once (choose (items all) id count item waits n q) w) k)
+        (execute (BendMir.UpdateRow.at_row all id [] count (operation item w waits n q)) (eta k))
+  lookup all id count waits n q k item w vk h = let rows = items all in
     step _ _ _ (in_function once _ _ _ (in_function erased _ _ _ (applies once once _ _ h refl)))
       (rw (drop user 2 w rows,
             drop user 2 w (width id),
@@ -95,9 +93,19 @@ mod _ (user : Book) where
             drop user 1 k (width waits),
             drop user 1 k (width n),
             drop user 1 k q,drop user 1 k w)
-                (route user xs ys old count waits n q k r l g v vq vk f refl
-                  (step _ _ _ (applies once once _ _ v refl)
-                    (rw (cancel user old item,cancel user old w,cancel user old (width waits),cancel user old (width n),cancel user old q) p))))))))
+                (done _))))))
+
+  pub apply : (xs ys : List Term) (old : Term) (count waits n : ℕ) (q k item w : Term) (r : Change user)
+      → All user xs → All user ys → is_value (book user) old ≡ true → is_value (book user) q ≡ true
+      → is_value (book user) k ≡ true → is_value (book user) w ≡ true
+      → Evaluates (book user) (timed item old w waits n q) (update user r)
+      → Evaluates (book user) (execute (app once (choose (items (xs ++ (old ∷ ys))) (length xs) count item waits n q) w) k)
+          (app once k (running r.remaining r.f r.b (boxes count (xs ++ (r.row ∷ ys)) r.waits)))
+  apply xs ys old count waits n q k item w r l g v vq vk h p =
+    and_then (book user) (lookup (xs ++ (old ∷ ys)) (length xs) count waits n q k item w vk h)
+      (route user xs ys old count waits n q k r l g v vq vk _ refl
+        (step _ _ _ (applies once once _ _ v refl)
+          (rw (cancel user old item,cancel user old w,cancel user old (width waits),cancel user old (width n),cancel user old q) p)))
 
   pub commit : (xs ys : List Term) (old : Term) (count waits n : ℕ) (q k item w : Term) (r : Change user)
       → All user xs → All user ys → is_value (book user) old ≡ true → is_value (book user) q ≡ true
@@ -113,6 +121,14 @@ mod _ (user : Book) where
     and_then bk (continue user f k w h) (and_then bk (apply xs ys old count waits n q (eta (eta k)) item w r l g v vq refl h p)
       (and_then bk (unwrap user (eta k) s vs) (unwrap user k s vs)))
 
+  pub ready : (rows : List Term) (id count waits n : ℕ) (q k item cb : Term) → All user rows → is_value (book user) q ≡ true →
+      is_value (book user) k ≡ true → is_value (book user) item ≡ true → is_value (book user) cb ≡ true →
+      Evaluates (book user) (execute (handle (boxes count rows waits) (message id item 0 cb) n q) k)
+        (app once (eta (then_do (choose (items rows) id count item waits n q) k)) (one "Immediate" (captured (raise 3 (captured (raise 3 cb))))))
+  ready rows id count waits n q k item cb good vq vk vi h = let f = choose (items rows) id count item waits n q in
+    and_then (book user) (begin rows id count item waits n q cb k 0 good vi vq h vk)
+      (immediate user id (captured (raise 3 cb)) (eta (then_do f k)) refl refl)
+
   pub now : (xs ys : List Term) (old : Term) (count waits n : ℕ) (q k item cb : Term) (r : Change user)
       → All user xs → All user ys → is_value (book user) old ≡ true → is_value (book user) q ≡ true
       → is_value (book user) k ≡ true → is_value (book user) item ≡ true → is_value (book user) cb ≡ true
@@ -122,10 +138,8 @@ mod _ (user : Book) where
   now xs ys old count waits n q k item cb r l g v vq vk vi h p = let bk = book user in
     let rows = xs ++ (old ∷ ys) in let a = captured (raise 3 cb) in
     let good = BendMir.UpdateRow.both user xs (old ∷ ys) l (BendMir.QueueOrder.cons user old ys v g) in
-    let f = choose (items rows) (length xs) count item waits n q in
-    and_then bk (begin rows (length xs) count item waits n q cb k 0 good vi vq h vk)
-      (and_then bk (immediate user (length xs) a (eta (then_do f k)) refl refl)
-        (commit xs ys old count waits n q k item (one "Immediate" (captured (raise 3 a))) r l g v vq refl p))
+    and_then bk (ready rows (length xs) count waits n q k item cb good vq vk vi h)
+      (commit xs ys old count waits n q k item (one "Immediate" (captured (raise 3 a))) r l g v vq refl p)
 
   abbrev pub upon : List Term → ℕ → ℕ → Term → ℕ → ℕ → Term → Term → Term → ℕ → Term
   upon rows id count item waits n q cb k ms = let f = choose (items rows) id count item waits n q in
@@ -140,6 +154,20 @@ mod _ (user : Book) where
     and_then (book user) (begin rows id count item waits n q cb k ms g vi vq h v)
       (delay user id ms (captured (raise 3 cb)) (eta (then_do (choose (items rows) id count item waits n q) k)) pos small refl refl)
 
+  abbrev pub pending : ℕ → ℕ → List ℕ → Term → Term
+  pending id ms a cb = waiter id (until (due id ms a)) (captured (raise 3 (captured (raise 3 cb))))
+
+  pub sampled : (rows : List Term) (id count waits n : ℕ) (q k item cb : Term) (ms : ℕ) (a : List ℕ) → Octets a → ms < modulus →
+      Evaluates (book user) (app once (upon rows id count item waits n q cb k ms) (list_term a))
+        (app once (eta (then_do (choose (items rows) id count item waits n q) k)) (pending id ms a cb))
+  sampled rows id count waits n q k item cb ms a octets small = let bk = book user in
+    let f = choose (items rows) id count item waits n q in let t = captured (raise 3 cb) in
+    let c = eta (then_do f k) in let w = pending id ms a cb in
+    let h : is_value bk w ≡ true = rw (value_width bk (core user) id) refl in
+    and_then bk (continue user (later id ms t) c (list_term a) (BendMir.Utf8.list_value user a))
+      (and_then bk (after user id ms a t (eta (eta c)) octets small refl)
+        (and_then bk (unwrap user (eta c) w h) (unwrap user c w h)))
+
   pub resume : (xs ys : List Term) (old : Term) (count waits n : ℕ) (q k item cb : Term) (r : Change user) (ms : ℕ) (a : List ℕ)
       → Octets a → ms < modulus → All user xs → All user ys → is_value (book user) old ≡ true → is_value (book user) q ≡ true
       → Evaluates (book user) (timed item old (waiter (length xs) (until (due (length xs) ms a))
@@ -147,10 +175,6 @@ mod _ (user : Book) where
       → Evaluates (book user) (app once (upon (xs ++ (old ∷ ys)) (length xs) count item waits n q cb k ms) (list_term a))
           (app once k (running r.remaining r.f r.b (boxes count (xs ++ (r.row ∷ ys)) r.waits)))
   resume xs ys old count waits n q k item cb r ms a octets small l g v vq p = let bk = book user in
-    let id = length xs in let f = choose (items (xs ++ (old ∷ ys))) id count item waits n q in
-    let t = captured (raise 3 cb) in let c = eta (then_do f k) in let w = waiter id (until (due id ms a)) (captured (raise 3 t)) in
-    let h : is_value bk w ≡ true = rw (value_width bk (core user) id) refl in
-    and_then bk (continue user (later id ms t) c (list_term a) (BendMir.Utf8.list_value user a))
-      (and_then bk (after user id ms a t (eta (eta c)) octets small refl)
-        (and_then bk (unwrap user (eta c) w h) (and_then bk (unwrap user c w h)
-          (commit xs ys old count waits n q k item w r l g v vq h p))))
+    let id = length xs in let w = pending id ms a cb in
+    and_then bk (sampled (xs ++ (old ∷ ys)) id count waits n q k item cb ms a octets small)
+      (commit xs ys old count waits n q k item w r l g v vq (rw (value_width bk (core user) id) refl) p)

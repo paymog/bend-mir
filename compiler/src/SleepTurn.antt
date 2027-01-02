@@ -1,3 +1,4 @@
+from BendMir.Fields use fields
 from Prim.Native.Nat use ℕ
 from BendMir.AlarmTurn use cells, due, value
 from BendMir.Behaves use Reply, Replies, request_term
@@ -68,7 +69,7 @@ mod _ (user : Book) where
       owns (some _) h = (h.0,λ p. omega only (h.1 p,counts user f p,counts user b p))
 
       shared_turn : (n : ℕ) (w : Term) (late : Reply → Trace) (early : Trace) → Valid user xs front tail → Evaluates (book user) (execute (app once (ref "io.drive") (active n w z rows)) k)
-              (execute (path (list user front) (list user tail) n (sleep a) (saved cb)) (eta (handler rows k))) → shared_queue (list user front) (list user tail) ≡ true
+              (execute (path (list user front) (list user tail) n (fields (sleep a)) (saved cb)) (eta (handler rows k))) → shared_queue (list user front) (list user tail) ≡ true
           → ((r : Reply) (events : List Event) → Replies input (sleep a) r events → let out = runnable user (task (saved cb) (boxed r)) ∷ tail in Valid user xs front out → Tracked user input (next user xs 63 front out k) (late r))
           → (let out = t ∷ back user (first user f a) b in Valid user xs (scanned user f) out → Tracked user input (next user xs 63 (scanned user f) out k) early)
           → Tracked user input (finish (execute (app once (ref "io.drive") (active n w z rows)) k))
@@ -77,7 +78,7 @@ mod _ (user : Book) where
         issue user input _ read (paused a z (saved cb) s) refl refl (called bk "io.finish" _ refl
           (another once _ (request_term read (paused a z (saved cb) s)) _ _ refl refl
             (and_then bk e
-              (rw (share (list user front) (list user tail) n (sleep a) (saved cb) busy)
+              (rw (share (list user front) (list user tail) n (fields (sleep a)) (saved cb) busy)
                 (start user a n z (saved cb) s (rw (valid_list user front,valid_list user tail) refl) (rw (v) refl) refl))) no_more) refl refl (done _))
           (λ r _ p. prefix user input (after user a z (saved cb) s r (rw (valid_list user front,valid_list user tail) refl) (rw (v) refl) (octets input p refl)) (choose (due a r.bytes)))
         where
@@ -96,7 +97,7 @@ mod _ (user : Book) where
           → Tracked user input (finish (execute (app once (ref "io.drive") (active n (active_task user w) z rows)) k))
               (perform input read (λ r. mode (due a r.bytes) (perform input (sleep a) late) (delay input (wait_for user (first user f a) b) early)))
       turn n w late early h vk e busy on_late on_early =
-        shared_turn n (active_task user w) late early h (launch user n w (list user front) (list user tail) rows k (sleep a) cb v
+        shared_turn n (active_task user w) late early h (launch user n w (list user front) (list user tail) rows k (fields (sleep a)) cb v
           (valid_list user front) (valid_list user tail) (cells user xs) vk e) busy on_late on_early
 
       pub retry : (n : ℕ) (late : Reply → Trace) (early : Trace) → Valid user xs front tail → is_value (book user) k ≡ true

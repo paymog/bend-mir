@@ -1,3 +1,4 @@
+from BendMir.Fields use fields
 from Prim.Native.Nat use ℕ, ◌<◌
 from BendMir.AlarmMatch use zero
 from BendMir.Behaves use Request, Reply, Replies, at_once, asks_again, fails, gives, takes_nothing, takes, without_call, retries, is_write, poll_one, request_term, reply_term
@@ -71,12 +72,12 @@ decide d n z r cb k = execute (result (bit d) (width n) z (boxed r) cb) (wrap 4 
 
 mod _ (user : Book) where
   pub start : (n : ℕ) (z : Term) (q : Request) (cb k : Term) → is_value (book user) z ≡ true → is_value (book user) cb ≡ true → is_value (book user) k ≡ true
-      → q.job ≡ poll_one → Evaluates (book user) (execute (shared n z q cb) k) (request_term (poll q.b q.c) (paused n z cb k))
+      → q.job ≡ poll_one → Evaluates (book user) (execute (shared n z (fields q) cb) k) (request_term (poll q.b q.c) (paused n z cb k))
   start n z q cb k vz v vk job = let bk = book user in let base = core user in
     called bk "io.shared__call" _ refl (another once _ (bit false) _ _ refl refl
-      (std.Path.subst (λ j. Evaluates bk (BendMir.Dispatch.test q "U32.lit11") (bit (eqb (BendMir.Behaves.number_of j) 11))) job (check user q "U32.lit11" 11 omega refl))
+      (std.Path.subst (λ j. Evaluates bk (BendMir.Dispatch.test (fields q) "U32.lit11") (bit (eqb (BendMir.Behaves.number_of j) 11))) job (check user (fields q) "U32.lit11" 11 omega refl))
       (another once _ (bit true) _ _ refl refl
-        (std.Path.subst (λ j. Evaluates bk (BendMir.Dispatch.test q "U32.lit23") (bit (eqb (BendMir.Behaves.number_of j) 23))) job (check user q "U32.lit23" 23 omega refl))
+        (std.Path.subst (λ j. Evaluates bk (BendMir.Dispatch.test (fields q) "U32.lit23") (bit (eqb (BendMir.Behaves.number_of j) 23))) job (check user (fields q) "U32.lit23" 23 omega refl))
         (another once _ (width n) _ _ refl (value_width bk base n) (done _)
           (another once _ z _ _ refl vz (done _) (u32_argument bk base many (BendMir.Behaves.number_of q.job) refl (done _)
         (u32_argument bk base once q.a refl (done _)

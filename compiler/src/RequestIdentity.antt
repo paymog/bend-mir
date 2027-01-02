@@ -41,6 +41,9 @@ bytes (_ ∷ _) [] _ _ p = absurd (false≢true (ap pair (ap right (sym p))))
 bytes (x ∷ xs) (y ∷ ys) h k p = let a = small x xs h in let b = small y ys k in let r = ap right p in
   rw (number x y a.0 b.0 (ap left r),bytes xs ys a.1 b.1 (ap left (ap right r))) refl
 
+pub code : (p : BendMir.Fields.Fields) (q : Request) (cb k : Term) → BendMir.Fields.message p cb ≡ request_term q k → p.code ≡ number_of q.job
+code p q cb k e = number p.code (number_of q.job) p.small (omega only (few_jobs q.job)) (ap left (ap right e))
+
 pub same : (q r : Request) (cb k : Term) → are_words q ≡ true → are_words r ≡ true → request_term q cb ≡ request_term r k →
     (q ≡ r) × (cb ≡ k)
 same q r cb k h g p = let a = small q.a (q.b ∷ q.c ∷ q.d ∷ q.bytes) h in let b = small q.b (q.c ∷ q.d ∷ q.bytes) a.1 in let c = small q.c (q.d ∷ q.bytes) b.1 in let d = small q.d (q.bytes) c.1 in

@@ -1,3 +1,4 @@
+from BendMir.Fields use fields
 from Prim.Native.Nat use ℕ, ◌<◌
 from BendMir.AlarmTurn use cells
 from BendMir.Allocation use quantum
@@ -94,8 +95,8 @@ mod _ (user : Book) (input : Inputs) (xs : List (Cell user)) (f b : List (Slot u
       turn w vk e busy job fd events returns parks = let bk = book user in let c = paused n q0 (saved cb) (wrap 2 base) in
         issue user input _ (poll q.b q.c) c (rw ((ltb-eq-true_iff q.b modulus).1 fd,(ltb-eq-true_iff q.c modulus).1 events) refl) refl
           (called bk "io.finish" _ refl (another once _ (request_term (poll q.b q.c) c) _ _ refl refl
-            (and_then bk (launch user n w (list user u) (list user z) rows k q cb v (valid_list user u) (valid_list user z) (cells user xs) vk e)
-              (rw (share (list user u) (list user z) n q (saved cb) busy)
+            (and_then bk (launch user n w (list user u) (list user z) rows k (fields q) cb v (valid_list user u) (valid_list user z) (cells user xs) vk e)
+              (rw (share (list user u) (list user z) n (fields q) (saved cb) busy)
                 (start user n q0 q (saved cb) (wrap 2 base) (rw (valid_list user u,valid_list user z) refl) (rw (v) refl) refl job))) no_more) refl refl (done _))
           (λ r ev p. let bounds = valid input p refl in prefix user input (after user n q0 (saved cb) (wrap 2 base) r bounds.0 bounds.1)
             (branch returns parks r ev p (waiting r) refl))

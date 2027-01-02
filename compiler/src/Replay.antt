@@ -22,7 +22,7 @@ abbrev extend : Option ℕ → List Event → Option ℕ
 extend none _ = none
 extend (some n) events = some (length events + n)
 
-abbrev Positive : Option ℕ → Type 0
+abbrev pub Positive : Option ℕ → Type 0
 Positive none = Unit
 Positive (some n) = 0 < n
 
@@ -49,39 +49,56 @@ mod _ (user : Book) (input : Inputs) where
   no_cut none _ p = std.Option.none-ne-some _ p
   no_cut (some n) h p = omega only (h,some-injective _ _ p)
 
-  resume : {x : Term} (q : Request) (cb : Term) (r : Reply) (es : List Event) (d : Option ℕ) → Positive d → are_words q ≡ true →
-      is_value (book user) cb ≡ true → Evaluates (book user) x (request_term q cb) → Replies input q r es → Source input (book user) d x →
-      Source input (book user) (remaining input (book user) d es) (app once cb (reply_term r))
-  resume q cb r es d pos ok v e p (pause _ _ cut _ _) = absurd (no_cut d pos cut)
-  resume q cb r es d pos ok v e p (exit _ n _ a) = absurd (false≢true (ap linux (same (book user) a refl e (rw (list_value user q.bytes,v) refl))))
-  resume q cb r es d pos ok v e p (ask _ j k supported live a rest) =
+  issued : {x : Term} (q : Request) (cb : Term) (d : Option ℕ) → Positive d → are_words q ≡ true →
+      is_value (book user) cb ≡ true → Evaluates (book user) x (request_term q cb) → Source input (book user) d x →
+      (BendMir.Behaves.is_supported q.job q ≡ true) ×
+      ((r : Reply) (es : List Event) → Replies input q r es → Source input (book user) (remaining input (book user) d es) (app once cb (reply_term r)))
+  issued q cb d pos ok v e (pause _ _ cut _ _) = absurd (no_cut d pos cut)
+  issued q cb d pos ok v e (exit _ n _ a) = absurd (false≢true (ap linux (same (book user) a refl e (rw (list_value user q.bytes,v) refl))))
+  issued q cb d pos ok v e (ask _ j k supported live a rest) =
     let eq = same (book user) a (rw (list_value user j.bytes,live) refl) e (rw (list_value user q.bytes,v) refl) in
     let g = BendMir.RequestIdentity.same j q k cb (both _ _ supported).0 ok eq in
-    subst (λ f. Source input (book user) (remaining input (book user) d es) (app once f (reply_term r))) g.1
-      (rest r es (subst (λ job. Replies input job r es) (sym g.0) p))
+    (subst (λ t. BendMir.Behaves.is_supported t.job t ≡ true) g.0 (both _ _ supported).1,λ r es p.
+      subst (λ f. Source input (book user) (remaining input (book user) d es) (app once f (reply_term r))) g.1
+        (rest r es (subst (λ job. Replies input job r es) (sym g.0) p)))
 
   pub follow : {x : Term} (h : History user input x) (d : Option ℕ) → Positive d →
       Source input (book user) (budget h d) (ref "io.start") → Source input (book user) d x
   follow initial _ _ s = s
   follow (advance h e) d pos s = cancel e (follow h d pos s)
   follow (reply q cb r es h ok v e p) d pos s = subst (λ z. Source input (book user) z (app once cb (reply_term r))) (refund d es)
-    (resume q cb r es (extend d es) (positive d es pos) (both _ _ ok).0 v e p (follow h (extend d es) (positive d es pos) s))
+    ((issued q cb (extend d es) (positive d es pos) (both _ _ ok).0 v e (follow h (extend d es) (positive d es pos) s)).1 r es p)
 
   pub data Execution : Type 0 where
     finite : Source input (book user) none (ref "io.start") → Execution
     productive : ((d : ℕ) → Source input (book user) (some d) (ref "io.start")) → Execution
 
-  pub current : {x : Term} (h : History user input x) → Execution → (d : Option ℕ) × Source input (book user) d x
-  current h (finite path) = (none,follow h none tt (subst (λ z. Source input (book user) z (ref "io.start")) (sym (unbounded h)) path))
+  pub current : {x : Term} (h : History user input x) → Execution → (d : Option ℕ) × Positive d × Source input (book user) d x
+  current h (finite path) = (none,tt,follow h none tt (subst (λ z. Source input (book user) z (ref "io.start")) (sym (unbounded h)) path))
     where
       unbounded : {t : Term} (g : History user input t) → budget g none ≡ none
       unbounded initial = refl
       unbounded (advance g _) = unbounded g
       unbounded (reply _ _ _ _ g _ _ _ _) = unbounded g
   current h (productive paths) = let p = finite_budget h 1 in
-    (some 1,follow h (some 1) omega (subst (λ z. Source input (book user) z (ref "io.start")) (sym p.1) (paths p.0)))
+    (some 1,omega,follow h (some 1) omega (subst (λ z. Source input (book user) z (ref "io.start")) (sym p.1) (paths p.0)))
     where
       finite_budget : {t : Term} (g : History user input t) (d : ℕ) → (n : ℕ) × (budget g (some d) ≡ some n)
       finite_budget initial d = (d,refl)
       finite_budget (advance g _) d = finite_budget g d
       finite_budget (reply _ _ _ es g _ _ _ _) d = finite_budget g (length es + d)
+
+  pub permitted : {x : Term} (q : Request) (cb : Term) → History user input x → Execution → are_words q ≡ true →
+      is_value (book user) cb ≡ true → Evaluates (book user) x (request_term q cb) → BendMir.Behaves.is_supported q.job q ≡ true
+  permitted q cb h run0 ok v e = let p = current h run0 in (issued q cb p.0 p.1 ok v e p.2).0
+
+  pub known : {x : Term} (p : BendMir.Fields.Fields) (cb : Term) → History user input x → Execution →
+      is_value (book user) cb ≡ true → Evaluates (book user) x (BendMir.Fields.message p cb) → p.code < 25
+  known {x = x} p cb h run0 v e = let g = current h run0 in check g.0 g.1 g.2
+    where
+      check : (d : Option ℕ) → Positive d → Source input (book user) d x → p.code < 25
+      check d pos (pause _ _ cut _ _) = absurd (no_cut d pos cut)
+      check d pos (exit _ n _ a) = absurd (false≢true (ap linux (same (book user) a refl e (rw (list_value user p.bytes,v) refl))))
+      check d pos (ask _ q k good live a _) =
+        let eq = same (book user) e (rw (list_value user p.bytes,v) refl) a (rw (list_value user q.bytes,live) refl) in
+        rw (BendMir.RequestIdentity.code p q cb k eq) (BendMir.Behaves.few_jobs q.job)

@@ -1,3 +1,4 @@
+from BendMir.Fields use fields
 from Prim.Native.Nat use ℕ, ◌<◌
 from BendMir.Allocation use quantum
 from BendMir.Behaves use Request, Reply, Replies, are_words, is_supported, request_term
@@ -32,18 +33,18 @@ from std.Path use refl, ◌≡◌
 
 mod _ (user : Book) (input : Inputs) (source : Term) (f b : List (Task user)) (n : ℕ) (w : Selected user) (k : Term) where
   abbrev pub Follow : List (Cell user) → Request → Term → (Reply → Trace) → Type 1
-  Follow xs q cb model = ((r : Reply) (events : List Event) → Replies input q r events → let m = remaining (list user f) (list user b) n q in
+  Follow xs q cb model = ((r : Reply) (events : List Event) → Replies input q r events → let m = remaining (list user f) (list user b) n (fields q) in
           let t = task (saved cb) (boxed r) in let a = front user m f t in let z = back user m b t in
           let target = state user xs a z (quantum m) (resume k) in
           History user input target → At user target xs a z (quantum m) (resume k) → Implements input (book user) target (model r))
 
   pub request : History user input source → (xs : List (Cell user)) (h : At user source xs (selected user w ∷ f) b n k) (q : Request) (cb : Term) (model : Reply → Trace)
       → is_value (book user) cb ≡ true → Evaluates (book user) (action user w) (request_term q cb)
-      → (are_words q && is_supported q.job q) ≡ true → regular_job (list user f) (list user b) q
+      → (are_words q && is_supported q.job q) ≡ true → regular_job (list user f) (list user b) (fields q)
       → Follow xs q cb model
       → Implements input (book user) source (perform input q model)
   request hist xs h q cb model vc e ok regular rest = let removed = pop xs f b (selected user w) (ordinary user w) h.0 in
-    let m = remaining (list user f) (list user b) n q in
+    let m = remaining (list user f) (list user b) n (fields q) in
     prepend input (book user) h.3
       (turn user xs f b k input n w q cb model (invariant user removed) h.1 vc e ok regular
         (λ r events p _ lift. rest r events p (lift (advance hist h.3)) (run xs f b m (task (saved cb) (boxed r)) removed,refl,extend user k h.2,done _)))

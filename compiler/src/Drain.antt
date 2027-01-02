@@ -1,3 +1,4 @@
+from BendMir.Fields use fields
 from Prim.Native.Nat use ℕ, ◌<◌, zero, suc, ◌+◌, ◌≤◌
 from BendMir.Bend use Book, Term, Evaluates, app, calls, erased, get, lam, var, done, is_value, lab, once, ref, tup
 from BendMir.Calls use and_then, argument, called, another, unused, no_more
@@ -132,7 +133,7 @@ mod _ (user : Book) where
   positive (writes _ _ _ _ _ _ _ _ _ _ _) = omega
   positive (splits _ _ _ _ _ _ _ _ _ _ _) = omega
 
-  normal : (f b : List Term) (n fd : ℕ) (xs : List ℕ) → BendMir.RequestTurn.remaining f b n (output fd xs) ≡ n
+  normal : (f b : List Term) (n fd : ℕ) (xs : List ℕ) → BendMir.RequestTurn.remaining f b n (fields (output fd xs)) ≡ n
   normal f b n fd xs = choose (BendMir.Dispatch.shared_queue f b)
     where
       choose : (c : Bool) → cond (c && false) 0 n ≡ n
@@ -237,7 +238,7 @@ mod _ (user : Book) where
       let q = output fd data0 in let m = zero in
       regular_turn user input m (one "RunTask" w) u z t k q cb
         (λ r. fifo input n fuel (line xs ys ++ [ cond (eqb r.error 0) x y ]) 63)
-        (values xs) (values ys) vt vc (launch user m (fresh w v) u z t k q cb vc (values xs) (values ys) vt vk call) ok (λ _. (refl,refl))
+        (values xs) (values ys) vt vc (launch user m (fresh w v) u z t k (fields q) cb vc (values xs) (values ys) vt vk call) ok (λ _. (refl,refl))
         (λ r events legal _. let j = cond (eqb r.error 0) x y in
           let a : Work = record { work = box (BendMir.RunCall.task (saved cb) (boxed r)); tree = j; job = cont r (BendMir.Output.bounded input legal refl); } in
           rw (normal (tasks xs) (tasks ys) m fd data0,append (names xs) (names (rev ys [])) [ j ],← snoc ys [ a ])
@@ -247,7 +248,7 @@ mod _ (user : Book) where
       let q = output fd data0 in let m = suc slice in
       regular_turn user input m (one "RunTask" w) u z t k q cb
         (λ r. fifo input n fuel (cond (eqb r.error 0) x y ∷ line xs ys) slice)
-        (values xs) (values ys) vt vc (launch user m (fresh w v) u z t k q cb vc (values xs) (values ys) vt vk call) ok (λ _. (refl,refl))
+        (values xs) (values ys) vt vc (launch user m (fresh w v) u z t k (fields q) cb vc (values xs) (values ys) vt vk call) ok (λ _. (refl,refl))
         (λ r events legal _. let j = cond (eqb r.error 0) x y in
           let a : Work = record { work = box (BendMir.RunCall.task (saved cb) (boxed r)); tree = j; job = cont r (BendMir.Output.bounded input legal refl); } in
           rw (normal (tasks xs) (tasks ys) m fd data0)

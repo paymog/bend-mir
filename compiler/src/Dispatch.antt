@@ -1,6 +1,7 @@
+from BendMir.Fields use Fields
 from Prim.Native.Nat use ℕ, ◌<◌
 from Prim.Native.String use String
-from BendMir.Behaves use Request, number_of, few_jobs, list_term
+from BendMir.Behaves use list_term
 from BendMir.Bend use Book, Term, Evaluates, app, done, erased, get, is_value, many, once, ref, step, unannotate, lets, var
 from BendMir.Calls use and_then, another, argument, called, in_spine, no_more, unused
 from BendMir.ClockTests use or_bit
@@ -22,28 +23,28 @@ from std.List use List, [], ◌∷◌
 from std.Option use some
 from std.Path use refl, ◌≡◌
 
-abbrev pub test : Request → String → Term
-test q key = app once (app once (ref "U32.is__eq") (u32_term (number_of q.job))) (ref key)
+abbrev pub test : Fields → String → Term
+test q key = app once (app once (ref "U32.is__eq") (u32_term q.code)) (ref key)
 
-abbrev pub dispatch : ℕ → Term → Request → Term → Term
-dispatch n z q next = (app once (app once (app once (app once (app once (app once (app many (app once (app once (ref "io.dispatch") z) (width n)) (u32_term (number_of q.job))) (u32_term q.a)) (u32_term q.b)) (u32_term q.c)) (u32_term q.d)) (list_term q.bytes)) next)
+abbrev pub dispatch : ℕ → Term → Fields → Term → Term
+dispatch n z q next = (app once (app once (app once (app once (app once (app once (app many (app once (app once (ref "io.dispatch") z) (width n)) (u32_term q.code)) (u32_term q.a)) (u32_term q.b)) (u32_term q.c)) (u32_term q.d)) (list_term q.bytes)) next)
 
-abbrev pub shared : ℕ → Term → Request → Term → Term
-shared n z q next = (app once (app once (app once (app once (app once (app once (app many (app once (app once (app once (app once (ref "io.shared__call") (test q "U32.lit11")) (test q "U32.lit23")) (width n)) z) (u32_term (number_of q.job))) (u32_term q.a)) (u32_term q.b)) (u32_term q.c)) (u32_term q.d)) (list_term q.bytes)) next)
+abbrev pub shared : ℕ → Term → Fields → Term → Term
+shared n z q next = (app once (app once (app once (app once (app once (app once (app many (app once (app once (app once (app once (ref "io.shared__call") (test q "U32.lit11")) (test q "U32.lit23")) (width n)) z) (u32_term q.code)) (u32_term q.a)) (u32_term q.b)) (u32_term q.c)) (u32_term q.d)) (list_term q.bytes)) next)
 
-abbrev pub yields : Request → Bool
-yields q = eqb (number_of q.job) 17 || eqb (number_of q.job) 22
+abbrev pub yields : Fields → Bool
+yields q = eqb q.code 17 || eqb q.code 22
 
 abbrev pick : Term → Term → Term
 pick t x = app once (app once (app once (app erased (ref "Bool.pick") (ref "Nat")) t) (width 0)) x
 
-abbrev body : ℕ → Term → Request → Term → Term
-body n z q next = (app once (app once (app once (app once (app once (app once (app once (app once (app once (ref "io.run__call") (pick (var 0) (raise 1 (width n)))) (raise 1 z)) (u32_term (number_of q.job))) (u32_term q.a)) (u32_term q.b)) (u32_term q.c)) (u32_term q.d)) (raise 1 (list_term q.bytes))) (raise 1 next))
+abbrev body : ℕ → Term → Fields → Term → Term
+body n z q next = (app once (app once (app once (app once (app once (app once (app once (app once (app once (ref "io.run__call") (pick (var 0) (raise 1 (width n)))) (raise 1 z)) (u32_term q.code)) (u32_term q.a)) (u32_term q.b)) (u32_term q.c)) (u32_term q.d)) (raise 1 (list_term q.bytes))) (raise 1 next))
 
 mod _ (user : Book) where
-  pub check : (q : Request) (key : String) (m : ℕ) → m < modulus → get (book user) key ≡ some (u32_term m)
-      → Evaluates (book user) (test q key) (bit (eqb (number_of q.job) m))
-  check q key m small h = eq_u32 (book user) (extended [] user) (number_of q.job) m (omega only (few_jobs q.job)) small (done _) (literal user key m h)
+  pub check : (q : Fields) (key : String) (m : ℕ) → m < modulus → get (book user) key ≡ some (u32_term m)
+      → Evaluates (book user) (test q key) (bit (eqb q.code m))
+  check q key m small h = eq_u32 (book user) (extended [] user) q.code m q.small small (done _) (literal user key m h)
 
   select : (n : ℕ) (b : Bool) → Evaluates (book user) (pick (bit b) (width n)) (width (cond b 0 n))
   select n true = called (book user) "Bool.pick" _ refl (unused (ref "Nat") _ _ (another once _ (bit true) _ _ refl refl (done _)
@@ -51,15 +52,15 @@ mod _ (user : Book) where
   select n false = called (book user) "Bool.pick" _ refl (unused (ref "Nat") _ _ (another once _ (bit false) _ _ refl refl (done _)
       (another once _ (width 0) _ _ refl refl (done _) (another once _ (width n) _ _ refl (value_width (book user) (core user) n) (done _) no_more)))) refl refl (done _)
 
-  pub regular : (n : ℕ) (z : Term) (q : Request) (next k : Term) → is_value (book user) z ≡ true → is_value (book user) next ≡ true
-      → is_value (book user) k ≡ true → eqb (number_of q.job) 11 ≡ false → eqb (number_of q.job) 23 ≡ false
+  pub regular : (n : ℕ) (z : Term) (q : Fields) (next k : Term) → is_value (book user) z ≡ true → is_value (book user) next ≡ true
+      → is_value (book user) k ≡ true → eqb q.code 11 ≡ false → eqb q.code 23 ≡ false
       → Evaluates (book user) (execute (shared n z q next) k) (execute (call (cond (yields q) 0 n) z q next) (eta k))
   regular n z q next k vz v vk h l = let bk = book user in let base = core user in let b = bit (yields q) in
     called bk "io.shared__call" _ refl
       (another once _ (bit false) _ _ refl refl (std.Path.subst (λ x. Evaluates bk (test q "U32.lit11") (bit x)) h (check q "U32.lit11" 11 omega refl))
         (another once _ (bit false) _ _ refl refl (std.Path.subst (λ x. Evaluates bk (test q "U32.lit23") (bit x)) l (check q "U32.lit23" 23 omega refl))
           (another once _ (width n) _ _ refl (value_width bk base n) (done _)
-            (another once _ z _ _ refl vz (done _) (u32_argument bk base many (number_of q.job) refl (done _)
+            (another once _ z _ _ refl vz (done _) (u32_argument bk base many q.code refl (done _)
         (u32_argument bk base once q.a refl (done _)
         (u32_argument bk base once q.b refl (done _)
         (u32_argument bk base once q.c refl (done _)
@@ -67,13 +68,13 @@ mod _ (user : Book) where
         (another once _ (list_term q.bytes) _ _ refl (list_value user q.bytes) (done _) (another once _ next _ _ refl v (done _) (unused (ref "Unit") _ _ (another once _ k _ _ refl vk (done _) no_more))))))))))))) refl refl
       (in_spine bk [ (erased,ref "Unit"), (once,eta k) ]
         (step _ _ _ (unannotate _ _) (and_then bk (inside user once (body n z q next)
-          (or_bit user (eqb (number_of q.job) 17) (eqb (number_of q.job) 22) (check q "U32.lit17" 17 omega refl) (check q "U32.lit22" 22 omega refl)) refl)
+          (or_bit user (eqb q.code 17) (eqb q.code 22) (check q "U32.lit17" 17 omega refl) (check q "U32.lit22" 22 omega refl)) refl)
           (step _ _ _ (lets once b (body n z q next) refl refl)
             (rw (drop user 0 b (width n),drop user 0 b z,drop user 0 b (list_term q.bytes),drop user 0 b next)
-              (in_spine bk [ (once,z), (once,(u32_term (number_of q.job))), (once,(u32_term q.a)), (once,(u32_term q.b)), (once,(u32_term q.c)), (once,(u32_term q.d)), (once,(list_term q.bytes)), (once,next) ]
+              (in_spine bk [ (once,z), (once,(u32_term q.code)), (once,(u32_term q.a)), (once,(u32_term q.b)), (once,(u32_term q.c)), (once,(u32_term q.d)), (once,(list_term q.bytes)), (once,next) ]
                 (argument bk once (ref "io.run__call") refl refl (select n (yields q)))))))))
 
-abbrev pub path : List Term → List Term → ℕ → Request → Term → Term
+abbrev pub path : List Term → List Term → ℕ → Fields → Term → Term
 path [] [] n q next = call n (queue (items []) (items [])) q next
 path f b n q next = shared n (queue (items f) (items b)) q next
 
@@ -81,19 +82,19 @@ abbrev pub shared_queue : List Term → List Term → Bool
 shared_queue [] [] = false
 shared_queue _ _ = true
 
-pub share : (f b : List Term) (n : ℕ) (q : Request) (cb : Term) → shared_queue f b ≡ true →
+pub share : (f b : List Term) (n : ℕ) (q : Fields) (cb : Term) → shared_queue f b ≡ true →
     path f b n q cb ≡ shared n (queue (items f) (items b)) q cb
 share [] [] n q cb h = absurd (std.Bool.false≢true h)
 share [] (_ ∷ _) n q cb _ = refl
 share (_ ∷ _) b n q cb _ = refl
 
 mod _ (user : Book) where
-  pub route : (f b : List Term) (n : ℕ) (q : Request) (next k : Term) → All user f → All user b
+  pub route : (f b : List Term) (n : ℕ) (q : Fields) (next k : Term) → All user f → All user b
       → is_value (book user) next ≡ true → is_value (book user) k ≡ true
       → Evaluates (book user) (execute (dispatch n (queue (items f) (items b)) q next) k) (execute (path f b n q next) (eta k))
   route [] [] n q next k vf vb v vk = let bk = book user in let base = core user in
     called bk "io.dispatch" _ refl (another once _ (queue (items []) (items [])) _ _ refl refl (done _)
-      (another once _ (width n) _ _ refl (value_width bk base n) (done _) (u32_argument bk base many (number_of q.job) refl (done _)
+      (another once _ (width n) _ _ refl (value_width bk base n) (done _) (u32_argument bk base many q.code refl (done _)
         (u32_argument bk base once q.a refl (done _)
         (u32_argument bk base once q.b refl (done _)
         (u32_argument bk base once q.c refl (done _)
@@ -101,7 +102,7 @@ mod _ (user : Book) where
         (another once _ (list_term q.bytes) _ _ refl (list_value user q.bytes) (done _) (another once _ next _ _ refl v (done _) (unused (ref "Unit") _ _ (another once _ k _ _ refl vk (done _) no_more))))))))))) refl refl (done _)
   route [] (y ∷ ys) n q next k vf vb v vk = let bk = book user in let base = core user in
     called bk "io.dispatch" _ refl (another once _ (queue (items []) (items (y ∷ ys))) _ _ refl (rw (vb) refl) (done _)
-      (another once _ (width n) _ _ refl (value_width bk base n) (done _) (u32_argument bk base many (number_of q.job) refl (done _)
+      (another once _ (width n) _ _ refl (value_width bk base n) (done _) (u32_argument bk base many q.code refl (done _)
         (u32_argument bk base once q.a refl (done _)
         (u32_argument bk base once q.b refl (done _)
         (u32_argument bk base once q.c refl (done _)
@@ -109,7 +110,7 @@ mod _ (user : Book) where
         (another once _ (list_term q.bytes) _ _ refl (list_value user q.bytes) (done _) (another once _ next _ _ refl v (done _) (unused (ref "Unit") _ _ (another once _ k _ _ refl vk (done _) no_more))))))))))) refl refl (done _)
   route (x ∷ xs) b n q next k vf vb v vk = let bk = book user in let base = core user in
     called bk "io.dispatch" _ refl (another once _ (queue (items (x ∷ xs)) (items b)) _ _ refl (rw (vf,vb) refl) (done _)
-      (another once _ (width n) _ _ refl (value_width bk base n) (done _) (u32_argument bk base many (number_of q.job) refl (done _)
+      (another once _ (width n) _ _ refl (value_width bk base n) (done _) (u32_argument bk base many q.code refl (done _)
         (u32_argument bk base once q.a refl (done _)
         (u32_argument bk base once q.b refl (done _)
         (u32_argument bk base once q.c refl (done _)

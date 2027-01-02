@@ -1,5 +1,6 @@
+from BendMir.Fields use fields
 from Prim.Native.Nat use ℕ, suc, zero, ◌≤◌, ◌+◌
-from BendMir.Behaves use Job, number_of, few_jobs, Request, is_supported
+from BendMir.Behaves use Job, number_of, few_jobs, Request
 from BendMir.Bend use Term
 from BendMir.Dispatch use shared_queue
 from BendMir.RequestTurn use regular_job
@@ -65,17 +66,15 @@ pub unique : {a b : Job} → number_of a ≡ number_of b → a ≡ b
 unique {a = a} {b = b} h = sym (inverse a) ∙ ap (λ i. native.List.get_or jobs i Job.writes) h ∙ inverse b
 
 pub data Route (f b : List Term) (q : Request) : Type 0 where
-  unsupported : is_supported q.job q ≡ false → Route f b q
-  regular : is_supported q.job q ≡ true → regular_job f b q → Route f b q
-  sleep : is_supported q.job q ≡ true → shared_queue f b ≡ true → q.job ≡ Job.sleeps → Route f b q
-  poll : is_supported q.job q ≡ true → shared_queue f b ≡ true → q.job ≡ Job.poll_one → Route f b q
+  regular : regular_job f b (fields q) → Route f b q
+  sleep : shared_queue f b ≡ true → q.job ≡ Job.sleeps → Route f b q
+  poll : shared_queue f b ≡ true → q.job ≡ Job.poll_one → Route f b q
 
 pub route : (f b : List Term) (q : Request) → Route f b q
-route f b q = choose (is_supported q.job q) (shared_queue f b) (eqb (number_of q.job) 11) (eqb (number_of q.job) 23) refl refl refl refl
+route f b q = choose (shared_queue f b) (eqb (number_of q.job) 11) (eqb (number_of q.job) 23) refl refl refl
   where
-    choose : (s z x y : Bool) → is_supported q.job q ≡ s → shared_queue f b ≡ z → eqb (number_of q.job) 11 ≡ x → eqb (number_of q.job) 23 ≡ y → Route f b q
-    choose false _ _ _ h _ _ _ = unsupported h
-    choose true false _ _ h g _ _ = regular h (λ e. absurd (false≢true (sym g ∙ e)))
-    choose true true true _ h g a _ = sleep h g (unique ((eqb-eq-true_iff _ _).0 a))
-    choose true true false true h g _ a = poll h g (unique ((eqb-eq-true_iff _ _).0 a))
-    choose true true false false h _ a c = regular h (λ _. (a,c))
+    choose : (z x y : Bool) → shared_queue f b ≡ z → eqb (number_of q.job) 11 ≡ x → eqb (number_of q.job) 23 ≡ y → Route f b q
+    choose false _ _ g _ _ = regular (λ e. absurd (false≢true (sym g ∙ e)))
+    choose true true _ g a _ = sleep g (unique ((eqb-eq-true_iff _ _).0 a))
+    choose true false true g _ a = poll g (unique ((eqb-eq-true_iff _ _).0 a))
+    choose true false false g a c = regular (λ _. (a,c))

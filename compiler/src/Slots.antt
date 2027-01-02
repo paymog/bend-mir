@@ -161,8 +161,8 @@ mod _ (user : Book) where
 
     pub select : (rt : Runtime (book user)) (input : Inputs) → History user input source → Execution user input → Selection rt input
     select rt input hist run0 f b h empty worker = dispatch f b h empty
-      (λ s u z g. let p = BendMir.Worker.returned user source xs (queue_of user u) (queue_of user z) n s k input g (current user input hist run0).1 in
-        worker s u z g (p.0,p.1.0,p.1.1,turn user rt input source xs u z n s k g hist p.1.0 p.1.1))
+      (λ s u z g. let p = BendMir.Worker.returned user source xs (queue_of user u) (queue_of user z) n s k input g (current user input hist run0).2 in
+        worker s u z g (p.0,p.1.0,p.1.1,turn user rt input source xs u z n s k g hist run0 p.1.0 p.1.1))
 
 abbrev pub Coverage : (user : Book) → Runtime (book user) → Inputs → Type 2
 Coverage user rt input = (source : Term) (xs : List (Cell user)) (n : ℕ) (k : Term) (goal : Type 1) →

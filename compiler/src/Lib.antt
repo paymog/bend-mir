@@ -239,3 +239,5 @@ pub mod Determined
 pub mod SmallStep
 pub mod RequestIdentity
 pub mod Replay
+pub mod Fields
+pub mod MissingRow
