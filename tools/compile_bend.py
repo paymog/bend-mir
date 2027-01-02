@@ -66,33 +66,22 @@ def reachable(export, call):
     effects = terms_in("Effects.antt")
     ours = base_terms() | effects
     found = linked_book(export, call, effects)
-    terms, waiting, seen = {}, ["io.start"], set()
-    while waiting:
-        name = waiting.pop()
-        if name in seen:
-            continue
-        seen.add(name)
-        if name not in found:
-            raise SystemExit(f"no checked definition of {name}")
-        opaque, _, body = found[name]
-        if opaque:
-            raise SystemExit(f"{name} is foreign code, which this compiler doesn't have")
-        if name in ours:
-            if body != ours[name]:
-                raise SystemExit(f"{name} differs from the definition that the proofs use")
-        else:
+    terms = {}
+    for name, (_, _, body) in found.items():
+        if name not in ours:
             terms[name] = body
-        waiting.extend(re.findall(r'\(ref "([^"]+)"\)', body))
+        elif body != ours[name]:
+            raise SystemExit(f"{name} differs from the definition that the proofs use")
     return terms
 
 
-def module(terms, only_mir):
+def module(terms, projection, only_mir):
     entries = "".join(f'("{name}", {term}) ∷\n    ' for name, term in terms.items())
     return f"""from Prim.Native.Nat use ℕ
 from RattleLanguage.Syntax use Function
 from RattleMini.Source use Source
 from BendMir.Bend use
-    Book, all, ann, app, efq, enu, eql, erased, lab, lam, lett, many, mat, min, once, prj, ref, rfl,
+    Book, all, ann, app, efq, enu, eql, erased, get, lab, lam, lett, many, mat, min, once, prj, ref, rfl,
     rwt, sig, tup, typ, var
 from BendMir.Effects use with_base
 from BendMir.Emit use crate_of, main_from, main_of, routines_of, source_of
@@ -108,6 +97,7 @@ user =
 abbrev pub book : Book
 book = with_base user
 
+{projection}
 {MIR if only_mir else MACHINE_CODE}"""
 
 
@@ -163,8 +153,7 @@ def main():
     sys.set_int_max_str_digits(0)
     options = [word for word in sys.argv[1:] if word in ("--baseline", "--default", "-O3")]
     source, output, *call = [word for word in sys.argv[1:] if word not in options]
-    entry, numbers = (call[0], call[1:]) if call else (None, [])
-    if any(int(number) not in range(2**32) for number in numbers):
+    if any(int(number) not in range(2**32) for number in call[1:]):
         raise SystemExit("an argument does not fit U32")
     with tempfile.TemporaryDirectory(dir=ROOT / "build") as temp:
         work = pathlib.Path(temp)
@@ -172,7 +161,8 @@ def main():
         export = work / "program.bendtt"
         subprocess.run(["bend", source, "-o", str(export)], check=True)
         terms = reachable(export, call)
-        (work / "program.antt").write_text(module(terms, bool(options)), encoding="utf8")
+        projection = export.with_suffix(".bendtt.projection").read_text(encoding="utf8")
+        (work / "program.antt").write_text(module(terms, projection, bool(options)), encoding="utf8")
         assemble = ["bend-mir", "bash", "/work/tools/assemble.sh", str(mounted / "program.antt")]
         if not options:
             container(*assemble, str(mounted / "program"))

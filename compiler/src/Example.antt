@@ -155,7 +155,7 @@ mod _ (input : Inputs) (P : Reply → Type 0) (well : P nothing_done)
       by : (bytes : List ℕ) → if_any bytes ≡ some r → P r
       by [] it = subst P (some-injective _ _ it) well
       by (_ ∷ _) never = absurd (none-ne-some _ never)
-  written is (asks_again q r received rest _ it) = written is it
+  written is (asks_again q r received rest _ _ it) = written is it
   written is (fails q m received _ _ small) = badly m small
   written is (gives q n received _ never _) =
       absurd (false≢true (sym never ∙ ap is_write is))

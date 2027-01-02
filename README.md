@@ -14,7 +14,7 @@ The theorem is `executable_is_right` in [`compiler/src/Executable.antt`](compile
 - ends with the same exit status
 - or stops early, because it is out of memory or stack
 
-The compiler, the garbage collector and the loop that talks to Linux are all part of the proof. So are interrupted calls, which the executable repeats, and writes that Linux only takes a part of.
+The compiler, the garbage collector and the loop that talks to Linux are all part of the proof. The driver retries interrupted calls except `getrandom`, which returns `EINTR` to the caller. [`Output.write_exact`](compiler/src/Output.antt) proves that the bytes Linux accepts across partial writes form a prefix of the requested bytes. Success means Linux took every byte.
 
 [`compiler/src/Example.antt`](compiler/src/Example.antt) proves the "if" for `IO.print("hi")`, whatever Linux replies. So for that program, the theorem has no premise left about what the program does.
 
@@ -24,7 +24,11 @@ The compiler, the garbage collector and the loop that talks to Linux are all par
 
 [`Evaluation.all_fit`](kernel/Evaluation.lean) extends this result to every step of a finite evaluation of a typed term in the checked book. Lean checks both directions between the kernel rules and a Lean version of the backend rules. The build checks the original export, then checks the linked book with the replacement libraries, Linux request adapters and generated entry point. It compares each reachable shared body with the one in AnTT.
 
-[`Resources.antt`](compiler/src/Resources.antt) counts stack words and gives sufficient space bounds for individual compiled blocks. It also proves a non-tail call returns 37 without exhausting the register machine's heap or stack.
+[`Projection.run`](kernel/Projection.lean) proves that selecting a closed set of definitions preserves evaluation in both directions when both lookup checks pass. `Projection.safe` extends operand safety to that selection. AnTT checks each selected lookup against the body emitted by Lean, including references to shared libraries.
+
+[`Protocol.trace`](kernel/Protocol.lean) proves that the linked Linux adapters preserve finite request and reply sequences. `normalExit` proves that returning normally produces exit status zero. [`Primitives.lean`](kernel/Primitives.lean) follows the kernel through the first request and reply for sleep and random words. A separate interpreter for the checked arithmetic fragment proves the little-endian decoding and deadline calculation. The comparison with Bend's scheduler assumes a valid monotonic clock and a nonzero deadline that fits in 64 bits.
+
+[`Resources.compiled_body`](compiler/src/Resources.antt) checks a finite budget for deterministic compiled paths. Success rules out heap and stack overflow in the MIR body. This check rejects paths that need a collection or a syscall. It does not guarantee the initial allocation. A non-tail call returning 37 needs four turns, two heap words and three stack words.
 
 The theorems do not establish:
 
@@ -39,11 +43,11 @@ The proof is in AnTT, the proof language of [Rattle](https://github.com/anthropi
 The theorem is only as good as these parts, which are not proved:
 
 - Bend's front end, which writes the BendTT.
-- Lean, the serialization in `kernel/Export.lean`, the linker in `kernel/Link.lean` and the selection of reachable definitions in `tools/compile_bend.py`.
+- Lean, the serialization in `kernel/Export.lean` and the choice of replacements in `kernel/Link.lean` and `tools/compile_bend.py`.
 - The file read by `tools/image.py` must be the file you run. Each checked build proves that the backend computes every piece and that those pieces reconstruct the literal bytes read from disk. Both claims in `tools/Certificate.antt` still require the source execution premise.
 - `compiler/src/Bend.antt`, a copy by hand of Bend's evaluation rules.
 - `compiler/src/Behaves.antt`, which says what each request asks of Linux and what the program gets back.
-- `bend/effects.bend` and `tools/effects.py`. They write Bend's `IO` functions again, over one request to Linux. Nothing proves that they do the same as Bend's own functions.
+- Equivalence of the replacement effects in `bend/effects.bend` to Bend's native runtime. The protocol proof does not cover the native event loop, libc buffering, error messages or scheduling. The arithmetic fragment interpreter has no general equivalence proof against the kernel.
 - AnTT, and Rattle's model of x86-64 and Linux.
 
 ## Limits

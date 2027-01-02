@@ -1,0 +1,45 @@
+from Prim.Native.Nat use ℕ, ◌%◌
+from BendMir.Behaves use Replies, Reply, Request, asks_again, at_once, fails, gives, if_any, is_write, octets,
+    takes, takes_nothing, without_call, writes
+from RattleDenotation.Platform use Event, replied
+from RattleIntegers.Integer use ℤ, negsuc, pos
+from RattleLinuxInputs.Inputs use Inputs
+from native.List use get_or, map-drop, take, take-append-drop
+from std.Bool use false≢true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use none-ne-some, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- Interpret a write trace using only the bytes and return counts visible at the syscall boundary.
+abbrev consumed : ℤ → List ℕ → List ℕ
+consumed (negsuc _) _ = []
+consumed (pos n) bytes = take n bytes
+
+abbrev pub delivered : List Event → List ℕ
+delivered [] = []
+delivered (replied _ e ∷ rest) = consumed e.result (get_or e.request.sent 0 []) ++ delivered rest
+delivered (_ ∷ rest) = delivered rest
+
+empty : (xs : List ℕ) (r : Reply) → if_any xs ≡ some r → octets xs ≡ []
+empty [] _ _ = refl
+empty (_ ∷ _) _ never = absurd (none-ne-some _ never)
+
+abbrev pub Written : Request → Reply → List Event → Type 0
+Written q r events = (missing : List ℕ) × (delivered events ++ missing ≡ octets q.bytes) × (r.error ≡ 0 → missing ≡ [])
+
+join : (a b c : List ℕ) → (a ++ b) ++ c ≡ a ++ (b ++ c)
+join [] _ _ = refl
+join (x ∷ xs) b c = ap (λ rest. x ∷ rest) (join xs b c)
+
+mod _ (input : Inputs) where
+  pub write_exact : {q : Request} {r : Reply} {events : List Event} → Replies input q r events → q.job ≡ writes → Written q r events
+  write_exact (at_once q r now) w = ([], sym (empty q.bytes r (sym (ap (λ j. without_call input j q) w) ∙ now)), λ _. refl)
+  write_exact (asks_again _ _ _ _ _ _ rest) w = write_exact rest w
+  write_exact (fails q m _ _ _ _) _ = (octets q.bytes, refl, λ zero. absurd (omega only zero))
+  write_exact (gives q _ _ _ not_write _) w = absurd (false≢true (sym not_write ∙ ap is_write w))
+  write_exact (takes_nothing q _ _ _) _ = (octets q.bytes, refl, λ zero. absurd (omega only zero))
+  write_exact (takes q r n received rest _ _ _ later) w =
+      let tail = write_exact later w in
+      (tail.0, rw (w) (join (take n (octets q.bytes)) (delivered rest) tail.0 ∙
+        ap (λ xs. take n (octets q.bytes) ++ xs) (tail.1 ∙ map-drop (λ x. x % 256) n q.bytes) ∙
+        take-append-drop n (octets q.bytes)), tail.2)

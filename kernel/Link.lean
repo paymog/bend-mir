@@ -1,4 +1,4 @@
-import Responses
+import Primitives
 
 open Term Quan
 namespace Link
@@ -48,6 +48,10 @@ def program (ioDefs floats user : Book) (config : String) : Except String Book :
   let ioLib := library ioDefs "io." (ioNames.splitOn "\t")
   let ioBook := Book.of ioLib
   let fpLib := library floats "fp." (fpNames.splitOn "\t")
+  for d in fpLib do
+    if let some other := ioBook.get d.k then
+      unless d.T == other.T && d.v == other.v && d.o == other.o do
+        throw s!"inconsistent runtime definition: {d.k}"
   let defs := ioLib ++ fpLib.filter fun d => (ioBook.get d.k).isNone
   let libs := Book.of defs
   let mut extra := []
@@ -70,6 +74,8 @@ def program (ioDefs floats user : Book) (config : String) : Except String Book :
   let result := Book.of (defs ++ extra.reverse ++ [⟨"io.start", App Q0 (Ref "IO.OP") (Ref "Unit"), start, false⟩])
   result.check
   unless Responses.checks result do throw "incompatible Linux request or reply representation"
+  unless Protocol.checks result do throw "unrecognized Linux adapter implementation"
+  unless Primitives.checks result do throw "unrecognized clock or entropy adapter"
   return result
 
 end Link

@@ -188,6 +188,10 @@ call q received result =
     [ requested 0 (system_request q.job q), replied 0 (exchange q received result) ]
 
 -- `EINTR`: a signal came first.
+abbrev pub retries : Job → Bool
+retries entropy = false
+retries _ = true
+
 abbrev pub interrupted : ℤ
 interrupted = negsuc 3
 
@@ -203,11 +207,12 @@ mod _ (input : Inputs) where
     at_once : (q : Request) (r : Reply) → without_call input q.job q ≡ some r → Replies q r []
     asks_again : (q : Request) (r : Reply) (received : List (List ℕ)) (rest : List Event)
         → without_call input q.job q ≡ none
+        → retries q.job ≡ true
         → Replies q r rest
         → Replies q r (call q received interrupted ++ rest)
     fails : (q : Request) (m : ℕ) (received : List (List ℕ))
         → without_call input q.job q ≡ none
-        → eqb m 3 ≡ false
+        → (eqb m 3 && retries q.job) ≡ false
         → m < 4095
         → Replies q (refused (suc m)) (call q received (negsuc m))
     gives : (q : Request) (n : ℕ) (received : List (List ℕ))

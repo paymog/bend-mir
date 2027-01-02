@@ -1,4 +1,5 @@
 import Link
+import Projection
 
 open Term Quan Numeric
 
@@ -60,10 +61,18 @@ def exportBook (path : String) : IO Unit := do
       IO.ofExcept (Link.program runtime floats bk (← IO.FS.readFile (path ++ ".link")))
   if bk.defs.any (fun d => !(operands d.k).isEmpty) && !numericBase bk then
     throw (IO.userError "unexpected Bend numeric representation")
+  for d in bk.defs do
+    unless signature (operands d.k) d.T do throw (IO.userError s!"unexpected operator type: {d.k}")
+  let linked := (← IO.getEnv "BENDTT_LINK").isSome
+  let selected ← if linked then IO.ofExcept (Projection.select bk) else pure bk
   IO.FS.withFile (path ++ ".checked") .write fun out => do
-    for d in bk.defs do
-      unless signature (operands d.k) d.T do throw (IO.userError s!"unexpected operator type: {d.k}")
+    for d in selected.defs do
       out.putStrLn s!"{d.k}\t{d.o}\t{emit d.T}\t{emit d.v}"
+  if linked then
+    IO.FS.withFile (path ++ ".projection") .write fun out => do
+      for d in selected.defs, i in [:selected.defs.length] do
+        out.putStrLn s!"pub lookup_{i} : get book {reprStr d.k} ≡ some {emit d.v}"
+        out.putStrLn s!"lookup_{i} = refl"
 
 #eval show IO Unit from do
   let some path ← IO.getEnv "BENDTT_EXPORT" | throw (IO.userError "missing BENDTT_EXPORT")

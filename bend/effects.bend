@@ -316,14 +316,17 @@ type Message is Data:
   Message{code: U32, text: String}
 
 def messages() -> List<&2, Message>:
-  [Message{1, "Operation not permitted"}, Message{2, "No such file or directory"}, Message{5, "Input/output error"},
+  [Message{1, "Operation not permitted"}, Message{2, "No such file or directory"}, Message{4, "Interrupted system call"},
+   Message{5, "Input/output error"},
    Message{6, "No such device or address"}, Message{9, "Bad file descriptor"}, Message{11, "Resource temporarily unavailable"},
-   Message{12, "Cannot allocate memory"}, Message{13, "Permission denied"}, Message{16, "Device or resource busy"},
+   Message{12, "Cannot allocate memory"}, Message{13, "Permission denied"}, Message{14, "Bad address"},
+   Message{16, "Device or resource busy"},
    Message{17, "File exists"}, Message{19, "No such device"}, Message{20, "Not a directory"}, Message{21, "Is a directory"},
    Message{22, "Invalid argument"}, Message{23, "Too many open files in system"}, Message{24, "Too many open files"},
    Message{26, "Text file busy"}, Message{27, "File too large"}, Message{28, "No space left on device"}, Message{29, "Illegal seek"},
    Message{30, "Read-only file system"}, Message{32, "Broken pipe"}, Message{36, "File name too long"},
-   Message{40, "Too many levels of symbolic links"}, Message{75, "Value too large for defined data type"},
+   Message{38, "Function not implemented"}, Message{40, "Too many levels of symbolic links"},
+   Message{75, "Value too large for defined data type"},
    Message{84, "Invalid or incomplete multibyte or wide character"}, Message{90, "Message too long"},
    Message{98, "Address already in use"}, Message{99, "Cannot assign requested address"}, Message{101, "Network is unreachable"},
    Message{103, "Software caused connection abort"}, Message{104, "Connection reset by peer"}, Message{105, "No buffer space available"},

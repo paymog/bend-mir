@@ -42,7 +42,7 @@ mod _ (input : Inputs) where
   visible : {q : Request} {r : Reply} {events : List Event} → q ≡ write → Replies input q r events → 0 < length events
   visible is (at_once _ r never) =
       absurd (none-ne-some r (subst (λ q. without_call input q.job q ≡ some r) is never))
-  visible _ (asks_again _ _ _ _ _ _) = omega
+  visible _ (asks_again _ _ _ _ _ _ _) = omega
   visible _ (fails _ _ _ _ _ _) = omega
   visible _ (gives _ _ _ _ _ _) = omega
   visible _ (takes_nothing _ _ _ _) = omega

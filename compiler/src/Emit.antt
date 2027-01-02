@@ -674,11 +674,15 @@ mod _ (labels : List String) (transfers capacity : ℕ) where
                         set block (value (word 8)) done)))))))))
 
   -- Linux gives an error as a small negative number. It asks to try again after a signal.
-  abbrev pub unless_error : Low → Low
-  unless_error good =
+  abbrev pub retry_read : Request → Bool
+  retry_read entropy = false
+  retry_read _ = true
+
+  abbrev pub unless_error : Bool → Low → Low
+  unless_error retry good =
       when (under (word 18446744073709547520) (reg x))
         (set z (difference (word 0) (reg x)) (
-          when (equal (reg z) (word 4)) done (answer (reg z) (word 0) (word 2) (word 0)) done))
+          when (equal (reg z) (word (cond retry 4 0))) done (answer (reg z) (word 0) (word 2) (word 0)) done))
         good done
 
   abbrev pub from_buffer : Low → Low
@@ -687,14 +691,14 @@ mod _ (labels : List String) (transfers capacity : ℕ) where
   abbrev pub ask_for : Request → (size : Operand_) → Low
   ask_for request size =
       ask request x descriptor second offset start count (
-        unless_error (answer (word 0) (reg x) (word 2) size))
+        unless_error true (answer (word 0) (reg x) (word 2) size))
 
   -- Linux may take only a part.
   abbrev pub write_all : Request → Low
   write_all request =
       when (equal (reg count) (word 0)) (answer (word 0) (word 0) (word 2) (word 0))
         (ask request x descriptor second offset start count (
-          unless_error (
+          unless_error true (
             when (equal (reg x) (word 0)) (answer (word 5) (word 0) (word 2) (word 0)) (
               when (under (reg count) (reg x)) fail (
                 set start (sum (reg start) (reg x)) (
@@ -709,7 +713,7 @@ mod _ (labels : List String) (transfers capacity : ℕ) where
         when (under (word (8 * buffer_words)) (reg count)) fail (
           when (equal (reg count) (word 0)) (answer (word 0) (word 0) (word 2) (word 0))
             (from_buffer (ask request x descriptor second offset start count (
-              unless_error (
+              unless_error (retry_read request) (
                 when (under (reg count) (reg x)) fail (answer (word 0) (reg x) (word 2) (reg x)) done))))
             done)
           done)
