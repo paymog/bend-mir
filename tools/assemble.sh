@@ -58,7 +58,7 @@ else
   if grep -q '^abbrev pub proven_runs :' src/Whole.antt; then
     cat >> src/Certificate.antt <<'ANTT'
 
-pub selected : (input : Inputs) → are_possible input ≡ true → Coverage user typed input
+pub selected : (input : Inputs) → are_possible input ≡ true → Start user typed input types × Coverage user typed input
 selected input p = scheduler input (BendMir.Replay.finite (Build.Whole.proven_runs input p))
 
 pub established : MeetsClaim usual_config (link x86_64 limits linux_calls [ crate_of main ]) 0

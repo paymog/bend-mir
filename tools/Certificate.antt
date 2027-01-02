@@ -11,7 +11,7 @@ from BendMir.Source use Runtime, Source, exit, executions, runtime
 from BendMir.Observations use observable
 from BendMir.Bend use Evaluates, Term, ref, is_value
 from BendMir.Determined use result_unique
-from BendMir.Slots use Coverage, coverage
+from BendMir.Slots use Coverage, coverage, Start, begin
 from BendMir.Reduces use ClosedBook
 from BendMir.Scope use closed
 from BendMir.Emit use crate_of, limits
@@ -53,8 +53,8 @@ typed =
     let rows = extract (evidence (with_base (user ++ extra)) types c 400000000) refl in
     runtime user extra types c refl refl rows.0 rows.1
 
-pub scheduler : (input : Inputs) → BendMir.Replay.Execution user input → Coverage user typed input
-scheduler = coverage user typed
+pub scheduler : (input : Inputs) → BendMir.Replay.Execution user input → Start user typed input types × Coverage user typed input
+scheduler input e = (begin user typed input e types refl,coverage user typed input e)
 
 pub correct : (runs : (input : Inputs) → are_possible input ≡ true → Source input book none (ref "io.start"))
     → MeetsClaim usual_config (link x86_64 limits linux_calls [ crate_of main ]) 0

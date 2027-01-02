@@ -31,13 +31,17 @@ mod _ (user : Book) where
   early xs f b a none h = defer xs (scanned user f) (queue_of user b) a (scan_front xs (BendMir.IdleScan.timer a ∷ f) (queue_of user b) h)
   early xs f b a (some _) h = defer xs (scanned user f) (scanned user b) a (scan xs (BendMir.IdleScan.timer a ∷ f) b h)
 
-  pub alarm : (input : Inputs) (source : Term) (xs : List (Cell user)) (a : Alarm) (f b : List (Slot user)) (n : ℕ) (k : Term) (expired parked : Trace)
-      (h : At user source xs (timer a ∷ queue_of user f) (queue_of user b) n k)
-      → (let g = fire user a xs (queue_of user f) (queue_of user b) k (invariant user h.0) in let t = next user g.0 (queue_of user f) g.1 k in
+  abbrev pub Transition : (input : Inputs) (source : Term) (xs : List (Cell user)) (a : Alarm) (f b : List (Slot user)) (n : ℕ) (k : Term) (expired parked : Trace)
+      (h : At user source xs (timer a ∷ queue_of user f) (queue_of user b) n k) → Type 1
+  Transition input source xs a f b n k expired parked h =
+      (let g = fire user a xs (queue_of user f) (queue_of user b) k (invariant user h.0) in let t = next user g.0 (queue_of user f) g.1 k in
           At user t g.0 (queue_of user f) g.1 63 (resume k) → Tracked user input t expired)
       → (let z = timer a ∷ back user (first user f a) b in let t = next user xs (scanned user f) z k in
           At user t xs (scanned user f) z 63 (resume k) → Tracked user input t parked)
       → Tracked user input source (perform input read (λ r. choose (due a r.bytes) expired (delay input (wait_for user (first user f a) b) parked)))
+
+  pub alarm : (input : Inputs) (source : Term) (xs : List (Cell user)) (a : Alarm) (f b : List (Slot user)) (n : ℕ) (k : Term) (expired parked : Trace)
+      (h : At user source xs (timer a ∷ queue_of user f) (queue_of user b) n k) → Transition input source xs a f b n k expired parked h
   alarm input source xs a f b n k expired parked h on_due on_early = let v = invariant user h.0 in
     let g = fire user a xs (queue_of user f) (queue_of user b) k v in
     prefix user input h.3 (rw (repr user (queue_of user f),repr user (queue_of user b))

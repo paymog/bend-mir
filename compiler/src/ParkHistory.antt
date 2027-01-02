@@ -43,9 +43,12 @@ mod _ (user : Book) (input : Inputs) (xs : List (Cell user)) (k : Term) (cb : Te
   abbrev Answer : ℕ → List (Task user) → List (Task user) → Reply → Trace → Type 1
   Answer n f b r s = let t = task (saved cb) (boxed r) in Continue (quantum n) (front user n f t) (later user n b t) s
 
-  pub alone : (source : Term) (a : Alarm) (n : ℕ) (model : Reply → Trace) → At user source xs [ pause a ] [] n k
-      → ((r : Reply) (events : List Event) → Replies input (sleep a) r events → Answer n [] [] r (model r))
+  abbrev pub Alone : Term → Alarm → ℕ → (Reply → Trace) → Type 1
+  Alone source a n model = ((r : Reply) (events : List Event) → Replies input (sleep a) r events → Answer n [] [] r (model r))
       → Tracked user input source (perform input (sleep a) model)
+
+  pub alone : (source : Term) (a : Alarm) (n : ℕ) (model : Reply → Trace) → At user source xs [ pause a ] [] n k
+      → Alone source a n model
   alone source a n model h rest = let g = pop xs [] [] (pause a) tt h.0 in
     prefix user input h.3 (BendMir.SleepTurn.alone user input xs k a n cb model (invariant user g) h.1 v
       (λ r events p _. let t = task (saved cb) (boxed r) in
@@ -93,7 +96,7 @@ mod _ (user : Book) (input : Inputs) (xs : List (Cell user)) (k : Term) (cb : Te
         prefix user input h.3 (BendMir.SleepTurn.turn user input xs f b k a cb v n w late early (invariant user g) h.1 e shared
           (λ r events ok _. wake g h.2 l r events ok) (λ _. defer g h.2 p))
 
-      pub retry : (source : Term) (n : ℕ) → At user source xs (pause a ∷ u) z n k → busy → Late → Early → Tracked user input source sleeping
+      pub retry : (source : Term) (n : ℕ) → At user source xs (pause a ∷ u) z n k → busy → Sleep source
       retry source n h shared l p = let g = pop xs u z (pause a) tt h.0 in
         prefix user input h.3 (BendMir.SleepTurn.retry user input xs f b k a cb v n late early (invariant user g) h.1 shared
           (λ r events ok _. wake g h.2 l r events ok) (λ _. defer g h.2 p))
@@ -119,3 +122,12 @@ mod _ (user : Book) (input : Inputs) (xs : List (Cell user)) (k : Term) (cb : Te
         (λ r events p wait now ev ok _. let a = BendMir.Timed.due 0 1 now.bytes in
           proceed 63 (scanned user f) (held a r ∷ pending a) (retrying r now)
             (push xs (scanned user f) (pending a) (BendMir.Reachable.work (BendMir.RequestTurn.deferred a r cb v)) tt (scanned_queue (first user f a) g)) h.2 (no0 r events p wait now ev ok)))
+
+  abbrev pub Resume : Term → Alarm → ℕ → List (Slot user) → List (Slot user) → Type 1
+  Resume source a n [] [] = (model : Reply → Trace) → Alone source a n model
+  Resume source a n f b = (late : Reply → Trace) (early : Trace) → Sleep f b a late early source
+
+  pub parked : (source : Term) (a : Alarm) (n : ℕ) (f b : List (Slot user)) → At user source xs (pause a ∷ queue_of user f) (queue_of user b) n k → Resume source a n f b
+  parked source a n [] [] h = λ model. alone source a n model h
+  parked source a n [] (x ∷ xs0) h = λ late early. retry [] (x ∷ xs0) a late early source n h refl
+  parked source a n (x ∷ xs0) b h = λ late early. retry (x ∷ xs0) b a late early source n h refl
