@@ -1,0 +1,44 @@
+from Prim.Native.Nat use ℕ
+from BendMir.Bend use Book, Term, var
+from BendMir.Mailboxes use Cell
+from BendMir.Opaque use chan
+from BendMir.Origins use allocations
+from BendMir.Reachable use Reach, entry, pop, push, run, flip_back, defer, scan, scan_front, create, update, block, expire
+from BendMir.Sites use Match
+from BendMir.Tags use accepts
+from BendMir.TimerScan use Task
+from BendMir.TokenWorld use World, bind, empty, extend
+from native.List use length
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+mod _ (user full : Book) where
+  abbrev pub Tagged : {xs : List (Cell user)} {f b : List (Task user)} → Reach user xs f b → Type 0
+  Tagged entry = Unit
+  Tagged (pop _ _ _ _ _ r) = Tagged r
+  Tagged (push _ _ _ _ _ r) = Tagged r
+  Tagged (run _ _ _ _ _ r) = Tagged r
+  Tagged (flip_back _ _ r) = Tagged r
+  Tagged (defer _ _ _ _ r) = Tagged r
+  Tagged (scan _ _ _ r) = Tagged r
+  Tagged (scan_front _ _ _ r) = Tagged r
+  Tagged (create _ _ _ x _ r) = (a arms : Term) × (m : Match full a arms) × (x.accept ≡ accepts m.0) × Tagged r
+  Tagged (update _ _ _ _ _ _ _ _ _ _ _ _ r) = Tagged r
+  Tagged (block _ _ _ _ _ _ _ _ _ _ r) = Tagged r
+  Tagged (expire _ _ _ _ _ _ _ _ _ _ r) = Tagged r
+
+  abbrev pub reconstruct : {xs : List (Cell user)} {f b : List (Task user)} (h : Reach user xs f b) → Tagged h →
+      (ctx : List Term) × (s : ℕ → Term) × World full ctx (allocations user h) s
+  reconstruct entry _ = ([],var,empty full)
+  reconstruct (pop _ _ _ _ _ r) q = reconstruct r q
+  reconstruct (push _ _ _ _ _ r) q = reconstruct r q
+  reconstruct (run _ _ _ _ _ r) q = reconstruct r q
+  reconstruct (flip_back _ _ r) q = reconstruct r q
+  reconstruct (defer _ _ _ _ r) q = reconstruct r q
+  reconstruct (scan _ _ _ r) q = reconstruct r q
+  reconstruct (scan_front _ _ _ r) q = reconstruct r q
+  reconstruct (create _ _ _ x _ r) (a,arms,m,tag,q) = let p = reconstruct r q in
+    (chan a ∷ p.0,bind p.1 (length (allocations user r)),rw (tag) (extend full p.0 (allocations user r) p.1 p.2 a x.capacity arms m))
+  reconstruct (update _ _ _ _ _ _ _ _ _ _ _ _ r) q = reconstruct r q
+  reconstruct (block _ _ _ _ _ _ _ _ _ _ r) q = reconstruct r q
+  reconstruct (expire _ _ _ _ _ _ _ _ _ _ r) q = reconstruct r q

@@ -1,15 +1,17 @@
-from Prim.Native.Nat use ℕ, suc, ◌+◌
+from Prim.Native.Nat use ℕ, suc, ◌+◌, ◌<◌, ◌-◌
 from native.List use length, length-append
 from Prim.Native.String use String
-from BendMir.Bend use Book, Term, Evaluates, get, var, done, rename
+from BendMir.Bend use Book, Term, Evaluates, get, var, done, rename, substitute
 from BendMir.EqualTerms use equal
 from BendMir.Evaluator use Found, find, when
-from BendMir.Opaque use chan, origin, injective
+from BendMir.Opaque use chan, origin, injective, allocated, Returned
 from BendMir.Origins use Kind, Refers, lookup, channel
-from BendMir.Parallel use Conv, Pars, stay, ren_closed, across, ren
+from BendMir.Parallel use Conv, Pars, stay, ren_closed, across, ren, sub, parallel, convert
 from BendMir.Preservation use Definitions
-from BendMir.Reduces use ClosedBook
-from BendMir.Sites use Match
+from BendMir.Reduces use ClosedBook, evaluation
+from BendMir.Sites use Match, Listed, field, entry
+from BendMir.Canonical use operand, unchanged
+from BendMir.Weaken use steps
 from BendMir.TokenWorld use World, bind, last
 from BendMir.Typing use Typed, Local, top, pop, variable, weaken
 from BendMir.Handles use later
@@ -18,7 +20,7 @@ from BendMir.Utf8 use book
 from BendMir.WeakHead use whnf
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Option use Option, none, some
-from std.Path use refl, subst, ap, ◌∙◌, ◌≡◌
+from std.Path use refl, sym, subst, ap, ◌∙◌, ◌≡◌
 from BendMir.Calls use both
 from BendMir.Expiry use one
 from BendMir.Words use width, unit
@@ -52,7 +54,7 @@ mod _ (source types : Book) (hidden : get source "Chan" ≡ none) (c : ClosedBoo
   at_value t a x (var i) tag p = when (accepts (lookup xs (amount a_nat (s i))) tag) λ hit.
     take (check source c types fuel ctx t (chan a)) λ h.
     let local = origin source hidden types c defs h p in
-    let g = w i local.0 local.1 in
+    let g = w.1 i local.0 local.1 in
     take (find (book user) (λ _ _. none) fuel x) λ r.
     take (replay user x (s i) r) λ e. some (h,i,p,g.0,(rw (← g.5) local.1,injective source hidden (rw (← g.5) local.2)),g.2,
       (g.3,rw (identify xs (s i) g.3 g.2 tag g.1 g.6 g.7 hit) g.7,subst (Evaluates (book user) x) g.6 e),g.6,g.8)
@@ -80,3 +82,38 @@ mod _ (source types user : Book) (ctx : List Term) (xs : List Kind) (s : ℕ →
     (weaken source types (chan b) p.0,suc p.1,shift p.2,rename suc p.3,
       (pop (chan b) p.4.0,(rename suc p.4.1.0,shift p.4.1.1,shift p.4.1.2)),p.5,
       (p.6.0,later xs [ kind ] p.6.0 (channel p.5 tag) p.6.1,p.6.2),p.7,rw (length-append xs [ kind ]) (omega only (p.8)))
+
+mod _ (source types : Book) (hidden : get source "Chan" ≡ none) (c : ClosedBook source) (defs : Definitions source types)
+    (user : Book) (closed : ClosedBook (book user)) where
+  abbrev shared : Book
+  shared = BendMir.CommonBook.common source (book user)
+
+  abbrev pub Recovery : Type 0
+  Recovery = (full : Book) (ctx : List Term) (xs : List Kind) (s : ℕ → Term) → World full ctx xs s → (t v a x : Term) (id : ℕ) →
+    Typed source types ctx t (chan a) → Pars shared t v → Returned source hidden types c defs v →
+    Conv (book user) (substitute s t) x → Evaluates (book user) x (width id) →
+    (tag : String) × (checked : Checked source types user ctx xs s t a x tag) × (checked.6.0 ≡ id) × Listed full tag × Conv full (field tag) (entry checked.3)
+
+  pub recover : Recovery
+  recover full ctx xs s w t v a x id h p r cv ev =
+    let bk = book user in
+    let path = steps shared source (BendMir.CommonBook.source source bk) p in
+    let g = allocated source hidden types c defs h path r in
+    let b = w.1 g.0 g.2 g.3 in
+    let reduced = across shared (substitute s) (λ _ _ step. sub shared s s step (λ i. parallel shared (s i))) p in
+    let target = subst (Pars bk (substitute s t)) (ap (substitute s) g.1 ∙ b.6) (steps shared bk (BendMir.CommonBook.target source bk) reduced) in
+    let join = convert bk (_,stay _,target) (convert bk cv (_,evaluation bk closed ev,stay _)) in
+    let eq = unchanged bk (operand a_nat b.3) join.1 ∙ sym (unchanged bk (operand a_nat id) join.2) in
+    let same = sym (width_amount b.3) ∙ ap (amount a_nat) eq ∙ width_amount id in
+    (b.1,(h,g.0,subst (Pars source t) g.1 path,b.0,(rw (← b.5) g.3,injective source hidden (rw (← b.5) g.4)),
+      b.2,(b.3,b.7,rw (eq) ev),b.6,b.8),same,b.9,b.10)
+
+abbrev pub Coverage : Book → Book → Book → Type 0
+Coverage source types user = (full : Book) (ctx : List Term) (xs : List Kind) (s : ℕ → Term) → World full ctx xs s →
+    (id : ℕ) → id < length xs → (a : Term) × (tag : String) ×
+    (p : Checked source types user ctx xs s (var (length xs - suc id)) a (width id) tag) ×
+    (p.6.0 ≡ id) × Listed full tag × Conv full (field tag) (entry a)
+
+pub token_at : (source types user : Book) → Coverage source types user
+token_at source types user full ctx xs s w id h = let g = BendMir.TokenWorld.inverse full ctx xs s w id h in
+  (g.0,g.1,(variable g.3,length xs - suc id,stay _,g.0,(g.3,(_,stay _,stay _)),g.2,(id,g.5,done _),g.4,omega only h),refl,g.6,g.7)

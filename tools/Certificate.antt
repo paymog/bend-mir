@@ -43,6 +43,12 @@ handle_identity = BendMir.TokenExchange.identity input_book input_types user
 pub source_closed : ClosedBook book
 source_closed = closed book refl
 
+pub recover_handle : BendMir.CheckHandle.Recovery input_book input_types refl (closed input_book refl) original_typed user source_closed
+recover_handle = BendMir.CheckHandle.recover input_book input_types refl (closed input_book refl) original_typed user source_closed
+
+pub token_at : BendMir.CheckHandle.Coverage input_book input_types user
+token_at = BendMir.CheckHandle.token_at input_book input_types user
+
 pub source_unique : {t u v : Term} → Evaluates book t u → is_value book u ≡ true → Evaluates book t v → is_value book v ≡ true → u ≡ v
 source_unique = result_unique book
 

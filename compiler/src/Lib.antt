@@ -217,9 +217,12 @@ pub mod HandleValue
 pub mod Exchange
 pub mod Opaque
 pub mod TokenWorld
+pub mod TokenHistory
 pub mod Weaken
 pub mod AllocateToken
 pub mod Unlinked
+pub mod CommonBook
+pub mod HandleCall
 pub mod CheckHandle
 pub mod TokenExchange
 pub mod TokenTurn

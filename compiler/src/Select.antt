@@ -22,8 +22,11 @@ from std.Bool use true
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Path use refl, ◌≡◌
 
+abbrev pub packet : Term → Term → ℕ → Term → Term
+packet id item ms cb = tup once (lab "Timed") (tup once id (tup once item (tup once (u32_term ms) (tup once cb unit))))
+
 abbrev pub message : ℕ → Term → ℕ → Term → Term
-message id item ms cb = tup once (lab "Timed") (tup once (width id) (tup once item (tup once (u32_term ms) (tup once cb unit))))
+message id = packet (width id)
 
 abbrev pub apply_row : Term → Term → Term → Term → Term → Term → Term
 apply_row item row w waits n q = app once (app once (app once (app once (app once (app once (ref "io.timed__row") item) row) w) waits) n) q

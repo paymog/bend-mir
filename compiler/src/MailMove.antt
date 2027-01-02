@@ -1,5 +1,13 @@
 from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌, zero, suc
-from BendMir.Bend use once, ref, Book, Term, Evaluates, is_value
+from BendMir.CheckHandle use Checked, recover
+from BendMir.CommonBook use common
+from BendMir.Opaque use chan, Returned
+from BendMir.Parallel use Pars, Conv
+from BendMir.Preservation use Definitions
+from BendMir.Reduces use ClosedBook
+from BendMir.TokenHistory use Tagged, reconstruct
+from BendMir.Typing use Typed
+from BendMir.Bend use get, substitute, once, ref, Book, Term, Evaluates, is_value
 from BendMir.Calls use and_then, argument
 from BendMir.Close use list, valid_list
 from BendMir.ExpireRow use queue
@@ -16,7 +24,7 @@ from BendMir.ActionMail use View, deliver, receive, shut, timed, allocate, empty
 from BendMir.Allocation use assignment, quantum
 from BendMir.Expiry use nothing, one
 from BendMir.Numbers use u32_term
-from BendMir.Origins use Kind, lookup, layout, replace, allocations, stable, Refers
+from BendMir.Origins use Kind, lookup, layout, replace, allocations, stable
 from BendMir.Tags use accepts as tagged
 from BendMir.Ownership use front, back
 from BendMir.Prefix use At, resume, mail
@@ -72,6 +80,12 @@ mod _ (user : Book) where
   value (close cb v) i = rw (value_width (book user) (core user) i,v) refl
   value (wait true x cb ms _ v h) i = rw (value_width (book user) (core user) i,v,h) refl
   value (wait false x cb ms _ _ h) i = rw (value_width (book user) (core user) i,h) refl
+
+  position : (c : Command) (i : ℕ) → BendMir.HandleCall.row (one "io.mail" (encode c i)) ≡ width i
+  position (send _ _ _ _) i = refl
+  position (take _ _) i = refl
+  position (close _ _) i = refl
+  position (wait _ _ _ _ _ _ _) i = refl
 
   outside : (xs : List (Cell user)) (i : ℕ) → lookup (layout user xs) i ≡ none → length (rows user xs) ≤ i
   outside [] i _ = omega
@@ -170,14 +184,26 @@ mod _ (user : Book) where
               subst (λ j. Result (encode c j)) (std.Path.sym g.4) (found c g.0 g.1 g.2 g.3 p
                 (check g.0 g.1 g.2 p c (subst (λ j. Runs (encode c j)) g.4 e)))
 
-        pub authorized : (cap : ℕ) (tag : Prim.Native.String.String) (t : Term)
-            (p : Refers user (allocations user h.0) cap tag t) (c : Command) → allowed (tagged tag) c ≡ true → Runs (encode c p.0) →
-            (xs ys : List (Cell user)) × (row : Cell user) × (cells ≡ xs ++ (row ∷ ys)) × (p.0 ≡ length (rows user xs)) ×
-            (row.capacity ≡ cap) × (row.accept ≡ tagged tag) × (before : Before (xs ++ (row ∷ ys))) × Effect xs ys row before c
-        authorized cap tag t p c ok e = let g = BendMir.Handles.locate user cells p.0 (BendMir.Origins.channel cap tag)
-            (ap (λ l. lookup l p.0) (sym (stable user h.0)) ∙ p.1) in
+        pub authorized : (original types : Book) (hidden : get original "Chan" ≡ none) (closed : ClosedBook original)
+            (defs : Definitions original types) (safe : ClosedBook (book user)) (library : Book) (tags : Tagged user library h.0) →
+            let env = reconstruct user library h.0 tags in let ctx = env.0 in let s = env.1 in (t v a x : Term) (index : ℕ) → Typed original types ctx t (chan a) →
+            Pars (common original (book user)) t v → Returned original hidden types closed defs v →
+            Conv (book user) (substitute s t) x → (call : Term) → BendMir.HandleCall.Reads user x call →
+            Evaluates (book user) (action user w) call → (c : Command) → Runs (encode c index) →
+            (tag : Prim.Native.String.String) × (p : Checked original types user ctx (allocations user h.0) s t a x tag) ×
+            (p.6.0 ≡ index) × (xs ys : List (Cell user)) × (row : Cell user) × (cells ≡ xs ++ (row ∷ ys)) × (index ≡ length (rows user xs)) ×
+            (row.capacity ≡ p.5) × (row.accept ≡ tagged tag) × (before : Before (xs ++ (row ∷ ys))) ×
+            (allowed (tagged tag) c ≡ true → Effect xs ys row before c)
+        authorized original types hidden closed defs safe library tags t v a x index typed path result cv call reads reached c run =
+          let env = reconstruct user library h.0 tags in
+          let ok = value c index in
+          let r = BendMir.Determined.suffix (book user) reached run (rw (ok) refl) in
+          let ev = subst (Evaluates (book user) x) (position c index) (reads _ (r,rw (ok) refl)) in
+          let p = recover original types hidden closed defs user safe library env.0 (allocations user h.0) env.1 env.2 t v a x index typed path result cv ev in
+          let g = BendMir.Handles.locate user cells index (BendMir.Origins.channel p.1.5 p.0)
+            (ap (λ l. lookup l index) (sym (stable user h.0)) ∙ ap (lookup (allocations user h.0)) (sym p.2) ∙ p.1.6.1) in
           let before = subst Before g.3 h in
-          (g.0,g.1,g.2,g.3,g.4,g.5,g.6,before,apply_command g.0 g.1 g.2 before c (rw (g.6) ok) (subst (λ j. Runs (encode c j)) g.4 e))
+          (p.0,p.1,p.2,g.0,g.1,g.2,g.3,g.4,g.5,g.6,before,λ ok. apply_command g.0 g.1 g.2 before c (rw (g.6) ok) (subst (λ j. Runs (encode c j)) g.4 run))
 
         pub move : (rt : Runtime (book user)) {x : Term} → View (book user) rt x → Runs x → Result x
         move rt (allocate cap cb small v) e = created cap cb small (λ a. BendMir.Prefix.allocate user source cells f b n w k h a cap small cb v.0 e)
