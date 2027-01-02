@@ -1,5 +1,5 @@
 -- A checked lowering of closed arithmetic. The original and compiled terms are both explicit.
-from Prim.Native.Nat use ◌<◌, zero, suc, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌
+from Prim.Native.Nat use ◌<◌, zero, suc, ℕ, ◌^◌, ◌%◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌
 from BendMir.Bend use erased, var, under, Quantity, Step, in_argument, in_let, in_function, applies, accepts, bound, lam, lett, lets, live, is_value, substitute, Argument, Book, Term, Evaluates, are_values, spine, app, calls, done, get, lab, many, once, ref, step, tup, walk, reaches
 from BendMir.LimbValues use encode, copyable, value
 from BendMir.Operators use a_nat, comparison
@@ -169,7 +169,7 @@ pub data Expr : Type 0 where
   smaller larger : Expr → Expr → Expr
   word literal : ℕ → Expr
   more twice_nat : Expr → Expr
-  total times minus divide modulo : Expr → Expr → Expr
+  total times power minus divide modulo : Expr → Expr → Expr
   call : Opening → Expr → Expr
 
 abbrev pub number : Expr → ℕ
@@ -186,6 +186,7 @@ number (literal n) = n % modulus
 number (more x) = number x + 1
 number (twice_nat x) = 2 * number x
 number (total x y) = number x + number y
+number (power x y) = number x ^ number y
 number (times x y) = number x * number y
 number (minus x y) = number x - number y
 number (divide x y) = number x / number y
@@ -205,6 +206,7 @@ original (literal n) = width (n % modulus)
 original (more x) = tup once (lab "Succ") (tup once (original x) unit)
 original (twice_nat x) = app once (ref "Nat.double") (original x)
 original (total x y) = app once (app once (ref "Nat.add") (original x)) (original y)
+original (power x y) = app once (app many (ref "Nat.pow") (original x)) (original y)
 original (times x y) = app many (app once (ref "Nat.mul") (original x)) (original y)
 original (minus x y) = app once (app once (ref "Nat.sub") (original x)) (original y)
 original (divide x y) = app once (app once (ref "Nat.div") (original x)) (original y)
@@ -225,6 +227,7 @@ lower (literal n) = app once (ref "big.from__word") (u32_term (n % modulus))
 lower (more x) = app once (ref "big.succ") (lower x)
 lower (twice_nat x) = app once (ref "big.double") (lower x)
 lower (total x y) = app once (app once (ref "big.add") (lower x)) (lower y)
+lower (power x y) = app once (app many (ref "big.pow") (lower x)) (lower y)
 lower (times x y) = app many (app once (ref "big.mul") (lower x)) (lower y)
 lower (minus x y) = app once (app once (ref "big.sub") (lower x)) (lower y)
 lower (divide x y) = app once (app once (ref "big.div") (lower x)) (lower y)
@@ -286,6 +289,7 @@ mod _ (user : Book) where
   Valid env (more x) = Valid env x
   Valid env (twice_nat x) = Valid env x
   Valid env (total x y) = Valid env x × Valid env y
+  Valid env (power x y) = BendMir.LimbPower.Source user × Valid env x × Valid env y
   Valid env (times x y) = Valid env x × Valid env y
   Valid env (minus x y) = Valid env x × Valid env y
   Valid env (divide x y) = Valid env x × Valid env y
@@ -321,6 +325,7 @@ mod _ (user : Book) where
   before env (twice_nat x) h = same_width (with_base user) (basic (with_base user) (extended [] user)) {m = number x + number x} omega
       (double_gives (with_base user) (basic (with_base user) (extended [] user)) once (number x) refl (before env x h))
   before env (total x y) h = add_gives (with_base user) (basic (with_base user) (extended [] user)) once once (number x) (number y) refl refl (before env x h.0) (before env y h.1)
+  before env (power x y) h = BendMir.LimbPower.source user h.0 (number x) (number y) (before env x h.1) (before env y h.2)
   before env (times x y) h = mul_gives (with_base user) (basic (with_base user) (extended [] user)) once many (number x) (number y) refl refl (before env x h.0) (before env y h.1)
   before env (minus x y) h = sub_gives (with_base user) (basic (with_base user) (extended [] user)) once once (number x) (number y) refl refl (before env x h.0) (before env y h.1)
   before env (divide x y) h = div_gives (with_base user) (basic (with_base user) (extended [] user)) once once (number x) (number y) refl refl (before env x h.0) (before env y h.1)
@@ -394,6 +399,7 @@ mod _ (user : Book) where
   after src env vals rel (more x) h = next user (number x) (after src env vals rel x h)
   after src env vals rel (twice_nat x) h = twice user (number x) (after src env vals rel x h)
   after src env vals rel (total x y) h = sum user (number x) (number y) (after src env vals rel x h.0) (after src env vals rel y h.1)
+  after src env vals rel (power x y) h = BendMir.LimbPower.target user (number x) (number y) (after src env vals rel x h.1) (after src env vals rel y h.2)
   after src env vals rel (times x y) h = product user (number x) (number y) (after src env vals rel x h.0) (after src env vals rel y h.1)
   after src env vals rel (minus x y) h = difference user (number x) (number y) (after src env vals rel x h.0) (after src env vals rel y h.1)
   after src env vals rel (divide x y) h = quotient user (number x) (number y) (after src env vals rel x h.0) (after src env vals rel y h.1)

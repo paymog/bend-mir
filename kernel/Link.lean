@@ -57,6 +57,7 @@ def bindings : List (String × String) :=
    ("IO.print", "io.print"),
    ("IO.write", "io.write"),
    ("IO.print__err", "io.print__err"),
+   ("IO.thread__count", "io.thread__count"),
    ("IO.now", "io.now"),
    ("IO.random__u32", "io.random__u32"),
    ("Chan", "io.channel"),
@@ -196,7 +197,7 @@ def program (localClocks : List String) (originalIO ioDefs floats user : Book) (
   unless Tasks.checks result do throw "unrecognized task queue or continuation adapter"
   unless Alarms.checks result do throw "unrecognized channel timeout adapter"
   unless TextEncoding.checks result do throw "unrecognized UTF-8 encoder"
-  unless Primitives.checks result do throw "unrecognized clock or entropy adapter"
+  unless Primitives.checks result do throw "unrecognized primitive adapter"
   return result
 
 end Link

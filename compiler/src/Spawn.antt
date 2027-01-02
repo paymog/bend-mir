@@ -1,9 +1,9 @@
-from Prim.Native.Nat use ℕ, ◌<◌
+from Prim.Native.Nat use ℕ, zero, suc, ◌<◌
 from BendMir.Bend use calls, step, Book, Evaluates, app, done, lam, Term, get, is_value, lab, once, ref, rfl, tup
 from BendMir.Drain use Job, Tree, leaf, branch, nap, sleeping, send, eligible, cost, exits, fails, exits_now, fails_now, returns, splits, main, scheduled, start, model
 from BendMir.Registers use modulus
 from BendMir.Diagnostic use halt
-from BendMir.Behaves use exit_term, request_term, are_words, is_supported
+from BendMir.Behaves use Request, Reply, Replies, reply_term, nothing_done, at_once, asks_again, fails as refused, gives, takes_nothing, takes, without_call, exit_term, request_term, are_words, is_supported
 from BendMir.Utf8Text use Words, bytes
 from BendMir.DriverTurn use stop
 from BendMir.Evaluator use find, settled, summary
@@ -14,14 +14,20 @@ from BendMir.SendJob use fallback, write, reported, denied, last, tell
 from BendMir.WriteTrace use token
 from BendMir.WriteReply use finish
 from BendMir.Calls use and_then, called, another, no_more
-from BendMir.Semantics use Implements
+from BendMir.Semantics use map_trace, specification, Implements, perform, finish as status_of, Trace, invoke, end
+from RattleDenotation.Platform use Event
+from Rattle.linux.specs.Claim use MeetsClaim
+from RattleBehavior.Budget use RuntimeConfig
+from RattleDenotation.Program use Program
+from RattleLanguage.Syntax use FunctionId
+from X86User.Abi.Elf use File
 from BendMir.Utf8 use book
 from BendMir.Words use unit
 from RattleLinuxInputs.Inputs use Inputs
 from std.Bool use true, ◌&&◌
 from std.List use [], List, ◌∷◌
-from std.Option use Option, none, some
-from std.Path use ◌≡◌, refl
+from std.Option use Option, none, some, some-injective, none-ne-some
+from std.Path use ◌≡◌, refl, sym, ◌∙◌
 
 abbrev children : Option (Term × std.List.List BendMir.Evaluator.Claimed) → Term × Term
 children (some (tup once _ (tup once c (tup once p _)),_)) = (c,p)
@@ -106,11 +112,6 @@ mod _ (user : Book) (fuel : ℕ) where
       → Implements input (book user) (ref "io.start") (model input t)
   certify t input safe h = scheduled user input t safe (job t (action (box main)) h (box main) refl (done _))
 
-  pub silent : (input : Inputs) (n : ℕ) → n < 256 → run (ref "io.start") ≡ some (exit_term n,[])
-      → Implements input (book user) (ref "io.start") (BendMir.Semantics.finish n)
-  silent input n h p = BendMir.Semantics.end _ n (omega only h)
-    (settled (book user) (find (book user) (λ _ _. none) fuel (ref "io.start")) (exit_term n) [] p tt).0
-
   abbrev schedule : Term
   schedule = execute (app once (ref "io.schedule") main) (ref "io.emit")
 
@@ -127,3 +128,44 @@ mod _ (user : Book) (fuel : ℕ) where
       (called bk "io.finish" _ refl (another once _ (exit_term n) _ _ refl refl
         (settled bk (find bk (λ _ _. none) fuel schedule) _ [] p.1 tt).0 no_more) refl refl (done _)))
       (BendMir.Diagnostic.validate user input n p.0)
+
+mod _ (input : Inputs) where
+  immediate : {q : Request} {r z : Reply} {es : List Event} → Replies input q r es → without_call input q.job q ≡ some z → (r ≡ z) × (es ≡ [])
+  immediate (at_once q r h) e = (some-injective _ _ (sym h ∙ e),refl)
+  immediate (asks_again _ _ _ _ h _ _) e = absurd (none-ne-some _ (sym h ∙ e))
+  immediate (refused _ _ _ h _ _) e = absurd (none-ne-some _ (sym h ∙ e))
+  immediate (gives _ _ _ h _ _) e = absurd (none-ne-some _ (sym h ∙ e))
+  immediate (takes_nothing _ _ h _) e = absurd (none-ne-some _ (sym h ∙ e))
+  immediate (takes _ _ _ _ _ h _ _ _) e = absurd (none-ne-some _ (sym h ∙ e))
+
+  abbrev pub quiet : ℕ → ℕ → Trace
+  quiet zero n = status_of n
+  quiet (suc i) n = perform input (output 1 []) (λ _. quiet i n)
+
+  pub possible : (i n status : ℕ) (es : List Event) → status_of n status es → quiet i n status es
+  possible zero n status es h = h
+  possible (suc i) n status es h = (nothing_done,[],es,at_once _ _ refl,refl,possible i n status es h)
+
+  pub exact : (i n status : ℕ) (es : List Event) → quiet i n status es → status_of n status es
+  exact zero n status es h = h
+  exact (suc i) n status es (r,a,b,ok,e,h) = rw (e,(immediate ok refl).1) (exact i n status b h)
+
+mod _ (user : Book) (fuel : ℕ) (n : ℕ) where
+  abbrev callback_of : Term → Term
+  callback_of a = elim (run user fuel a) [ some p ↦ project p.0 | none ↦ rfl ]
+
+  abbrev pub Quiet : ℕ → Term → Type 0
+  Quiet zero a = run user fuel a ≡ some (exit_term n,[])
+  Quiet (suc i) a = let k = callback_of a in
+    (run user fuel a ≡ some (request_term (output 1 []) k,[])) × (is_value (book user) k ≡ true) × Quiet i (app once k (reply_term nothing_done))
+
+  pub replay : (input : Inputs) → n < 256 → (i : ℕ) (a : Term) → Quiet i a → Implements input (book user) a (quiet input i n)
+  replay input h zero a p = end _ n (omega only h) (settled (book user) (find (book user) (λ _ _. none) fuel a) _ [] p tt).0
+  replay input h (suc i) a p = let k = callback_of a in
+    invoke _ (output 1 []) k refl p.1 (settled (book user) (find (book user) (λ _ _. none) fuel a) _ [] p.0 tt).0
+      (λ r es ok. rw ((immediate input ok refl).0) (replay input h i (app once k (reply_term nothing_done)) p.2))
+
+pub event_free : (i n : ℕ) → {config : RuntimeConfig} {program : Program} {entry : FunctionId} {image : File} →
+    MeetsClaim config program entry (specification (λ input. quiet input i n)) image →
+    MeetsClaim config program entry (specification (λ _. status_of n)) image
+event_free i n = map_trace (λ input. quiet input i n) (λ _. status_of n) (λ input. exact input i n)

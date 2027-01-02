@@ -1,5 +1,5 @@
 import Encoding
-import Evaluation
+import Responses
 import Projection
 
 namespace Lower
@@ -110,6 +110,10 @@ def arithmetic (bk : Book) (env : List String) (out : Bool) (fuel : Nat) (t : Te
       let op := if k == "Nat.min" then "smaller" else "larger"
       let h := if k == "Nat.min" then "" else "refl,"
       return ⟨s!"(BendMir.LimbProgram.{op} {a.expr} {b.expr})", s!"({h}{a.valid},{b.valid})", b.left⟩
+  | false, App Q1 (App Q2 (Ref "Nat.pow") x) y =>
+    let a ← arithmetic bk env false n x
+    let b ← arithmetic bk env false (min a.left n) y
+    return ⟨s!"(BendMir.LimbProgram.power {a.expr} {b.expr})", s!"(refl,{a.valid},{b.valid})", b.left⟩
   | false, App q (App Q1 (Ref k) x) y =>
     let op := match k, q with
       | "Nat.add", Q1 => some "total"
@@ -515,13 +519,39 @@ def Jobs.isolated : Jobs → Nat → Bool
   | .fork c p, slice => (c.noSleep && p.noSleep) || (slice >= 2 && p.finishes (slice - 2) && c.isolated 63)
   | _, _ => true
 
+def quiet (bk : Book) : Option String := do
+  guard (bk.get "IO.thread__count").isSome
+  let mut t := Ref "io.start"
+  let mut left := 2000000
+  for i in [:4096] do
+    let (v,n) := Term.val bk true left Q2 t
+    guard (n != 0)
+    left := n
+    if let Tup Q1 (Lab "Exit") (Tup Q1 x (Lab "()")) := v then
+      let code ← valueWord x
+      guard (code < 256)
+      let evidence := String.join (List.replicate i "(refl,refl,") ++ "refl" ++ String.ofList (List.replicate i ')')
+      return (establish s!"BendMir.Spawn.quiet input {i} {code}"
+        s!"BendMir.Spawn.replay user 4096 {code} input omega {i} (ref \"io.start\") {evidence}") ++ s!"
+
+abbrev pub silent_turns : ℕ
+silent_turns = {i}
+
+abbrev pub silent_status : ℕ
+silent_status = {code}"
+    let Tup Q1 (Lab "io.linux") (Tup Q1 j (Tup Q1 a (Tup Q1 b (Tup Q1 c (Tup Q1 d
+        (Tup Q1 xs (Tup Q1 k (Lab "()")))))))) := v | none
+    guard (j == u32Term 0 && a == u32Term 1 && b == u32Term 0 && c == u32Term 0 && d == u32Term 0 && xs == Responses.listTerm [])
+    t := App Q1 k (Responses.reply 0 0 [])
+  none
+
 def channelTerminal (bk : Book) (schedule : Term) : Option String := do
   guard ((bk.get "io.allocate").isSome)
   let (op, remaining) := Term.val bk true 400000 Q2 schedule
   guard (remaining != 0)
   match op with
   | Tup Q1 (Lab "Emit") _ =>
-    return establish "BendMir.Semantics.finish 0" "BendMir.Spawn.silent user 4096 input 0 omega refl"
+    return establish "BendMir.Semantics.finish 0" "BendMir.Spawn.replay user 4096 0 input omega 0 (ref \"io.start\") refl"
   | Tup Q1 (Lab "Exit") (Tup Q1 x (Lab "()")) =>
     let n ← valueWord x
     return establish s!"BendMir.Diagnostic.result input {n}" s!"BendMir.Spawn.status user 4096 input {n} refl (omega,refl)"
@@ -565,6 +595,6 @@ compiled_extra = extra
 
 pub transfer : (n : ℕ) → Evaluates book (ref \"io.start\") (exit_term n)
     → Evaluates (with_base compiled_user) (ref \"io.start\") (exit_term n)
-transfer _ h = h" ++ (printed bk <|> scheduled bk).getD ""
+transfer _ h = h" ++ (printed bk <|> scheduled bk <|> quiet bk).getD ""
 
 end Lower

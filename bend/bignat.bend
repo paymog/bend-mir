@@ -207,3 +207,19 @@ def inspect(-A: Data, x: Big, z: Unit -> A, s: Big -> A) -> A:
   match x:
     case End{}: z(Unit{})
     case Limb{a, xs}: s(pred(Limb{a, xs}))
+
+def power_step(even: Bool, +x: Big, a: Big) -> Big:
+  match even:
+    case True{}: mul(x, x)
+    case False{}: mul(a, mul(x, x))
+
+def power_bits(n: Nat, +w: U32, +a: Big, acc: Big) -> Big:
+  match n:
+    case 0n: acc
+    case 1n+p:
+      power_step(U32.is_eq(U32.mod(w, 2), 0), power_bits(p, U32.div(w, 2), a, acc), a)
+
+def pow(+a: Big, n: Big) -> Big:
+  match n:
+    case End{}: Limb{1, End{}}
+    case Limb{w, rest}: power_bits(16n, w, a, pow(a, rest))

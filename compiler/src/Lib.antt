@@ -122,6 +122,7 @@ pub mod LimbProgram
 pub mod RadixLong
 pub mod LimbShift
 pub mod LimbBit
+pub mod LimbPower
 pub mod LimbSmall
 pub mod LimbLong
 pub mod LimbDivide

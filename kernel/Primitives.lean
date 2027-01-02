@@ -140,6 +140,8 @@ private def sleepBody := Lam Q1 (bindIO bytes unit (clockIO 1)
   (bindIO (Ref "Reply") unit
     (linux 11 (lit 0) (lit 0) (App Q2 (App Q2 (Ref "io.deadline") (Var 7)) (Var 4)))
     (pureIO unit (nilTag "Unit"))))
+private def workersBody := bindIO (Ref "Reply") (Ref "U32") (linux 0 (lit 1) (lit 0) (listTerm []))
+  (pureIO (Ref "U32") (lit 1))
 private def randomBody := bindIO (Ref "Reply") resultTy (linux 10 (lit 0) (lit 4) (listTerm []))
   (pureIO resultTy (call "io.random__result" (Var 2)))
 private def wallBody (n : Nat) := bindIO bytes timeTy (clockIO n)
@@ -211,7 +213,7 @@ def entries : List (String × Term) :=
    ("io.monotonic", wallBody 1), ("io.wall", wallBody 0), ("io.times", timesBody), ("io.now", nowBody),
    ("io.times__number", Lam Q1 (Lam Q2 (App Q2 (call "Nat.mul" (Var 1)) (toNat (Var 0))))),
    ("io.milliseconds", millisBody), ("io.time__left", leftBody), ("io.deadline", deadlineBody), ("io.little", littleBody),
-   ("io.word__at", wordAtBody), ("io.take__word", takeBody), ("io.random__u32", randomBody),
+   ("io.word__at", wordAtBody), ("io.take__word", takeBody), ("io.random__u32", randomBody), ("io.thread__count", workersBody),
    ("io.random__result", randomResultBody), ("io.random__word", randomWordBody),
    ("io.result", resultBody), ("io.outcome", outcomeBody), ("io.failure", failureBody)]
 
@@ -220,7 +222,7 @@ def literals := [0,1,4,5,10,11,255,1000,65536,million,billion,2147483647]
 def checks (bk : Book) :=
   entries.all (fun (name, body) => decide ((bk.get name).map Def.v = some body)) &&
   literals.all (fun n => decide ((bk.get ("U32.lit" ++ toString n)).map Def.v = some (u32Term n))) &&
-  ["sleep", "random__u32", "now"].all fun name =>
+  ["sleep", "random__u32", "now", "thread__count"].all fun name =>
     (bk.get ("IO." ++ name)).all fun d => decide (d.v = Ref ("io." ++ name))
 
 variable {bk : Book}
@@ -231,7 +233,7 @@ theorem checkedBody (ok : checks bk = true) {name : String} {body : Term} (h : (
   exact of_decide_eq_true (ok.1.1 _ h)
 
 theorem alias (ok : checks bk = true) {name : String} {d : Def}
-    (mem : name ∈ ["sleep", "random__u32", "now"]) (g : bk.get ("IO." ++ name) = some d) :
+    (mem : name ∈ ["sleep", "random__u32", "now", "thread__count"]) (g : bk.get ("IO." ++ name) = some d) :
     Eval bk (Ref ("IO." ++ name)) (Ref ("io." ++ name)) := by
   simp only [checks, Bool.and_eq_true, List.all_eq_true] at ok
   have h := ok.2 name mem
@@ -379,6 +381,13 @@ def sleepStart (lib : List (String × Term)) (ms : Nat) := start lib "io.sleep" 
 def clockReply (s n : Nat) : Protocol.Result := ⟨0,0,timespec s n⟩
 
 set_option maxRecDepth 4096
+theorem workers (ok : checks bk = true) (r : Protocol.Result) :
+    let t := start (library bk) "io.thread__count" []
+    (∃ k, t = .ask (.num 0) (.num 1) (.num 0) (.num 0) (.num 0) (.list []) k) ∧
+      resume (library bk) t r = .num 1 := by
+  rw [library_eq ok]
+  exact ⟨⟨_,rfl⟩,rfl⟩
+
 theorem random_request (ok : checks bk = true) :
     ∃ k, randomStart (library bk) =
       .ask (.num 10) (.num 0) (.num 4) (.num 0) (.num 0) (.list []) k := by
@@ -594,6 +603,15 @@ private theorem unfolded {body : Term} {name : String} {args : List Arg}
 
 def invokeTerm (t ty k : Term) := App Q1 (App Q0 t ty) (Lam Q1 k)
 
+theorem workers_kernel (ok : checks bk = true) (proto : Protocol.checks bk = true) (k : Term) :
+    ∃ body, Reached bk (invokeTerm (Ref "io.thread__count") unit k)
+      (spine (Ref "io.linux") ((query 0 1 0 []).args unit (Lam Q1 body))) := by
+  have h := unfolded (checkedBody ok (name := "io.thread__count") (body := workersBody) (by decide))
+    (args := [(Q0,unit),(Q1,Lam Q1 k)]) (.cons (by simp [Quan.live]) (.cons (fun _ => .lam) .nil)) rfl
+  have e := bound ok h
+  exact ⟨_, linuxArgs (j := 0) (a := 1) (b := 0) ok proto (by decide) (by decide)
+    (.next .initial (literal ok (by decide))) e⟩
+
 theorem entropy_kernel (ok : checks bk = true) (proto : Protocol.checks bk = true) (k : Term) :
     ∃ body, Reached bk (invokeTerm (Ref "io.random__u32") unit k)
       (spine (Ref "io.linux") ((query 10 0 4 []).args unit (Lam Q1 body))) := by
@@ -628,6 +646,13 @@ private theorem exchange {t t' : Term} {j a b : Nat} (proto : Protocol.checks bk
   exact .cons (fun _ => numValue _) (.cons (fun _ => numValue _) (.cons (fun _ => numValue _)
     (.cons (fun _ => numValue _) (.cons (fun _ => numValue _) (.cons (fun _ => dataValue _)
       (.cons (by simp [Quan.live]) (.cons (fun _ => .lam) .nil)))))))
+
+theorem workers_driver (ok : checks bk = true) (proto : Protocol.checks bk = true) {d : Def}
+    (linked : bk.get "IO.thread__count" = some d) (k : Term) :
+    ∃ body, ∀ r : Protocol.Result, Driver bk (finish (invokeTerm (Ref "IO.thread__count") unit k))
+      [(query 0 1 0 [],r)] (finish (inst body r.box)) :=
+  exchange proto (.app_f (.app_f (alias ok (name := "thread__count") (by decide) linked)))
+    (workers_kernel ok proto k)
 
 theorem random_driver (ok : checks bk = true) (proto : Protocol.checks bk = true) {d : Def}
     (linked : bk.get "IO.random__u32" = some d) (k : Term) :

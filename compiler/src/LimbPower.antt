@@ -1,0 +1,115 @@
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌*◌, ◌/◌, ◌%◌, ◌^◌, ◌<◌
+from BendMir.Bend use Book, Term, Evaluates, app, done, efq, get, lab, lam, many, mat, once, prj, ref, tup, var
+from BendMir.Calls use called, no_more, another, first, second
+from BendMir.Division use div_u32, mod_u32
+from BendMir.LimbBit use core, shared
+from BendMir.LimbCorrect use Gives, linked, product
+from BendMir.LimbValues use arg, copyable, encode, value
+from BendMir.Naturals use mul_gives, nat_argument
+from BendMir.Numbers use u32_term, u32_argument, zero_u32
+from BendMir.Radix use Canonical, magnitude
+from BendMir.Utf8 use book, core as original
+from BendMir.Words use data_width, width, bit
+from BendMir.WordTests use eq_u32
+from native.Bool use eqb, eqb-eq-true_iff, eqb-eq-false_iff
+from native.Nat use pow-add, pow-zero, pow-suc, pow-succ'
+from std.Bool use true, false, Bool
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use refl, ◌≡◌, sym
+
+abbrev pub Source : Book → Type 0
+Source user = get (book user) "Nat.pow" ≡ some (lam many (prj (mat "Zero" (mat "()" (tup once (lab "Succ") (tup once (tup once (lab "Zero") (lab "()")) (lab "()"))) efq) (mat "Succ" (prj (lam once (mat "()" (app many (app once (ref "Nat.mul") (var 1)) (app once (app many (ref "Nat.pow") (var 1)) (var 0))) efq))) efq))))
+
+mod _ (user : Book) (h : Source user) where
+  pub source : (a n : ℕ) {x y : Term} → Evaluates (book user) x (width a) → Evaluates (book user) y (width n) →
+    Evaluates (book user) (app once (app many (ref "Nat.pow") x) y) (width (a ^ n))
+  source a zero x y = called (book user) "Nat.pow" _ h
+    (nat_argument (book user) (original user) many a refl x (nat_argument (book user) (original user) once 0 refl y no_more))
+    (rw (data_width a) refl) (rw (data_width a) refl) (rw (data_width a,pow-zero a) (done _))
+  source a (suc n) x y = called (book user) "Nat.pow" _ h
+    (nat_argument (book user) (original user) many a refl x (nat_argument (book user) (original user) once (suc n) refl y no_more))
+    (rw (data_width a) refl) (rw (data_width a) refl) (rw (data_width a,pow-succ' a n)
+      (mul_gives (book user) (original user) once many a (a ^ n) refl refl (done _) (source a n (done _) (done _))))
+
+abbrev step : Term → Term → Term → Term
+step b x a = app once (app many (app once (ref "big.power__step") b) x) a
+
+mod _ (user : Book) where
+  square : (a n : ℕ) (xs ys : List ℕ) {b x : Term} → Canonical xs → Canonical ys → magnitude xs ≡ a → magnitude ys ≡ a ^ n →
+    Evaluates (linked user) b (bit true) → Evaluates (linked user) x (encode ys) → Gives user (step b x (encode xs)) (a ^ (n + n))
+  square a n xs ys hx hy e f p q = let bk = linked user in
+    let k : Gives user (encode ys) (a ^ n) = (ys,(hy,f),done _) in
+    let r = product user (a ^ n) (a ^ n) k k in
+    (r.0,rw (pow-add a n n) r.1,called bk "big.power__step" _ refl
+      (another once _ (bit true) _ _ refl refl p (another many _ (encode ys) _ _ refl (value bk ys) q (arg bk xs (done _) no_more)))
+      (rw (copyable ys) refl) (rw (copyable ys) refl) (rw (copyable ys) r.2))
+
+  odd : (a n : ℕ) (xs ys : List ℕ) {b x : Term} → Canonical xs → Canonical ys → magnitude xs ≡ a → magnitude ys ≡ a ^ n →
+    Evaluates (linked user) b (bit false) → Evaluates (linked user) x (encode ys) → Gives user (step b x (encode xs)) (a ^ suc (n + n))
+  odd a n xs ys hx hy e f p q = let bk = linked user in
+    let k : Gives user (encode ys) (a ^ n) = (ys,(hy,f),done _) in
+    let r = product user a (a ^ n * a ^ n) (xs,(hx,e),done _) (product user (a ^ n) (a ^ n) k k) in
+    (r.0,rw (pow-succ' a (n + n),pow-add a n n) r.1,called bk "big.power__step" _ refl
+      (another once _ (bit false) _ _ refl refl p (another many _ (encode ys) _ _ refl (value bk ys) q (arg bk xs (done _) no_more)))
+      (rw (copyable ys) refl) (rw (copyable ys) refl) (rw (copyable ys) r.2))
+
+  abbrev parity : ℕ → Term
+  parity w = app once (app once (ref "U32.is__eq") (app once (app once (ref "U32.mod") (u32_term w)) (ref "U32.lit2"))) (ref "U32.lit0")
+
+  abbrev half : ℕ → Term
+  half w = app once (app once (ref "U32.div") (u32_term w)) (ref "U32.lit2")
+
+  abbrev bits : ℕ → Term → Term → Term → Term
+  bits n w x y = app once (app many (app many (app once (ref "big.power__bits") (width n)) w) x) y
+
+  mod _ (a t : ℕ) (xs : List ℕ) (hx : Canonical xs) (e : magnitude xs ≡ a) where
+    digit : (w n : ℕ) {x : Term} → w < 65536 → Gives user x (a ^ (w / 2 + 2 ^ n * t)) →
+      Gives user (step (parity w) x (encode xs)) (a ^ (w + 2 ^ suc n * t))
+    digit w n {x} hw (ys,(hy,f),p) = by (eqb (w % 2) 0) refl
+      (eq_u32 (linked user) (shared user) (w % 2) 0 omega omega
+        (mod_u32 (linked user) (core user) once once w 2 refl refl omega omega (done _)
+          (called (linked user) "U32.lit2" _ refl no_more refl refl (done _))) (zero_u32 (linked user) (core user)))
+      where
+        scale : 2 ^ suc n * t ≡ 2 * (2 ^ n * t)
+        scale = rw (pow-succ' 2 n) (native.Nat.mul_assoc 2 (2 ^ n) t)
+        by : (b : Bool) → eqb (w % 2) 0 ≡ b → Evaluates (linked user) (parity w) (bit b) →
+          Gives user (step (parity w) x (encode xs)) (a ^ (w + 2 ^ suc n * t))
+        by true eq h = let i = w / 2 + 2 ^ n * t in let same : w + 2 ^ suc n * t ≡ i + i = omega only (scale,(eqb-eq-true_iff (w % 2) 0).0 eq) in
+          rw (same) (square a i xs ys hx hy e f h p)
+        by false eq h = let i = w / 2 + 2 ^ n * t in let same : w + 2 ^ suc n * t ≡ suc (i + i) = omega only (scale,(eqb-eq-false_iff (w % 2) 0).0 eq) in
+          rw (same) (odd a i xs ys hx hy e f h p)
+
+    walk : (n w : ℕ) {word acc : Term} → w < 65536 → w < 2 ^ n → Evaluates (linked user) word (u32_term w) →
+      Gives user acc (a ^ t) → Gives user (bits n word (encode xs) acc) (a ^ (w + 2 ^ n * t))
+    walk zero w hw small ew (ys,hy,ey) = let bk = linked user in
+      let same : w + 2 ^ 0 * t ≡ t = omega only small in
+      (ys,rw (same) hy,called bk "big.power__bits" _ refl
+        (nat_argument bk (core user) once 0 refl (done _) (u32_argument bk (core user) many w refl ew
+          (another many _ (encode xs) _ _ refl (value bk xs) (done _) (arg bk ys ey no_more))))
+        (rw (copyable xs) refl) (rw (copyable xs) refl) (rw (copyable xs) (done _)))
+    walk (suc n) w hw small ew (ys,hy,ey) = let bk = linked user in
+      let d : Evaluates bk (half w) (u32_term (w / 2)) = div_u32 bk (core user) once once w 2 refl refl omega omega (done _)
+        (called bk "U32.lit2" _ refl no_more refl refl (done _)) in
+      let p = digit w n hw (walk n (w / 2) omega (omega only (small,pow-suc 2 n)) d (ys,hy,done _)) in
+      (p.0,p.1,called bk "big.power__bits" _ refl
+        (nat_argument bk (core user) once (suc n) refl (done _) (u32_argument bk (core user) many w refl ew
+          (another many _ (encode xs) _ _ refl (value bk xs) (done _) (arg bk ys ey no_more))))
+        (rw (copyable xs) refl) (rw (copyable xs) refl) (rw (copyable xs) p.2))
+
+  limbs : (a : ℕ) (xs ys : List ℕ) {x y : Term} → Canonical xs → Canonical ys → magnitude xs ≡ a →
+    Evaluates (linked user) x (encode xs) → Evaluates (linked user) y (encode ys) →
+    Gives user (app once (app many (ref "big.pow") x) y) (a ^ magnitude ys)
+  limbs a xs [] hx _ e x y = let bk = linked user in
+    ([ 1 ],((omega,tt,omega),sym (pow-zero a)),called bk "big.pow" _ refl
+      (another many _ (encode xs) _ _ refl (value bk xs) x (arg bk [] y no_more))
+      (rw (copyable xs) refl) (rw (copyable xs) refl) (rw (copyable xs)
+        (second bk once (lab "Limb") refl (first bk once _ refl (called bk "U32.lit1" _ refl no_more refl refl (done _))))))
+  limbs a xs (w ∷ ys) hx (hw,hy,_) e x y = let bk = linked user in
+    let p = walk a (magnitude ys) xs hx e 16 w hw hw (done _) (limbs a xs ys hx hy e (done _) (done _)) in
+    (p.0,p.1,called bk "big.pow" _ refl
+      (another many _ (encode xs) _ _ refl (value bk xs) x (arg bk (w ∷ ys) y no_more))
+      (rw (copyable xs) refl) (rw (copyable xs) refl) (rw (copyable xs) p.2))
+
+  pub target : (a n : ℕ) {x y : Term} → Gives user x a → Gives user y n → Gives user (app once (app many (ref "big.pow") x) y) (a ^ n)
+  target a n (xs,(hx,e),x) (ys,(hy,f),y) = rw (← f) (limbs a xs ys hx hy e x y)

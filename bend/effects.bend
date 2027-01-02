@@ -245,6 +245,12 @@ def received(reply: Reply) -> List<&2, U32>:
     case Reply{error, value, bytes}:
       bytes
 
+# An empty write spends one scheduler turn without a syscall.
+def thread_count() -> IO(U32):
+  do IO<U32>:
+    reply : Reply <- linux(0, 1, 0, 0, 0, [])
+    return 1
+
 def clock(which: U32) -> IO(List<&2, U32>):
   do IO<List<&2, U32>>:
     reply : Reply <- linux(1, which, 0, 0, 0, [])
@@ -1561,6 +1567,7 @@ def main() -> IO(Unit):
     a : List<&1, String> <- args()
     b : List<&1, List<&2, U32>> <- args_bytes()
     c : Result<&1, &1, U32 & String, String> <- get_env("A")
+    workers : U32 <- thread_count()
     d : Nat <- now()
     e : U32 & U32 & U32 <- monotonic()
     g : U32 & U32 & U32 <- wall()

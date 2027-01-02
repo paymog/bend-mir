@@ -51,6 +51,9 @@ limbs =
     ("big.smaller", (lam many (lam many (app once (app once (app once (ref "big.pick") (app once (app once (ref "big.cmp") (var 1)) (var 0))) (var 1)) (var 0))))) ∷
     ("big.larger", (lam many (lam many (app once (app once (app once (ref "big.pick") (app once (app once (ref "big.cmp") (var 1)) (var 0))) (var 0)) (var 1))))) ∷
     ("big.inspect", (lam erased (prj (mat "End" (mat "()" (lam once (lam once (app once (var 1) (tup once (lab "Unit") (lab "()"))))) efq) (mat "Limb" (prj (lam once (prj (lam once (mat "()" (lam once (lam once (app once (var 0) (app once (ref "big.pred") (tup once (lab "Limb") (tup once (var 3) (tup once (var 2) (lab "()")))))))) efq))))) efq))))) ∷
+    ("big.power__step", (prj (mat "True" (mat "()" (lam many (lam once (app many (app once (ref "big.mul") (var 1)) (var 1)))) efq) (mat "False" (mat "()" (lam many (lam once (app many (app once (ref "big.mul") (var 0)) (app many (app once (ref "big.mul") (var 1)) (var 1))))) efq) efq)))) ∷
+    ("big.power__bits", (prj (mat "Zero" (mat "()" (lam many (lam many (lam once (var 0)))) efq) (mat "Succ" (prj (lam once (mat "()" (lam many (lam many (lam once (app once (app many (app once (ref "big.power__step") (app once (app once (ref "U32.is__eq") (app once (app once (ref "U32.mod") (var 2)) (ref "U32.lit2"))) (ref "U32.lit0"))) (app once (app many (app many (app once (ref "big.power__bits") (var 3)) (app once (app once (ref "U32.div") (var 2)) (ref "U32.lit2"))) (var 1)) (var 0))) (var 1))))) efq))) efq)))) ∷
+    ("big.pow", (lam many (prj (mat "End" (mat "()" (tup once (lab "Limb") (tup once (ref "U32.lit1") (tup once (tup once (lab "End") (lab "()")) (lab "()")))) efq) (mat "Limb" (prj (lam once (prj (lam once (mat "()" (app once (app many (app many (app once (ref "big.power__bits") (tup once (lab "Succ") (tup once (tup once (lab "Succ") (tup once (tup once (lab "Succ") (tup once (tup once (lab "Succ") (tup once (tup once (lab "Succ") (tup once (tup once (lab "Succ") (tup once (tup once (lab "Succ") (tup once (tup once (lab "Succ") (tup once (tup once (lab "Succ") (tup once (tup once (lab "Succ") (tup once (tup once (lab "Succ") (tup once (tup once (lab "Succ") (tup once (tup once (lab "Succ") (tup once (tup once (lab "Succ") (tup once (tup once (lab "Succ") (tup once (tup once (lab "Succ") (tup once (tup once (lab "Zero") (lab "()")) (lab "()"))) (lab "()"))) (lab "()"))) (lab "()"))) (lab "()"))) (lab "()"))) (lab "()"))) (lab "()"))) (lab "()"))) (lab "()"))) (lab "()"))) (lab "()"))) (lab "()"))) (lab "()"))) (lab "()"))) (lab "()")))) (var 1)) (var 2)) (app once (app many (ref "big.pow") (var 2)) (var 0))) efq))))) efq))))) ∷
     ("Cmp.arms", (mat "LT" (enu ["()"]) (mat "EQ" (enu ["()"]) (mat "GT" (enu ["()"]) efq)))) ∷
     ("Cmp", (sig once (enu ["LT", "EQ", "GT"]) (app once (ref "Cmp.arms") (var 0)))) ∷
     []
@@ -159,6 +162,9 @@ types =
     ("big.smaller", (all many (ref "big.Big") (all many (ref "big.Big") (ref "big.Big")))) ∷
     ("big.larger", (all many (ref "big.Big") (all many (ref "big.Big") (ref "big.Big")))) ∷
     ("big.inspect", (all erased (typ (lab "Q2")) (all once (ref "big.Big") (all once (all once (ref "Unit") (var 2)) (all once (all once (ref "big.Big") (var 3)) (var 3)))))) ∷
+    ("big.power__step", (all once (ref "Bool") (all many (ref "big.Big") (all once (ref "big.Big") (ref "big.Big"))))) ∷
+    ("big.power__bits", (all once (ref "Nat") (all many (ref "U32") (all many (ref "big.Big") (all once (ref "big.Big") (ref "big.Big")))))) ∷
+    ("big.pow", (all many (ref "big.Big") (all once (ref "big.Big") (ref "big.Big")))) ∷
     ("Unit.arms", (all once (enu ["Unit"]) (typ (lab "Q2")))) ∷
     ("Unit", (typ (lab "Q2"))) ∷
     ("Sigma.arms", (all erased (enu ["Q0", "Q1", "Q2"]) (all erased (enu ["Q0", "Q1", "Q2"]) (all erased (typ (var 1)) (all erased (all erased (var 0) (typ (var 2))) (all once (enu ["Tuple"]) (typ (min (var 4) (var 3))))))))) ∷

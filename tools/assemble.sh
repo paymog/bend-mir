@@ -74,6 +74,13 @@ pub quantum : MeetsClaim usual_config (link x86_64 limits linux_calls [ crate_of
       (BendMir.ScheduledOutput.total Build.Whole.tasks Build.Whole.nonparking))) (file_of image)
 quantum = BendMir.ScheduledOutput.executable Build.Whole.tasks Build.Whole.nonparking established
 ANTT
+    elif grep -q '^abbrev pub silent_turns :' src/Whole.antt; then
+      cat >> src/Certificate.antt <<'ANTT'
+
+pub event_free : MeetsClaim usual_config (link x86_64 limits linux_calls [ crate_of main ]) 0
+    (BendMir.Semantics.specification (λ _. BendMir.Semantics.finish Build.Whole.silent_status)) (file_of image)
+event_free = BendMir.Spawn.event_free Build.Whole.silent_turns Build.Whole.silent_status established
+ANTT
     elif grep -q '^abbrev pub stream :' src/Whole.antt; then
       cat >> src/Certificate.antt <<'ANTT'
 
