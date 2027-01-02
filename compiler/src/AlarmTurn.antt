@@ -21,7 +21,9 @@ from BendMir.Mailboxes use Cell, rows, table, total, good
 from BendMir.Close use list, valid_list
 from BendMir.TimerScan use Task, timer as alarm
 from BendMir.TimerQueue use queue
-from BendMir.Ownership use Valid, fire_selected
+from BendMir.Ownership use Valid, fire_selected, Released
+from BendMir.Capacity use peers
+from BendMir.Expired use keep
 from BendMir.QueueOrder use All, next_value
 from BendMir.UpdateRow use slice, boxes_value
 from BendMir.Semantics use Trace, Implements, invoke, prepend, perform
@@ -99,14 +101,18 @@ mod _ (user : Book) where
   abbrev pub next : List (Cell user) → List (Task user) → List (Task user) → Term → Term
   next xs f b k = finish (execute (app once (ref "io.drive") (slice (list user f) (list user b) (table user xs))) (eta (eta (eta k))))
 
+  abbrev pub Change : Alarm → List (Cell user) → List (Task user) → List (Cell user) → List (Task user) → Type 0
+  Change a before b after z = (xs ys : List (Cell user)) × (x y : Cell user) × (before ≡ xs ++ (x ∷ ys)) × (after ≡ xs ++ (y ∷ ys)) ×
+    (a.id ≡ length (rows user xs)) × (peers user y.ok ≡ keep user a (peers user x.ok)) × Released user b z
+
   pub fire : (a : Alarm) (xs : List (Cell user)) (f b : List (Task user)) (k : Term) → Valid user xs (alarm a ∷ f) b
       → (ys : List (Cell user)) × (z : List (Task user)) × Valid user ys f z ×
-        Evaluates (book user) (checked a (queue user f b) (table user xs) k true) (next ys f z k)
+        Evaluates (book user) (checked a (queue user f b) (table user xs) k true) (next ys f z k) × Change a xs b ys z
   fire a xs f b k h = let bk = book user in
     let p = fire_selected user a f b (eta (eta (eta (eta (callback k))))) xs h refl in
     let ys = p.0 ++ (p.3 ∷ p.1) in let s = slice (list user f) (list user p.4) (table user ys) in
-    (ys,p.4,p.9,argument bk once (ref "io.finish") refl refl (and_then bk p.10
-      (restart k s (value ys (list user f) (list user p.4) (valid_list user f) (valid_list user p.4)))))
+    (ys,p.4,p.9,argument bk once (ref "io.finish") refl refl (and_then bk p.12
+      (restart k s (value ys (list user f) (list user p.4) (valid_list user f) (valid_list user p.4)))),(p.0,p.1,p.2,p.3,p.5,refl,p.6,p.10,p.11))
 
   pub timed : (input : Inputs) (a : Alarm) (n : ℕ) (xs : List (Cell user)) (f b : List (Task user)) (k : Term) (model : Reply → Trace)
       → (h : Valid user xs (alarm a ∷ f) b) → is_value (book user) k ≡ true

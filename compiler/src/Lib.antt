@@ -197,3 +197,5 @@ pub mod Prefix
 pub mod Deadlock
 pub mod StopTurn
 pub mod Events
+pub mod AlarmHistory
+pub mod ParkHistory

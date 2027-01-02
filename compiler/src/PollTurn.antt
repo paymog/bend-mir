@@ -10,7 +10,7 @@ from BendMir.DriverTurn use active, callback, stop
 from BendMir.ExpireRow use queue
 from BendMir.Expiry use one
 from BendMir.IdleScan use Slot, first, poll as polling
-from BendMir.IdleTurn use back, counts, delay, queue_of, scanned, slot, wait_for
+from BendMir.IdleTurn use choose, back, counts, delay, queue_of, scanned, slot, wait_for
 from BendMir.Mailboxes use Cell, table
 from BendMir.Monotonic use read, octets
 from BendMir.Ownership use Valid, front, back as later
@@ -36,10 +36,6 @@ from std.Bool use true, false, Bool
 from std.List use List, ◌∷◌
 from std.Option use Option, none, some
 from std.Path use refl, ◌≡◌
-
-abbrev choose : Bool → Trace → Trace → Trace
-choose true x _ = x
-choose false _ x = x
 
 mod _ (user : Book) (input : Inputs) (xs : List (Cell user)) (f b : List (Slot user)) (k : Term) where
   abbrev rows : Term

@@ -36,7 +36,7 @@ abbrev pub delay : Inputs → Option Alarm → Trace → Trace
 delay _ none s = s
 delay input (some a) s = perform input (sleep a) (λ _. s)
 
-abbrev choose : Bool → Trace → Trace → Trace
+abbrev pub choose : Bool → Trace → Trace → Trace
 choose true due0 _ = due0
 choose false _ early0 = early0
 

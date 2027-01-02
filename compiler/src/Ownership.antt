@@ -123,10 +123,14 @@ mod _ (user : Book) where
       split_bound std.Bool.false e = let eq : BendMir.Ledger.unit (BendMir.TimerScan.matches a a) ≡ 1 = rw (BendMir.Ledger.self a) refl in
         absurd (omega only (h.1 a,eq,outside a 0 xs h.0 (λ _. omega only ((native.Bool.ltb-eq-false_iff a.id (length (rows user xs))).0 e))))
 
+  pub data Released (b : List (Task user)) : List (Task user) → Type 0 where
+    unchanged : Released b b
+    resumed : (fields : Term) (v : is_value (book user) fields ≡ true) → Released b (other "RunTask" fields refl v ∷ b)
+
   enqueue : (xs : List (Cell user)) (f b : List (Task user)) (out : List Term) → Valid xs f b → Added user (list user b) out
-      → (back0 : List (Task user)) × (list user back0 ≡ out) × Valid xs f back0
-  enqueue xs f b _ h same = (b,refl,h)
-  enqueue xs f b _ h (run fields v) = (other "RunTask" fields refl v ∷ b,refl,(h.0,λ p. omega only (h.1 p)))
+      → (back0 : List (Task user)) × (list user back0 ≡ out) × Valid xs f back0 × Released b back0
+  enqueue xs f b _ h same = (b,refl,h,unchanged)
+  enqueue xs f b _ h (run fields v) = (other "RunTask" fields refl v ∷ b,refl,(h.0,λ p. omega only (h.1 p)),resumed fields v)
 
   mod _ (xs ys : List (Cell user)) (x : Cell user) where
     abbrev id : ℕ
@@ -223,7 +227,7 @@ mod _ (user : Book) where
         (rw (e) (fire user rest a here f b v only_here p))
 
     pub expire : (a : Alarm) (f b : List (Task user)) (k : Term) → is_value (book user) k ≡ true → at x (timer a ∷ f) b → a.id ≡ id
-        → (y : Cell user) × (back0 : List (Task user)) × (y.capacity ≡ x.capacity) × (y.accept ≡ x.accept) × at y f back0 ×
+        → (y : Cell user) × (back0 : List (Task user)) × (y.capacity ≡ x.capacity) × (y.accept ≡ x.accept) × at y f back0 × (peers user y.ok ≡ keep user a here) × Released b back0 ×
           Evaluates (book user) (execute (app once (app many (app once (app once (app once (ref "io.check__alarm") (bit true))
             (table user (xs ++ (x ∷ ys)))) (width a.id)) (time a))
             (BendMir.TimerQueue.queue user f b)) k)
@@ -237,7 +241,7 @@ mod _ (user : Book) where
       let goal = λ (i n : ℕ). Evaluates (book user) (execute (app once (app many (app once (app once (app once (ref "io.check__alarm") (bit true))
         (table user (xs ++ (x ∷ ys)))) (width i)) (time a)) (BendMir.TimerQueue.queue user f b)) k)
         (app once k (running n (list user f) (list user g.0) (table user (xs ++ (y ∷ ys))))) in
-      (y,g.0,refl,refl,g.2,std.Path.subst (λ i. goal i 63) (std.Path.sym eq) (std.Path.subst (goal id) p.8
+      (y,g.0,refl,refl,g.2,p.5,g.3,std.Path.subst (λ i. goal i 63) (std.Path.sym eq) (std.Path.subst (goal id) p.8
         (rw (g.1,← p.6,layout user xs ys x,layout user xs ys y,← p.3,← BendMir.Close.repr user f,← BendMir.Close.repr user b) p.4)))
 
   locate : (cells : List (Cell user)) (i : ℕ) → i < length (rows user cells)
@@ -251,7 +255,7 @@ mod _ (user : Book) where
     abbrev pub Fired : List (Cell user) → Type 0
     Fired cells = (xs ys : List (Cell user)) × (x y : Cell user) × (back0 : List (Task user)) ×
         (cells ≡ xs ++ (x ∷ ys)) × (a.id ≡ length (rows user xs)) × (y.capacity ≡ x.capacity) × (y.accept ≡ x.accept) ×
-        Valid (xs ++ (y ∷ ys)) f back0 ×
+        Valid (xs ++ (y ∷ ys)) f back0 × (peers user y.ok ≡ keep user a (peers user x.ok)) × Released b back0 ×
         Evaluates (book user) (execute (app once (app many (app once (app once (app once (ref "io.check__alarm") (bit true))
           (table user cells)) (width a.id)) (time a)) (BendMir.TimerQueue.queue user f b)) k)
           (app once k (running 63 (list user f) (list user back0) (table user (xs ++ (y ∷ ys)))))
@@ -259,4 +263,4 @@ mod _ (user : Book) where
     pub fire_selected : (cells : List (Cell user)) → Valid cells (timer a ∷ f) b → is_value (book user) k ≡ true → Fired cells
     fire_selected cells h v = let p = locate cells a.id (selected cells a f b h) in
       let r = expire p.0 p.1 p.2 a f b k v (std.Path.subst (λ zs. Valid zs (timer a ∷ f) b) p.3 h) p.4 in
-      std.Path.subst Fired (std.Path.sym p.3) (p.0,p.1,p.2,r.0,r.1,refl,p.4,r.2,r.3,r.4,r.5)
+      std.Path.subst Fired (std.Path.sym p.3) (p.0,p.1,p.2,r.0,r.1,refl,p.4,r.2,r.3,r.4,r.5,r.6,r.7)
