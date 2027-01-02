@@ -26,7 +26,7 @@ from BendMir.TimedAdapter use Checked, name
 from BendMir.WriteTrace use token
 from BendMir.QueueOrder use All, head, tail
 
-later : (xs ys : List Kind) (id : ℕ) (kind : Kind) → lookup xs id ≡ some kind → lookup (xs ++ ys) id ≡ some kind
+pub later : (xs ys : List Kind) (id : ℕ) (kind : Kind) → lookup xs id ≡ some kind → lookup (xs ++ ys) id ≡ some kind
 later [] ys id kind h = absurd (std.Option.none-ne-some _ h)
 later (_ ∷ _) ys zero kind h = h
 later (_ ∷ xs) ys (suc id) kind h = later xs ys id kind h

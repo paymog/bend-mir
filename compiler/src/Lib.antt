@@ -212,3 +212,9 @@ pub mod PollAnswer
 pub mod Origins
 pub mod Handles
 pub mod Sites
+pub mod HandleValue
+pub mod Exchange
+pub mod Opaque
+pub mod TokenWorld
+pub mod Weaken
+pub mod AllocateToken

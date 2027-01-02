@@ -51,7 +51,7 @@ mod _ (user : Book) where
   layout [] = []
   layout (x ∷ xs) = kind x ∷ layout xs
 
-  append : (xs : List (Cell user)) (x : Cell user) → layout (xs ++ [ x ]) ≡ layout xs ++ [ kind x ]
+  pub append : (xs : List (Cell user)) (x : Cell user) → layout (xs ++ [ x ]) ≡ layout xs ++ [ kind x ]
   append [] x = refl
   append (y ∷ ys) x = ap (λ zs. kind y ∷ zs) (append ys x)
 

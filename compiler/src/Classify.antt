@@ -31,34 +31,37 @@ positive : {n : ℕ} → ¬ (suc n ≡ 0)
 positive e = omega only e
 
 mod _ (book types : Book) where
-  rigid : {ctx : List Term} {x a t : Term} → Typed book types ctx x a → Fits book a t →
-      ¬ (former x ≡ 0) → ¬ (former t ≡ 0) → form x ≡ former t
-  rigid (variable _) f x t = absurd (x refl)
-  rigid (reference _ _ _ _) f x t = absurd (x refl)
-  rigid (annotation _) f x t = absurd (x refl)
-  rigid (bind _ _ _ _) f x t = absurd (x refl)
-  rigid (level _) f x t = fits_former book f positive t
-  rigid (minimum _ _) f x t = absurd (x refl)
-  rigid (pi_type _ _ _) f x t = fits_former book f positive t
-  rigid (function _ _ _) f x t = fits_former book f positive t
-  rigid (apply _ _ _) f x t = absurd (x refl)
-  rigid (pair_type _ _ _ _) f x t = fits_former book f positive t
-  rigid (pair _ _ _) f x t = fits_former book f positive t
-  rigid (project _ _ _ _) f x t = fits_former book f positive t
-  rigid (enumeration _) f x t = fits_former book f positive t
-  rigid (label _ _ _) f x t = fits_former book f positive t
-  rigid (branch _ _ _ _ _ _ _ _) f x t = fits_former book f positive t
-  rigid (empty _ _) f x t = fits_former book f positive t
-  rigid (equality _ _ _) f x t = fits_former book f positive t
-  rigid (reflexive _ _) f x t = fits_former book f positive t
-  rigid (rewrite _ _ _ _) f x t = absurd (x refl)
-  rigid (widen h w) f x t = rigid h (through w f) x t
+  abbrev pub Principal : ℕ → Term → Type 0
+  Principal n t = (b : Term) × Fits book b t × (¬ (former b ≡ 0)) × (n ≡ former b)
 
-  direct : {x a : Term} → Direct x → Typed book types [] x a → ¬ (former a ≡ 0) → 2 ≡ former a
-  direct (direct_lam _ _) h t = rigid h (self book types _) positive t
-  direct (direct_prj _) h t = rigid h (self book types _) positive t
-  direct (direct_mat _ _ _) h t = rigid h (self book types _) positive t
-  direct direct_efq h t = rigid h (self book types _) positive t
+  rigid : {ctx : List Term} {x a t : Term} → Typed book types ctx x a → Fits book a t →
+      ¬ (former x ≡ 0) → Principal (form x) t
+  rigid (variable _) f x = absurd (x refl)
+  rigid (reference _ _ _ _) f x = absurd (x refl)
+  rigid (annotation _) f x = absurd (x refl)
+  rigid (bind _ _ _ _) f x = absurd (x refl)
+  rigid (level _) f x = (_,f,positive,refl)
+  rigid (minimum _ _) f x = absurd (x refl)
+  rigid (pi_type _ _ _) f x = (_,f,positive,refl)
+  rigid (function _ _ _) f x = (_,f,positive,refl)
+  rigid (apply _ _ _) f x = absurd (x refl)
+  rigid (pair_type _ _ _ _) f x = (_,f,positive,refl)
+  rigid (pair _ _ _) f x = (_,f,positive,refl)
+  rigid (project _ _ _ _) f x = (_,f,positive,refl)
+  rigid (enumeration _) f x = (_,f,positive,refl)
+  rigid (label _ _ _) f x = (_,f,positive,refl)
+  rigid (branch _ _ _ _ _ _ _ _) f x = (_,f,positive,refl)
+  rigid (empty _ _) f x = (_,f,positive,refl)
+  rigid (equality _ _ _) f x = (_,f,positive,refl)
+  rigid (reflexive _ _) f x = (_,f,positive,refl)
+  rigid (rewrite _ _ _ _) f x = absurd (x refl)
+  rigid (widen h w) f x = rigid h (through w f) x
+
+  direct : {ctx : List Term} {x a : Term} → Direct x → Typed book types ctx x a → Principal 2 a
+  direct (direct_lam _ _) h = rigid h (self book types _) positive
+  direct (direct_prj _) h = rigid h (self book types _) positive
+  direct (direct_mat _ _ _) h = rigid h (self book types _) positive
+  direct direct_efq h = rigid h (self book types _) positive
 
   as_pair : (t : Term) → form t ≡ 3 → (q : Quantity) × (x : Term) × (y : Term) × (t ≡ tup q x y)
   as_pair (var i) eq = absurd (omega only eq)
@@ -103,30 +106,33 @@ mod _ (book types : Book) where
   as_label (rwt e p f) eq = absurd (omega only eq)
 
   mod _ (closed : ClosedBook book) (defs : Definitions book types) where
-    pub classification : (x : Term) {a : Term} → is_value book x ≡ true → Typed book types [] x a → ¬ (former a ≡ 0) → form x ≡ former a
-    classification (var i) value typing nz = absurd (false≢true value)
-    classification (ref k) value typing nz = 
+    pub principal : {ctx : List Term} (x : Term) {a : Term} → is_value book x ≡ true → Typed book types ctx x a → Principal (form x) a
+    principal (var i) value typing = absurd (false≢true value)
+    principal (ref k) value typing = 
         let r = partial_head book closed (ref k) [] value in
-        direct r.2 (preserved book types defs typing r.1) nz
-    classification (ann x t) value typing nz = absurd (false≢true value)
-    classification (lam q f) value typing nz = rigid typing (self book types _) positive nz
-    classification (app q f x) value typing nz = 
+        direct r.2 (preserved book types defs typing r.1)
+    principal (ann x t) value typing = absurd (false≢true value)
+    principal (lam q f) value typing = rigid typing (self book types _) positive
+    principal (app q f x) value typing = 
         let r = partial_head book closed f [ (q, x) ] (both _ _ value).1 in
-        direct r.2 (preserved book types defs typing r.1) nz
-    classification (tup q a b) value typing nz = rigid typing (self book types _) positive nz
-    classification (prj h) value typing nz = rigid typing (self book types _) positive nz
-    classification (lab k) value typing nz = rigid typing (self book types _) positive nz
-    classification (mat k h m) value typing nz = rigid typing (self book types _) positive nz
-    classification efq value typing nz = rigid typing (self book types _) positive nz
-    classification (lett q v f) value typing nz = absurd (false≢true value)
-    classification (typ x) value typing nz = rigid typing (self book types _) positive nz
-    classification (min a b) value typing nz = absurd (false≢true value)
-    classification (all q a b) value typing nz = rigid typing (self book types _) positive nz
-    classification (sig q a b) value typing nz = rigid typing (self book types _) positive nz
-    classification (enu ks) value typing nz = rigid typing (self book types _) positive nz
-    classification (eql a b t) value typing nz = rigid typing (self book types _) positive nz
-    classification rfl value typing nz = rigid typing (self book types _) positive nz
-    classification (rwt e p f) value typing nz = absurd (false≢true value)
+        direct r.2 (preserved book types defs typing r.1)
+    principal (tup q a b) value typing = rigid typing (self book types _) positive
+    principal (prj h) value typing = rigid typing (self book types _) positive
+    principal (lab k) value typing = rigid typing (self book types _) positive
+    principal (mat k h m) value typing = rigid typing (self book types _) positive
+    principal efq value typing = rigid typing (self book types _) positive
+    principal (lett q v f) value typing = absurd (false≢true value)
+    principal (typ x) value typing = rigid typing (self book types _) positive
+    principal (min a b) value typing = absurd (false≢true value)
+    principal (all q a b) value typing = rigid typing (self book types _) positive
+    principal (sig q a b) value typing = rigid typing (self book types _) positive
+    principal (enu ks) value typing = rigid typing (self book types _) positive
+    principal (eql a b t) value typing = rigid typing (self book types _) positive
+    principal rfl value typing = rigid typing (self book types _) positive
+    principal (rwt e p f) value typing = absurd (false≢true value)
+
+    pub classification : (x : Term) {a : Term} → is_value book x ≡ true → Typed book types [] x a → ¬ (former a ≡ 0) → form x ≡ former a
+    classification x v h nz = let p = principal x v h in p.3 ∙ fits_former book p.1 p.2 nz
 
     pub tag : {x a : Term} {ks : List String} → is_value book x ≡ true → Typed book types [] x a → Conv book a (enu ks) →
         (k : String) × Member k ks × (x ≡ lab k)

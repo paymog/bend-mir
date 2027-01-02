@@ -1,0 +1,44 @@
+from BendMir.Bend use Book, Term
+from BendMir.Extension use Extends
+from BendMir.Parallel use
+    Par, Pars, Conv, stay, advance, beta, cast, delta, erase_ann, hit, inline, least, miss, p_all, p_ann, p_app,
+    p_efq, p_enu, p_eql, p_lab, p_lam, p_lett, p_mat, p_min, p_prj, p_ref, p_rfl, p_rwt, p_sig,
+    p_tup, p_typ, p_var, split
+
+mod _ (source target : Book) (more : Extends source target) where
+  pub step : {a b : Term} → Par source a b → Par target a b
+  step (p_var i) = p_var i
+  step (p_ref k) = p_ref k
+  step (p_ann px pt) = p_ann (step px) (step pt)
+  step (p_lam q pf) = p_lam q (step pf)
+  step (p_app q pf px) = p_app q (step pf) (step px)
+  step (p_tup q pa pb) = p_tup q (step pa) (step pb)
+  step (p_prj ph) = p_prj (step ph)
+  step (p_lab k) = p_lab k
+  step (p_mat k ph pm) = p_mat k (step ph) (step pm)
+  step p_efq = p_efq
+  step (p_lett q pv pf) = p_lett q (step pv) (step pf)
+  step (p_typ px) = p_typ (step px)
+  step (p_min pa pb) = p_min (step pa) (step pb)
+  step (p_all q pa pb) = p_all q (step pa) (step pb)
+  step (p_sig q pa pb) = p_sig q (step pa) (step pb)
+  step (p_enu ks) = p_enu ks
+  step (p_eql pa pb pt) = p_eql (step pa) (step pb) (step pt)
+  step p_rfl = p_rfl
+  step (p_rwt pe pp pf) = p_rwt (step pe) (step pp) (step pf)
+  step (delta k v found closed) = delta k v (more k v found) closed
+  step (erase_ann t x) = erase_ann _ (step x)
+  step (inline q v f) = inline q (step v) (step f)
+  step (beta p q f x) = beta p q (step f) (step x)
+  step (split q s h a b) = split q s (step h) (step a) (step b)
+  step (hit q j k m eq h) = hit q j k _ eq (step h)
+  step (miss q i j h ne m) = miss q i j _ ne (step m)
+  step (cast p f) = cast _ (step f)
+  step (least i j) = least i j
+
+  pub steps : {a b : Term} → Pars source a b → Pars target a b
+  steps (stay _) = stay _
+  steps (advance p ps) = advance (step p) (steps ps)
+
+  pub convert : {a b : Term} → Conv source a b → Conv target a b
+  convert (t,p,q) = (t,steps p,steps q)

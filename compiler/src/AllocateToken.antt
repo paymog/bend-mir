@@ -1,0 +1,43 @@
+from Prim.Native.Nat use ℕ, suc, ◌<◌
+from BendMir.Allocation use answer, assignment, quantum
+from BendMir.Bend use Book, Term, Evaluates, app, erased, is_value, once, ref
+from BendMir.ExpireRow use box
+from BendMir.Mailboxes use Cell, new, rows
+from BendMir.Numbers use u32_term
+from BendMir.Opaque use chan
+from BendMir.Origins use Refers, allocate_channel, allocations, append, layout, stable
+from BendMir.Ownership use front, back
+from BendMir.Prefix use At, resume
+from BendMir.Print use execute
+from BendMir.Registers use modulus
+from BendMir.RequestTurn use Selected, selected, action
+from BendMir.Sites use Match
+from BendMir.Tags use accepts
+from BendMir.TimerScan use Task
+from BendMir.TokenWorld use World, bind, extend
+from BendMir.Utf8 use book
+from BendMir.Words use width
+from native.List use length
+from std.Bool use true
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use ap, refl, ◌≡◌
+
+mod _ (user : Book) where
+  count : (xs : List (Cell user)) → length (layout user xs) ≡ length (rows user xs)
+  count [] = refl
+  count (_ ∷ xs) = ap suc (count xs)
+
+  pub allocate : (full : Book) (ctx : List Term) (s : ℕ → Term) (source : Term) (xs : List (Cell user)) (f b : List (Task user))
+      (n : ℕ) (w : Selected user) (k : Term) (h : At user source xs (selected user w ∷ f) b n k)
+      → World full ctx (allocations user h.0) s → (a arms cb : Term) (cap : ℕ) (small : cap < modulus) (m : Match full a arms)
+      → is_value (book user) cb ≡ true
+      → Evaluates (book user) (action user w) (execute (app once (app erased (ref "io.allocate") a) (u32_term cap)) cb)
+      → let id = length (rows user xs) in let t = assignment (answer cb) id in
+        (next : At user source (xs ++ [ new user (accepts m.0) cap small ]) (front user n f t) (back user n b t) (quantum n) (resume k)) ×
+        World full (chan a ∷ ctx) (allocations user next.0) (bind s id) × Refers user (allocations user next.0) cap m.0 (width id) ×
+        ((u : Term) → is_value (book user) u ≡ true → Evaluates (book user) (execute (box t) u) (app once cb (width id)))
+  allocate full ctx s source xs f b n w k h world a arms cb cap small m v e =
+    let p = allocate_channel user source xs f b n w k h m.0 a cb cap small v e in
+    let env : World full ctx (layout user xs) s = rw (← stable user h.0) world in
+    (p.0,rw (stable user p.0.0,append user xs (new user (accepts m.0) cap small),← count xs)
+      (extend full ctx (layout user xs) s env a cap arms m),p.1,p.2)

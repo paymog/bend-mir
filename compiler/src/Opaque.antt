@@ -1,0 +1,64 @@
+from Prim.Native.Nat use ℕ, suc
+from BendMir.Bend use Book, Term, app, erased, get, is_value, ref, var
+from BendMir.Classify use principal
+from BendMir.Formers use former, pars_former
+from BendMir.Generation use self
+from BendMir.Parallel use Conv, Pars, advance, stay, p_ref, p_app, delta, convert
+from BendMir.Preservation use Definitions, preserved
+from BendMir.Reduces use ClosedBook
+from BendMir.Typing use Fits, Typed, by_conv, kinds, labels, arrows, through, variable, widen, Local
+from std.Bool use true
+from std.List use List
+from std.Option use none, none-ne-some
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub chan : Term → Term
+chan a = app erased (ref "Chan") a
+
+positive : {n : ℕ} → ¬ (suc n ≡ 0)
+positive e = omega only e
+
+mod _ (book : Book) (hidden : get book "Chan" ≡ none) where
+  rigid : {a t : Term} → Pars book (chan a) t → (b : Term) × (t ≡ chan b) × Pars book a b
+  rigid (stay _) = (_,refl,stay _)
+  rigid (advance (p_app _ (p_ref _) q) ps) = let r = rigid ps in (r.0,r.1,advance q r.2)
+  rigid (advance (p_app _ (delta _ _ g _) _) _) = absurd (none-ne-some _ (sym hidden ∙ g))
+
+  pub injective : {a b : Term} → Conv book (chan a) (chan b) → Conv book a b
+  injective (_,p,q) = let l = rigid p in let r = rigid q in
+    (l.0,l.2,rw (std.Path.ap payload (sym l.1 ∙ r.1)) r.2)
+    where
+      payload : Term → Term
+      payload (app _ _ x) = x
+      payload t = t
+
+  distinct : {x a : Term} → Conv book x (chan a) → ¬ (former x ≡ 0) → ⊥
+  distinct (_,p,q) nz = nz (sym (pars_former book p nz) ∙ std.Path.ap former (rigid q).1)
+
+  pub exact : {x y a : Term} → Fits book x y → Conv book y (chan a) → Conv book x (chan a)
+  exact (by_conv f) h = convert book f h
+  exact (kinds _ _) h = absurd (distinct h positive)
+  exact (arrows _ _ _) h = absurd (distinct h positive)
+  exact (labels _ _ _) h = absurd (distinct h positive)
+  exact (through f g) h = exact f (exact g h)
+
+  mod _ (types : Book) (c : ClosedBook book) (defs : Definitions book types) where
+    pub no_data : {ctx : List Term} {x a : Term} → Typed book types ctx x (chan a) → is_value book x ≡ true → ⊥
+    no_data {x = x} h v = let p = principal book types c defs x v h in distinct (exact p.1 (_,stay _,stay _)) p.2
+
+    source : {ctx : List Term} {i : ℕ} {t : Term} → Typed book types ctx (var i) t → (b : Term) × Local ctx i b × Fits book b t
+    source (variable p) = (_,p,self book types _)
+    source (widen h w) = let r = source h in (r.0,r.1,through r.2 w)
+
+    pub origin : {ctx : List Term} {i : ℕ} {t a : Term} → Typed book types ctx t (chan a) → Pars book t (var i)
+        → (b : Term) × Local ctx i b × Conv book b (chan a)
+    origin h p = let r = source (preserved book types defs h p) in (r.0,r.1,exact r.2 (_,stay _,stay _))
+
+    pub data Returned : Term → Type 0 where
+      token : (i : ℕ) → Returned (var i)
+      ordinary : (v : Term) → is_value book v ≡ true → Returned v
+
+    pub allocated : {ctx : List Term} {t v a : Term} → Typed book types ctx t (chan a) → Pars book t v → Returned v
+        → (i : ℕ) × (v ≡ var i) × (b : Term) × Local ctx i b × Conv book b (chan a)
+    allocated h p (token i) = let r = origin h p in (i,refl,r.0,r.1,r.2)
+    allocated h p (ordinary v ok) = absurd (no_data (preserved book types defs h p) ok)

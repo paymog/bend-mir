@@ -63,5 +63,8 @@ mod _ (book types : Book) where
     canonical (suc n) first e = absurd (omega only e)
     canonical (suc n) (more x v h) e = ap next (canonical n (view v h) (omega only e))
 
+    pub number : (x : Term) → is_value book x ≡ true → Typed book types [] x (ref "Nat") → x ≡ width (amount a_nat x)
+    number x v h = canonical (amount a_nat x) (view v h) refl
+
     pub nat_form : (x : Term) → is_value book x ≡ true → Typed book types [] x (ref "Nat") → is_shape a_nat x ≡ true
-    nat_form x v h = subst (λ t. is_shape a_nat t ≡ true) (sym (canonical (amount a_nat x) (view v h) refl)) (width_has_shape (amount a_nat x))
+    nat_form x v h = subst (λ t. is_shape a_nat t ≡ true) (sym (number x v h)) (width_has_shape (amount a_nat x))

@@ -1,0 +1,48 @@
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from BendMir.Bend use Argument, Book, Term, Evaluates, app, erased, get, is_value, once, prj, ref
+from BendMir.Calls use and_then, argument, function
+from BendMir.Formers use conv_sig
+from BendMir.HandleValue use coherent
+from BendMir.Origins use Kind, Refers
+from BendMir.Parallel use Conv, convert
+from BendMir.Preservation use reverse
+from BendMir.Print use execute
+from BendMir.Signatures use Rows, row
+from BendMir.Sites use Site, Valid, All, Safe, sites, Match, entry, field
+from BendMir.Source use Runtime
+from BendMir.Tags use encode, decode, pack
+from BendMir.Typing use Typed, widen, by_conv
+from BendMir.Utf8 use book
+from std.Bool use true, false
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+mod _ (full : Book) where
+  select : (xs ys : List Site) (s : Site) → All full (xs ++ (s ∷ ys)) → Valid full s.0 s.1
+  select [] ys s p = p.0
+  select (_ ∷ xs) ys s p = select xs ys s p.1
+
+  pub checked : (user : Book) → Rows (Safe full) user → (key : String) (body : Term) → get user key ≡ some body
+      → (xs ys : List Site) (s : Site) → sites body [] ≡ xs ++ (s ∷ ys) → Valid full s.0 s.1
+  checked user h key body g xs ys s e = select xs ys s (rw (← e) (row (Safe full) user h key body g))
+
+  pub compatible : (a b f g : Term) (s : Match full a f) (r : Match full b g) → s.0 ≡ r.0 → Conv full a b
+  compatible a b f g s r e = let p : Conv full (entry a) (field r.0) = rw (← e) (reverse full s.4) in
+    (conv_sig full (convert full p r.4)).1
+
+mod _ (user : Book) (rt : Runtime (book user)) where
+  pub transfer : (xs : List Kind) (left right : ℕ) (u v : Term) (a b f g encoder x k : Term) (before after : List Argument)
+      (sender : Valid rt.full true ((erased,a) ∷ (once,encoder) ∷ (once,prj f) ∷ before))
+      (receiver : Valid rt.full false ((erased,b) ∷ (once,prj g) ∷ after))
+      → Refers user xs left sender.0.0 u → Refers user xs right receiver.0 v → Conv rt.full u v
+      → Typed rt.full rt.types [] x a → is_value (book user) x ≡ true → is_value (book user) k ≡ true
+      → (left ≡ right) × Typed rt.full rt.types [] x b ×
+        Evaluates (book user) (execute (app once (prj g) (app once encoder x)) k) (app once k x)
+  transfer xs left right u v a b f g encoder x k before after sender receiver p q cv h vx vk = let bk = book user in
+    let e = coherent user rt xs left right sender.0.0 receiver.0 u v p q cv in
+    let compat = compatible rt.full a b f g sender.0 receiver e.1 in
+    let enc : encoder ≡ pack receiver.0 = rw (sender.1,e.1) refl in
+    (e.0,widen h (by_conv compat),and_then bk (function bk once k (function bk erased (ref "Unit") (argument bk once (prj g) refl refl
+      (rw (enc) (encode user receiver.0 x vx).0)))) (decode user receiver.0 b g x k receiver.2 receiver.1 vx vk))
