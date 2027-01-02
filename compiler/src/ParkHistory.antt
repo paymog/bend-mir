@@ -84,7 +84,7 @@ mod _ (user : Book) (input : Inputs) (xs : List (Cell user)) (k : Term) (cb : Te
 
       defer : Reach user xs u z → Emit user k → Early → Implements input (book user) (next user xs 63 (scanned user f) (pause a ∷ pending a) k) early
       defer g e rest = proceed 63 (scanned user f) (pause a ∷ pending a) early
-        (push xs (scanned user f) (pending a) (pause a) tt (scanned_queue (first user f a) g)) e rest
+        (push xs (scanned user f) (pending a) (park a (saved cb) (rw (v) refl)) tt (scanned_queue (first user f a) g)) e rest
 
       pub start : (source : Term) (n : ℕ) (w : Term) (vw : is_value (book user) w ≡ true) → At user source xs (current user w vw ∷ u) z n k
           → Evaluates (book user) (execute w (eta stop)) (request_term (sleep a) cb) → busy → Late → Early → Implements input (book user) source sleeping
@@ -114,4 +114,4 @@ mod _ (user : Book) (input : Inputs) (xs : List (Cell user)) (k : Term) (cb : Te
           (run xs u z n t g) h.2 (yes0 r events p ready))
         (λ r events p wait now ev ok _. let a = BendMir.Timed.due 0 1 now.bytes in
           proceed 63 (scanned user f) (held a r ∷ pending a) (retrying r now)
-            (push xs (scanned user f) (pending a) (held a r) tt (scanned_queue (first user f a) g)) h.2 (no0 r events p wait now ev ok)))
+            (push xs (scanned user f) (pending a) (polling a (boxed r) (saved cb) (rw (list_value user r.bytes) refl) (rw (v) refl)) tt (scanned_queue (first user f a) g)) h.2 (no0 r events p wait now ev ok)))

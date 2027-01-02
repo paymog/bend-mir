@@ -59,7 +59,7 @@ mod _ (user : Book) (source : Term) where
     pub spawn : (c p : Term) → is_value (book user) c ≡ true → is_value (book user) p ≡ true
         → Evaluates (book user) (execute w (eta stop)) (fork c p)
         → let t = box (task p) in At user source xs (front user n f t) (back user n (runnable user (task c) ∷ b) t) (quantum n) (resume k)
-    spawn c p vc vp e = (run xs f (runnable user (task c) ∷ b) n (box (task p)) (push xs f b (runnable user (task c)) tt removed),refl,
+    spawn c p vc vp e = (run xs f (runnable user (task c) ∷ b) n (box (task p)) (push xs f b (BendMir.IdleScan.run (box (task c)) refl) tt removed),refl,
       extend user k h.2,and_then (book user) h.3 (split user xs f b n w k v c p (invariant user h.0) h.1 vc vp e).1)
 
     pub allocate : (accept : Term → Bool) (cap : ℕ) (small : cap < modulus) (cb : Term) → is_value (book user) cb ≡ true

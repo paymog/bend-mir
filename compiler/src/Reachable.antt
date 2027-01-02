@@ -2,7 +2,7 @@ from Prim.Native.Nat use ℕ, ◌+◌
 from BendMir.Bend use Book, Term, is_value, once, ref, Evaluates
 from BendMir.Calls use argument
 from BendMir.Print use eta
-from BendMir.IdleTurn use scanned, counts, queue_of
+from BendMir.IdleTurn use scanned, counts, queue_of, slot
 from BendMir.IdleScan use Slot
 from BendMir.Capacity use peers, count_peers, Shift, Moves, continued, blocked
 from BendMir.Close use Blocked, list, repr
@@ -31,7 +31,7 @@ mod _ (user : Book) where
   pub data Reach : List (Cell user) → List (Task user) → List (Task user) → Type 0 where
     entry : Reach [] [ runnable user main ] []
     pop : (xs : List (Cell user)) (f b : List (Task user)) (t : Task user) → NonTimer t → Reach xs (t ∷ f) b → Reach xs f b
-    push : (xs : List (Cell user)) (f b : List (Task user)) (t : Task user) → NonTimer t → Reach xs f b → Reach xs f (t ∷ b)
+    push : (xs : List (Cell user)) (f b : List (Task user)) (s : Slot user) → NonTimer (slot user s) → Reach xs f b → Reach xs f (slot user s ∷ b)
     run : (xs : List (Cell user)) (f b : List (Task user)) (n : ℕ) (w : Term) → Reach xs f b → Reach xs (front user n f w) (back user n b w)
     flip_back : (xs : List (Cell user)) (b : List (Task user)) → Reach xs [] b → Reach xs (order user [] b) []
     defer : (xs : List (Cell user)) (f b : List (Task user)) (a : Alarm) → Reach xs (timer a ∷ f) b → Reach xs f (timer a ∷ b)
@@ -52,8 +52,11 @@ mod _ (user : Book) where
   invariant entry = initial user
   invariant (pop _ _ _ (timer _) h _) = absurd h
   invariant (pop _ _ _ (other _ _ _ _) _ r) = let g = invariant r in (g.0,λ a. omega only (g.1 a))
-  invariant (push _ _ _ (timer _) h _) = absurd h
-  invariant (push _ _ _ (other _ _ _ _) _ r) = let g = invariant r in (g.0,λ a. omega only (g.1 a))
+  invariant (push xs f b s p r) = add_one (slot user s) p (invariant r)
+    where
+      add_one : (t : Task user) → NonTimer t → Valid user xs f b → Valid user xs f (t ∷ b)
+      add_one (timer _) h _ = absurd h
+      add_one (other _ _ _ _) _ g = (g.0,λ a. omega only (g.1 a))
   invariant (run xs f b n w r) = (BendMir.Ownership.resume user xs f b n w (invariant r)).0
   invariant (flip_back xs b r) = roll user xs [] b (invariant r)
   invariant (defer xs f b a r) = repark user xs a f b (invariant r)

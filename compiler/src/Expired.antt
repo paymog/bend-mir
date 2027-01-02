@@ -1,6 +1,6 @@
 from Prim.Native.Nat use ℕ, suc, ◌+◌
 from BendMir.AlarmRow use outcome, Runs, send, receive
-from BendMir.Bend use Book, Term, is_value, tup, once, lab
+from BendMir.Bend use Book, Term, is_value
 from BendMir.Capacity use Row, space, full, waiting, closed, peers, listening_row
 from BendMir.Close use Blocked, waiters, parked
 from BendMir.ExpireRow use buffered, listening
@@ -18,7 +18,7 @@ from std.Path use refl, ◌≡◌
 mod _ (user : Book) where
   pub data Added (b : List Term) : List Term → Type 0 where
     same : Added b b
-    run : (fields : Term) → is_value (book user) fields ≡ true → Added b (tup once (lab "RunTask") fields ∷ b)
+    run : (t : Term) → Added b (one "RunTask" (BendMir.ExpireRow.box t) ∷ b)
 
 mod _ (user : Book) (a : Alarm) where
   abbrev pub keep : List (Blocked user) → List (Blocked user)
@@ -61,7 +61,7 @@ mod _ (user : Book) (a : Alarm) where
         → Runs user f b vf vb xs ys count (others + m) a k l g vk old (outcome user f b vf vb s o row h (others + m))
         → Result cap old m ws
     finish ws cap m n old row s none h r eq p = (outcome user f b vf vb s none row h (others + m),n,r.0,omega,p,r.1,refl,same,refl)
-    finish ws cap m n old row s (some w) h r eq p = (outcome user f b vf vb s (some w) row h (others + m),n,r.0,omega,p,r.1,refl,run _ refl,refl)
+    finish ws cap m n old row s (some w) h r eq p = (outcome user f b vf vb s (some w) row h (others + m),n,r.0,omega,p,r.1,refl,run (BendMir.ExpireRow.box (BendMir.Expiry.wake w.k (BendMir.Expiry.returned user s w))),refl)
 
     pub expire : {cap m : ℕ} {row : Term} → (ok : Row user accept cap row m) → Result cap row m (peers user ok)
     expire (space room xs0 h tags) = let t = buffered user (suc room) (items xs0) [] in
