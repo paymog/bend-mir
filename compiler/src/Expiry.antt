@@ -46,11 +46,11 @@ expire true = ref "io.expire__sender"
 expire false = ref "io.expire__receiver"
 
 mod _ (user : Book) where
-  valid : (e : End) → is_value (book user) (stamp e) ≡ true
+  pub valid : (e : End) → is_value (book user) (stamp e) ≡ true
   valid forever = refl
   valid (until _) = refl
 
-  copy : (e : End) → is_data (stamp e) ≡ true
+  pub copy : (e : End) → is_data (stamp e) ≡ true
   copy forever = refl
   copy (until _) = refl
 
@@ -80,7 +80,7 @@ mod _ (user : Book) where
   rows _ [] = list_term []
   rows send (w ∷ xs) = push (entry send w) (rows send xs)
 
-  value : (send : Bool) (w : Waiter) → is_value (book user) (entry send w) ≡ true
+  pub value : (send : Bool) (w : Waiter) → is_value (book user) (entry send w) ≡ true
   value true w = rw (w.payload, value_width (book user) (core user) w.id, valid w.end_at, w.ready) refl
   value false w = rw (value_width (book user) (core user) w.id, valid w.end_at, w.ready) refl
 

@@ -61,15 +61,15 @@ mod _ (user : Book) where
           (step _ _ _ (in_function once _ _ _ (applies erased erased _ _ refl refl)) (rw (h (under (bound [ ref "Unit" ])), closed id (under (bound [ ref "Unit" ])))
             (step _ _ _ (applies once once _ _ refl refl) (rw (h (bound [ eta (eta done_k) ]), closed id (bound [ eta (eta done_k) ])) (done _))))))))
 
-  pub append : (xs ys : List Term) → All user xs → All user ys → Evaluates (book user)
-      (app once (app once (app erased (app erased (ref "List.append") (lab "Q1")) (ref "DriverRow")) (items xs)) (items ys)) (items (xs ++ ys))
-  append [] ys h v = called (book user) "List.append" _ refl (unused (lab "Q1") _ _ (unused (ref "DriverRow") _ _
+  pub append : (name : Prim.Native.String.String) (xs ys : List Term) → All user xs → All user ys → Evaluates (book user)
+      (app once (app once (app erased (app erased (ref "List.append") (lab "Q1")) (ref name)) (items xs)) (items ys)) (items (xs ++ ys))
+  append name [] ys h v = called (book user) "List.append" _ refl (unused (lab "Q1") _ _ (unused (ref name) _ _
       (another once _ (items []) _ _ refl h (done _) (another once _ (items ys) _ _ refl v (done _) no_more)))) refl refl
       (done _)
-  append (x ∷ xs) ys h v = called (book user) "List.append" _ refl (unused (lab "Q1") _ _ (unused (ref "DriverRow") _ _
+  append name (x ∷ xs) ys h v = called (book user) "List.append" _ refl (unused (lab "Q1") _ _ (unused (ref name) _ _
       (another once _ (items (x ∷ xs)) _ _ refl h (done _) (another once _ (items ys) _ _ refl v (done _) no_more)))) refl refl
       (second (book user) once (lab "Con") refl (second (book user) once x (head user x xs h)
-        (first (book user) once unit refl (append xs ys (tail user x xs h) v))))
+        (first (book user) once unit refl (append name xs ys (tail user x xs h) v))))
 
   pub front_value : (n : ℕ) (f : List Term) (t : Term) → All user f → All user (front n f t)
   front_value zero f t h = h
@@ -79,16 +79,17 @@ mod _ (user : Book) where
   back_value zero b t h = cons user (run t) b refl h
   back_value (suc _) b t h = h
 
-  pub continue : (n : ℕ) (f b : List Term) (t : Term) → All user f → All user b → is_value (book user) t ≡ true
-      → Evaluates (book user) (app once (app once (app once (ref "io.continue__task") (width n)) (queue (items f) (items b))) t)
+  pub continue : (n : ℕ) (f b : List Term) (t : Term) {q : Term} → All user f → All user b → is_value (book user) t ≡ true
+      → Evaluates (book user) q (queue (items f) (items b))
+      → Evaluates (book user) (app once (app once (app once (ref "io.continue__task") (width n)) q) t)
           (two "Tuple" (width (quantum n)) (queue (items (front n f t)) (items (back n b t))))
-  continue zero f b t vf vb h = called (book user) "io.continue__task" _ refl
+  continue zero f b t vf vb h p = called (book user) "io.continue__task" _ refl
       (another once _ (width zero) _ _ refl (value_width (book user) (core user) zero) (done _)
-        (another once _ (queue (items f) (items b)) _ _ refl (rw (vf,vb) refl) (done _)
+        (another once _ (queue (items f) (items b)) _ _ refl (rw (vf,vb) refl) p
           (another once _ t _ _ refl h (done _) no_more))) refl refl (done _)
-  continue (suc n) f b t vf vb h = called (book user) "io.continue__task" _ refl
+  continue (suc n) f b t vf vb h p = called (book user) "io.continue__task" _ refl
       (another once _ (width (suc n)) _ _ refl (value_width (book user) (core user) (suc n)) (done _)
-        (another once _ (queue (items f) (items b)) _ _ refl (rw (vf,vb) refl) (done _)
+        (another once _ (queue (items f) (items b)) _ _ refl (rw (vf,vb) refl) p
           (another once _ t _ _ refl h (done _) no_more))) refl refl (done _)
 
   abbrev pub fresh : ℕ → Term
@@ -119,11 +120,11 @@ mod _ (user : Book) where
               (unused (ref "Unit") _ _ (another once _ done_k _ _ refl v (done _) no_more))))))
       (rw (data_width count,data_width waits) refl) (rw (data_width count,data_width waits) refl)
       (rw (data_width count,data_width waits) (and_then bk (function bk once (eta done_k) (function bk erased (ref "Unit")
-        (step _ _ _ (unannotate _ _) (and_then bk (inside user once _ (append xs [ fresh room ] h refl) refl)
+        (step _ _ _ (unannotate _ _) (and_then bk (inside user once _ (append "DriverRow" xs [ fresh room ] h refl) refl)
           (step _ _ _ (lets once (items rows) _ more refl) (done _))))))
         (rw (cancel user (items rows) (width n), cancel user (items rows) (items f), cancel user (items rows) (items b),
              cancel user (items rows) (width count), cancel user (items rows) (width waits), BendMir.Parking.twice user (items rows) k, BendMir.Parking.twice user (items rows) (width count))
           (called bk "IO.pure" _ refl (unused (ref "DriverSlice") _ _
-            (another once _ y _ _ refl vy (prepare user (quantum n) a z va vz (boxes (suc count) rows waits) valid (continue n f b t vf vb refl))
+            (another once _ y _ _ refl vy (prepare user (quantum n) a z va vz (boxes (suc count) rows waits) valid (continue n f b t vf vb refl (done _)))
               (unused (ref "Unit") _ _ (another once _ (eta done_k) _ _ refl refl (done _) no_more)))) refl refl
             (step _ _ _ (applies once once _ _ vy refl) (rw (cancel user y done_k) (done _)))))))

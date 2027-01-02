@@ -106,9 +106,8 @@ mod _ (user : Book) where
           (unused (ref "Unit") _ _ (another once _ k _ _ refl vk (done _) no_more))))) refl refl
       (front (restore user f) b t (eta k) (first user f a) (restored user f) vt refl (compute user f a))
 
-  lift : (env : Prim.Native.Nat.ℕ → Term) (t : Term) → substitute (under env) (rename suc t) ≡ rename suc (substitute env t)
+  pub lift : (env : Prim.Native.Nat.ℕ → Term) (t : Term) → substitute (under env) (rename suc t) ≡ rename suc (substitute env t)
   lift env t = substitute_renamed (under env) suc t ∙ sym (rename_substituted suc env t)
-
   pub twice : (v t : Term) → substitute (under (under (bound [ v ]))) (rename suc (rename suc (rename suc t))) ≡ rename suc (rename suc t)
   twice v t = rw (lift (under (bound [ v ])) (rename suc (rename suc t)), lift (bound [ v ]) (rename suc t), cancel user v t) refl
 

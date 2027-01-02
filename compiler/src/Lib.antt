@@ -155,3 +155,10 @@ pub mod Repark
 pub mod Allocation
 pub mod DriverTurn
 pub mod Drain
+pub mod WaitQueue
+pub mod Immediate
+pub mod Wake
+pub mod Close
+pub mod Answer
+pub mod Handoff
+pub mod Buffer

@@ -1,0 +1,151 @@
+from Prim.Native.Nat use ℕ, ◌-◌
+from BendMir.Behaves use list_term
+from BendMir.Bend use Book, Evaluates, Term, app, done, is_value, once, ref
+from BendMir.Calls use another, called, no_more
+from BendMir.Expiry use End, Waiter, one
+from BendMir.ExpireRow use box
+from BendMir.Immediate use change, resume
+from BendMir.Naturals use sub_gives
+from BendMir.Numbers use u32_term
+from BendMir.QueueOrder use items, All
+from BendMir.TimerQueue use queue
+from BendMir.TimerScan use Task, task, tasks, two, values
+from BendMir.UpdateRow use three
+from BendMir.Utf8 use book, core
+from BendMir.Wake use ready, remove, wake
+from BendMir.Words use width, value_width
+from native.List use length
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+abbrev wake_all : Bool → Term
+wake_all true = ref "io.wake__senders"
+wake_all false = ref "io.wake__receivers"
+
+mod _ (user : Book) where
+  pub record Blocked : Type 0 where
+    pub id : ℕ
+    pub end : End
+    pub k : Term
+    pub item : Term
+    pub live : is_value (book user) k ≡ true
+    pub payload : is_value (book user) item ≡ true
+
+  abbrev pub parked : Blocked → Waiter user
+  parked w = record { id = w.id; end_at = w.end; k = one "Wake" w.k; item = w.item; ready = rw (w.live) refl; payload = w.payload; }
+
+  abbrev pub waiters : List Blocked → List (Waiter user)
+  waiters [] = []
+  waiters (w ∷ ws) = parked w ∷ waiters ws
+
+  abbrev pub returned : Bool → Blocked → Term
+  returned send w = BendMir.Expiry.returned user send (parked w)
+
+  abbrev pub pending : Bool → List Blocked → Term
+  pending send ws = BendMir.Expiry.rows user send (waiters ws)
+
+  pub live : (send : Bool) (ws : List Blocked) → is_value (book user) (pending send ws) ≡ true
+  live send ws = BendMir.Expiry.values user send (waiters ws)
+
+  abbrev pub release : Bool → List Blocked → List (Task user) → List (Task user) → List (Task user) × List (Task user)
+  release _ [] f b = (f,b)
+  release send (w ∷ ws) f b = let q = remove user w.id w.end f b in
+      release send ws q.0 (ready user w.k (returned send w) ∷ q.1)
+
+  abbrev pub woken : Bool → List Blocked → ℕ → List (Task user) → List (Task user) → Term
+  woken send ws n f b = let r = release send ws f b in two "Tuple" (width (n - length ws)) (queue user r.0 r.1)
+
+  pub all : (send : Bool) (ws : List Blocked) (n : ℕ) (f b : List (Task user)) {x y : Term}
+      → Evaluates (book user) x (width n) → Evaluates (book user) y (queue user f b)
+      → Evaluates (book user) (app once (app once (app once (wake_all send) (pending send ws)) x) y) (woken send ws n f b)
+  all true [] n f b p q = let bk = book user in let eq : n - 0 ≡ n = omega in rw (eq)
+    (called bk "io.wake__senders" _ refl (another once _ (pending true []) _ _ refl (live true []) (done _)
+      (another once _ (width n) _ _ refl (value_width bk (core user) n) p
+        (another once _ (queue user f b) _ _ refl (rw (values user f,values user b) refl) q no_more))) refl refl
+      (done _))
+  all true (w ∷ ws) n f b p q = let bk = book user in
+    called bk "io.wake__senders" _ refl (another once _ (pending true (w ∷ ws)) _ _ refl (live true (w ∷ ws)) (done _)
+      (another once _ (width n) _ _ refl (value_width bk (core user) n) p
+        (another once _ (queue user f b) _ _ refl (rw (values user f,values user b) refl) q no_more))) refl refl
+      (let r = remove user w.id w.end f b in
+        let eq : (n - length (w ∷ ws)) ≡ (n - 1 - length ws) = omega in rw (eq)
+          (all true ws (n - 1) r.0 (ready user w.k (returned true w) ∷ r.1)
+            (sub_gives bk (core user) once once n 1 refl refl (done _) (done _))
+            (wake user f b w.id w.end w.k (returned true w) w.live (rw (w.payload) refl))))
+  all false [] n f b p q = let bk = book user in let eq : n - 0 ≡ n = omega in rw (eq)
+    (called bk "io.wake__receivers" _ refl (another once _ (pending false []) _ _ refl (live false []) (done _)
+      (another once _ (width n) _ _ refl (value_width bk (core user) n) p
+        (another once _ (queue user f b) _ _ refl (rw (values user f,values user b) refl) q no_more))) refl refl
+      (done _))
+  all false (w ∷ ws) n f b p q = let bk = book user in
+    called bk "io.wake__receivers" _ refl (another once _ (pending false (w ∷ ws)) _ _ refl (live false (w ∷ ws)) (done _)
+      (another once _ (width n) _ _ refl (value_width bk (core user) n) p
+        (another once _ (queue user f b) _ _ refl (rw (values user f,values user b) refl) q no_more))) refl refl
+      (let r = remove user w.id w.end f b in
+        let eq : (n - length (w ∷ ws)) ≡ (n - 1 - length ws) = omega in rw (eq)
+          (all false ws (n - 1) r.0 (ready user w.k (returned false w) ∷ r.1)
+            (sub_gives bk (core user) once once n 1 refl refl (done _) (done _))
+            (wake user f b w.id w.end w.k (returned false w) w.live refl)))
+
+  abbrev pub list : List (Task user) → List Term
+  list [] = []
+  list (x ∷ xs) = task user x ∷ list xs
+
+  pub repr : (xs : List (Task user)) → items (list xs) ≡ tasks user xs
+  repr [] = refl
+  repr (x ∷ xs) = rw (repr xs) refl
+
+  pub valid_list : (xs : List (Task user)) → All user (list xs)
+  valid_list xs = rw (repr xs) (values user xs)
+
+  abbrev pub closed : Term → ℕ → ℕ → List (Task user) → List (Task user) → Term → Term
+  closed data0 n slice f b k = change (one "ClosedRow" data0) n slice (list f) (list b) (box (box k))
+
+  shut : (data0 : Term) (n slice : ℕ) (f b : List (Task user)) (k : Term) {x : Term}
+      → is_value (book user) data0 ≡ true → Evaluates (book user) x (two "Tuple" (width n) (queue user f b))
+      → Evaluates (book user) (app once (app once (app once (app once (ref "io.shut__row") data0) x) (width slice)) (box k))
+          (closed data0 n slice f b k)
+  shut data0 n slice f b k v p = let bk = book user in
+    called bk "io.shut__row" _ refl (another once _ data0 _ _ refl v (done _)
+      (another once _ (two "Tuple" (width n) (queue user f b)) _ _ refl (rw (value_width bk (core user) n,values user f,values user b) refl) p
+        (another once _ (width slice) _ _ refl (value_width bk (core user) slice) (done _)
+          (another once _ (box k) _ _ refl refl (done _) no_more)))) refl refl
+      (resume user (list f) (list b) (valid_list f) (valid_list b) (one "ClosedRow" data0) n slice (box (box k))
+        (rw (v) refl) refl (done _) (done _) (rw (repr f,repr b) (done _)))
+
+  abbrev pub close : Term → Term → ℕ → ℕ → List (Task user) → List (Task user) → Term
+  close row k n slice f b = app once (app once (app once (app once (app once (ref "io.close__row") row) k) (width n)) (width slice)) (queue user f b)
+
+  pub senders : (room : ℕ) (ws : List Blocked) (data0 : Term) (k : Term) (n slice : ℕ) (f b : List (Task user))
+      → is_value (book user) data0 ≡ true → is_value (book user) k ≡ true
+      → Evaluates (book user) (close (three "Buffered" (u32_term room) data0 (pending true ws)) k n slice f b)
+          (closed data0 (n - length ws) slice (release true ws f b).0 (release true ws f b).1 k)
+  senders room ws data0 k n slice f b v h = let bk = book user in
+    called bk "io.close__row" _ refl (another once _ (three "Buffered" (u32_term room) data0 (pending true ws)) _ _ refl (rw (v,live true ws) refl) (done _)
+      (another once _ k _ _ refl h (done _) (another once _ (width n) _ _ refl (value_width bk (core user) n) (done _)
+        (another once _ (width slice) _ _ refl (value_width bk (core user) slice) (done _)
+          (another once _ (queue user f b) _ _ refl (rw (values user f,values user b) refl) (done _) no_more))))) refl refl
+      (shut data0 (n - length ws) slice (release true ws f b).0 (release true ws f b).1 k v (all true ws n f b (done _) (done _)))
+
+  pub receivers : (room : ℕ) (ws : List Blocked) (k : Term) (n slice : ℕ) (f b : List (Task user))
+      → is_value (book user) k ≡ true
+      → Evaluates (book user) (close (two "Listening" (u32_term room) (pending false ws)) k n slice f b)
+          (closed (list_term []) (n - length ws) slice (release false ws f b).0 (release false ws f b).1 k)
+  receivers room ws k n slice f b h = let bk = book user in
+    called bk "io.close__row" _ refl (another once _ (two "Listening" (u32_term room) (pending false ws)) _ _ refl (rw (live false ws) refl) (done _)
+      (another once _ k _ _ refl h (done _) (another once _ (width n) _ _ refl (value_width bk (core user) n) (done _)
+        (another once _ (width slice) _ _ refl (value_width bk (core user) slice) (done _)
+          (another once _ (queue user f b) _ _ refl (rw (values user f,values user b) refl) (done _) no_more))))) refl refl
+      (shut (list_term []) (n - length ws) slice (release false ws f b).0 (release false ws f b).1 k refl (all false ws n f b (done _) (done _)))
+
+  pub again : (data0 : Term) (k : Term) (n slice : ℕ) (f b : List (Task user))
+      → is_value (book user) data0 ≡ true → is_value (book user) k ≡ true
+      → Evaluates (book user) (close (one "ClosedRow" data0) k n slice f b)
+          (closed data0 n slice f b k)
+  again data0 k n slice f b v h = let bk = book user in
+    called bk "io.close__row" _ refl (another once _ (one "ClosedRow" data0) _ _ refl (rw (v) refl) (done _)
+      (another once _ k _ _ refl h (done _) (another once _ (width n) _ _ refl (value_width bk (core user) n) (done _)
+        (another once _ (width slice) _ _ refl (value_width bk (core user) slice) (done _)
+          (another once _ (queue user f b) _ _ refl (rw (values user f,values user b) refl) (done _) no_more))))) refl refl
+      (shut data0 n slice f b k v (done _))

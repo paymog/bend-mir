@@ -1,0 +1,99 @@
+from Prim.Native.Nat use ℕ, suc, ◌-◌
+from BendMir.Allocation use append
+from BendMir.Answer use answer, recv, send
+from BendMir.Behaves use list_term
+from BendMir.Bend use Book, Evaluates, Term, bound, done, is_value, lets, once, rename, step, under
+from BendMir.Calls use another, called, and_then, no_more
+from BendMir.ClockWord use inside
+from BendMir.Close use Blocked, list, live, pending, repr, valid_list, waiters
+from BendMir.ExpireRow use buffered, listening, listen, listened
+from BendMir.Expiry use one, nothing
+from BendMir.Immediate use change, resume
+from BendMir.Naturals use sub_gives
+from BendMir.QueueOrder use All, items, cons
+from BendMir.Parking use lift, twice
+from BendMir.TimerQueue use queue
+from BendMir.TimerScan use Task, cancel, values
+from BendMir.Utf8 use book, core
+from BendMir.Wake use remove, ready, wake
+from BendMir.Words use width, value_width
+from std.Bool use true, false
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use subst, sym, refl, ◌≡◌
+
+mod _ (user : Book) (f b : List (Task user)) where
+  abbrev pub result : Blocked user → Term → Term → ℕ → ℕ → Term → Term → Term
+  result w item row waits n current ret = let r = remove user w.id w.end f b in
+      change row (waits - 1) n (list user r.0) (list user (ready user w.k item ∷ r.1)) (answer current ret)
+
+  pub send_to_waiter : (w : Blocked user) (ws : List (Blocked user)) (room waits n : ℕ) (current : Term) (item : Term) → is_value (book user) item ≡ true
+      → is_value (book user) current ≡ true
+      → Evaluates (book user) (send (listening user room (waiters user (w ∷ ws))) item current waits n (queue user f b))
+          (result w (one "Some" item) (listen user room (waiters user ws)) waits n current nothing)
+  send_to_waiter w ws room waits n current item vi v =
+    let bk = book user in let r = remove user w.id w.end f b in let z = ready user w.k (one "Some" item) ∷ r.1 in
+    let q = queue user r.0 z in let good : is_value bk q ≡ true = rw (values user r.0,values user z) refl in
+    called bk "io.deliver__row" _ refl
+      (another once _ (listening user room (waiters user (w ∷ ws))) _ _ refl (rw (live user false (w ∷ ws)) refl) (done _)
+        (another once _ item _ _ refl vi (done _) (another once _ current _ _ refl v (done _)
+          (another once _ (width waits) _ _ refl (value_width bk (core user) waits) (done _)
+            (another once _ (width n) _ _ refl (value_width bk (core user) n) (done _)
+              (another once _ (queue user f b) _ _ refl (rw (values user f,values user b) refl) (done _) no_more)))))) refl refl
+      (and_then bk (inside user once _ (wake user f b w.id w.end w.k (one "Some" item) w.live (rw (vi) refl)) refl)
+        (step _ _ _ (lets once q _ good refl)
+          (rw (cancel user q (pending user false ws),cancel user q (width waits),cancel user q (width n),twice user q current)
+            (resume user (list user r.0) (list user z) (valid_list user r.0) (valid_list user z) (listen user room (waiters user ws)) (waits - 1) n (answer current nothing)
+              (BendMir.ExpireRow.live user room (waiters user ws)) refl (listened user room (waiters user ws))
+              (sub_gives bk (core user) once once waits 1 refl refl (done _) (done _)) (rw (repr user r.0,repr user z) (done _))))))
+
+  pub receive_from_waiter : (w : Blocked user) (ws : List (Blocked user)) (room waits n : ℕ) (current : Term)
+      → is_value (book user) current ≡ true
+      → Evaluates (book user) (recv (buffered user room (list_term []) (waiters user (w ∷ ws))) current waits n (queue user f b))
+          (result w nothing (buffered user room (list_term []) (waiters user ws)) waits n current (one "Some" w.item))
+  receive_from_waiter w ws room waits n current v =
+    let bk = book user in let r = remove user w.id w.end f b in let z = ready user w.k nothing ∷ r.1 in
+    let q = queue user r.0 z in let good : is_value bk q ≡ true = rw (values user r.0,values user z) refl in
+    called bk "io.recv__row" _ refl
+      (another once _ (buffered user room (list_term []) (waiters user (w ∷ ws))) _ _ refl (rw (live user true (w ∷ ws)) refl) (done _)
+        (another once _ current _ _ refl v (done _)
+          (another once _ (width waits) _ _ refl (value_width bk (core user) waits) (done _)
+            (another once _ (width n) _ _ refl (value_width bk (core user) n) (done _)
+              (another once _ (queue user f b) _ _ refl (rw (values user f,values user b) refl) (done _) no_more))))) refl refl
+      (and_then bk (inside user once _ (wake user f b w.id w.end w.k nothing w.live refl) refl)
+        (step _ _ _ (lets once q _ good refl)
+          (rw (cancel user q (pending user true ws),cancel user q (width waits),cancel user q (width n),twice user q current,twice user q w.item)
+            (resume user (list user r.0) (list user z) (valid_list user r.0) (valid_list user z) (buffered user room (list_term []) (waiters user ws)) (waits - 1) n (answer current (one "Some" w.item))
+              (rw (live user true ws) refl) refl (done _)
+              (sub_gives bk (core user) once once waits 1 refl refl (done _) (done _)) (rw (repr user r.0,repr user z) (done _))))))
+
+  pub refill : (w : Blocked user) (ws : List (Blocked user)) (room waits n : ℕ) (current x : Term) (xs : List Term)
+      → is_value (book user) current ≡ true → is_value (book user) x ≡ true → All user xs
+      → Evaluates (book user) (recv (buffered user room (items (x ∷ xs)) (waiters user (w ∷ ws))) current waits n (queue user f b))
+          (result w nothing (buffered user room (items (xs ++ [ w.item ])) (waiters user ws)) waits n current (one "Some" x))
+  refill w ws room waits n current x xs v vx h =
+    let bk = book user in let r = remove user w.id w.end f b in let z = ready user w.k nothing ∷ r.1 in
+    let q = queue user r.0 z in let good : is_value bk q ≡ true = rw (values user r.0,values user z) refl in
+    let data0 = items (xs ++ [ w.item ]) in let more = cons user w.item [] w.payload refl in
+    let ok = BendMir.UpdateRow.both user xs [ w.item ] h more in
+    called bk "io.recv__row" _ refl
+      (another once _ (buffered user room (items (x ∷ xs)) (waiters user (w ∷ ws))) _ _ refl (rw (vx,h,live user true (w ∷ ws)) refl) (done _)
+        (another once _ current _ _ refl v (done _)
+          (another once _ (width waits) _ _ refl (value_width bk (core user) waits) (done _)
+            (another once _ (width n) _ _ refl (value_width bk (core user) n) (done _)
+              (another once _ (queue user f b) _ _ refl (rw (values user f,values user b) refl) (done _) no_more))))) refl refl
+      (and_then bk (inside user once _ (wake user f b w.id w.end w.k nothing w.live refl) refl)
+        (step _ _ _ (lets once q _ good refl)
+          (rw (cancel user q (items xs),cancel user q w.item,
+               lift user (bound [ q ]) (rename suc (pending user true ws)),cancel user q (pending user true ws),
+               lift user (bound [ q ]) (rename suc (width waits)),cancel user q (width waits),
+               lift user (bound [ q ]) (rename suc (width n)),cancel user q (width n),
+               lift user (under (under (bound [ q ]))) (rename suc (rename suc (rename suc current))),twice user q current,
+               lift user (under (under (bound [ q ]))) (rename suc (rename suc (rename suc x))),twice user q x)
+            (and_then bk (inside user once _ (append user "DriverPayload" xs [ w.item ] h more) refl)
+              (step _ _ _ (lets once data0 _ ok refl)
+                (rw (cancel user data0 (pending user true ws),cancel user data0 (width waits),cancel user data0 (width n),
+                     twice user data0 current,twice user data0 x)
+                  (resume user (list user r.0) (list user z) (valid_list user r.0) (valid_list user z)
+                    (buffered user room data0 (waiters user ws)) (waits - 1) n (answer current (one "Some" x))
+                    (rw (ok,live user true ws) refl) refl (done _)
+                    (sub_gives bk (core user) once once waits 1 refl refl (done _) (done _)) (rw (repr user r.0,repr user z) (subst (λ t. Evaluates bk t q) (sym (cancel user data0 q)) (done _))))))))))

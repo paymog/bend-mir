@@ -1,0 +1,50 @@
+from Prim.Native.Nat use ℕ
+from BendMir.Bend use Book, Evaluates, Term, app, done, is_value, many, once, ref, tup
+from BendMir.Calls use and_then, another, called, no_more
+from BendMir.Expiry use End, forever, until, one, stamp, valid
+from BendMir.ExpireRow use box, queued, unbox
+from BendMir.Print use eta, execute
+from BendMir.TimerQueue use queue, result, untimed
+from BendMir.TimerScan use Task, other, two, tasks, values
+from BendMir.UpdateRow use three
+from BendMir.Utf8 use book, core
+from BendMir.Words use bit, unit, width, value_width
+from std.Bool use true, false
+from std.List use List, ◌∷◌
+from std.Path use refl, ◌≡◌
+
+abbrev pub waiter : ℕ → End → Term → Term
+waiter id e k = three "Pending" (width id) (stamp e) (one "Wake" k)
+
+abbrev pub deliver : Term → Term → Term
+deliver k item = app once k (two "Answered" (bit false) item)
+
+mod _ (user : Book) where
+  abbrev pub remove : ℕ → End → List (Task user) → List (Task user) → List (Task user) × List (Task user)
+  remove _ forever f b = (f,b)
+  remove id (until a) f b = result user (record a { id = id; }) f b
+
+  abbrev pub ready : Term → Term → Task user
+  ready k item = other "RunTask" (tup once (box (box (deliver k item))) unit) refl refl
+
+  pub dispatch : (k item cont : Term) → is_value (book user) cont ≡ true → Evaluates (book user)
+      (execute (box (box (deliver k item))) cont) (execute (deliver k item) (eta (eta cont)))
+  dispatch k item cont h = and_then (book user) (unbox user _ cont h) (unbox user _ (eta cont) refl)
+
+  mod _ (f b : List (Task user)) where
+    abbrev pub call : Term → Term → Term
+    call w item = app once (app once (app once (ref "io.wake") (queue user f b)) w) item
+
+    cut : (id : ℕ) (e : End) → Evaluates (book user) (app once (app many (app once (ref "io.cancel") (queue user f b)) (width id)) (stamp e))
+        (queue user (remove id e f b).0 (remove id e f b).1)
+    cut id forever = untimed user id f b
+    cut id (until a) = BendMir.TimerQueue.execute user (record a { id = id; }) f b
+
+    pub wake : (id : ℕ) (e : End) (k item : Term) → is_value (book user) k ≡ true → is_value (book user) item ≡ true
+        → Evaluates (book user) (call (waiter id e k) item)
+            (queue user (remove id e f b).0 (ready k item ∷ (remove id e f b).1))
+    wake id e k item h v = let bk = book user in let r = remove id e f b in
+      called bk "io.wake" _ refl (another once _ (queue user f b) _ _ refl (rw (values user f, values user b) refl) (done _)
+        (another once _ (waiter id e k) _ _ refl (rw (value_width bk (core user) id,valid user e,h) refl) (done _)
+          (another once _ item _ _ refl v (done _) no_more))) refl refl
+        (queued user (tasks user r.0) (tasks user r.1) (values user r.0) (values user r.1) (deliver k item) (cut id e))

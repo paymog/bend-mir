@@ -1,0 +1,129 @@
+from Prim.Native.Nat use ℕ, ◌-◌, ◌+◌, ◌<◌, ◌%◌
+from BendMir.AlarmMatch use zero
+from BendMir.Allocation use append
+from BendMir.Answer use answer, send, recv
+from BendMir.Bend use Book, Evaluates, Term, app, done, is_value, lab, lets, once, ref, step
+from BendMir.Calls use another, called, and_then, first, second, no_more
+from BendMir.ClockWord use inside
+from BendMir.ExpireRow use buffered, listening, queue
+from BendMir.Expiry use Waiter, nothing, one, rows, values
+from BendMir.Immediate use change, resume
+from BendMir.Numbers use u32_term, add_u32, sub_u32
+from BendMir.Parking use twice
+from BendMir.QueueOrder use All, cons, items
+from BendMir.Registers use modulus
+from BendMir.TimerScan use cancel
+from BendMir.UpdateRow use both
+from BendMir.Utf8 use book, core, literal
+from BendMir.Words use width, value_width, bit
+from native.Bool use eqb-eq-false_iff
+from std.Bool use true, false
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use refl, ◌≡◌
+
+mod _ (user : Book) (f b : List Term) (vf : All user f) (vb : All user b) where
+  abbrev q : Term
+  q = queue (items f) (items b)
+
+  valid : is_value (book user) q ≡ true
+  valid = rw (vf,vb) refl
+
+  pub pop : (room waits n : ℕ) (item w : Term) (xs : List Term) → room + 1 < modulus
+      → is_value (book user) item ≡ true → is_value (book user) w ≡ true → All user xs
+      → Evaluates (book user) (recv (buffered user room (items (item ∷ xs)) []) w waits n q)
+          (change (buffered user (room + 1) (items xs) []) waits n f b (answer w (one "Some" item)))
+  pop room waits n item w xs small vi vw h = let bk = book user in
+    called bk "io.recv__row" _ refl
+      (another once _ (buffered user room (items (item ∷ xs)) []) _ _ refl (rw (vi,h) refl) (done _)
+        (another once _ w _ _ refl vw (done _) (another once _ (width waits) _ _ refl (value_width bk (core user) waits) (done _)
+          (another once _ (width n) _ _ refl (value_width bk (core user) n) (done _)
+            (another once _ q _ _ refl valid (done _) no_more))))) refl refl
+      (resume user f b vf vb (buffered user (room + 1) (items xs) []) waits n (answer w (one "Some" item)) (rw (h) refl) refl
+        (second bk once (lab "Buffered") refl (first bk once _ refl
+          (let eq : (room + 1) % modulus ≡ room + 1 = omega in rw (← eq)
+            (add_u32 bk (core user) once once room 1 refl refl omega omega (done _) (literal user "U32.lit1" 1 refl))))) (done _) (done _))
+
+  abbrev pub buffer : ℕ → Term → List (Waiter user) → Term → Term → ℕ → ℕ → Term
+  buffer room data0 ws item w waits n = app once (app once (app once (app once (app once (app once (app once (app once (app once
+      (ref "io.deliver__buffer") (app once (ref "io.is__zero") (u32_term room))) (u32_term room)) data0) (rows user true ws)) item) w) (width waits)) (width n)) q
+
+  pub route : (room waits n : ℕ) (data0 item w : Term) (ws : List (Waiter user)) {t : Term}
+      → is_value (book user) data0 ≡ true → is_value (book user) item ≡ true → is_value (book user) w ≡ true
+      → Evaluates (book user) (buffer room data0 ws item w waits n) t
+      → Evaluates (book user) (send (buffered user room data0 ws) item w waits n q) t
+  route room waits n data0 item w ws vd vi vw p = let bk = book user in
+    called bk "io.deliver__row" _ refl
+      (another once _ (buffered user room data0 ws) _ _ refl (rw (vd,values user true ws) refl) (done _)
+        (another once _ item _ _ refl vi (done _) (another once _ w _ _ refl vw (done _)
+          (another once _ (width waits) _ _ refl (value_width bk (core user) waits) (done _)
+            (another once _ (width n) _ _ refl (value_width bk (core user) n) (done _)
+              (another once _ q _ _ refl valid (done _) no_more)))))) refl refl p
+
+  pub put : (room waits n : ℕ) (item w : Term) (xs : List Term) → 0 < room → room < modulus
+      → is_value (book user) item ≡ true → is_value (book user) w ≡ true → All user xs
+      → Evaluates (book user) (buffer room (items xs) [] item w waits n)
+          (change (buffered user (room - 1) (items (xs ++ [ item ])) []) waits n f b (answer w nothing))
+  put room waits n item w xs pos small vi vw h = let bk = book user in
+    let more = cons user item [] vi refl in let good = both user xs [ item ] h more in
+    let data0 = items (xs ++ [ item ]) in
+    called bk "io.deliver__buffer" _ refl
+      (another once _ (bit false) _ _ refl refl (std.Path.subst (λ c. Evaluates bk (app once (ref "io.is__zero") (u32_term room)) (bit c))
+        ((eqb-eq-false_iff room 0).1 omega) (zero user room small (done _)))
+        (another once _ (u32_term room) _ _ refl refl (done _) (another once _ (items xs) _ _ refl h (done _)
+          (another once _ (items []) _ _ refl refl (done _) (another once _ item _ _ refl vi (done _)
+            (another once _ w _ _ refl vw (done _) (another once _ (width waits) _ _ refl (value_width bk (core user) waits) (done _)
+              (another once _ (width n) _ _ refl (value_width bk (core user) n) (done _)
+                (another once _ q _ _ refl valid (done _) no_more))))))))) refl refl
+      (and_then bk (inside user once _ (append user "DriverPayload" xs [ item ] h more) refl)
+        (step _ _ _ (lets once data0 _ good refl)
+          (rw (cancel user data0 (width waits),cancel user data0 (width n),cancel user data0 (items f),cancel user data0 (items b),twice user data0 w)
+            (resume user f b vf vb (buffered user (room - 1) data0 []) waits n (answer w nothing) (rw (good) refl) refl
+              (second bk once (lab "Buffered") refl (first bk once _ refl
+                (let eq : (room + (modulus - 1)) % modulus ≡ room - 1 = omega in rw (← eq)
+                  (sub_u32 bk (core user) once once room 1 refl refl small omega (done _) (literal user "U32.lit1" 1 refl))))) (done _) (done _)))))
+
+  pub full : (waits n : ℕ) (data0 item w : Term) (ws : List (Waiter user)) {t : Term}
+      → is_value (book user) data0 ≡ true → is_value (book user) item ≡ true → is_value (book user) w ≡ true
+      → Evaluates (book user) (app once (app once (app once (app once (app once (app once (app once (app once
+          (ref "io.block__sender") w) (u32_term 0)) data0) (rows user true ws)) item) (width waits)) (width n)) q) t
+      → Evaluates (book user) (buffer 0 data0 ws item w waits n) t
+  full waits n data0 item w ws vd vi vw p = let bk = book user in
+    called bk "io.deliver__buffer" _ refl
+      (another once _ (bit true) _ _ refl refl (zero user 0 omega (done _))
+        (another once _ (u32_term 0) _ _ refl refl (done _) (another once _ data0 _ _ refl vd (done _)
+          (another once _ (rows user true ws) _ _ refl (values user true ws) (done _) (another once _ item _ _ refl vi (done _)
+            (another once _ w _ _ refl vw (done _) (another once _ (width waits) _ _ refl (value_width bk (core user) waits) (done _)
+              (another once _ (width n) _ _ refl (value_width bk (core user) n) (done _)
+                (another once _ q _ _ refl valid (done _) no_more))))))))) refl refl p
+
+  abbrev pub block : ℕ → List (Waiter user) → Term → ℕ → ℕ → Term
+  block room ws w waits n = app once (app once (app once (app once (app once (app once
+      (ref "io.block__receiver") w) (u32_term room)) (rows user false ws)) (width waits)) (width n)) q
+
+  pub empty : (room waits n : ℕ) (w : Term) {t : Term} → is_value (book user) w ≡ true
+      → Evaluates (book user) (block room [] w waits n) t
+      → Evaluates (book user) (recv (buffered user room (items []) []) w waits n q) t
+  empty room waits n w vw p = let bk = book user in
+    called bk "io.recv__row" _ refl (another once _ (buffered user room (items []) []) _ _ refl refl (done _)
+      (another once _ w _ _ refl vw (done _) (another once _ (width waits) _ _ refl (value_width bk (core user) waits) (done _)
+        (another once _ (width n) _ _ refl (value_width bk (core user) n) (done _)
+          (another once _ q _ _ refl valid (done _) no_more))))) refl refl p
+
+  pub listening_row : (room waits n : ℕ) (w : Term) (ws : List (Waiter user)) {t : Term} → is_value (book user) w ≡ true
+      → Evaluates (book user) (block room ws w waits n) t
+      → Evaluates (book user) (recv (listening user room ws) w waits n q) t
+  listening_row room waits n w ws vw p = let bk = book user in
+    called bk "io.recv__row" _ refl (another once _ (listening user room ws) _ _ refl (rw (values user false ws) refl) (done _)
+      (another once _ w _ _ refl vw (done _) (another once _ (width waits) _ _ refl (value_width bk (core user) waits) (done _)
+        (another once _ (width n) _ _ refl (value_width bk (core user) n) (done _)
+          (another once _ q _ _ refl valid (done _) no_more))))) refl refl p
+
+  pub no_receivers : (room waits n : ℕ) (item w : Term) {t : Term} → is_value (book user) item ≡ true → is_value (book user) w ≡ true
+      → Evaluates (book user) (buffer room (items []) [] item w waits n) t
+      → Evaluates (book user) (send (listening user room []) item w waits n q) t
+  no_receivers room waits n item w vi vw p = let bk = book user in
+    called bk "io.deliver__row" _ refl (another once _ (listening user room []) _ _ refl refl (done _)
+      (another once _ item _ _ refl vi (done _) (another once _ w _ _ refl vw (done _)
+        (another once _ (width waits) _ _ refl (value_width bk (core user) waits) (done _)
+          (another once _ (width n) _ _ refl (value_width bk (core user) n) (done _)
+            (another once _ q _ _ refl valid (done _) no_more)))))) refl refl p

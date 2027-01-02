@@ -62,7 +62,7 @@ mod _ (user : Book) where
   live room [] = refl
   live room (x ∷ xs) = rw (values user false (x ∷ xs)) refl
 
-  listened : (room : ℕ) (xs : List (Waiter user)) → Evaluates (book user)
+  pub listened : (room : ℕ) (xs : List (Waiter user)) → Evaluates (book user)
       (app once (app once (ref "io.listen__row") (u32_term room)) (rows user false xs)) (listen room xs)
   listened room [] = called (book user) "io.listen__row" _ refl
       (another once _ (u32_term room) _ _ refl refl (done _)
@@ -75,10 +75,10 @@ mod _ (user : Book) where
     abbrev pub expire : Term → Alarm → ℕ → Term
     expire row a n = app once (app once (app once (app once (ref "io.expire__row") row) (time a)) (width n)) (queue f b)
 
-    queued : (t : Term) → Evaluates (book user) (app once (app once (ref "io.box__queue") (queue f b)) (box t))
+    pub queued : (t : Term) {q : Term} → Evaluates (book user) q (queue f b) → Evaluates (book user) (app once (app once (ref "io.box__queue") q) (box t))
         (queue f (push (one "RunTask" (box (box t))) b))
-    queued t = called (book user) "io.box__queue" _ refl
-        (another once _ (queue f b) _ _ refl (rw (vf,vb) refl) (done _)
+    queued t p = called (book user) "io.box__queue" _ refl
+        (another once _ (queue f b) _ _ refl (rw (vf,vb) refl) p
           (another once _ (box t) _ _ refl refl (done _) no_more)) refl refl
         (called (book user) "io.enqueue" _ refl
           (another once _ (queue f b) _ _ refl (rw (vf,vb) refl) (done _)
@@ -101,7 +101,7 @@ mod _ (user : Book) where
         (second (book user) once (lab "Changed") refl (second (book user) once row v
           (and_then (book user) (first (book user) once _ refl (sub_gives (book user) (core user) once once n 1 refl refl (done _) (done _)))
             (second (book user) once (width (n - 1)) (value_width (book user) (core user) (n - 1))
-              (second (book user) once (width 63) refl (first (book user) once unit refl (queued (wake w.k (returned user send w)))))))))
+              (second (book user) once (width 63) refl (first (book user) once unit refl (queued (wake w.k (returned user send w)) (done _))))))))
 
     pub senders : (a : Alarm) (room n : ℕ) (items : Term) (xs : List (Waiter user)) → is_value (book user) items ≡ true
         → Evaluates (book user) (expire (buffered room items xs) a n)
