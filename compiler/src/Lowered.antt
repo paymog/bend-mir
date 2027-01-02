@@ -4,10 +4,10 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌
 from BendMir.Array use Placed, bytes_of
 from BendMir.Emit use variables, words
 from BendMir.Calls use both
-from BendMir.Acts use Acts, ActsCase, Updated, Gives, Later, Takes, asked, byte_of, bytes_from, first_of, marks, part_of, word_of
+from BendMir.Acts use ActsWith, ActsCaseWith, Updated, Gives, Later, Takes, asked, byte_of, bytes_from, first_of, marks, part_of, word_of
 from BendMir.Behaves use are_octets
 from BendMir.Called use name_of, operands, advanced
-from BendMir.Paths use Fine, Open as Paths_Open, Stage, Words, after_call, asks, ends, finds, loads, loads_byte, loads_static, one_byte, overflows, stores
+from BendMir.Paths use denied, allocated, Fine, Open as Paths_Open, Stage, Words, after_call, asks, ends, finds, loads, loads_byte, loads_static, one_byte, overflows, stores
 from BendMir.Inputs use HasInputs
 from BendMir.Registers use
     bound, byte_at, call_of,
@@ -356,7 +356,7 @@ mod _ (declarations : Declarations) where
 -- ---- Statements
 
 mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : Inputs) (Whole : ℕ → List Event → Type 0)
-    (most : ℕ) (statics : List Block) where
+    (most : ℕ) (statics : List Block) (Overflow : Type 0) where
   abbrev id : ℕ
   id = length statics
 
@@ -371,7 +371,7 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
 
   -- What is left after a body has done all this, for the machine to do.
   abbrev pub Does : Body → Locals → Rest → Stage → List Event → Type 0
-  Does body l k s h = Fine capacity Whole most statics s h (run_body here kinds body l >>= k)
+  Does body l k s h = Fine capacity Whole most statics Overflow s h (run_body here kinds body l >>= k)
 
   assigned : (d : ℕ) (ty : Ty) (v : Value) (code : Rvalue) (rest : Body) (l : Locals)
       → late_method (assign d code) ≡ none
@@ -391,7 +391,7 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
       → Does rest (update l d v) k s h
       → Does (assign d code ⨾ rest) l k s h
   after_assign d ty v code rest l k s h plain is_ty fits_ty gives_it =
-      subst⁻¹ (λ tree. Fine capacity Whole most statics s h (tree >>= k))
+      subst⁻¹ (λ tree. Fine capacity Whole most statics Overflow s h (tree >>= k))
         (assigned d ty v code rest l plain is_ty fits_ty gives_it)
 
   -- An address in the array.
@@ -442,13 +442,13 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
       → is_reg transfers slots a ≡ true
       → r a < capacity
       → m (r a) < size
-      → Does rest (update l (local transfers d) (number (m (r a)))) k (some (address, m)) h
-      → Does (assign (local transfers d) (load (at transfers a)) ⨾ rest) l k (some (address, m)) h
+      → Does rest (update l (local transfers d) (number (m (r a)))) k (allocated (address, m)) h
+      → Does (assign (local transfers d) (load (at transfers a)) ⨾ rest) l k (allocated (address, m)) h
   after_load d a address rest l r k m h placed shows good_d good_a within small later =
-      subst⁻¹ (Fine capacity Whole most statics (some (address, m)) h)
+      subst⁻¹ (Fine capacity Whole most statics Overflow (allocated (address, m)) h)
         (load_is d a address rest l r k placed shows good_a within)
         (loads h address (r a) m (loading d rest l k) within
-          (subst⁻¹ (Fine capacity Whole most statics (some (address, m)) h)
+          (subst⁻¹ (Fine capacity Whole most statics Overflow (allocated (address, m)) h)
             (loaded_is d rest l k (m (r a)) good_d small) later))
 
   abbrev storing : (rest : Body) (l : Locals) (k : Rest) → Unit {0} → Computation
@@ -483,13 +483,13 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
       → is_reg transfers slots a ≡ true
       → is_source transfers slots v ≡ true
       → r a < capacity
-      → Does rest l k (some (address, change m (r a) (worth r v))) h
-      → Does (store (at transfers a) (from transfers v) ⨾ rest) l k (some (address, m)) h
+      → Does rest l k (allocated (address, change m (r a) (worth r v))) h
+      → Does (store (at transfers a) (from transfers v) ⨾ rest) l k (allocated (address, m)) h
   after_store a v address rest l r k m h placed shows good_a good_v within later =
-      subst⁻¹ (Fine capacity Whole most statics (some (address, m)) h)
+      subst⁻¹ (Fine capacity Whole most statics Overflow (allocated (address, m)) h)
         (store_is a v address rest l r k placed shows good_a good_v within)
         (stores h address (r a) (worth r v) m (storing rest l k) within
-          (subst⁻¹ (Fine capacity Whole most statics (some (address, change m (r a) (worth r v))) h)
+          (subst⁻¹ (Fine capacity Whole most statics Overflow (allocated (address, change m (r a) (worth r v))) h)
             (stored_is rest l k) later))
 
   -- ---- Control
@@ -500,13 +500,13 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
   pub after_all : (l : Locals) (rest : Body) (k : Rest) (s : Stage) (h : List Event)
       → Does rest l k s h
       → Does skip l (onwards rest k) s h
-  after_all l rest k s h = subst⁻¹ (Fine capacity Whole most statics s h) (pure-bind (normally l) (onwards rest k))
+  after_all l rest k s h = subst⁻¹ (Fine capacity Whole most statics Overflow s h) (pure-bind (normally l) (onwards rest k))
 
   pub after_cond : (flag : ℕ) (b : Bool) (hit miss rest : Body) (l : Locals) (k : Rest) (s : Stage) (h : List Event)
       → l flag ≡ some (Value.bool b)
       → Does (cond b hit miss) l (onwards rest k) s h
       → Does (Statement.cond (copy flag) hit miss ⨾ rest) l k s h
-  after_cond flag b hit miss rest l k s h is later = subst⁻¹ (Fine capacity Whole most statics s h) (by b is) later
+  after_cond flag b hit miss rest l k s h is later = subst⁻¹ (Fine capacity Whole most statics Overflow s h) (by b is) later
     where
       by : (b : Bool) → l flag ≡ some (Value.bool b)
           → run_body here kinds (Statement.cond (copy flag) hit miss ⨾ rest) l >>= k
@@ -518,7 +518,7 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
       → Does first l (λ flow. onwards rest k (after_block flow)) s h
       → Does (Statement.block first ⨾ rest) l k s h
   after_block_of first rest l k s h =
-      subst⁻¹ (Fine capacity Whole most statics s h)
+      subst⁻¹ (Fine capacity Whole most statics Overflow s h)
         (bind_assoc (run_body here kinds first l >>= λ flow. pure (after_block flow))
             (and_then (run_body here kinds rest)) k
           ∙ bind_assoc (run_body here kinds first l) (λ flow. pure (after_block flow)) (onwards rest k)
@@ -529,19 +529,20 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
       (k : Rest) (s : Stage) (h : List Event)
       → Shows transfers slots id address l r
       → is_reg transfers slots a ≡ true
-      → Fine capacity Whole most statics s h (run_arms here kinds arms (r a) l >>= onwards rest k)
+      → Fine capacity Whole most statics Overflow s h (run_arms here kinds arms (r a) l >>= onwards rest k)
       → Does (Statement.switch (copy (local transfers a)) arms ⨾ rest) l k s h
   after_switch a arms rest address l r k s h shows good later =
       let small = shows.small a good in
       let same : r a % size ≡ r a = omega only small in
-      subst⁻¹ (Fine capacity Whole most statics s h)
+      subst⁻¹ (Fine capacity Whole most statics Overflow s h)
         (rw (shows.holds a good, pure-bind (r a % size), same) (bind_assoc _ _ k)) later
 
   pub at_abort : (rest : Body) (l : Locals) (k : Rest) (s : Stage) (h : List Event)
+      → (s ≡ denied) ⊎ Overflow
       → Does (abort heap_overflow ⨾ rest) l k s h
-  at_abort rest l k s h =
-      subst⁻¹ (Fine capacity Whole most statics s h) (ap (λ (t : _). t >>= k) (node-bind _ _) ∙ node-bind _ _)
-        (overflows s h _)
+  at_abort rest l k s h permit =
+      subst⁻¹ (Fine capacity Whole most statics Overflow s h) (ap (λ (t : _). t >>= k) (node-bind _ _) ∙ node-bind _ _)
+        (overflows s h _ permit)
 
   -- ---- A whole piece
 
@@ -574,17 +575,17 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
         → Shows transfers slots id address l r
         → Small m
         → marks h ≤ most
-        → Does tail l k (some (address, m)) h
+        → Does tail l k (allocated (address, m)) h
 
     at_end : (Q : Later) (rest : Body) (k : Rest) → After Q rest k → After Q skip (onwards rest k)
     at_end Q rest k after h l r m it shows small few =
-        after_all l rest k (some (address, m)) h (after h l r m it shows small few)
+        after_all l rest k (allocated (address, m)) h (after h l r m it shows small few)
 
     at_inner_end : (Q : Later) (rest : Body) (k : Rest)
         → After Q rest k
         → After Q skip (λ flow. onwards rest k (after_block flow))
     at_inner_end Q rest k after h l r m it shows small few =
-        subst⁻¹ (Fine capacity Whole most statics (some (address, m)) h)
+        subst⁻¹ (Fine capacity Whole most statics Overflow (allocated (address, m)) h)
           (pure-bind (normally l) (λ flow. onwards rest k (after_block flow)))
           (after h l r m it shows small few)
 
@@ -723,12 +724,12 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
       code_wide = cast (int u32) usize (copy 10)
 
       calculates : (rest : Body) (k : Rest) (m : Words) (h : List Event)
-          → Does rest l5 k (some (address, m)) h
+          → Does rest l5 k (allocated (address, m)) h
           → Does (assign 8 code_a ⨾ assign 9 code_b ⨾ assign 10 code_c
               ⨾ assign (local transfers d) code_wide ⨾ assign (local transfers d) (rvalue transfers adding)
-              ⨾ rest) l k (some (address, m)) h
+              ⨾ rest) l k (allocated (address, m)) h
       calculates rest k m h later =
-          let s : Stage = some (address, m) in
+          let s : Stage = allocated (address, m) in
           let e = local transfers d in
           let body5 = assign e (rvalue transfers adding) ⨾ rest in
           let body4 = assign e code_wide ⨾ body5 in
@@ -776,8 +777,8 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
     pick : (b : Bool) (key n : ℕ) (body : Body) (more : Arms) (l : Locals) (k : Rest) (s : Stage) (h : List Event)
         → eqb n key ≡ b
         → (b ≡ true → Does body l k s h)
-        → (b ≡ false → Fine capacity Whole most statics s h (run_arms here kinds more n l >>= k))
-        → Fine capacity Whole most statics s h (run_arms here kinds (arm [ key ] body more) n l >>= k)
+        → (b ≡ false → Fine capacity Whole most statics Overflow s h (run_arms here kinds more n l >>= k))
+        → Fine capacity Whole most statics Overflow s h (run_arms here kinds (arm [ key ] body more) n l >>= k)
     pick true key n body more l k s h is one _ = rw is (one refl)
     pick false key n body more l k s h is _ two = rw is (two refl)
 
@@ -800,10 +801,10 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
         → 0 < r b
         → Shows transfers slots id address l r
         → ((l' : Locals) → Shows transfers slots id address l' (put e (r a % r b) (put d (r a / r b) r))
-          → Does rest l' k (some (address, m)) h)
+          → Does rest l' k (allocated (address, m)) h)
         → Does (assign (local transfers d) (binary (div wrapping) usize (copy (local transfers a)) (copy (local transfers b)))
             ⨾ assign (local transfers e) (binary (rem wrapping) usize (copy (local transfers a)) (copy (local transfers b)))
-            ⨾ rest) l k (some (address, m)) h
+            ⨾ rest) l k (allocated (address, m)) h
     divides d e a b rest h l r k m good_d good_e good_a good_b no_a no_b some_ shows later =
         let small_q : r a / r b < size = (
           let less : r a / r b ≤ r a = native.Nat.div-le_self (r a) (r b) in
@@ -821,12 +822,12 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
         after_assign (local transfers d) usize (number (r a / r b))
           (binary (div wrapping) usize (copy (local transfers a)) (copy (local transfers b)))
           (assign (local transfers e) (binary (rem wrapping) usize (copy (local transfers a)) (copy (local transfers b))) ⨾ rest)
-          l k (some (address, m)) h refl (typed transfers slots d good_d) (wide_typed (r a / r b) small_q)
+          l k (allocated (address, m)) h refl (typed transfers slots d good_d) (wide_typed (r a / r b) small_q)
           (rw (shows.holds a good_a, shows.holds b good_b, wide_fits (r a) (shows.small a good_a), no_zero (r b) some_,
               wide_quotient (r a) (r b) (shows.small a good_a)) refl)
           (after_assign (local transfers e) usize (number (r a % r b))
             (binary (rem wrapping) usize (copy (local transfers a)) (copy (local transfers b)))
-            rest l1 k (some (address, m)) h refl (typed transfers slots e good_e) (wide_typed (r a % r b) small_r)
+            rest l1 k (allocated (address, m)) h refl (typed transfers slots e good_e) (wide_typed (r a % r b) small_r)
             (rw (held_a, held_b, wide_fits (r a) (shows.small a good_a), no_zero (r b) some_) refl)
             (later (update l1 (local transfers e) (number (r a % r b)))
               (shows_put transfers slots id address l1 (put d (r a / r b) r) e (r a % r b) good_e small_r shows1)))
@@ -845,7 +846,7 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
         after_assign 11 (int u8) v (truncating_cast usize (int u8) (copy (local transfers a))) (return (copy 11) ⨾ skip)
           l k s h refl refl (rw (byte_fits (r a % 256) low) refl)
           (rw (shows.holds a good_a, wide_fits (r a) (shows.small a good_a), low_byte (r a)) refl)
-          (subst⁻¹ (Fine capacity Whole most statics s h)
+          (subst⁻¹ (Fine capacity Whole most statics Overflow s h)
             (ap (λ (t : Tree (Op ⊕ Call) Flow). t >>= k) (pure-bind (returning v) (and_then (run_body here kinds skip)))
               ∙ pure-bind (returning v) k ∙ leaves_ (r a % 256) low)
             (ends s h (r a % 256) low whole))
@@ -872,13 +873,13 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
         → read_digits 1 bytes ≡ some n
         → Shows transfers slots id address l r
         → ((l' : Locals) → Shows transfers slots id address l' (put d n r) → Does rest l' k s h)
-        → Fine capacity Whole most statics s h
+        → Fine capacity Whole most statics Overflow s h
           (byte_loading (assign (local transfers d) (cast (int u8) usize (copy 11)) ⨾ rest) l k bytes)
     byte_taken d n bytes rest h l r k s good_d small_ is shows later =
         let wide : n < size = omega only small_ in
         let l1 : Locals = update l 11 (Value.int u8 (pos n)) in
         let code : Rvalue = cast (int u8) usize (copy 11) in
-        subst⁻¹ (Fine capacity Whole most statics s h) (byte_decoded (assign (local transfers d) code ⨾ rest) l k bytes n small_ is)
+        subst⁻¹ (Fine capacity Whole most statics Overflow s h) (byte_decoded (assign (local transfers d) code ⨾ rest) l k bytes n small_ is)
           (after_assign (local transfers d) usize (number n) code rest l1 k s h refl (typed transfers slots d good_d)
             (wide_typed n wide) (rw (byte_fits n small_, wide_fits n wide) refl)
             (later (update l1 (local transfers d) (number n))
@@ -906,16 +907,16 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
         → r place < 8 * capacity
         → Shows transfers slots id address l r
         → ((l' : Locals) → Shows transfers slots id address l' (put d (byte_of m (r place)) r)
-          → Does rest l' k (some (address, m)) h)
+          → Does rest l' k (allocated (address, m)) h)
         → Does (assign 11 (load (byte_at transfers place)) ⨾ assign (local transfers d) (cast (int u8) usize (copy 11)) ⨾ rest)
-          l k (some (address, m)) h
+          l k (allocated (address, m)) h
     takes_byte d place rest h l r k m placed good_d good_place within shows later =
         let ends_low = placed.2 in
         let next = assign (local transfers d) (cast (int u8) usize (copy 11)) ⨾ rest in
-        subst⁻¹ (Fine capacity Whole most statics (some (address, m)) h)
+        subst⁻¹ (Fine capacity Whole most statics Overflow (allocated (address, m)) h)
           (byte_load_is place id address next l r k 0 shows.array shows good_place (omega only (ends_low, within)))
           (loads_byte h address (r place) m (byte_loading next l k) within
-            (byte_taken d (byte_of m (r place)) (one_byte (byte_of m (r place))) rest h l r k (some (address, m)) good_d
+            (byte_taken d (byte_of m (r place)) (one_byte (byte_of m (r place))) rest h l r k (allocated (address, m)) good_d
               omega (reads_one (byte_of m (r place))) shows later))
 
     -- ---- The arguments and the environment
@@ -976,10 +977,10 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
         → Shows transfers slots id address l r
         → ((l' : Locals) → Shows transfers slots id address l' r
           → l' 12 ≡ some (ptr (pointer_into known.at_bytes (known.spots (r part + after_))))
-          → Does rest l' k (some (address, m)) h)
-        → Does (bound transfers after_ part rest) l k (some (address, m)) h
+          → Does rest l' k (allocated (address, m)) h)
+        → Does (bound transfers after_ part rest) l k (allocated (address, m)) h
     bounded after_ part rest h l r k m good_part few_after few_part shows later =
-        let s : Stage = some (address, m) in
+        let s : Stage = allocated (address, m) in
         let i : ℕ = r part + after_ in
         let few : i < 3 = omega only (few_after, few_part) in
         let small_i : i < size = omega only few in
@@ -996,13 +997,13 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
           (evaluates declarations transfers slots id address l r shows (sum (reg part) (word after_))
               (rw (good_part, (native.Bool.ltb-eq-true_iff after_ size).1 small_after) refl)
             ∙ ap (λ n. pure (number n)) same)
-          (subst⁻¹ (Fine capacity Whole most statics s h) (finds_is last_ l1 k)
+          (subst⁻¹ (Fine capacity Whole most statics Overflow s h) (finds_is last_ l1 k)
             (finds h address m 2001 known.at_bounds known.bounds (finding last_ l1 k) known.found
-              (subst⁻¹ (Fine capacity Whole most statics s h) (found_is last_ l1 k known.at_bounds bound_at wide_at)
-                (subst⁻¹ (Fine capacity Whole most statics s h) (bound_is rest l2 k i few refl refl)
+              (subst⁻¹ (Fine capacity Whole most statics Overflow s h) (found_is last_ l1 k known.at_bounds bound_at wide_at)
+                (subst⁻¹ (Fine capacity Whole most statics Overflow s h) (bound_is rest l2 k i few refl refl)
                   (loads_static h address m known.at_bounds (bound_at + 8 * i) 8 8 known.bounds point.0 (pointer_loading rest l2 k)
                     known.bounds_there point.1
-                    (subst⁻¹ (Fine capacity Whole most statics s h)
+                    (subst⁻¹ (Fine capacity Whole most statics Overflow s h)
                       (pointer_decoded rest l2 k point.0 known.at_bytes (known.spots i) (known.small i few) point.2 point.3)
                       (later (update l2 12 pointer_)
                         (shows_other transfers slots id address l2 r 12 pointer_ omega omega omega
@@ -1018,11 +1019,11 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
         → r index < length (part_of input (r part))
         → Shows transfers slots id address l r
         → ((l' : Locals) → Shows transfers slots id address l' (put d (get_or (part_of input (r part)) (r index) 0) r)
-          → Does rest l' k (some (address, m)) h)
+          → Does rest l' k (allocated (address, m)) h)
         → Does (bound transfers 0 part (
             assign 11 (load (further (deref (copy 12) (int u8)) (copy (local transfers index))))
             ⨾ assign (local transfers d) (cast (int u8) usize (copy 11)) ⨾ rest))
-          l k (some (address, m)) h
+          l k (allocated (address, m)) h
     gets_byte d part index rest h l r k m good_d good_part good_index few inside_ shows later =
         let next = assign (local transfers d) (cast (int u8) usize (copy 11)) ⨾ rest in
         let base = known.spots (r part) in
@@ -1032,13 +1033,13 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
         let none_more : r part + 0 ≡ r part = omega in
         bounded 0 part (assign 11 (load (further (deref (copy 12) (int u8)) (copy (local transfers index)))) ⨾ next)
           h l r k m good_part omega few shows λ l' shows' points_.
-            subst⁻¹ (Fine capacity Whole most statics (some (address, m)) h)
+            subst⁻¹ (Fine capacity Whole most statics Overflow (allocated (address, m)) h)
               (byte_load_is index known.at_bytes base next l' r k 12
                 (points_ ∙ ap (λ i. some (ptr (pointer_into known.at_bytes (known.spots i)))) none_more) shows' good_index
                 (omega only (ends_at, ends_low, inside_)))
               (loads_static h address m known.at_bytes (base + r index) 1 1 known.bytes given.0 (byte_loading next l' k)
                 known.bytes_there given.1
-                (byte_taken d (get_or (part_of input (r part)) (r index) 0) given.0 rest h l' r k (some (address, m)) good_d
+                (byte_taken d (get_or (part_of input (r part)) (r index) 0) given.0 rest h l' r k (allocated (address, m)) good_d
                   given.3 given.2 shows' later))
 
     gets_size : (d part : Reg) (rest : Body) (h : List Event) (l : Locals) (r : Regs) (k : Rest) (m : Words)
@@ -1048,16 +1049,16 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
         → r part < 2
         → Shows transfers slots id address l r
         → ((l' : Locals) → Shows transfers slots id address l' (put d (length (part_of input (r part))) r)
-          → Does rest l' k (some (address, m)) h)
+          → Does rest l' k (allocated (address, m)) h)
         → Does (bound transfers 0 part (
             assign (local transfers d) (intrinsic addr [ copy 12 ])
             ⨾ bound transfers 1 part (
               assign 19 (intrinsic addr [ copy 12 ])
               ⨾ assign (local transfers d) (binary (sub wrapping) usize (copy 19) (copy (local transfers d)))
               ⨾ rest)))
-          l k (some (address, m)) h
+          l k (allocated (address, m)) h
     gets_size d part rest h l r k m good_d good_part apart_ few shows later =
-        let s : Stage = some (address, m) in
+        let s : Stage = allocated (address, m) in
         let n : ℕ = length (part_of input (r part)) in
         let s0 : ℕ = known.spots (r part) in
         let s1 : ℕ = known.spots (r part + 1) in
@@ -1279,7 +1280,7 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
             → marks (after_it received result) ≤ most
             → Paths_Open capacity Whole most (after_it received result)
               × ((l' : Locals) → Shows transfers slots id address l' (put d (word_of result) r)
-                → Does rest l' k (some (address, m')) (after_it received result)))
+                → Does rest l' k (allocated (address, m')) (after_it received result)))
           → Does (
               assign 8 (truncating_cast usize (int u32) (copy (local transfers a)))
               ⨾ assign 9 (truncating_cast usize (int u32) (copy (local transfers b)))
@@ -1289,9 +1290,9 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
               ⨾ assign 16 (truncating_cast usize (int u64) (copy (local transfers c)))
               ⨾ prepare (layout q) (assign 14 (call_of transfers q)
               ⨾ assign (local transfers d) (truncating_cast isize usize (copy 14))
-              ⨾ rest)) l k (some (address, m)) h)
+              ⨾ rest)) l k (allocated (address, m)) h)
     asking q d a b c place count rest h l r k m placed good_d good_a good_b good_c good_place good_count shows takes opened later =
-        let s : Stage = some (address, m) in
+        let s : Stage = allocated (address, m) in
         let na : ℕ = r a % modulus in
         let nb : ℕ = r b % modulus in
         let nc : ℕ = r c % modulus in
@@ -1357,9 +1358,9 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
                   (rw (shows4.holds count good_count, wide_fits (r count) small_n, wide_same (r count) small_n) refl)
                   (after_assign 16 (int u64) (number (r c)) code16 b1 l5 k s h refl refl (long_typed (r c) small_c_)
                     (rw (shows5.holds c good_c, wide_fits (r c) small_c_, wide_same (r c) small_c_) refl)
-                    (subst⁻¹ (Fine capacity Whole most statics s h)
+                    (subst⁻¹ (Fine capacity Whole most statics Overflow s h)
                       (call_is q na nb (r c) (r count) p b0 l6 k refl refl refl refl refl bounds)
-                      (subst⁻¹ (λ given. Fine capacity Whole most statics s h
+                      (subst⁻¹ (λ given. Fine capacity Whole most statics Overflow s h
                           (node (op (inl (system_call (name_of q) given)) (answering b0 ready k))))
                         (same_operands q na nb (r c) (r count) (r place) sent room takes)
                         (asks h address m q na nb (r c) (r place) (r count) (answering b0 ready k) takes opened
@@ -1367,9 +1368,9 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
                             (later received result m' gives octets filled_ small_ few).0)
                           λ received result m' gives octets filled_ small_ few fitting.
                             let h' : List Event = after_call h q na nb (r c) (r place) (r count) m received result in
-                            let s' : Stage = some (address, m') in
+                            let s' : Stage = allocated (address, m') in
                             let l7 : Locals = update ready 14 (Value.int i64 result) in
-                            subst⁻¹ (Fine capacity Whole most statics s' h') (answered b0 ready k result fitting)
+                            subst⁻¹ (Fine capacity Whole most statics Overflow s' h') (answered b0 ready k result fitting)
                               (after_assign (local transfers d) usize (number (word_of result)) (truncating_cast isize usize (copy 14))
                                 rest l7 k s' h' refl (typed transfers slots d good_d)
                                 (wide_typed (word_of result) (word_small result fitting))
@@ -1390,18 +1391,18 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
           → Shows transfers slots id address l r
           → Small m
           → marks h ≤ most
-          → Acts capacity input Whole most low h r m Q
+          → ActsWith capacity input Whole most Overflow low h r m Q
           → After Q tail k
-          → Does (lower transfers low tail) l k (some (address, m)) h
+          → Does (lower transfers low tail) l k (allocated (address, m)) h
       goes done tail h l r m k Q placed _ leaves shows small few leads after = after h l r m leads shows small few
-      goes overflow tail h l r m k Q placed _ leaves shows small few leads after = at_abort skip l k (some (address, m)) h
+      goes overflow tail h l r m k Q placed _ leaves shows small few leads after = at_abort skip l k (allocated (address, m)) h (inr leads)
       goes wrong tail h l r m k Q placed _ leaves shows small few leads after = absurd leads
       goes (set d e rest) tail h l r m k Q placed good leaves shows small few leads after =
           let (these, good_rest) = both _ _ good in
           let (good_d, good_e) = both _ _ these in
           let less = result_small declarations transfers slots id address l r shows e good_e in
           after_assign (local transfers d) usize (number (result r e)) (rvalue transfers e)
-            (lower transfers rest tail) l k (some (address, m)) h (plain_expr (local transfers d) e) (typed transfers slots d good_d)
+            (lower transfers rest tail) l k (allocated (address, m)) h (plain_expr (local transfers d) e) (typed transfers slots d good_d)
             (wide_typed (result r e) less)
             (evaluates declarations transfers slots id address l r shows e good_e)
             (goes rest tail h (update l (local transfers d) (number (result r e))) (put d (result r e) r) m k Q
@@ -1429,26 +1430,26 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
           let (good_hit, good_miss) = both _ _ branches in
           let l1 = update l 7 (Value.bool (holds r t)) in
           let flagged = shows_other transfers slots id address l r 7 (Value.bool (holds r t)) omega omega omega shows in
-          let Q1 : Later = λ h r m. Acts capacity input Whole most rest h r m Q in
+          let Q1 : Later = λ h r m. ActsWith capacity input Whole most Overflow rest h r m Q in
           let later : After Q1 skip (onwards (lower transfers rest tail) k) =
               at_end Q1 (lower transfers rest tail) k
                 (λ h l r m it shows small few. goes rest tail h l r m k Q placed good_rest leaves shows small few it after) in
           after_assign 7 bool (Value.bool (holds r t)) (tested transfers t)
             (Statement.cond (copy 7) (lower transfers hit skip) (lower transfers miss skip) ⨾ lower transfers rest tail)
-            l k (some (address, m)) h
+            l k (allocated (address, m)) h
             (plain_test t) refl refl (tests declarations transfers slots id address l r shows t good_t)
             (after_cond 7 (holds r t) (lower transfers hit skip) (lower transfers miss skip)
-              (lower transfers rest tail) l1 k (some (address, m)) h refl
+              (lower transfers rest tail) l1 k (allocated (address, m)) h refl
               (choose (holds r t) (lower transfers hit skip) (lower transfers miss skip) l1
-                (onwards (lower transfers rest tail) k) (some (address, m)) h
+                (onwards (lower transfers rest tail) k) (allocated (address, m)) h
                 (λ is. goes hit skip h l1 r m (onwards (lower transfers rest tail) k) Q1 placed good_hit (leaves_on (lower transfers rest tail) k leaves) flagged small few
-                  (subst (λ b. cond b (Acts capacity input Whole most hit h r m Q1) (Acts capacity input Whole most miss h r m Q1)) is leads) later)
+                  (subst (λ b. cond b (ActsWith capacity input Whole most Overflow hit h r m Q1) (ActsWith capacity input Whole most Overflow miss h r m Q1)) is leads) later)
                 (λ is. goes miss skip h l1 r m (onwards (lower transfers rest tail) k) Q1 placed good_miss (leaves_on (lower transfers rest tail) k leaves) flagged small few
-                  (subst (λ b. cond b (Acts capacity input Whole most hit h r m Q1) (Acts capacity input Whole most miss h r m Q1)) is leads) later)))
+                  (subst (λ b. cond b (ActsWith capacity input Whole most Overflow hit h r m Q1) (ActsWith capacity input Whole most Overflow miss h r m Q1)) is leads) later)))
       goes (inside first rest) tail h l r m k Q placed good leaves shows small few leads after =
           let (good_first, good_rest) = both _ _ good in
-          let Q1 : Later = λ h r m. Acts capacity input Whole most rest h r m Q in
-          after_block_of (lower transfers first skip) (lower transfers rest tail) l k (some (address, m)) h
+          let Q1 : Later = λ h r m. ActsWith capacity input Whole most Overflow rest h r m Q in
+          after_block_of (lower transfers first skip) (lower transfers rest tail) l k (allocated (address, m)) h
             (goes first skip h l r m (λ flow. onwards (lower transfers rest tail) k (after_block flow)) Q1 placed
               good_first (leaves_on (lower transfers rest tail) k leaves) shows small few leads
               (at_inner_end Q1 (lower transfers rest tail) k
@@ -1464,8 +1465,8 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
       goes (select a cases rest) tail h l r m k Q placed good leaves shows small few leads after =
           let (good_a, these) = both _ _ good in
           let (good_cases, good_rest) = both _ _ these in
-          let Q1 : Later = λ h r m. Acts capacity input Whole most rest h r m Q in
-          after_switch a (lower_cases transfers cases) (lower transfers rest tail) address l r k (some (address, m)) h
+          let Q1 : Later = λ h r m. ActsWith capacity input Whole most Overflow rest h r m Q in
+          after_switch a (lower_cases transfers cases) (lower transfers rest tail) address l r k (allocated (address, m)) h
             shows good_a
             (goes_case cases (r a) h l r m (onwards (lower transfers rest tail) k) Q1 placed good_cases (leaves_on (lower transfers rest tail) k leaves) shows small few
               leads
@@ -1484,7 +1485,7 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
             (λ l' shows'. goes rest tail h l' (put e (r a % r b) (put d (r a / r b) r)) m k Q placed good_rest leaves
               shows' small few leads.1 after)
       goes (leave a) tail h l r m k Q placed good leaves shows small few leads after =
-          leaves_with a h l r k (some (address, m)) good shows leaves leads
+          leaves_with a h l r k (allocated (address, m)) good shows leaves leads
       goes (ask q d a b c place count rest) tail h l r m k Q placed good leaves shows small few leads after =
           let (these, good_rest) = both _ _ good in
           let (first_, second_) = both _ _ these in
@@ -1527,16 +1528,16 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
           → Shows transfers slots id address l r
           → Small m
           → marks h ≤ most
-          → ActsCase capacity input Whole most cases n h r m Q
+          → ActsCaseWith capacity input Whole most Overflow cases n h r m Q
           → After Q skip k
-          → Fine capacity Whole most statics (some (address, m)) h (run_arms here kinds (lower_cases transfers cases) n l >>= k)
+          → Fine capacity Whole most statics Overflow (allocated (address, m)) h (run_arms here kinds (lower_cases transfers cases) n l >>= k)
       goes_case (others c) n h l r m k Q placed good leaves shows small few leads after =
           goes c skip h l r m k Q placed good leaves shows small few leads after
       goes_case (on key c more) n h l r m k Q placed good leaves shows small few leads after =
           let (_, these) = both _ _ good in
           let (good_c, good_more) = both _ _ these in
-          pick (eqb n key) key n (lower transfers c skip) (lower_cases transfers more) l k (some (address, m)) h refl
+          pick (eqb n key) key n (lower transfers c skip) (lower_cases transfers more) l k (allocated (address, m)) h refl
             (λ is. goes c skip h l r m k Q placed good_c leaves shows small few
-              (subst (λ b. cond b (Acts capacity input Whole most c h r m Q) (ActsCase capacity input Whole most more n h r m Q)) is leads) after)
+              (subst (λ b. cond b (ActsWith capacity input Whole most Overflow c h r m Q) (ActsCaseWith capacity input Whole most Overflow more n h r m Q)) is leads) after)
             (λ is. goes_case more n h l r m k Q placed good_more leaves shows small few
-              (subst (λ b. cond b (Acts capacity input Whole most c h r m Q) (ActsCase capacity input Whole most more n h r m Q)) is leads) after)
+              (subst (λ b. cond b (ActsWith capacity input Whole most Overflow c h r m Q) (ActsCaseWith capacity input Whole most Overflow more n h r m Q)) is leads) after)

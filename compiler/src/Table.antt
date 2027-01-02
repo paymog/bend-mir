@@ -15,7 +15,7 @@ from BendMir.Emit use
 from BendMir.Index use Index, index_of, near
 from BendMir.Near use Thinned, dropped, kept, near_kept, nothing_left
 from BendMir.Operators use same_is
-from BendMir.Acts use Acts, ActsCase, Later
+from BendMir.Acts use ActsWith, ActsCaseWith, Later
 from BendMir.Registers use Cases, Low, Memory, Regs, on, others
 from RattleDenotation.Platform use Event
 from RattleLinuxInputs.Inputs use Inputs
@@ -33,18 +33,18 @@ abbrev pub arm_of : Cases → ℕ → Low
 arm_of (others c) n = c
 arm_of (on key c more) n = cond (eqb n key) c (arm_of more n)
 
-pub acts_arm : (capacity : ℕ) (input : Inputs) (Whole : ℕ → List Event → Type 0) (most_ : ℕ) (cases : Cases) (n : ℕ)
+pub acts_arm : (capacity : ℕ) (input : Inputs) (Whole : ℕ → List Event → Type 0) (most_ : ℕ) (Overflow : Type 0) (cases : Cases) (n : ℕ)
     (h : List Event) (r : Regs) (m : Memory) (Q : Later)
-    → Acts capacity input Whole most_ (arm_of cases n) h r m Q
-    → ActsCase capacity input Whole most_ cases n h r m Q
-acts_arm capacity input Whole most_ (others c) n h r m Q it = it
-acts_arm capacity input Whole most_ (on key c more) n h r m Q it =
-    by (eqb n key) (acts_arm capacity input Whole most_ more n h r m Q) it
+    → ActsWith capacity input Whole most_ Overflow (arm_of cases n) h r m Q
+    → ActsCaseWith capacity input Whole most_ Overflow cases n h r m Q
+acts_arm capacity input Whole most_ Overflow (others c) n h r m Q it = it
+acts_arm capacity input Whole most_ Overflow (on key c more) n h r m Q it =
+    by (eqb n key) (acts_arm capacity input Whole most_ Overflow more n h r m Q) it
   where
     by : (b : Bool)
-        → (Acts capacity input Whole most_ (arm_of more n) h r m Q → ActsCase capacity input Whole most_ more n h r m Q)
-        → Acts capacity input Whole most_ (cond b c (arm_of more n)) h r m Q
-        → cond b (Acts capacity input Whole most_ c h r m Q) (ActsCase capacity input Whole most_ more n h r m Q)
+        → (ActsWith capacity input Whole most_ Overflow (arm_of more n) h r m Q → ActsCaseWith capacity input Whole most_ Overflow more n h r m Q)
+        → ActsWith capacity input Whole most_ Overflow (cond b c (arm_of more n)) h r m Q
+        → cond b (ActsWith capacity input Whole most_ Overflow c h r m Q) (ActsCaseWith capacity input Whole most_ Overflow more n h r m Q)
     by true _ it = it
     by false later it = later it
 

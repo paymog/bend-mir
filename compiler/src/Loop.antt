@@ -1,12 +1,12 @@
 -- The main loop runs the block of its number, again and again, until the program leaves.
 
 from Prim.Native.Nat use ℕ, ◌≤◌
-from BendMir.Acts use Acts, Later, marks
+from BendMir.Acts use ActsWith, Later, marks
 from BendMir.Array use Placed
 from BendMir.Inputs use HasInputs
 from BendMir.Lowered use
     Does, Leaves, Shows, Small, after_all, after_switch, context, goes_case, leaves_on, onwards, types
-from BendMir.Paths use Fine, silent
+from BendMir.Paths use allocated, Fine, silent
 from BendMir.Registers use Cases, Memory, Regs, are_low, block, lower_cases
 from BendMir.Table use acts_arm, arm_of
 from BendMir.Wide use byte_fits
@@ -29,11 +29,10 @@ from native.List use length
 from std.Bool use true
 from std.List use List
 from std.Logic use ◌⊎◌
-from std.Option use some
 from std.Path use ap, fun_ext, refl, subst⁻¹, ◌∙◌, ◌≡◌
 
 mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : Inputs) (Whole : ℕ → List Event → Type 0)
-    (most : ℕ) (statics : List Block) (known : HasInputs statics input) (cases : Cases) where
+    (most : ℕ) (statics : List Block) (Overflow : Type 0) (known : HasInputs statics input) (cases : Cases) where
   -- What `main` does with the loop's result.
   abbrev pub leaving : Flow → Computation
   leaving flow = or_fault (returned_value (context declarations) (int u8) flow)
@@ -49,7 +48,7 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
 
   mod _ (address : ℕ) (placed : Placed capacity address) where
     abbrev back : Flow → Computation
-    back = onwards declarations transfers slots capacity input Whole most statics skip leaving
+    back = onwards declarations transfers slots capacity input Whole most statics Overflow skip leaving
 
     -- What is left at the start of a turn.
     abbrev left : Locals → Computation
@@ -59,14 +58,14 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
     turned flow = again turn (after_iteration flow) >>= back
 
     abbrev FineHere : List Event → Memory → Computation → Type 0
-    FineHere h m c = Fine capacity Whole most statics (some (address, m)) h c
+    FineHere h m c = Fine capacity Whole most statics Overflow (allocated (address, m)) h c
 
     abbrev pub Running : Later
     Running h r m =
         marks h ≤ most
         → (l : Locals)
         → Shows transfers slots (length statics) address l r
-        → Small declarations transfers slots capacity input Whole most statics m
+        → Small declarations transfers slots capacity input Whole most statics Overflow m
         → FineHere h m (left l)
 
     pub allowed : (h : List Event) (r : Regs) (m : Memory) → (marks h ≤ most → Running h r m) → Running h r m
@@ -81,7 +80,7 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
             (fun_ext λ flow. pure-bind (after_iteration flow) (λ it. again turn it >>= back))
 
     abbrev LeavesHere : (Flow → Computation) → Type 0
-    LeavesHere = Leaves declarations transfers slots capacity input Whole most statics address known
+    LeavesHere = Leaves declarations transfers slots capacity input Whole most statics Overflow address known
 
     pub main_leaves : LeavesHere leaving
     main_leaves status less = rw (byte_fits status less) refl
@@ -90,23 +89,23 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
     turned_leaves status less =
         let v = Value.int u8 (pos status) in
         pure-bind (returning v) back
-        ∙ leaves_on declarations transfers slots capacity input Whole most statics address known skip leaving main_leaves status less
+        ∙ leaves_on declarations transfers slots capacity input Whole most statics Overflow address known skip leaving main_leaves status less
 
     pub enters : are_low transfers slots cases ≡ true
         → (h : List Event) (r : Regs) (m : Memory)
-        → Acts capacity input Whole most (arm_of cases (r block)) h r m Running
+        → ActsWith capacity input Whole most Overflow (arm_of cases (r block)) h r m Running
         → Running h r m
     enters good h r m acts_ few l shows small =
         subst⁻¹ (FineHere h m) (one_turn l)
-          (after_switch declarations transfers slots capacity input Whole most statics block
-            (lower_cases transfers cases) skip address l r turned (some (address, m)) h shows refl
-            (goes_case declarations transfers slots capacity input Whole most statics address known cases (r block) h l r m
-              (onwards declarations transfers slots capacity input Whole most statics skip turned) Running placed good
-              (leaves_on declarations transfers slots capacity input Whole most statics address known skip turned turned_leaves)
+          (after_switch declarations transfers slots capacity input Whole most statics Overflow block
+            (lower_cases transfers cases) skip address l r turned (allocated (address, m)) h shows refl
+            (goes_case declarations transfers slots capacity input Whole most statics Overflow address known cases (r block) h l r m
+              (onwards declarations transfers slots capacity input Whole most statics Overflow skip turned) Running placed good
+              (leaves_on declarations transfers slots capacity input Whole most statics Overflow address known skip turned turned_leaves)
               shows small few
-              (acts_arm capacity input Whole most cases (r block) h r m Running acts_)
+              (acts_arm capacity input Whole most Overflow cases (r block) h r m Running acts_)
               λ h l r m it shows small few.
-                after_all declarations transfers slots capacity input Whole most statics l skip turned (some (address, m)) h
+                after_all declarations transfers slots capacity input Whole most statics Overflow l skip turned (allocated (address, m)) h
                   (subst⁻¹ (FineHere h m) (pure-bind (normally l) turned ∙ node-bind _ back)
                     (silent _ _ _ λ _. it few l shows small))))
 
@@ -114,9 +113,9 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
         → Running h r m
         → marks h ≤ most
         → Shows transfers slots (length statics) address l r
-        → Small declarations transfers slots capacity input Whole most statics m
-        → Does declarations transfers slots capacity input Whole most statics (Statement.loop turning ⨾ skip) l leaving
-          (some (address, m)) h
+        → Small declarations transfers slots capacity input Whole most statics Overflow m
+        → Does declarations transfers slots capacity input Whole most statics Overflow (Statement.loop turning ⨾ skip) l leaving
+          (allocated (address, m)) h
     loops h l r m runs few shows small =
         subst⁻¹ (FineHere h m)
           (bind_assoc (iterate turn l) (and_then (round skip)) leaving) (runs few l shows small)

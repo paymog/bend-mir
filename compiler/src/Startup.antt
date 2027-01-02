@@ -1,0 +1,147 @@
+-- A budgeted executable cannot overflow after its first observable request.
+from Prim.Native.Nat use ℕ, ◌≤◌
+from Prim.Native.String use String
+from BendMir.Bend use Book
+from BendMir.Emit use Routine, all_labels, cases_of, crate_of, known_labels, limits, main_from, routines_of
+from BendMir.Paths use Good, Startup
+from BendMir.Resources use Budget, certified, only_startup, within
+from BendMir.Verified use accepted
+from RattleGuarantees.Crates use link
+from RattleLanguage.Syntax use Function
+from RattleLanguage.Target use x86_64
+from RattleLinux.SystemCalls use linux_calls
+from std.List use ◌∷◌
+from std.Option use some
+from std.Path use subst
+from Rattle.linux.specs.Claim use MeetsClaim, source_of
+from Rattle.linux.specs.Executable use IsHost, IsStart, MayShow, Process, linux_with, outside, snapshot
+from Rattle.linux.specs.Settings use launched, inputs_of
+from RattleBehavior.Behavior use HangingCalls, Snapshot, Shows, Source, StartsIn, Status, as_loaded,
+    has_aborted, has_exited, has_returned, is_deadlocked, is_running, overflowed, refusals_in
+from RattleBehavior.Proofs.Behavior use steps_to
+from RattleBehavior.Proofs.Statics use same_steps
+from RattleDenotation.Platform use Event
+from RattleDenotation.Program use Program
+from RattleGuarantees.Guarantee use Claim, main_call
+from RattleGuarantees.Verified use with_statics
+from RattleLanguage.Syntax use AbortKind
+from RattleLinuxInputs.Inputs use Inputs, input_statics, are_possible
+from Rattle.linux.specs.Lemmas.Inputs use inputs_are_possible
+from RattleMachine.Machine use State, Starts, Steps, aborted, halted, trace_of
+from RattleMini.Program use usual_config
+from X86.Isa use x86Isa
+from X86User.Abi.Elf use File
+from X86User.Linux.Execve.Loaded use Launch
+from X86User.Linux.Host use Host
+from X86User.Linux.Mm.Allocator use Allocator
+from X86User.Machine.Properties use Reachable
+from std.Bool use Bool, false, true
+from std.List use List, []
+from std.Logic use inl, inr, ∥∥₁_map
+from std.Path use refl, ◌≡◌
+
+abbrev pub BeforeCalls : ℕ → Snapshot → Type 0
+BeforeCalls capacity seen = (seen.trace ≡ []) × (kind : AbortKind) × (trace : List Event)
+    × Startup capacity kind trace
+    × ((has_size : ℕ → Bool) → refusals_in has_size (λ _. false) trace ≤ seen.ledger.refused_maps has_size)
+
+mod _ (capacity : ℕ) (src : Source)
+    (budget : (first : State) (kind : AbortKind) (trace : List Event)
+      → StartsIn src first → Steps (as_loaded src.config src.program) first (halted (aborted kind) trace)
+      → Startup capacity kind trace) where
+  explain : {state : State} {status : Status} {shown : List Event}
+      → Shows state status shown → status ≡ overflowed
+      → (first : State) → StartsIn src first → Steps src.program first state
+      → (shown ≡ []) × (kind : AbortKind) × Startup capacity kind (trace_of state)
+  explain is_running never _ _ _ = absurd (cc only never)
+  explain (is_deadlocked _) never _ _ _ = absurd (cc only never)
+  explain has_returned never _ _ _ = absurd (cc only never)
+  explain (has_exited _ _ _ _) never _ _ _ = absurd (cc only never)
+  explain (has_aborted {kind} {trace}) _ first starts steps =
+      let reason = budget first kind trace starts (same_steps src.program (as_loaded src.config src.program).statics steps) in
+      (elim reason [ inl frame ↦ rw frame.1 refl | inr heap ↦ rw heap.1 refl ], kind, reason)
+
+  pub before_calls : (seen : Snapshot) → MayShow src seen → seen.status ≡ overflowed → ∥ BeforeCalls capacity seen ∥₁
+  before_calls seen allowed overflow = ∥∥₁_map allowed λ (run, time, starts, why).
+      let cause = explain why.0 overflow _ starts (steps_to run time) in
+      (cause.0, cause.1, trace_of (run.state time), cause.2, why.2)
+
+mod _ {program : Program} {claim : Inputs → Claim {0, 0}} {file : File}
+    (proof : MeetsClaim usual_config program 0 claim file) (capacity : ℕ)
+    (host : Host) (launch : Launch) (may_hang : HangingCalls) (start : Process)
+    (is_host : IsHost (launched launch proof.locals_size (source_of usual_config program 0)) host launch)
+    (is_start : IsStart host may_hang file launch start) (allocator : Allocator) where
+  abbrev loaded : Program
+  loaded = with_statics (input_statics (inputs_of launch)) program
+
+  pub executable_budget : (are_possible (inputs_of launch) ≡ true → (first : State) (kind : AbortKind) (trace : List Event)
+        → Starts loaded (main_call 0) first → Steps loaded first (halted (aborted kind) trace)
+        → Startup capacity kind trace)
+      → (now : Process) → Reachable x86Isa host.config (linux_with allocator) (outside may_hang) start now
+      → (snapshot now).status ≡ overflowed → ∥ BeforeCalls capacity (snapshot now) ∥₁
+  executable_budget budget now reached =
+      before_calls capacity (launched launch proof.locals_size (source_of usual_config program 0))
+        (budget (inputs_are_possible file launch is_start.machine.1.loads)) (snapshot now)
+        ((proof.runs host launch may_hang start is_host is_start allocator).is_explained now reached)
+
+mod _ (book : Book) (entry : String) (capacity : ℕ) where
+  abbrev routines : List Routine
+  routines = routines_of book entry
+  abbrev labels : List String
+  labels = all_labels routines known_labels
+
+  pub record Paid (input : Inputs) : Type 1 where
+    pub ceiling : ℕ
+    pub floor : ℕ
+    pub turns : ℕ
+    pub result : ℕ → List Event → Type 0
+    pub example : (status : ℕ) × (trace : List Event) × result status trace
+    pub checked : (most : ℕ) → Budget ceiling floor capacity input (Good Unit (λ _. result)) most
+        (cases_of labels routines capacity) turns
+
+  pub paid_pure : (input : Inputs) (ceiling floor status turns : ℕ)
+      → within ceiling floor capacity input status (cases_of labels routines capacity) turns ≡ true
+      → Paid input
+  paid_pure input ceiling floor status turns ok = record {
+    ceiling = ceiling;
+    floor = floor;
+    turns = turns;
+    result = λ code trace. (code ≡ status) × (trace ≡ []);
+    example = (status, [], (refl,refl));
+    checked = λ most. certified ceiling floor capacity input status most (cases_of labels routines capacity) turns ok;
+  }
+
+  abbrev linked : Function → Program
+  linked f = link x86_64 limits linux_calls [ crate_of f ]
+
+  abbrev Bound : Inputs → Function → Type 0
+  Bound input f =
+      let program = with_statics (input_statics input) (linked f) in
+      are_possible input ≡ true → (first : State) (kind : AbortKind) (trace : List Event)
+      → Starts program (main_call 0) first → Steps program first (halted (aborted kind) trace)
+      → Startup capacity kind trace
+
+  pub paid_run : (f : Function) → main_from book routines capacity ≡ some f
+      → (input : Inputs) → Paid input → Bound input f
+  paid_run f compiled input paid =
+      let ok = accepted book routines capacity f compiled in
+      subst (Bound input) ok.3
+        λ possible. only_startup book entry capacity input Unit (λ _. paid.result)
+          paid.ceiling paid.floor paid.turns ok.1 ok.2 paid.checked possible
+          (paid.example.0, paid.example.1, λ _. paid.example.2)
+
+  mod _ (f : Function) (compiled : main_from book routines capacity ≡ some f)
+      {claim : Inputs → Claim {0, 0}} {file : File}
+      (proof : MeetsClaim usual_config (linked f) 0 claim file) (launch : Launch) where
+    abbrev pub BeforeIO : Type 0
+    BeforeIO = (host : Host) (may_hang : HangingCalls) (start : Process)
+        → IsHost (launched launch proof.locals_size (source_of usual_config (linked f) 0)) host launch
+        → IsStart host may_hang file launch start
+        → (allocator : Allocator) (now : Process)
+        → Reachable x86Isa host.config (linux_with allocator) (outside may_hang) start now
+        → (snapshot now).status ≡ overflowed → ∥ BeforeCalls capacity (snapshot now) ∥₁
+
+    pub paid_image : Paid (inputs_of launch) → BeforeIO
+    paid_image paid host may_hang start host_ok begins allocator =
+        executable_budget proof capacity host launch may_hang start host_ok begins allocator
+          (paid_run f compiled (inputs_of launch) paid)

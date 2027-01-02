@@ -6,6 +6,9 @@ from BendMir.Behaves use Runs, RunsFor, does
 from BendMir.Observations use observable
 from BendMir.Bend use ref
 from BendMir.Emit use crate_of, limits
+from BendMir.Startup use BeforeIO, Paid, paid_image
+from Rattle.linux.specs.Settings use inputs_of
+from X86User.Linux.Execve.Loaded use Launch
 from BendMir.Executable use executable_is_right, executable_observes
 from Rattle.link.specs.Loading use file_of
 from Rattle.linux.specs.Claim use MeetsClaim
@@ -34,3 +37,8 @@ observes runs = subst
     (λ bytes. MeetsClaim usual_config (link x86_64 limits linux_calls [ crate_of main ]) 0
       (observable book (ref "io.start")) (file_of bytes)) reconstructed
     (executable_observes user "io.start" capacity main is_compiled runs hints pieces computed)
+
+pub budgeted : (runs : (input : Inputs) → are_possible input ≡ true → Runs input book (ref "io.start"))
+    → (launch : Launch) → Paid book "io.start" capacity (inputs_of launch)
+    → BeforeIO book "io.start" capacity main is_compiled (correct runs) launch
+budgeted runs = paid_image book "io.start" capacity main is_compiled (correct runs)

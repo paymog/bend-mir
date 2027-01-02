@@ -18,7 +18,7 @@ from BendMir.Inputs use HasInputs
 from BendMir.Loaded use has_inputs
 from BendMir.Loop use leaving
 from BendMir.Machine use Ends, Heap, Slots, empty, state
-from BendMir.Paths use Fine, Good, Safe, at_start, room
+from BendMir.Paths use initial, Fine, Good, Safe, at_start, room
 from BendMir.Registers use Cases, modulus
 from BendMir.Represents use Rep
 from BendMir.Traces use some_reply
@@ -52,7 +52,7 @@ from native.List use get_elem?, get_or, length, length-append
 from std.Bool use Bool, Bool-set, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl
-from std.Option use Option, none, none-ne-some, some
+from std.Option use Option, none-ne-some, some
 from std.Path use refl, subst, subst⁻¹, sym, ◌≡◌
 
 can_end : (input : Inputs) (book : Book) {d : Option ℕ} {t : Term} (runs : RunsFor input book d t)
@@ -93,11 +93,23 @@ mod _ (given : List Static) (capacity : ℕ) (input : Inputs) (Whole : ℕ → L
   laid_out zero = refl
   laid_out (suc k) = laid_out k
 
-  main_tree : enter program_ (main_call 0)
+  pub main_tree : enter program_ (main_call 0)
       ≡ node (op (inl (reserve for_frame)) λ _.
         run_body context (variables transfers slots) body (get_elem? [])
-        >>= leaving program_.declarations transfers slots capacity input Whole most statics there cases)
+        >>= leaving program_.declarations transfers slots capacity input Whole most statics Unit there cases)
   main_tree = rw (pure-bind context, laid_out (transfers + slots), pure-bind tt, pure-bind (get_elem? {A = Datum} [])) refl
+
+mod _ (f : Function) (input : Inputs) (possible : are_possible input ≡ true) where
+  abbrev given_program : Program
+  given_program = with_statics (input_statics input) (link x86_64 limits linux_calls [ crate_of f ])
+
+  pub loaded_inputs : (placement : Placement given_program.declarations.target) (statics : List Block)
+      → initial_memory given_program placement ≡ done statics → HasInputs statics input
+  loaded_inputs placement statics =
+      subst (λ (s : List Static).
+          initial_memory (with_statics s (link x86_64 limits linux_calls [ crate_of f ])) placement ≡ done statics → HasInputs statics input)
+        (sym (same_statics input)) (has_inputs f input placement
+          (BendMir.Calls.both (all is_string (input.arguments ++ input.environment)) (ltb (length (input_bytes input)) (2 ^ 31)) possible).0 statics)
 
 mod _ (book : Book) (routines : List Routine) (labels : List String) (main : String) (capacity : ℕ)
     (first : (more : List Routine) × (routines ≡ (main, (0, code_of book main 0)) ∷ more))
@@ -147,13 +159,6 @@ mod _ (book : Book) (routines : List Routine) (labels : List String) (main : Str
     abbrev halves : (all is_string (input.arguments ++ input.environment) ≡ true) × (ltb (length (input_bytes input)) (2 ^ 31) ≡ true)
     halves = BendMir.Calls.both (all is_string (input.arguments ++ input.environment)) (ltb (length (input_bytes input)) (2 ^ 31)) possible
 
-    known : (placement : Placement program.declarations.target) (statics : List Block)
-        → initial_memory program placement ≡ done statics → HasInputs statics input
-    known placement statics =
-        subst (λ (s : List Static).
-            initial_memory (with_statics s (link x86_64 limits linux_calls [ crate_of f ])) placement ≡ done statics → HasInputs statics input)
-          (sym (same_statics input)) (has_inputs f input placement halves.0 statics)
-
     mod _ (statics : List Block) (there : HasInputs statics input) where
       parts_small : (s : ℕ) → s < 2
           → ((j : ℕ) → j < length (part_of input s) → get_or (part_of input s) j 0 < 256) × (length (part_of input s) < modulus)
@@ -168,17 +173,17 @@ mod _ (book : Book) (routines : List Routine) (labels : List String) (main : Str
           short (suc zero) _ = omega only (all_, small)
           short (suc (suc _)) never = absurd (omega only never)
 
-      fine : (most : ℕ) → Fine capacity Whole most statics none [] (enter program (main_call 0))
+      fine : (most : ℕ) → Fine capacity Whole most statics Unit initial [] (enter program (main_call 0))
       fine most =
-          subst⁻¹ (Fine capacity Whole most statics none [])
+          subst⁻¹ (Fine capacity Whole most statics Unit initial [])
             (main_tree (input_statics input) capacity input Whole most statics there (cases_of labels routines capacity) transfers slots f.body)
-            (room none [] _
+            (room [] _
               (main_runs book routines labels main capacity first right_ closed fits_ program.declarations input Whole most statics
                 there parts_small turns V ends (runs input possible) valued whole (get_elem? [])))
 
     pub safe_at : Loads {0} program → (most : ℕ) (state : State)
-        → Starts program (main_call 0) state → Safe Possible Each program most state
+        → Starts program (main_call 0) state → Safe Possible Each program most capacity Unit state
     safe_at loads =
         let end_ = can_end input book (runs input possible) in
-        at_start Possible Each program refl refl capacity 0 loads (end_.0, end_.1, whole end_.0 end_.1 end_.2)
-          λ most placement statics e. fine statics (known placement statics e) most
+        at_start Possible Each program Unit refl refl capacity 0 loads (end_.0, end_.1, whole end_.0 end_.1 end_.2)
+          λ most placement statics e. fine statics (loaded_inputs f input possible placement statics e) most

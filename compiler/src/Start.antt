@@ -3,12 +3,12 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
 from BendMir.Array use Placed, limit
 from BendMir.Emit use clear, program_body
-from BendMir.Acts use Acts, marks
+from BendMir.Acts use ActsWith, marks
 from BendMir.Inputs use HasInputs
 from BendMir.Loop use Running, leaving, loops, main_leaves, turning
 from BendMir.Lowered use
     Does, InRange, Shows, after_all, after_assign, at_abort, below_all, context, goes, number, onwards, types
-from BendMir.Paths use Fine, Stage, maps
+from BendMir.Paths use initial, denied, allocated, Fine, Stage, maps
 from BendMir.Registers use
     Cases, Low, Reg, Regs, block, is_low, kind, limit as limit_, local, lower, slot, stack, top, transfer, x,
     y, z
@@ -42,7 +42,7 @@ from std.Option use Option, none, some
 from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
 mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : Inputs) (Whole : ℕ → List Event → Type 0)
-    (most : ℕ) (statics : List Block) (known : HasInputs statics input) (cases : Cases) where
+    (most : ℕ) (statics : List Block) (Overflow : Type 0) (known : HasInputs statics input) (cases : Cases) where
   abbrev id : ℕ
   id = length statics
 
@@ -50,10 +50,10 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
   none_yet = omega
 
   abbrev FineHere : Stage → Computation → Type 0
-  FineHere s c = Fine capacity Whole most statics s [] c
+  FineHere s c = Fine capacity Whole most statics Overflow s [] c
 
   abbrev DoesHere : Body → Locals → (Flow → Computation) → Stage → Type 0
-  DoesHere rest l k s = Does declarations transfers slots capacity input Whole most statics rest l k s []
+  DoesHere rest l k s = Does declarations transfers slots capacity input Whole most statics Overflow rest l k s []
 
   -- These locals are set to zero, and the others are as they were.
   abbrev Zeroed : (i n : ℕ) → Locals → Locals → Type 0
@@ -69,7 +69,7 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
   clears zero i rest l k s typed_ later =
       later l ((λ j never. absurd (omega only never)), (λ _ _. refl), λ _ _. refl)
   clears (suc n) i rest l k s typed_ later =
-      after_assign declarations transfers slots capacity input Whole most statics i usize (number 0)
+      after_assign declarations transfers slots capacity input Whole most statics Overflow i usize (number 0)
         (operand (constant usize 0)) (clear (suc i) n rest) l k s [] refl
         (subst (λ j. get_elem? (types transfers slots) j ≡ some usize) (let is : i + 0 ≡ i = omega in is)
           (typed_ 0 (omega)))
@@ -124,7 +124,7 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
           ap l5 {x = 20 + (transfers + i)} {y = 19 + suc (transfers + i)} omega ∙ third.0 (suc (transfers + i)) (omega only less)
 
   abbrev the_end : Flow → Computation
-  the_end = leaving declarations transfers slots capacity input Whole most statics known cases
+  the_end = leaving declarations transfers slots capacity input Whole most statics Overflow known cases
 
   abbrev zeros : Body → Body
   zeros rest = clear 1 6 (clear 15 1 (clear 19 (suc (transfers + slots)) rest))
@@ -153,7 +153,7 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
       → a < limit
       → run (Statement.switch (copy 4) null_test ⨾ rest) l >>= k
         ≡ run_arms (context declarations) (types transfers slots) null_test a l
-          >>= onwards declarations transfers slots capacity input Whole most statics rest k
+          >>= onwards declarations transfers slots capacity input Whole most statics Overflow rest k
   switch_is rest l k a held small =
       let same : a % limit ≡ a = omega only small in
       rw (held, pure-bind (a % limit), same) (bind_assoc _ _ k)
@@ -180,19 +180,19 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
   after_map : (start : Low)
       → is_low transfers slots start ≡ true
       → ((address : ℕ) (placed : Placed capacity address)
-        → Acts capacity input Whole most start [] cleared (λ _. 0)
-          (Running declarations transfers slots capacity input Whole most statics known cases address placed))
+        → ActsWith capacity input Whole most Overflow start [] cleared (λ _. 0)
+          (Running declarations transfers slots capacity input Whole most statics Overflow known cases address placed))
       → (l : Locals) (p : Pointer) (s : Stage) (a : ℕ)
       → a < limit
       → p.address ≡ a
       → l 0 ≡ some (ptr p)
-      → ((p ≡ pointer_into id a) × (0 < a) × Placed capacity a × (s ≡ some (a, λ _. 0))) ⊎ (a ≡ 0)
+      → ((p ≡ pointer_into id a) × (0 < a) × Placed capacity a × (s ≡ allocated (a, λ _. 0))) ⊎ ((a ≡ 0) × (s ≡ denied))
       → DoesHere (assign 4 (intrinsic addr [ copy 0 ])
           ⨾ Statement.switch (copy 4) null_test
-          ⨾ zeros (lower transfers start (Statement.loop (turning declarations transfers slots capacity input Whole most statics known cases) ⨾ skip)))
+          ⨾ zeros (lower transfers start (Statement.loop (turning declarations transfers slots capacity input Whole most statics Overflow known cases) ⨾ skip)))
         l the_end s
   after_map start good runs l p s a small is_a held which =
-      after_assign declarations transfers slots capacity input Whole most statics 4 usize (number a) (intrinsic addr [ copy 0 ])
+      after_assign declarations transfers slots capacity input Whole most statics Overflow 4 usize (number a) (intrinsic addr [ copy 0 ])
         (Statement.switch (copy 4) null_test ⨾ zeros tail) l the_end s [] refl refl
         (rw (wide_fits a small) refl)
         (rw (held, is_a) refl)
@@ -203,31 +203,31 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
       l4 : Locals
       l4 = update l 4 (number a)
       loop_ : Body
-      loop_ = Statement.loop (turning declarations transfers slots capacity input Whole most statics known cases) ⨾ skip
+      loop_ = Statement.loop (turning declarations transfers slots capacity input Whole most statics Overflow known cases) ⨾ skip
       tail : Body
       tail = lower transfers start loop_
-      by : ((p ≡ pointer_into id a) × (0 < a) × Placed capacity a × (s ≡ some (a, λ _. 0))) ⊎ (a ≡ 0)
+      by : ((p ≡ pointer_into id a) × (0 < a) × Placed capacity a × (s ≡ allocated (a, λ _. 0))) ⊎ ((a ≡ 0) × (s ≡ denied))
           → FineHere s
             (run_arms (context declarations) (types transfers slots) null_test a l4
-              >>= onwards declarations transfers slots capacity input Whole most statics
+              >>= onwards declarations transfers slots capacity input Whole most statics Overflow
                 (zeros tail) the_end)
-      by (inr zero_) =
-          rw zero_ (at_abort declarations transfers slots capacity input Whole most statics skip l4 _ s [])
+      by (inr (zero_, refused)) =
+          rw zero_ (at_abort declarations transfers slots capacity input Whole most statics Overflow skip l4 _ s [] (inl refused))
       by (inl (is_p, positive, placed, is_s)) =
           rw ((native.Bool.eqb-eq-false_iff a 0).1 (omega only positive))
-            (after_all declarations transfers slots capacity input Whole most statics l4 (zeros tail)
+            (after_all declarations transfers slots capacity input Whole most statics Overflow l4 (zeros tail)
               the_end s []
               (clears 6 1 (clear 15 1 (clear 19 (suc (transfers + slots)) tail)) l4 the_end s first_typed λ l2 first.
                 clears 1 15 (clear 19 (suc (transfers + slots)) tail) l2 the_end s one_typed λ l3 second.
                 clears (suc (transfers + slots)) 19 tail l3 the_end s last_typed λ l5 third.
                   subst (λ s. DoesHere tail l5 the_end s) (sym is_s)
-                    (goes declarations transfers slots capacity input Whole most statics a known start loop_ [] l5 cleared (λ _. 0) the_end
-                      (Running declarations transfers slots capacity input Whole most statics known cases a placed) placed good
-                      (main_leaves declarations transfers slots capacity input Whole most statics known cases a placed)
+                    (goes declarations transfers slots capacity input Whole most statics Overflow a known start loop_ [] l5 cleared (λ _. 0) the_end
+                      (Running declarations transfers slots capacity input Whole most statics Overflow known cases a placed) placed good
+                      (main_leaves declarations transfers slots capacity input Whole most statics Overflow known cases a placed)
                       (shows_cleared a l4 l2 l3 l5 (held ∙ ap (λ p. some (ptr p)) is_p) first second third)
                       (λ _. omega) none_yet (runs a placed)
                       λ h l r m it shows small few.
-                        loops declarations transfers slots capacity input Whole most statics known cases a placed h l r m it few shows small)))
+                        loops declarations transfers slots capacity input Whole most statics Overflow known cases a placed h l r m it few shows small)))
 
   mapped_is : (rest : Body) (l : Locals) (p : Pointer) (answer : Option Pointer)
       → (elim answer [ some pointer ↦ some (ptr pointer) | none ↦ some (ptr null) ]) ≡ some (ptr p)
@@ -239,26 +239,26 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
       → is_low transfers slots start ≡ true
       → capacity ≤ kind
       → ((address : ℕ) (placed : Placed capacity address)
-        → Acts capacity input Whole most start [] cleared (λ _. 0)
-          (Running declarations transfers slots capacity input Whole most statics known cases address placed))
+        → ActsWith capacity input Whole most Overflow start [] cleared (λ _. 0)
+          (Running declarations transfers slots capacity input Whole most statics Overflow known cases address placed))
       → DoesHere (program_body transfers slots capacity start cases) l
-        (leaving declarations transfers slots capacity input Whole most statics known cases) none
+        (leaving declarations transfers slots capacity input Whole most statics Overflow known cases) initial
   begins start l good small runs =
       let rest : Body =
         assign 4 (intrinsic addr [ copy 0 ])
         ⨾ Statement.switch (copy 4) null_test
-        ⨾ zeros (lower transfers start (Statement.loop (turning declarations transfers slots capacity input Whole most statics known cases) ⨾ skip)) in
-      subst⁻¹ (FineHere none)
+        ⨾ zeros (lower transfers start (Statement.loop (turning declarations transfers slots capacity input Whole most statics Overflow known cases) ⨾ skip)) in
+      subst⁻¹ (FineHere initial)
         (map_is rest l (omega only small))
         (maps [] (mapped rest l)
-          (subst⁻¹ (FineHere none)
+          (subst⁻¹ (FineHere denied)
             (mapped_is rest l null none refl refl)
-            (after_map start good runs (update l 0 (ptr null)) null none 0 omega refl refl (inr refl)))
+            (after_map start good runs (update l 0 (ptr null)) null denied 0 omega refl refl (inr (refl, refl))))
           λ address placed.
-            subst⁻¹ (FineHere (some (address, λ _. 0)))
+            subst⁻¹ (FineHere (allocated (address, λ _. 0)))
               (mapped_is rest l (pointer_into id address) (some (pointer_into id address)) refl
                 (let below = placed.2 in rw ((native.Bool.ltb-eq-true_iff address limit).1 (omega only below), (native.Bool.leb-eq-true_iff 0 address).1 (omega)) refl))
               (let below = placed.2 in
                 after_map start good runs (update l 0 (ptr (pointer_into id address))) (pointer_into id address)
-                  (some (address, λ _. 0)) address (omega only below) refl refl
+                  (allocated (address, λ _. 0)) address (omega only below) refl refl
                   (inl (refl, placed.0, placed, refl))))

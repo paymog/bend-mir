@@ -65,7 +65,7 @@ observable book start input = record {
   limit = none;
 }
 
-mod _ (input : Inputs) (book : Book) (start : Term) (program : Program) (main : ℕ)
+mod _ (input : Inputs) (book : Book) (start : Term) (program : Program) (capacity main : ℕ)
     (possible : are_possible input ≡ true)
     (runs : (d : ℕ) → are_possible input ≡ true → RunsFor input book (some d) start) where
   abbrev Possible : Type 0
@@ -91,15 +91,15 @@ mod _ (input : Inputs) (book : Book) (start : Term) (program : Program) (main : 
   ends d faulted _ it = it
 
   mod _ (begins : (d most : ℕ) (state : State) → Starts program (main_call main) state
-      → Safe Possible (Each d) program most state) where
+      → Safe Possible (Each d) program most capacity Unit state) where
     reachable : {first final : State} (steps : Steps program first final) → Starts program (main_call main) first
         → Proper Possible (Each (suc (horizon steps))) program
-            (most_marks Possible (Each (suc (horizon steps))) program steps) final
+            (most_marks Possible (Each (suc (horizon steps))) program steps) capacity Unit final
     reachable steps starts =
         let d = suc (horizon steps) in
         let most = most_marks Possible (Each d) program steps in
-        after_steps Possible (Each d) program most steps (omega) (begins d most _ starts)
-          λ h small cut. let long = past input book d (runs d possible) h (cut possible) in absurd (omega only (small, long))
+        after_steps Possible (Each d) program most capacity Unit steps (omega) (begins d most _ starts)
+          λ h small _ cut. let long = past input book d (runs d possible) h (cut possible) in absurd (omega only (small, long))
 
     pub windows_are_correct : Loads {0} program → IsCorrect program main (observable book start input)
     windows_are_correct loads = record {
