@@ -1,0 +1,44 @@
+from Prim.Native.Nat use ℕ
+from BendMir.Bend use Book, Term, Evaluates, Argument, app, erased, is_value, once, prj, var
+from BendMir.CheckHandle use Checked
+from BendMir.Exchange use transfer
+from BendMir.Extension use run
+from BendMir.Origins use Kind
+from BendMir.Parallel use Conv, Pars, advance, stay, p_var, convert
+from BendMir.Preservation use reverse
+from BendMir.Print use execute
+from BendMir.Reduces use evaluation
+from BendMir.Sites use Valid
+from BendMir.Source use Runtime
+from BendMir.Typing use Typed
+from BendMir.Utf8 use book
+from std.Bool use true, false
+from std.List use List, [], ◌∷◌
+from std.Path use refl, sym, ap, ◌∙◌, ◌≡◌
+
+mod _ (source : Book) where
+  unchanged : {i : ℕ} {t : Term} → Pars source (var i) t → var i ≡ t
+  unchanged (stay _) = refl
+  unchanged (advance (p_var _) ps) = unchanged ps
+
+  pub same_slot : {i j : ℕ} {x y : Term} → Pars source x (var i) → Pars source y (var j) → Conv source x y → i ≡ j
+  same_slot p q cv = let h = convert source (reverse source (_,p,stay _)) (convert source cv (_,q,stay _)) in
+    ap index (unchanged h.1 ∙ sym (unchanged h.2))
+    where
+      index : Term → ℕ
+      index (var i) = i
+      index _ = 0
+
+mod _ (source types user : Book) (rt : Runtime (book user)) (ctx : List Term) (xs : List Kind) (s : ℕ → Term) where
+  pub exchange : (l r u v : Term) (a b f g encoder x k : Term) (before after : List Argument)
+      (sender : Valid rt.full true ((erased,a) ∷ (once,encoder) ∷ (once,prj f) ∷ before))
+      (receiver : Valid rt.full false ((erased,b) ∷ (once,prj g) ∷ after))
+      (p : Checked source types user ctx xs s l a u sender.0.0) (q : Checked source types user ctx xs s r b v receiver.0) → Conv source l r
+      → Typed rt.full rt.types [] x a → is_value (book user) x ≡ true → is_value (book user) k ≡ true
+      → (p.5 ≡ q.5) × Typed rt.full rt.types [] x b ×
+        Evaluates (book user) (execute (app once (prj g) (app once encoder x)) k) (app once k x)
+  exchange l r u v a b f g encoder x k before after sender receiver p q cv h vx vk =
+    let left = evaluation rt.full rt.closed (run (book user) rt.full rt.includes p.6).0 in
+    let right = evaluation rt.full rt.closed (run (book user) rt.full rt.includes q.6).0 in
+    transfer user rt xs p.5 q.5 u v a b f g encoder x k before after sender receiver p.7 q.7
+      (s p.1,left,rw (same_slot source p.2 q.2 cv) right) h vx vk

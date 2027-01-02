@@ -219,3 +219,6 @@ pub mod TokenWorld
 pub mod Weaken
 pub mod AllocateToken
 pub mod Unlinked
+pub mod CheckHandle
+pub mod TokenExchange
+pub mod TokenTurn

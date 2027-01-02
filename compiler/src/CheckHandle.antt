@@ -1,0 +1,59 @@
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from BendMir.Bend use Book, Term, Evaluates, get, var
+from BendMir.EqualTerms use equal
+from BendMir.Evaluator use Found, find, when
+from BendMir.Opaque use chan, origin, injective
+from BendMir.Origins use Kind, Refers, lookup, channel
+from BendMir.Parallel use Conv, Pars
+from BendMir.Preservation use Definitions
+from BendMir.Reduces use ClosedBook
+from BendMir.Sites use Match
+from BendMir.TokenWorld use World
+from BendMir.Typing use Typed
+from BendMir.TypeCheck use check, take
+from BendMir.Utf8 use book
+from BendMir.WeakHead use whnf
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use subst, ap, ◌∙◌, ◌≡◌
+from BendMir.Calls use both
+from BendMir.Expiry use one
+from BendMir.Words use width, unit
+from BendMir.Operators use a_nat, same_is
+from BendMir.Recognize use amount
+from BendMir.ShapeBits use width_amount
+from std.Bool use Bool, false, true
+
+abbrev accepts : Option Kind → String → Bool
+accepts none _ = false
+accepts (some k) tag = k.accepts_item (one tag unit)
+
+pub identify : (xs : List Kind) (v : Term) (id cap : ℕ) (tag actual : String) → v ≡ width id → lookup xs id ≡ some (channel cap actual)
+    → accepts (lookup xs (amount a_nat v)) tag ≡ true → tag ≡ actual
+identify xs v id cap tag actual e p h = let hit : accepts (some (channel cap actual)) tag ≡ true = subst (λ o. accepts o tag ≡ true) (ap (lookup xs) (ap (amount a_nat) e ∙ width_amount id) ∙ p) h in
+  same_is tag actual (both _ _ hit).0
+
+mod _ (user : Book) where
+  abbrev replay : (x y : Term) → Found (book user) x → Option (Evaluates (book user) x y)
+  replay x y (v,[],f,_) = take (equal v y) λ e. some (subst (Evaluates (book user) x) e (f tt).0)
+  replay x y (_,_ ∷ _,_,_) = none
+
+abbrev pub Checked : Book → Book → Book → List Term → List Kind → (ℕ → Term) → Term → Term → Term → String → Type 0
+Checked source types user ctx xs s t a x tag = Typed source types ctx t (chan a) × (i : ℕ) × Pars source t (var i) ×
+  (b : Term) × Conv source b a × (cap : ℕ) × Evaluates (book user) x (s i) × Refers user xs cap tag x
+
+mod _ (source types : Book) (hidden : get source "Chan" ≡ none) (c : ClosedBook source) (defs : Definitions source types)
+    (user full : Book) (ctx : List Term) (xs : List Kind) (s : ℕ → Term) (w : World full ctx xs s) (fuel : ℕ) where
+  abbrev at_value : (t a x v : Term) (tag : String) → Pars source t v → Option (Checked source types user ctx xs s t a x tag)
+  at_value t a x (var i) tag p = when (accepts (lookup xs (amount a_nat (s i))) tag) λ hit.
+    take (check source c types fuel ctx t (chan a)) λ h.
+    let local = origin source hidden types c defs h p in
+    let g = w i local.0 local.1 in
+    take (find (book user) (λ _ _. none) fuel x) λ r.
+    take (replay user x (s i) r) λ e. some (h,i,p,g.0,injective source hidden (rw (← g.5) local.2),g.2,e,
+      (g.3,rw (identify xs (s i) g.3 g.2 tag g.1 g.6 g.7 hit) g.7,subst (Evaluates (book user) x) g.6 e))
+  at_value _ _ _ _ _ _ = none
+
+  abbrev pub verify : (t a x arms : Term) (m : Match full a arms) → Option (Checked source types user ctx xs s t a x m.0)
+  verify t a x arms m = let p = whnf source c fuel t in at_value t a x p.0 m.0 p.1

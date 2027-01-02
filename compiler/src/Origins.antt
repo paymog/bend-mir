@@ -55,7 +55,7 @@ mod _ (user : Book) where
   append [] x = refl
   append (y ∷ ys) x = ap (λ zs. kind y ∷ zs) (append ys x)
 
-  replace : (xs ys : List (Cell user)) (x y : Cell user) → Same user x y → layout (xs ++ (x ∷ ys)) ≡ layout (xs ++ (y ∷ ys))
+  pub replace : (xs ys : List (Cell user)) (x y : Cell user) → Same user x y → layout (xs ++ (x ∷ ys)) ≡ layout (xs ++ (y ∷ ys))
   replace [] ys x y h = rw (h.0,h.1) refl
   replace (z ∷ zs) ys x y h = ap (λ ws. kind z ∷ ws) (replace zs ys x y h)
 
