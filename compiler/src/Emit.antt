@@ -17,7 +17,8 @@ from BendMir.Registers use
     inside, is_low, kind, low_bits, lower, lower_cases, multiplies, on, others, overflow, reg, select,
     set, slot, stack, subtracts, sum, top, transfer, under, value, when, word, write, wrong, x, y, z, Source as Operand_,
     Request, ask, byte, closes, gets_flags, gets_time, input_byte, input_size, leave, measures, opens,
-    reads, reads_at, entropy, sleeps, shifted, writes, writes_at
+    reads, reads_at, entropy, sleeps,
+    stream_socket, datagram_socket, bind_ip, connect_ip, listen_on, accept_one, reuse, send_tcp, shifted, writes, writes_at
 from RattleGuarantees.Crates use CrateCode, link
 from RattleLanguage.Limits use CompilationConfig
 from RattleLanguage.Syntax use
@@ -733,7 +734,15 @@ mod _ (labels : List String) (transfers capacity : ℕ) where
                         on 8 (ask_for gets_flags (word 0)) (
                           on 9 (ask_for closes (word 0)) (
                             on 10 (read_some entropy) (
-                              on 11 (ask_for sleeps (word 0)) (others wrong))))))))))))) done
+                              on 11 (ask_for sleeps (word 0)) (
+                                on 12 (ask_for stream_socket (word 0)) (
+                                  on 13 (ask_for datagram_socket (word 0)) (
+                                    on 14 (ask_for bind_ip (word 0)) (
+                                      on 15 (ask_for connect_ip (word 0)) (
+                                        on 16 (ask_for listen_on (word 0)) (
+                                          on 17 (ask_for accept_one (word 0)) (
+                                            on 18 (ask_for reuse (word 0)) (
+                                              on 19 (ask_for send_tcp (word 0)) (others wrong))))))))))))))))))))) done
 
   abbrev pub call_linux : Low
   call_linux = set x (low_bits 32 job) by_job

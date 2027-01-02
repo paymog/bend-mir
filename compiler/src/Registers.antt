@@ -37,7 +37,8 @@ pub data Arithmetic : Type 0 where
 
 -- Linux's calls. `a`, `b` and `c` are numbers, and `at` is the address of the bytes.
 pub data Request : Type 0 where
-  writes gets_time opens reads reads_at writes_at measures gets_flags closes entropy sleeps : Request
+  writes gets_time opens reads reads_at writes_at measures gets_flags closes entropy sleeps
+      stream_socket datagram_socket bind_ip connect_ip listen_on accept_one reuse send_tcp : Request
 
 mutual
   pub data Low : Type 0 where
@@ -216,6 +217,14 @@ mod _ (transfers : ℕ) where
   call_of measures = intrinsic (system_call "fstat") [ copy 8, copy 12 ]
   call_of gets_flags = intrinsic (system_call "fcntl_getfl") [ copy 8, constant (int u32) 3 ]
   call_of closes = intrinsic (system_call "close") [ copy 8 ]
+  call_of stream_socket = intrinsic (system_call "socket") [ constant (int u32) 2, constant (int u32) 1, constant (int u32) 0 ]
+  call_of datagram_socket = intrinsic (system_call "socket") [ constant (int u32) 2, constant (int u32) 2, constant (int u32) 0 ]
+  call_of bind_ip = intrinsic (system_call "bind") [ copy 8, copy 12, constant (int u32) 16 ]
+  call_of connect_ip = intrinsic (system_call "connect") [ copy 8, copy 12, constant (int u32) 16 ]
+  call_of listen_on = intrinsic (system_call "listen") [ copy 8, constant (int u32) 512 ]
+  call_of accept_one = intrinsic (system_call "accept4_no_address") [ copy 8, constant (int u64) 0, constant (int u64) 0, constant (int u32) 0 ]
+  call_of reuse = intrinsic (system_call "setsockopt_reuseaddr") [ copy 8, constant (int u32) 1, constant (int u32) 2, copy 12, constant (int u32) 4 ]
+  call_of send_tcp = intrinsic (system_call "sendto") [ copy 8, copy 12, copy 13, constant (int u32) 16384, constant raw_pointer 0, constant (int u32) 0 ]
 
   -- The loader's static 2001 points to the arguments, to the environment after them, and to the end.
   abbrev pub bound : (after : ℕ) → (part : Reg) → Body → Body

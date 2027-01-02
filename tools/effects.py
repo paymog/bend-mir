@@ -19,11 +19,15 @@ WRAPPERS = {
     "io.linux": "λx0 => λx1 => λx2 => λx3 => λx4 => λx5 => λ-x6 => λx7 => "
                 "(.io.linux, (x0, (x1, (x2, (x3, (x4, (x5, ((io.answer x7), ()))))))))",
     "File": "U32",
+    "Socket": "U32", "Listener": "U32",
 }
 # Bend's names for the effects in `bend/effects.bend`, as the export writes them.
 EFFECTS = {
     "IO.print": "print", "IO.write": "write", "IO.print__err": "print__err", "IO.now": "now",
     "IO.random__u32": "random__u32", "IO.sleep": "sleep",
+    "TCP.listen": "listen", "TCP.connect": "connect", "TCP.accept": "accept",
+    "TCP.send": "send", "TCP.send__bytes": "send__bytes", "TCP.recv": "recv", "TCP.recv__bytes": "recv__bytes",
+    "UDP.bind": "udp__bind", "Socket.close": "close", "Listener.close": "close",
     "IO.args": "args", "IO.args__bytes": "args__bytes", "IO.get__env": "get__env",
     "File.open": "open", "File.open__bytes": "open__bytes", "File.read": "read",
     "File.read__line": "read__line", "File.read__bytes": "read__bytes", "File.read__at": "read__at",

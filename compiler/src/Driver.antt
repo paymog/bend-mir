@@ -515,6 +515,10 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) (fe
   is_sender Job.writes_at = true
   is_sender Job.opens = true
   is_sender Job.sleeps = true
+  is_sender Job.bind_ip = true
+  is_sender Job.connect_ip = true
+  is_sender Job.reuse = true
+  is_sender Job.send_tcp = true
   is_sender _ = false
 
   pub record Sent (q : Request) (r : Regs) (m : Memory) : Type 0 where
@@ -1184,6 +1188,113 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) (fe
         (λ _ _ _ _ _ a_ c_ n_ sent_. λ i. record { name = "pwrite64"; arguments = [ a_ i, n_ i, c_ i ]; sent = [ sent_ i ] })
         (λ _ _ _ _ _ some_ in_. (some_, in_)) (λ _ _ _ ok. ok) (λ _. refl) close next (asking_x _ K ψ h r 6 m it)
 
+  stream_socket_ : (g : ℕ) → Earlier g → Job_does g Job.stream_socket
+  stream_socket_ g earlier a b c d bytes_ H K ψ h r m close next it =
+      asks_simply g earlier BendMir.Registers.stream_socket 0 _ H K ψ h r (assign x 12 r) m it
+        (kept_put [ x, z, slot 7, slot 8 ] r r x 12 refl (λ _ _. refl))
+        refl refl (λ never. absurd (false≢true never))
+        refl
+        tt
+        (λ _. refl) (omega) (inl refl) (λ n given ok. (ok, omega)) (λ never. absurd (omega only never))
+        (λ n f enough ok. full_of 0 f enough ok) close next
+
+  datagram_socket_ : (g : ℕ) → Earlier g → Job_does g Job.datagram_socket
+  datagram_socket_ g earlier a b c d bytes_ H K ψ h r m close next it =
+      asks_simply g earlier BendMir.Registers.datagram_socket 0 _ H K ψ h r (assign x 13 r) m it
+        (kept_put [ x, z, slot 7, slot 8 ] r r x 13 refl (λ _ _. refl))
+        refl refl (λ never. absurd (false≢true never))
+        refl
+        tt
+        (λ _. refl) (omega) (inl refl) (λ n given ok. (ok, omega)) (λ never. absurd (omega only never))
+        (λ n f enough ok. full_of 0 f enough ok) close next
+
+  bind_ip_ : (g : ℕ) → Earlier g → Job_does g Job.bind_ip
+  bind_ip_ g earlier a b c d bytes_ H K ψ h r m close next it =
+      asks_simply g earlier BendMir.Registers.bind_ip 0 _ H K ψ h r (assign x 14 r) m it
+        (kept_put [ x, z, slot 7, slot 8 ] r r x 14 refl (λ _ _. refl))
+        refl refl (λ _. (record { count_is = sent.count_is; there = sent.there; inside_ = sent.inside_; offset_low = sent.offset_low }, refl))
+        (λ i. record { name = "bind"; arguments = [ low_word (r (slot 4)) a it.a_is it.a_low i, 1, 16 ]; sent = [ bytes_is i ] })
+        (sent.count_is ∙ (native.Bool.eqb-eq-true_iff (length bytes_) 16).0 it.supported,
+          let is = sent.count_is in let in_ = sent.inside_ in omega only (is, in_))
+        (λ _. refl) (omega) (inl refl) (λ n given ok. (omega only ok, omega)) (λ never. absurd (omega only never))
+        (λ n f enough ok. full_of 0 f enough ok) close next
+    where
+      sent : Sent (record { job = Job.bind_ip; a = a; b = b; c = c; d = d; bytes = bytes_ }) r m
+      sent = it.sent refl
+      bytes_is : bytes_from m (r (slot 8)) (r (slot 7)) ≡ octets bytes_
+      bytes_is = ap (bytes_from m (r (slot 8))) sent.count_is ∙ same_bytes m (r (slot 8)) bytes_ sent.there
+
+  connect_ip_ : (g : ℕ) → Earlier g → Job_does g Job.connect_ip
+  connect_ip_ g earlier a b c d bytes_ H K ψ h r m close next it =
+      asks_simply g earlier BendMir.Registers.connect_ip 0 _ H K ψ h r (assign x 15 r) m it
+        (kept_put [ x, z, slot 7, slot 8 ] r r x 15 refl (λ _ _. refl))
+        refl refl (λ _. (record { count_is = sent.count_is; there = sent.there; inside_ = sent.inside_; offset_low = sent.offset_low }, refl))
+        (λ i. record { name = "connect"; arguments = [ low_word (r (slot 4)) a it.a_is it.a_low i, 1, 16 ]; sent = [ bytes_is i ] })
+        (sent.count_is ∙ (native.Bool.eqb-eq-true_iff (length bytes_) 16).0 it.supported,
+          let is = sent.count_is in let in_ = sent.inside_ in omega only (is, in_))
+        (λ _. refl) (omega) (inl refl) (λ n given ok. (omega only ok, omega)) (λ never. absurd (omega only never))
+        (λ n f enough ok. full_of 0 f enough ok) close next
+    where
+      sent : Sent (record { job = Job.connect_ip; a = a; b = b; c = c; d = d; bytes = bytes_ }) r m
+      sent = it.sent refl
+      bytes_is : bytes_from m (r (slot 8)) (r (slot 7)) ≡ octets bytes_
+      bytes_is = ap (bytes_from m (r (slot 8))) sent.count_is ∙ same_bytes m (r (slot 8)) bytes_ sent.there
+
+  listen_on_ : (g : ℕ) → Earlier g → Job_does g Job.listen_on
+  listen_on_ g earlier a b c d bytes_ H K ψ h r m close next it =
+      asks_simply g earlier BendMir.Registers.listen_on 0 _ H K ψ h r (assign x 16 r) m it
+        (kept_put [ x, z, slot 7, slot 8 ] r r x 16 refl (λ _ _. refl))
+        refl refl (λ never. absurd (false≢true never))
+        (λ i. record { name = "listen"; arguments = [ low_word (r (slot 4)) a it.a_is it.a_low i, 512 ]; sent = [] })
+        tt
+        (λ _. refl) (omega) (inl refl) (λ n given ok. (omega only ok, omega)) (λ never. absurd (omega only never))
+        (λ n f enough ok. full_of 0 f enough ok) close next
+
+  accept_one_ : (g : ℕ) → Earlier g → Job_does g Job.accept_one
+  accept_one_ g earlier a b c d bytes_ H K ψ h r m close next it =
+      asks_simply g earlier BendMir.Registers.accept_one 0 _ H K ψ h r (assign x 17 r) m it
+        (kept_put [ x, z, slot 7, slot 8 ] r r x 17 refl (λ _ _. refl))
+        refl refl (λ never. absurd (false≢true never))
+        (λ i. record { name = "accept4_no_address"; arguments = [ low_word (r (slot 4)) a it.a_is it.a_low i, 0, 0, 0 ]; sent = [] })
+        tt
+        (λ _. refl) (omega) (inl refl) (λ n given ok. (ok, omega)) (λ never. absurd (omega only never))
+        (λ n f enough ok. full_of 0 f enough ok) close next
+
+  reuse_ : (g : ℕ) → Earlier g → Job_does g Job.reuse
+  reuse_ g earlier a b c d bytes_ H K ψ h r m close next it =
+      asks_simply g earlier BendMir.Registers.reuse 0 _ H K ψ h r (assign x 18 r) m it
+        (kept_put [ x, z, slot 7, slot 8 ] r r x 18 refl (λ _ _. refl))
+        refl refl (λ _. (record { count_is = sent.count_is; there = sent.there; inside_ = sent.inside_; offset_low = sent.offset_low }, refl))
+        (λ i. record { name = "setsockopt_reuseaddr"; arguments = [ low_word (r (slot 4)) a it.a_is it.a_low i, 1, 2, 1, 4 ]; sent = [ bytes_is i ] })
+        (sent.count_is ∙ (native.Bool.eqb-eq-true_iff (length bytes_) 4).0 it.supported,
+          let is = sent.count_is in let in_ = sent.inside_ in omega only (is, in_))
+        (λ _. refl) (omega) (inl refl) (λ n given ok. (omega only ok, omega)) (λ never. absurd (omega only never))
+        (λ n f enough ok. full_of 0 f enough ok) close next
+    where
+      sent : Sent (record { job = Job.reuse; a = a; b = b; c = c; d = d; bytes = bytes_ }) r m
+      sent = it.sent refl
+      bytes_is : bytes_from m (r (slot 8)) (r (slot 7)) ≡ octets bytes_
+      bytes_is = ap (bytes_from m (r (slot 8))) sent.count_is ∙ same_bytes m (r (slot 8)) bytes_ sent.there
+
+  send_tcp_ : (g : ℕ) → Earlier g → Job_does g Job.send_tcp
+  send_tcp_ g earlier a b c d bytes_ H K ψ h r m close next it =
+      asks_simply g earlier BendMir.Registers.send_tcp 0 _ H K ψ h r (assign x 19 r) m it
+        (kept_put [ x, z, slot 7, slot 8 ] r r x 19 refl (λ _ _. refl))
+        refl refl (λ _. (record { count_is = sent.count_is; there = sent.there; inside_ = sent.inside_; offset_low = sent.offset_low }, refl))
+        (λ i. record { name = "sendto"; arguments = [ low_word (r (slot 4)) a it.a_is it.a_low i, sent.count_is i, 16384, 0, 0 ]; sent = [ bytes_is i ] })
+        ((let is = sent.count_is in let pos_ = bounds.0 in omega only (is, pos_)),
+          let is = sent.count_is in let in_ = sent.inside_ in omega only (is, in_))
+        (λ _. refl) (omega) (inl refl) (λ n given ok. (let is = sent.count_is in let low = bounds.1 in omega only (ok, low, is), omega)) (λ never. absurd (omega only never))
+        (λ n f enough ok. full_of 0 f enough ok) close next
+    where
+      sent : Sent (record { job = Job.send_tcp; a = a; b = b; c = c; d = d; bytes = bytes_ }) r m
+      sent = it.sent refl
+      bytes_is : bytes_from m (r (slot 8)) (r (slot 7)) ≡ octets bytes_
+      bytes_is = ap (bytes_from m (r (slot 8))) sent.count_is ∙ same_bytes m (r (slot 8)) bytes_ sent.there
+      bounds : (0 < length bytes_) × (length bytes_ ≤ 65536)
+      bounds = let ok = BendMir.Calls.both (ltb 0 (length bytes_)) (leb (length bytes_) 65536) it.supported in
+          ((native.Bool.ltb-eq-true_iff _ _).0 ok.0, (native.Bool.leb-eq-true_iff _ _).0 ok.1)
+
   each_job : (g : ℕ) → Earlier g → (j : Job) → Job_does g j
   each_job g earlier Job.writes = writes_ g earlier
   each_job g earlier Job.gets_time = gets_time_ g earlier
@@ -1197,11 +1308,19 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) (fe
   each_job g earlier Job.closes = closes_ g earlier
   each_job g earlier Job.entropy = entropy_ g earlier
   each_job g earlier Job.sleeps = sleeps_ g earlier
+  each_job g earlier Job.stream_socket = stream_socket_ g earlier
+  each_job g earlier Job.datagram_socket = datagram_socket_ g earlier
+  each_job g earlier Job.bind_ip = bind_ip_ g earlier
+  each_job g earlier Job.connect_ip = connect_ip_ g earlier
+  each_job g earlier Job.listen_on = listen_on_ g earlier
+  each_job g earlier Job.accept_one = accept_one_ g earlier
+  each_job g earlier Job.reuse = reuse_ g earlier
+  each_job g earlier Job.send_tcp = send_tcp_ g earlier
 
   number_low : (j : Job) (v : ℕ) → v ≡ kind + number_of j → v % 2 ^ 32 ≡ number_of j
   number_low j v is = let less = few_jobs j in omega only (is, less)
     where
-      few_jobs : (j : Job) → number_of j < 12
+      few_jobs : (j : Job) → number_of j < 20
       few_jobs Job.writes = omega
       few_jobs Job.gets_time = omega
       few_jobs Job.gives_input = omega
@@ -1214,6 +1333,14 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) (fe
       few_jobs Job.closes = omega
       few_jobs Job.entropy = omega
       few_jobs Job.sleeps = omega
+      few_jobs Job.stream_socket = omega
+      few_jobs Job.datagram_socket = omega
+      few_jobs Job.bind_ip = omega
+      few_jobs Job.connect_ip = omega
+      few_jobs Job.listen_on = omega
+      few_jobs Job.accept_one = omega
+      few_jobs Job.reuse = omega
+      few_jobs Job.send_tcp = omega
 
   requests : (g : ℕ) → Earlier g
   requests zero q H K ψ h r m less few next it = absurd (omega only (less, few))
@@ -1725,6 +1852,14 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) (fe
           job_low Job.closes = omega
           job_low Job.entropy = omega
           job_low Job.sleeps = omega
+          job_low Job.stream_socket = omega
+          job_low Job.datagram_socket = omega
+          job_low Job.bind_ip = omega
+          job_low Job.connect_ip = omega
+          job_low Job.listen_on = omega
+          job_low Job.accept_one = omega
+          job_low Job.reuse = omega
+          job_low Job.send_tcp = omega
           r8 : Regs → Regs
           r8 r7 = assign block 1 (assign (slot 8) (r7 top) (assign (slot 7) 0 (assign (slot 6) 0
               (assign (slot 12) ((r7 (slot 12) % 2 ^ 32 + r7 (slot 13) % 2 ^ 32) % size) (assign (slot 13) (r7 (slot 13) % 2 ^ 32)

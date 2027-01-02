@@ -6,6 +6,7 @@ from BendMir.Calls use both
 from BendMir.Registers use
     ands, ask, bound, byte, byte_at, call_of, closes, divide, gets_flags, gets_time, input_byte, input_size, leave, measures, opens, ors,
     power, product, reads, reads_at, entropy, sleeps, shifted, writes, writes_at, xors, Request,
+    stream_socket, datagram_socket, bind_ip, connect_ip, listen_on, accept_one, reuse, send_tcp,
     Arithmetic, Cases, Expr, adds, multiplies, subtracts, Low, Reg, Source, Test, are_low,
     calculate, difference, done, equal, fetch, from, high_bits, inside, is_expr, is_low, is_reg,
     is_source, is_test, local, low_bits, lower, lower_cases, on, others, overflow, reg, rvalue,
@@ -87,6 +88,14 @@ mod _ (site : Site) (result : Open) (locals : List Open) (found : Local → Opti
   call_typed measures = rw (halves.0, pointer_, is_x86) refl
   call_typed gets_flags = rw (halves.0, is_x86) refl
   call_typed closes = rw (halves.0, is_x86) refl
+  call_typed stream_socket = rw (is_x86) refl
+  call_typed datagram_socket = rw (is_x86) refl
+  call_typed bind_ip = rw (halves.0, pointer_, is_x86) refl
+  call_typed connect_ip = rw (halves.0, pointer_, is_x86) refl
+  call_typed listen_on = rw (halves.0, is_x86) refl
+  call_typed accept_one = rw (halves.0, is_x86) refl
+  call_typed reuse = rw (halves.0, pointer_, is_x86) refl
+  call_typed send_tcp = rw (halves.0, pointer_, longs.0, is_x86) refl
 
   sets : (d : Local) (ty : Open) (v : Rvalue) (depth : ℕ) (tail : Body)
       → found d ≡ some ty
@@ -253,6 +262,14 @@ call_reports t writes_at tail ok = ok
 call_reports t measures tail ok = ok
 call_reports t gets_flags tail ok = ok
 call_reports t closes tail ok = ok
+call_reports t stream_socket tail ok = ok
+call_reports t datagram_socket tail ok = ok
+call_reports t bind_ip tail ok = ok
+call_reports t connect_ip tail ok = ok
+call_reports t listen_on tail ok = ok
+call_reports t accept_one tail ok = ok
+call_reports t reuse tail ok = ok
+call_reports t send_tcp tail ok = ok
 
 mutual
   pub low_reports : (transfers : ℕ) (low : Low) (tail : Body)

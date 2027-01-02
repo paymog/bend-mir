@@ -317,7 +317,11 @@ def messages() -> List<&2, Message>:
    Message{26, "Text file busy"}, Message{27, "File too large"}, Message{28, "No space left on device"}, Message{29, "Illegal seek"},
    Message{30, "Read-only file system"}, Message{32, "Broken pipe"}, Message{36, "File name too long"},
    Message{40, "Too many levels of symbolic links"}, Message{75, "Value too large for defined data type"},
-   Message{84, "Invalid or incomplete multibyte or wide character"}, Message{122, "Disk quota exceeded"}]
+   Message{84, "Invalid or incomplete multibyte or wide character"}, Message{90, "Message too long"},
+   Message{98, "Address already in use"}, Message{99, "Cannot assign requested address"}, Message{101, "Network is unreachable"},
+   Message{103, "Software caused connection abort"}, Message{104, "Connection reset by peer"}, Message{105, "No buffer space available"},
+   Message{107, "Transport endpoint is not connected"}, Message{110, "Connection timed out"}, Message{111, "Connection refused"},
+   Message{113, "No route to host"}, Message{122, "Disk quota exceeded"}]
 
 def or_later(is_it: Bool, message: String, later: String) -> String:
   match is_it:
@@ -559,6 +563,107 @@ def close(file: U32) -> IO(Unit):
   do IO<Unit>:
     reply : Reply <- linux(9, file, 0, 0, 0, [])
     return Unit{}
+
+def ipv4_part(s: String, n: Maybe<&2, U32>) -> U32:
+  match n:
+    case None{}:
+      256
+    case Some{+v}:
+      Bool.pick(U32, String.eq(s, U32.show(v)), v, 256)
+
+def octet(+s: String) -> U32:
+  ipv4_part(s, U32.read(s))
+
+def address_parts(parts: List<&2, String>, +port: U32) -> List<&2, U32>:
+  match parts:
+    case [a, b, c, d]:
+      [2, 0, U32.shrn(port, 8n), U32.and(port, 255), octet(a), octet(b), octet(c), octet(d), 0, 0, 0, 0, 0, 0, 0, 0]
+    case _:
+      [256]
+
+def address(host: String, port: U32) -> List<&2, U32>:
+  address_parts(String.split(host, '.'), port)
+
+def socket_result(+fd: U32, +error: U32) -> IO(Result<&1, &1, U32 & String, U32>):
+  do IO<Result<&1, &1, U32 & String, U32>>:
+    u : Unit <- either(Unit, is_zero(error), IO.pure(Unit, Unit{}), close(fd))
+    return result(U32, error, fd)
+
+def attach(+job: U32, +fd: U32, addr: List<&2, U32>) -> IO(Result<&1, &1, U32 & String, U32>):
+  do IO<Result<&1, &1, U32 & String, U32>>:
+    reuse : Reply <- either(Reply, U32.is_eq(job, 16), linux(18, fd, 0, 0, 0, [1, 0, 0, 0]), IO.pure(Reply, Reply{0, 0, []}))
+    reply : Reply <- linux(Bool.pick(U32, U32.is_eq(job, 15), 15, 14), fd, 0, 0, 0, addr)
+    +e : U32 = error_of(reply)
+    last : Reply <- either(Reply, Bool.and(is_zero(e), U32.is_eq(job, 16)), linux(16, fd, 0, 0, 0, []), IO.pure(Reply, Reply{e, 0, []}))
+    socket_result(fd, error_of(last))
+
+def open_socket(+job: U32, addr: List<&2, U32>) -> IO(Result<&1, &1, U32 & String, U32>):
+  do IO<Result<&1, &1, U32 & String, U32>>:
+    raw : Reply <- linux(Bool.pick(U32, U32.is_eq(job, 14), 13, 12), 0, 0, 0, 0, [])
+    +r : Reply = raw
+    either(Result<&1, &1, U32 & String, U32>, is_zero(error_of(r)), attach(job, value_in(r), addr),
+      IO.pure(Result<&1, &1, U32 & String, U32>, failure(U32, error_of(r))))
+
+def socket_at(job: U32, +addr: List<&2, U32>) -> IO(Result<&1, &1, U32 & String, U32>):
+  either(Result<&1, &1, U32 & String, U32>, has(~is_wide, addr),
+    IO.pure(Result<&1, &1, U32 & String, U32>, failure(U32, 22)), open_socket(job, addr))
+
+def connect(host: String, port: U32) -> IO(Result<&1, &1, U32 & String, U32>):
+  socket_at(15, address(host, port))
+
+def listen(host: String, port: U32) -> IO(Result<&1, &1, U32 & String, U32>):
+  socket_at(16, address(host, port))
+
+def udp_bind(host: String, port: U32) -> IO(Result<&1, &1, U32 & String, U32>):
+  socket_at(14, address(host, port))
+
+def accept(+fd: U32) -> IO(U32 & Result<&1, &1, U32 & String, U32>):
+  do IO<U32 & Result<&1, &1, U32 & String, U32>>:
+    reply : Reply <- linux(17, fd, 0, 0, 0, [])
+    +r : Reply = reply
+    return (fd, result(U32, error_of(r), value_in(r)))
+
+def recv_raw(+fd: U32, +max: U32) -> IO(Reply):
+  either(Reply, is_zero(max), IO.pure(Reply, Reply{22, 0, []}), linux(4, fd, U32.min(65536, max), 0, 0, []))
+
+def recv_bytes(+fd: U32, max: U32) -> IO(U32 & Result<&1, &1, U32 & String, Maybe<&1, List<&2, U32>>>):
+  do IO<U32 & Result<&1, &1, U32 & String, Maybe<&1, List<&2, U32>>>>:
+    raw : Reply <- recv_raw(fd, max)
+    +r : Reply = raw
+    return (fd, result(Maybe<&1, List<&2, U32>>, error_of(r),
+      Bool.pick(Maybe<&1, List<&2, U32>>, is_zero(value_in(r)), None{}, Some{received(r)})))
+
+def recv(+fd: U32, max: U32) -> IO(U32 & Result<&1, &1, U32 & String, Maybe<&1, String>>):
+  do IO<U32 & Result<&1, &1, U32 & String, Maybe<&1, String>>>:
+    raw : Reply <- recv_raw(fd, max)
+    +r : Reply = raw
+    return (fd, result(Maybe<&1, String>, error_of(r),
+      Bool.pick(Maybe<&1, String>, is_zero(value_in(r)), None{}, Some{to_text(received(r))})))
+
+def unsent(fd: U32, +err: U32, rest: List<&2, U32>) -> IO(U32 & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit>):
+  IO.pure(U32 & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit>, (fd, Fail{((err, message(messages(), err)), rest)}))
+
+def send_loop(fuel: Nat, +fd: U32, bytes: List<&2, U32>) -> IO(U32 & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit>):
+  match fuel bytes:
+    case _ Nil{}:
+      IO.pure(U32 & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit>, (fd, Done{Unit{}}))
+    case 0n Con{b, rest}:
+      unsent(fd, 5, b <> rest)
+    case 1n+n Con{+b, +rest}:
+      do IO<U32 & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit>>:
+        raw : Reply <- linux(19, fd, 0, 0, 0, b <> List.take(&2, U32, rest, 65535n))
+        +r : Reply = raw
+        either(U32 & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit>, is_zero(value_in(r)),
+          unsent(fd, Bool.pick(U32, is_zero(error_of(r)), 5, error_of(r)), b <> rest),
+          send_loop(n, fd, List.drop(&2, U32, b <> rest, U32.to_nat(value_in(r)))))
+
+def send_bytes(+fd: U32, +bytes: List<&2, U32>) -> IO(U32 & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit>):
+  either(U32 & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit>, has(~is_wide, bytes),
+    unsent(fd, 22, bytes), send_loop(List.length(&2, U32, bytes), fd, bytes))
+
+def send(fd: U32, data: String) -> IO(U32 & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit>):
+  +bytes = utf8(data, [])
+  send_loop(List.length(&2, U32, bytes), fd, bytes)
 
 def main() -> IO(Unit):
   do IO<Unit>:

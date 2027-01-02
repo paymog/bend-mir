@@ -12,6 +12,7 @@ from BendMir.Inputs use HasInputs
 from BendMir.Registers use
     bound, byte_at, call_of,
     writes, gets_time, opens, reads, reads_at, writes_at, measures, gets_flags, closes, entropy, sleeps,
+    stream_socket, datagram_socket, bind_ip, connect_ip, listen_on, accept_one, reuse, send_tcp,
     Arithmetic, Cases, Expr, Low, Reg, Regs, Request, Source, Test, adds, ands, are_low, ask, byte, divide, input_byte, input_size,
     leave, limit, ors, power, product, shifted, xors,
     at, block, calculate, change, computed, difference, done, equal, fetch, from, high_bits, holds,
@@ -1124,6 +1125,14 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
         by measures it = ap (operands measures a b c n) (moved_to (omega only it))
         by gets_flags _ = refl
         by closes _ = refl
+        by stream_socket _ = refl
+        by datagram_socket _ = refl
+        by bind_ip it = ap (operands bind_ip a b c n) (moved_to (omega only (it.1)))
+        by connect_ip it = ap (operands connect_ip a b c n) (moved_to (omega only (it.1)))
+        by listen_on _ = refl
+        by accept_one _ = refl
+        by reuse it = ap (operands reuse a b c n) (moved_to (omega only (it.1)))
+        by send_tcp it = ap (operands send_tcp a b c n) (moved_to (omega only (it.1)))
 
     abbrev answering : (rest : Body) (l : Locals) (k : Rest) → ℤ → Computation
     answering rest l k result =
@@ -1156,6 +1165,14 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
     call_is measures a b c n p rest l k is_a is_b is_p is_n is_c = rw (is_a, is_p, node-bind, node-bind, node-bind) refl
     call_is gets_flags a b c n p rest l k is_a is_b is_p is_n is_c = rw (is_a, node-bind, node-bind, node-bind) refl
     call_is closes a b c n p rest l k is_a is_b is_p is_n is_c = rw (is_a, node-bind, node-bind, node-bind) refl
+    call_is stream_socket a b c n p rest l k is_a is_b is_p is_n is_c = rw (node-bind, node-bind, node-bind) refl
+    call_is datagram_socket a b c n p rest l k is_a is_b is_p is_n is_c = rw (node-bind, node-bind, node-bind) refl
+    call_is bind_ip a b c n p rest l k is_a is_b is_p is_n is_c = rw (is_a, is_p, node-bind, node-bind, node-bind) refl
+    call_is connect_ip a b c n p rest l k is_a is_b is_p is_n is_c = rw (is_a, is_p, node-bind, node-bind, node-bind) refl
+    call_is listen_on a b c n p rest l k is_a is_b is_p is_n is_c = rw (is_a, node-bind, node-bind, node-bind) refl
+    call_is accept_one a b c n p rest l k is_a is_b is_p is_n is_c = rw (is_a, node-bind, node-bind, node-bind) refl
+    call_is reuse a b c n p rest l k is_a is_b is_p is_n is_c = rw (is_a, is_p, node-bind, node-bind, node-bind) refl
+    call_is send_tcp a b c n p rest l k is_a is_b is_p is_n is_c = rw (is_a, is_p, is_n, node-bind, node-bind, node-bind) refl
 
     plain_call : (q : Request) → late_method (assign 14 (call_of transfers q)) ≡ none
     plain_call writes = refl
@@ -1169,6 +1186,14 @@ mod _ (declarations : Declarations) (transfers slots capacity : ℕ) (input : In
     plain_call measures = refl
     plain_call gets_flags = refl
     plain_call closes = refl
+    plain_call stream_socket = refl
+    plain_call datagram_socket = refl
+    plain_call bind_ip = refl
+    plain_call connect_ip = refl
+    plain_call listen_on = refl
+    plain_call accept_one = refl
+    plain_call reuse = refl
+    plain_call send_tcp = refl
 
     long_typed : (n : ℕ) → n < size → has_type here (Value.int u64 (pos n)) (int u64) ≡ true
     long_typed n small_ = rw (wide_fits n small_) refl

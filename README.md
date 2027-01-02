@@ -22,6 +22,10 @@ The compiler, the garbage collector and the loop that talks to Linux are all par
 
 [`Numeric.safe`](kernel/Operators.lean) proves that live operator arguments in Bend's checked core have the expected representations. It uses Bend's own preservation theorem, checks the numeric definitions and signatures, and proves the exact shape of `Nat` and all 32 bits of `U32`. The build checks the export with that kernel before it selects definitions.
 
+[`Evaluation.all_fit`](kernel/Evaluation.lean) extends this result to every step of a finite evaluation of a typed term in the checked book. Lean checks both directions between the kernel rules and a Lean version of the backend rules. This does not cover the replacement effect library or the generated entry point.
+
+[`Resources.antt`](compiler/src/Resources.antt) counts stack words and gives sufficient space bounds for individual compiled blocks. It also proves a non-tail call returns 37 without exhausting the register machine's heap or stack.
+
 The theorems do not establish:
 
 - **How much memory a program needs.** A program that always stopped for lack of memory would also satisfy it.
@@ -36,7 +40,7 @@ The theorem is only as good as these parts, which are not proved:
 
 - Bend's front end, which writes the BendTT.
 - Lean, the serialization in `kernel/Export.lean`, and the choice of definitions and entry point in `tools/compile_bend.py`. The handwritten parser in `tools/book.py` is still used to generate the effect library.
-- `tools/image.py`, which compares the file with AnTT's computed words. Each checked build specializes both theorems to its program and layout in `tools/Certificate.antt`. The certificate still requires `AreComputed` and the source execution premise.
+- The file read by `tools/image.py` must be the file you run. Each checked build proves that the backend computes every piece and that those pieces reconstruct the literal bytes read from disk. Both claims in `tools/Certificate.antt` still require the source execution premise.
 - `compiler/src/Bend.antt`, a copy by hand of Bend's evaluation rules.
 - `compiler/src/Behaves.antt`, which says what each request asks of Linux and what the program gets back.
 - `bend/effects.bend` and `tools/effects.py`. They write Bend's `IO` functions again, over one request to Linux. Nothing proves that they do the same as Bend's own functions.
@@ -44,7 +48,8 @@ The theorem is only as good as these parts, which are not proved:
 
 ## Limits
 
-- `IO` has printing, `die` and `exit`, clocks, arguments, the environment, files, `IO.sleep` and `IO.random_u32`. Sleep uses an absolute monotonic deadline, so a signal does not restart the delay. Random words come from Linux `getrandom`. A short read fails with `EIO`. Sockets and `IO.spawn` are not supported.
+- `IO` has printing, `die` and `exit`, clocks, arguments, the environment, files, `IO.sleep` and `IO.random_u32`. Sleep uses an absolute monotonic deadline, so a signal does not restart the delay. Random words come from Linux `getrandom`. A short read fails with `EIO`. `IO.spawn` is not supported.
+- Blocking IPv4 TCP supports `listen`, `accept`, `connect`, text and byte `send` and `recv`, and closing handles. Each receive reads at most 64 KiB. The driver uses blocking sockets rather than Bend's event loop. UDP supports `bind` and close only. Timed socket operations are not supported.
 - C effects, parallelism and GPU code are not supported.
 - `F32` is not supported.
 - The heap and the stack together have 4 GiB. A `Nat` stops at 2^59 - 1.

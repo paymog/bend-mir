@@ -5,7 +5,7 @@ from BendMir.Behaves use is_interrupted, are_octets
 from BendMir.Registers use Cases, Leads, LeadsCase, Low, Memory, Regs, Request, ask, byte, calculate, change, closes,
     computed, divide, done, fetch, gets_flags, gets_time, holds, input_byte, input_size, inside, kind, leave, measures,
     modulus, on, opens, others, overflow, put, reads, reads_at, entropy, sleeps, result, select, set, when, worth, write, writes,
-    writes_at, wrong
+    writes_at, wrong, stream_socket, datagram_socket, bind_ip, connect_ip, listen_on, accept_one, reuse, send_tcp
 from RattleDenotation.Platform use Event, SystemRequest, replied, requested
 from RattleGuarantees.Calls use calls_of, count
 from RattleIntegers.Integer use ℤ, negsuc, pos
@@ -43,6 +43,14 @@ asked writes_at a b c n sent = record { name = "pwrite64"; arguments = [ a, n, c
 asked measures a b c n sent = record { name = "fstat"; arguments = [ a ]; sent = [] }
 asked gets_flags a b c n sent = record { name = "fcntl_getfl"; arguments = [ a, 3 ]; sent = [] }
 asked closes a b c n sent = record { name = "close"; arguments = [ a ]; sent = [] }
+asked stream_socket a b c n sent = record { name = "socket"; arguments = [ 2, 1, 0 ]; sent = [] }
+asked datagram_socket a b c n sent = record { name = "socket"; arguments = [ 2, 2, 0 ]; sent = [] }
+asked bind_ip a b c n sent = record { name = "bind"; arguments = [ a, 1, 16 ]; sent = [ sent ] }
+asked connect_ip a b c n sent = record { name = "connect"; arguments = [ a, 1, 16 ]; sent = [ sent ] }
+asked listen_on a b c n sent = record { name = "listen"; arguments = [ a, 512 ]; sent = [] }
+asked accept_one a b c n sent = record { name = "accept4_no_address"; arguments = [ a, 0, 0, 0 ]; sent = [] }
+asked reuse a b c n sent = record { name = "setsockopt_reuseaddr"; arguments = [ a, 1, 2, 1, 4 ]; sent = [ sent ] }
+asked send_tcp a b c n sent = record { name = "sendto"; arguments = [ a, n, 16384, 0, 0 ]; sent = [ sent ] }
 
 -- How much of the array a call may fill.
 abbrev pub room_for : Request → (count : ℕ) → ℕ
@@ -63,6 +71,13 @@ mod _ (capacity : ℕ) where
   Takes gets_flags a b at n sent = Unit
   Takes closes a b at n sent = Unit
   Takes sleeps a b at n sent = (n ≡ 16) × (at + n ≤ 8 * capacity)
+  Takes stream_socket a b at n sent = Unit
+  Takes datagram_socket a b at n sent = Unit
+  Takes bind_ip a b at n sent = (n ≡ 16) × (at + n ≤ 8 * capacity)
+  Takes connect_ip a b at n sent = (n ≡ 16) × (at + n ≤ 8 * capacity)
+  Takes listen_on a b at n sent = Unit
+  Takes accept_one a b at n sent = Unit
+  Takes reuse a b at n sent = (n ≡ 4) × (at + n ≤ 8 * capacity)
   Takes _ a b at n sent = (0 < n) × (at + n ≤ 8 * capacity)
 
 -- The results of a call that succeeds, and how many bytes it then gives.
@@ -76,6 +91,14 @@ Succeeds gets_time count n given = (n ≡ 0) × (given ≡ 16)
 Succeeds measures count n given = (n ≡ 0) × (given ≡ 144)
 Succeeds closes count n given = n ≡ 0
 Succeeds sleeps count n given = n ≡ 0
+Succeeds stream_socket count n given = n < modulus
+Succeeds datagram_socket count n given = n < modulus
+Succeeds bind_ip count n given = n ≡ 0
+Succeeds connect_ip count n given = n ≡ 0
+Succeeds listen_on count n given = n ≡ 0
+Succeeds accept_one count n given = n < modulus
+Succeeds reuse count n given = n ≡ 0
+Succeeds send_tcp count n given = n ≤ count
 Succeeds opens count n given = n < modulus
 Succeeds gets_flags count n given = n < modulus
 

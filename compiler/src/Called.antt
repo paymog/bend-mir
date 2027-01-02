@@ -4,7 +4,8 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
 from Prim.Native.String use String
 from BendMir.Acts use Filled, Gives, Takes, asked, bytes_from, first_of, room_for
 use BendMir.Calls
-from BendMir.Registers use Memory, Request, closes, entropy, sleeps, gets_flags, gets_time, measures, opens, reads, reads_at, writes, writes_at
+from BendMir.Registers use Memory, Request, closes, entropy, sleeps, gets_flags, gets_time, measures, opens, reads, reads_at, writes, writes_at,
+    stream_socket, datagram_socket, bind_ip, connect_ip, listen_on, accept_one, reuse, send_tcp
 from BendMir.Array use SeesAll, array_block, extended, recorded
 from BendMir.Behaves use are_octets
 from BendMir.Buffers use filled, holds_filled
@@ -62,6 +63,14 @@ name_of writes_at = "pwrite64"
 name_of measures = "fstat"
 name_of gets_flags = "fcntl_getfl"
 name_of closes = "close"
+name_of stream_socket = "socket"
+name_of datagram_socket = "socket"
+name_of bind_ip = "bind"
+name_of connect_ip = "connect"
+name_of listen_on = "listen"
+name_of accept_one = "accept4_no_address"
+name_of reuse = "setsockopt_reuseaddr"
+name_of send_tcp = "sendto"
 
 abbrev pub row_at : Request → SystemCall
 row_at writes = by_row ("write", Sysno.write) Result.wide [ Param.int, Param.inCounted 2, Param.long ]
@@ -75,6 +84,14 @@ row_at writes_at = by_row ("pwrite64", Sysno.pwrite64) Result.wide [ Param.int, 
 row_at measures = by_row ("fstat", Sysno.fstat) Result.zero [ Param.int, Param.outStruct 144 ]
 row_at gets_flags = by_row ("fcntl_getfl", Sysno.fcntl) Result.unsigned [ Param.int, Param.const 3 ]
 row_at closes = by_row ("close", Sysno.close) Result.zero [ Param.int ]
+row_at stream_socket = by_row ("socket", Sysno.socket) Result.small [ Param.int, Param.int, Param.int ]
+row_at datagram_socket = by_row ("socket", Sysno.socket) Result.small [ Param.int, Param.int, Param.int ]
+row_at bind_ip = by_row ("bind", Sysno.bind) Result.zero [ Param.int, Param.inSized 2, Param.int ]
+row_at connect_ip = by_row ("connect", Sysno.connect) Result.zero [ Param.int, Param.inSized 2, Param.int ]
+row_at listen_on = by_row ("listen", Sysno.listen) Result.zero [ Param.int, Param.int ]
+row_at accept_one = by_row ("accept4_no_address", Sysno.accept4) Result.small [ Param.int, Param.null, Param.long, Param.int ]
+row_at reuse = by_row ("setsockopt_reuseaddr", Sysno.setsockopt) Result.zero [ Param.int, Param.const 1, Param.const 2, Param.inSized 4, Param.int ]
+row_at send_tcp = by_row ("sendto", Sysno.sendto) Result.wide [ Param.int, Param.inCounted 2, Param.long, Param.flags 2080374767, Param.inSized 5, Param.int ]
 
 pub found : (q : Request) → linux_calls (name_of q) ≡ some (row_at q)
 unfolding call_table
@@ -89,6 +106,14 @@ found writes_at = refl
 found measures = refl
 found gets_flags = refl
 found closes = refl
+found stream_socket = refl
+found datagram_socket = refl
+found bind_ip = refl
+found connect_ip = refl
+found listen_on = refl
+found accept_one = refl
+found reuse = refl
+found send_tcp = refl
 
 -- ---- What the calls take
 
@@ -104,11 +129,23 @@ operands writes_at a b c n p = [ int u32 (pos a), ptr p, int u64 (pos n), int u6
 operands measures a b c n p = [ int u32 (pos a), ptr p ]
 operands gets_flags a b c n p = [ int u32 (pos a), int u32 (pos 3) ]
 operands closes a b c n p = [ int u32 (pos a) ]
+operands stream_socket a b c n p = [ int u32 (pos 2), int u32 (pos 1), int u32 (pos 0) ]
+operands datagram_socket a b c n p = [ int u32 (pos 2), int u32 (pos 2), int u32 (pos 0) ]
+operands bind_ip a b c n p = [ int u32 (pos a), ptr p, int u32 (pos 16) ]
+operands connect_ip a b c n p = [ int u32 (pos a), ptr p, int u32 (pos 16) ]
+operands listen_on a b c n p = [ int u32 (pos a), int u32 (pos 512) ]
+operands accept_one a b c n p = [ int u32 (pos a), int u64 (pos 0), int u64 (pos 0), int u32 (pos 0) ]
+operands reuse a b c n p = [ int u32 (pos a), int u32 (pos 1), int u32 (pos 2), ptr p, int u32 (pos 4) ]
+operands send_tcp a b c n p = [ int u32 (pos a), ptr p, int u64 (pos n), int u32 (pos 16384), ptr null, int u32 (pos 0) ]
 
 abbrev pub is_sent : Request → Bool
 is_sent writes = true
 is_sent opens = true
 is_sent sleeps = true
+is_sent bind_ip = true
+is_sent connect_ip = true
+is_sent reuse = true
+is_sent send_tcp = true
 is_sent writes_at = true
 is_sent _ = false
 
@@ -149,6 +186,14 @@ takes_it capacity writes_at a b c at n sent header list p _ it = rw (one_each n,
 takes_it capacity measures a b c at n sent header list p _ it = refl
 takes_it capacity gets_flags a b c at n sent header list p _ it = refl
 takes_it capacity closes a b c at n sent header list p _ it = refl
+takes_it capacity stream_socket a b c at n sent header list p _ it = refl
+takes_it capacity datagram_socket a b c at n sent header list p _ it = refl
+takes_it capacity bind_ip a b c at n sent header list p positive it = rw ((native.Bool.eqb-eq-false_iff p.address 0).1 (omega only positive), it.0) refl
+takes_it capacity connect_ip a b c at n sent header list p positive it = rw ((native.Bool.eqb-eq-false_iff p.address 0).1 (omega only positive), it.0) refl
+takes_it capacity listen_on a b c at n sent header list p _ it = refl
+takes_it capacity accept_one a b c at n sent header list p _ it = refl
+takes_it capacity reuse a b c at n sent header list p positive it = rw ((native.Bool.eqb-eq-false_iff p.address 0).1 (omega only positive), it.0) refl
+takes_it capacity send_tcp a b c at n sent header list p _ it = rw (one_each n, some_ n it.0) refl
 
 takes_it capacity sleeps a b c at n sent header list p positive it =
     rw ((native.Bool.eqb-eq-false_iff p.address 0).1 (omega only positive), it.0) refl
@@ -167,6 +212,14 @@ accepts_it capacity writes_at a b c at n sent it = refl
 accepts_it capacity measures a b c at n sent it = refl
 accepts_it capacity gets_flags a b c at n sent it = refl
 accepts_it capacity closes a b c at n sent it = refl
+accepts_it capacity stream_socket a b c at n sent it = refl
+accepts_it capacity datagram_socket a b c at n sent it = refl
+accepts_it capacity bind_ip a b c at n sent it = refl
+accepts_it capacity connect_ip a b c at n sent it = refl
+accepts_it capacity listen_on a b c at n sent it = refl
+accepts_it capacity accept_one a b c at n sent it = refl
+accepts_it capacity reuse a b c at n sent it = refl
+accepts_it capacity send_tcp a b c at n sent it = refl
 
 counted : (k l n : ℕ) (b : Bool) → (leb (k * 1) l && b) ≡ true → l ≤ n → k ≤ n
 counted k l n b it short =
@@ -187,6 +240,21 @@ pub allowed_it : (q : Request) (a b c n : ℕ) (sent : List ℕ) (trace : List E
     → (row_at q).allows trace (record { request = asked q a b c n sent; received = received; result = result }) ≡ true
     → Gives q n received result
 allowed_it writes a b c n sent trace received (pos k) long short it = counted k (length sent) n true it (omega only long)
+allowed_it stream_socket a b c n sent trace received (pos k) long short it = 
+    let less = (native.Bool.ltb-eq-true_iff k 2147483648).0 (BendMir.Calls.both (ltb k 2147483648) true it).0 in omega only less
+allowed_it datagram_socket a b c n sent trace received (pos k) long short it = 
+    let less = (native.Bool.ltb-eq-true_iff k 2147483648).0 (BendMir.Calls.both (ltb k 2147483648) true it).0 in omega only less
+allowed_it bind_ip a b c n sent trace received (pos k) long short it = 
+    let less = (native.Bool.ltb-eq-true_iff k 1).0 (BendMir.Calls.both (ltb k 1) true it).0 in omega only less
+allowed_it connect_ip a b c n sent trace received (pos k) long short it = 
+    let less = (native.Bool.ltb-eq-true_iff k 1).0 (BendMir.Calls.both (ltb k 1) true it).0 in omega only less
+allowed_it listen_on a b c n sent trace received (pos k) long short it = 
+    let less = (native.Bool.ltb-eq-true_iff k 1).0 (BendMir.Calls.both (ltb k 1) true it).0 in omega only less
+allowed_it accept_one a b c n sent trace received (pos k) long short it = 
+    let less = (native.Bool.ltb-eq-true_iff k 2147483648).0 (BendMir.Calls.both (ltb k 2147483648) true it).0 in omega only less
+allowed_it reuse a b c n sent trace received (pos k) long short it = 
+    let less = (native.Bool.ltb-eq-true_iff k 1).0 (BendMir.Calls.both (ltb k 1) true it).0 in omega only less
+allowed_it send_tcp a b c n sent trace received (pos k) long short it = counted k (length sent) n true it (omega only long)
 allowed_it gets_time a b c n sent trace received (pos k) long short it = structured k 16 (length (first_of received)) it short
 allowed_it opens a b c n sent trace received (pos k) long short it =
     let less = (native.Bool.ltb-eq-true_iff k 2147483648).0 (BendMir.Calls.both (ltb k 2147483648) true it).0 in omega only less
@@ -217,6 +285,14 @@ allowed_it writes_at a b c n sent trace received (negsuc m) long short it = (nat
 allowed_it measures a b c n sent trace received (negsuc m) long short it = (native.Bool.ltb-eq-true_iff m 4095).0 it
 allowed_it gets_flags a b c n sent trace received (negsuc m) long short it = (native.Bool.ltb-eq-true_iff m 4095).0 it
 allowed_it closes a b c n sent trace received (negsuc m) long short it = (native.Bool.ltb-eq-true_iff m 4095).0 it
+allowed_it stream_socket a b c n sent trace received (negsuc m) long short it = (native.Bool.ltb-eq-true_iff m 4095).0 it
+allowed_it datagram_socket a b c n sent trace received (negsuc m) long short it = (native.Bool.ltb-eq-true_iff m 4095).0 it
+allowed_it bind_ip a b c n sent trace received (negsuc m) long short it = (native.Bool.ltb-eq-true_iff m 4095).0 it
+allowed_it connect_ip a b c n sent trace received (negsuc m) long short it = (native.Bool.ltb-eq-true_iff m 4095).0 it
+allowed_it listen_on a b c n sent trace received (negsuc m) long short it = (native.Bool.ltb-eq-true_iff m 4095).0 it
+allowed_it accept_one a b c n sent trace received (negsuc m) long short it = (native.Bool.ltb-eq-true_iff m 4095).0 it
+allowed_it reuse a b c n sent trace received (negsuc m) long short it = (native.Bool.ltb-eq-true_iff m 4095).0 it
+allowed_it send_tcp a b c n sent trace received (negsuc m) long short it = (native.Bool.ltb-eq-true_iff m 4095).0 it
 allowed_it sleeps a b c n sent trace received (negsuc m) long short it = (native.Bool.ltb-eq-true_iff m 4095).0 it
 
 -- ---- A call starts
@@ -258,6 +334,14 @@ only_footprint writes_at a b c n p junk world = refl
 only_footprint measures a b c n p junk world = refl
 only_footprint gets_flags a b c n p junk world = refl
 only_footprint closes a b c n p junk world = refl
+only_footprint stream_socket a b c n p junk world = refl
+only_footprint datagram_socket a b c n p junk world = refl
+only_footprint bind_ip a b c n p junk world = refl
+only_footprint connect_ip a b c n p junk world = refl
+only_footprint listen_on a b c n p junk world = refl
+only_footprint accept_one a b c n p junk world = refl
+only_footprint reuse a b c n p junk world = refl
+only_footprint send_tcp a b c n p junk world = refl
 
 more_than_none : {A : Type 0} (rest : List A) → eqb (suc (length rest)) 0 ≡ false
 more_than_none rest = (native.Bool.eqb-eq-false_iff (suc (length rest)) 0).1 (omega)
@@ -328,6 +412,22 @@ mod _ (capacity start : ℕ) (statics : List Block) (sleepers : Sleepers) where
       by measures takes = (history, sees, first measures takes)
       by gets_flags takes = (history, sees, first gets_flags takes)
       by closes takes = (history, sees, first closes takes)
+      by stream_socket takes = (history, sees, first stream_socket takes)
+      by datagram_socket takes = (history, sees, first datagram_socket takes)
+      by bind_ip takes = 
+          let it = sent_run at n contents m history junk trace (omega only (takes.0)) takes.1 holds sees in
+          (it.0, it.1, first bind_ip takes ∙ rw it.2 refl)
+      by connect_ip takes = 
+          let it = sent_run at n contents m history junk trace (omega only (takes.0)) takes.1 holds sees in
+          (it.0, it.1, first connect_ip takes ∙ rw it.2 refl)
+      by listen_on takes = (history, sees, first listen_on takes)
+      by accept_one takes = (history, sees, first accept_one takes)
+      by reuse takes = 
+          let it = sent_run at n contents m history junk trace (omega only (takes.0)) takes.1 holds sees in
+          (it.0, it.1, first reuse takes ∙ rw it.2 refl)
+      by send_tcp takes = 
+          let it = sent_run at n contents m history junk trace takes.0 takes.1 holds sees in
+          (it.0, it.1, first send_tcp takes ∙ rw it.2 refl)
 
   -- ---- Linux replies
 
@@ -416,6 +516,14 @@ mod _ (capacity start : ℕ) (statics : List Block) (sleepers : Sleepers) where
   fills_it measures a b at n sent contents m history received trace takes = fills_run at 144 contents m history received trace (omega) takes
   fills_it gets_flags a b at n sent contents m history received trace takes = fills_none at contents m history received trace
   fills_it closes a b at n sent contents m history received trace takes = fills_none at contents m history received trace
+  fills_it stream_socket a b at n sent contents m history received trace takes = fills_none at contents m history received trace
+  fills_it datagram_socket a b at n sent contents m history received trace takes = fills_none at contents m history received trace
+  fills_it bind_ip a b at n sent contents m history received trace takes = fills_none at contents m history received trace
+  fills_it connect_ip a b at n sent contents m history received trace takes = fills_none at contents m history received trace
+  fills_it listen_on a b at n sent contents m history received trace takes = fills_none at contents m history received trace
+  fills_it accept_one a b at n sent contents m history received trace takes = fills_none at contents m history received trace
+  fills_it reuse a b at n sent contents m history received trace takes = fills_none at contents m history received trace
+  fills_it send_tcp a b at n sent contents m history received trace takes = fills_none at contents m history received trace
   fills_it sleeps a b at n sent contents m history received trace takes = fills_none at contents m history received trace
 
   abbrev pub Answered : (q : Request) (a b c at n : ℕ) (sent : List ℕ) (m : Memory) (received : List (List ℕ)) (result : ℤ) (trace : List Event)

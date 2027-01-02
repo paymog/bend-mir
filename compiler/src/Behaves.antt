@@ -25,7 +25,8 @@ from std.Path use ◌≡◌
 -- ---- Requests and replies, as `bend/effects.bend` makes and reads them
 
 pub data Job : Type 0 where
-  writes gets_time gives_input opens reads reads_at writes_at measures gets_flags closes entropy sleeps : Job
+  writes gets_time gives_input opens reads reads_at writes_at measures gets_flags closes entropy sleeps
+      stream_socket datagram_socket bind_ip connect_ip listen_on accept_one reuse send_tcp : Job
 
 abbrev pub number_of : Job → ℕ
 number_of writes = 0
@@ -40,6 +41,14 @@ number_of gets_flags = 8
 number_of closes = 9
 number_of entropy = 10
 number_of sleeps = 11
+number_of stream_socket = 12
+number_of datagram_socket = 13
+number_of bind_ip = 14
+number_of connect_ip = 15
+number_of listen_on = 16
+number_of accept_one = 17
+number_of reuse = 18
+number_of send_tcp = 19
 
 -- An offset is `c + d`. Of `bytes`, Linux gets the low eight bits.
 pub record Request : Type 0 where
@@ -92,6 +101,10 @@ is_supported opens q = may_open q.a q.b && is_path (octets q.bytes)
 is_supported reads q = leb q.b 65536
 is_supported entropy q = leb q.b 65536
 is_supported sleeps q = eqb (length q.bytes) 16
+is_supported bind_ip q = eqb (length q.bytes) 16
+is_supported connect_ip q = eqb (length q.bytes) 16
+is_supported reuse q = eqb (length q.bytes) 4
+is_supported send_tcp q = ltb 0 (length q.bytes) && leb (length q.bytes) 65536
 is_supported reads_at q = leb q.b 65536
 is_supported _ _ = true
 
@@ -114,6 +127,14 @@ system_request writes_at q =
 system_request measures q = record { name = "fstat"; arguments = [ q.a ]; sent = [] }
 system_request gets_flags q = record { name = "fcntl_getfl"; arguments = [ q.a, 3 ]; sent = [] }
 system_request closes q = record { name = "close"; arguments = [ q.a ]; sent = [] }
+system_request stream_socket q = record { name = "socket"; arguments = [ 2, 1, 0 ]; sent = [] }
+system_request datagram_socket q = record { name = "socket"; arguments = [ 2, 2, 0 ]; sent = [] }
+system_request bind_ip q = record { name = "bind"; arguments = [ q.a, 1, 16 ]; sent = [ octets q.bytes ] }
+system_request connect_ip q = record { name = "connect"; arguments = [ q.a, 1, 16 ]; sent = [ octets q.bytes ] }
+system_request listen_on q = record { name = "listen"; arguments = [ q.a, 512 ]; sent = [] }
+system_request accept_one q = record { name = "accept4_no_address"; arguments = [ q.a, 0, 0, 0 ]; sent = [] }
+system_request reuse q = record { name = "setsockopt_reuseaddr"; arguments = [ q.a, 1, 2, 1, 4 ]; sent = [ octets q.bytes ] }
+system_request send_tcp q = record { name = "sendto"; arguments = [ q.a, length q.bytes, 16384, 0, 0 ]; sent = [ octets q.bytes ] }
 
 abbrev pub nothing_done : Reply
 nothing_done = record { error = 0; value = 0; bytes = [] }

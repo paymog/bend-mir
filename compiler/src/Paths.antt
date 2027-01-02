@@ -568,6 +568,14 @@ no_exit Request.writes_at = refl
 no_exit Request.measures = refl
 no_exit Request.gets_flags = refl
 no_exit Request.closes = refl
+no_exit Request.stream_socket = refl
+no_exit Request.datagram_socket = refl
+no_exit Request.bind_ip = refl
+no_exit Request.connect_ip = refl
+no_exit Request.listen_on = refl
+no_exit Request.accept_one = refl
+no_exit Request.reuse = refl
+no_exit Request.send_tcp = refl
 
 -- ---- Fine trees run safely
 
