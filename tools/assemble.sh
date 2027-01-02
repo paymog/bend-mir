@@ -70,8 +70,9 @@ ANTT
       cat >> src/Certificate.antt <<'ANTT'
 
 pub quantum : MeetsClaim usual_config (link x86_64 limits linux_calls [ crate_of main ]) 0
-    (BendMir.Semantics.specification (BendMir.Quantum.schedule Build.Whole.tasks)) (file_of image)
-quantum = BendMir.Quantum.executable Build.Whole.tasks Build.Whole.nonparking established
+    (BendMir.Semantics.specification (BendMir.ScheduledOutput.observed Build.Whole.tasks
+      (BendMir.ScheduledOutput.total Build.Whole.tasks Build.Whole.nonparking))) (file_of image)
+quantum = BendMir.ScheduledOutput.executable Build.Whole.tasks Build.Whole.nonparking established
 ANTT
     elif grep -q '^abbrev pub stream :' src/Whole.antt; then
       cat >> src/Certificate.antt <<'ANTT'

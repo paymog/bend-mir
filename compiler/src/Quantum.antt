@@ -4,12 +4,7 @@ from BendMir.Calls use both
 from BendMir.Diagnostic use result, report
 from BendMir.Drain use Tree, leaf, branch, exits, fails, send, nap, cost, fifo, model
 from BendMir.Print use output
-from BendMir.Semantics use finish, Trace, specification, map_trace
-from Rattle.linux.specs.Claim use MeetsClaim
-from RattleBehavior.Budget use RuntimeConfig
-from RattleDenotation.Program use Program
-from RattleLanguage.Syntax use FunctionId
-from X86User.Abi.Elf use File
+from BendMir.Semantics use finish
 from RattleDenotation.Platform use Event
 from RattleLinuxInputs.Inputs use Inputs
 from native.Bool use eqb
@@ -31,19 +26,19 @@ awake (branch x y) = awake x && awake y
 awake (send _ _ x y) = awake x && awake y
 awake _ = true
 
-abbrev ready : List Tree → Type 0
+abbrev pub ready : List Tree → Type 0
 ready [] = Unit
 ready (x ∷ xs) = (awake x ≡ true) × ready xs
 
-append : (q : List Tree) (x : Tree) → ready q → awake x ≡ true → ready (q ++ [ x ])
+pub append : (q : List Tree) (x : Tree) → ready q → awake x ≡ true → ready (q ++ [ x ])
 append [] x _ v = (v,tt)
 append (y ∷ q) x h v = (h.0,append q x h.1 v)
 
-abbrev weight : List Tree → ℕ
+abbrev pub weight : List Tree → ℕ
 weight [] = 0
 weight (x ∷ q) = cost x + weight q
 
-push : (q : List Tree) (x : Tree) → weight (q ++ [ x ]) ≡ weight q + cost x
+pub push : (q : List Tree) (x : Tree) → weight (q ++ [ x ]) ≡ weight q + cost x
 push [] x = omega
 push (y ∷ q) x = rw (push q x) omega
 
@@ -59,6 +54,10 @@ abbrev slice : State → ℕ
 slice (loop _) = 63
 slice (active zero _ _) = 0
 slice (active (suc n) _ _) = n
+
+abbrev pub batch : ℕ → List Tree → State
+batch _ [] = loop []
+batch n (x ∷ q) = active (suc n) x q
 
 mod _ (input : Inputs) (status : ℕ) where
   pub data Run : State → List Event → Type 0 where
@@ -99,10 +98,6 @@ mod _ (input : Inputs) (status : ℕ) where
   sound (halt _ _ _ _ _ _) zero h = absurd (omega only h)
   sound (halt _ _ _ _ _ p) (suc _) _ = p
 
-  abbrev batch : ℕ → List Tree → State
-  batch _ [] = loop []
-  batch n (x ∷ q) = active (suc n) x q
-
   next : (q : List Tree) (es : List Event) → Run (batch 63 q) es → Run (loop q) es
   next [] _ p = p
   next (x ∷ q) es p = pop x q es p
@@ -132,11 +127,3 @@ mod _ (input : Inputs) (status : ℕ) where
   pub equivalent : (tree : Tree) → awake tree ≡ true → (es : List Event) →
     (Run (loop [ tree ]) es → model input tree status es) × (model input tree status es → Run (loop [ tree ]) es)
   equivalent tree h es = (λ p. sound p (cost tree) omega,λ p. pop tree [] es (complete (cost tree) 63 [ tree ] es (h,tt) p))
-
-abbrev pub schedule : Tree → Inputs → Trace
-schedule tree input n = Run input n (loop [ tree ])
-
-pub executable : (tree : Tree) → awake tree ≡ true → {config : RuntimeConfig} {program : Program} {main : FunctionId} {image : File} →
-    MeetsClaim config program main (specification (λ input. model input tree)) image →
-    MeetsClaim config program main (specification (schedule tree)) image
-executable tree h = map_trace (λ input. model input tree) (schedule tree) (λ i n es. (equivalent i n tree h es).1)

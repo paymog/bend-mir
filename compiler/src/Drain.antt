@@ -51,6 +51,14 @@ cost (send _ _ x y) = suc (cost x + cost y)
 cost (nap _ x) = suc (cost x)
 cost _ = 1
 
+pub positive : (x : Tree) → 1 ≤ cost x
+positive leaf = omega
+positive (branch _ _) = omega
+positive (send _ _ _ _) = omega
+positive (exits _) = omega
+positive (fails _ _) = omega
+positive (nap _ _) = omega
+
 abbrev pub eligible : ℕ → List Tree → ℕ → Bool
 eligible zero _ _ = true
 eligible (suc _) [] _ = true
@@ -124,14 +132,6 @@ mod _ (user : Book) where
   live (sleeping _ _ _ _ v _ _ _) = v
   live (writes _ _ _ _ _ _ v _ _ _ _) = v
   live (splits w c p i j v _ _ _ _ _) = v
-
-  positive : {w : Term} {n : Tree} → Job w n → 1 ≤ cost n
-  positive (returns _ _ _) = omega
-  positive (exits_now _ _ _ _ _) = omega
-  positive (fails_now _ _ _ _ _ _ _) = omega
-  positive (sleeping _ _ _ _ _ _ _ _) = omega
-  positive (writes _ _ _ _ _ _ _ _ _ _ _) = omega
-  positive (splits _ _ _ _ _ _ _ _ _ _ _) = omega
 
   normal : (f b : List Term) (n fd : ℕ) (xs : List ℕ) → BendMir.RequestTurn.remaining f b n (fields (output fd xs)) ≡ n
   normal f b n fd xs = choose (BendMir.Dispatch.shared_queue f b)
@@ -271,7 +271,7 @@ mod _ (user : Book) where
     take_job : (fuel : ℕ) → ((m : ℕ) → suc m ≡ fuel → Rest m) → (x : Work) (xs ys : List Work) (slice : ℕ) (k : Term)
         → is_value (book user) k ≡ true → Emit k → weight (x ∷ xs) + weight ys ≤ fuel
         → Matches (running slice (tasks (x ∷ xs)) (tasks ys) (boxes count rows n)) k fuel (line (x ∷ xs) ys) slice
-    take_job zero _ x xs ys slice k v p small = absurd (omega only (positive x.job,small))
+    take_job zero _ x xs ys slice k v p small = absurd (omega only (positive x.tree,small))
     take_job (suc fuel) ih x xs ys slice k v p small = step_job fuel (ih fuel refl) x.work x.tree x.job xs ys slice k v p small
 
     forward : (fuel : ℕ) → ((m : ℕ) → suc m ≡ fuel → Rest m) → (xs : List Work) (slice : ℕ) (k : Term)

@@ -517,7 +517,7 @@ def Jobs.isolated : Jobs → Nat → Bool
 
 def channelTerminal (bk : Book) (schedule : Term) : Option String := do
   guard ((bk.get "io.allocate").isSome)
-  let (op, remaining) := Term.val bk true 100000 Q2 schedule
+  let (op, remaining) := Term.val bk true 400000 Q2 schedule
   guard (remaining != 0)
   match op with
   | Tup Q1 (Lab "Emit") _ =>

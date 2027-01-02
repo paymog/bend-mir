@@ -43,7 +43,7 @@ text_of (k ∷ ks) = tup once (lab "SCon") (tup once (tup once (lab "Chr") (tup 
 abbrev pub stop : Term
 stop = lam once (tup once (lab "Exit") (tup once (ref "io.first") unit))
 
-abbrev accepted : Inputs → ℕ → std.Bool.Bool → Trace
+abbrev pub accepted : Inputs → ℕ → std.Bool.Bool → Trace
 accepted input n true = finish n
 accepted input _ false = perform input (stderr (bytes message [ 10 ])) (λ _. finish 1)
 
@@ -56,7 +56,7 @@ short = [ 98, 101, 110, 100, 58, 32, 97, 32, 115, 104, 111, 114, 116, 32, 119, 1
 abbrev pub lost : Inputs → Trace
 lost input = perform input (stderr (bytes short [ 10 ])) (λ _. finish 1)
 
-abbrev acknowledged : Inputs → ℕ → std.Bool.Bool → Trace
+abbrev pub acknowledged : Inputs → ℕ → std.Bool.Bool → Trace
 acknowledged input n true = result input n
 acknowledged input _ false = lost input
 

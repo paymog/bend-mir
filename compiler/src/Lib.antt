@@ -253,5 +253,6 @@ pub mod Buffered
 pub mod Shutdown
 pub mod ImageHistory
 pub mod Quantum
+pub mod ScheduledOutput
 pub mod SleepLimit
 pub mod Descriptor
