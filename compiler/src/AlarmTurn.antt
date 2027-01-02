@@ -26,7 +26,8 @@ from BendMir.Capacity use peers
 from BendMir.Expired use keep
 from BendMir.QueueOrder use All, next_value
 from BendMir.UpdateRow use slice, boxes_value
-from BendMir.Semantics use Trace, Implements, invoke, prepend, perform
+from BendMir.Semantics use Trace, perform
+from BendMir.ProcessHistory use Tracked, prefix, issue
 from BendMir.Behaves use Replies
 from RattleLinuxInputs.Inputs use Inputs
 from RattleDenotation.Platform use Event
@@ -117,16 +118,16 @@ mod _ (user : Book) where
   pub timed : (input : Inputs) (a : Alarm) (n : ℕ) (xs : List (Cell user)) (f b : List (Task user)) (k : Term) (model : Reply → Trace)
       → (h : Valid user xs (alarm a ∷ f) b) → is_value (book user) k ≡ true
       → ((r : Reply) (events : List Event) → Replies input read r events → due a r.bytes ≡ true →
-          let g = fire a xs f b k h in Valid user g.0 f g.1 → Implements input (book user) (next g.0 f g.1 k) (model r))
+          let g = fire a xs f b k h in Valid user g.0 f g.1 → Tracked user input (next g.0 f g.1 k) (model r))
       → ((r : Reply) (events : List Event) → Replies input read r events → due a r.bytes ≡ false →
-          Implements input (book user) (checked a (queue user f b) (table user xs) k false) (model r))
-      → Implements input (book user) (finish (execute (app once (ref "io.drive") (active n (timer a) (queue user f b) (table user xs))) k))
+          Tracked user input (checked a (queue user f b) (table user xs) k false) (model r))
+      → Tracked user input (finish (execute (app once (ref "io.drive") (active n (timer a) (queue user f b) (table user xs))) k))
           (perform input read model)
   timed input a n xs f b k model h v expired early = let q = queue user f b in let t = table user xs in
-    invoke _ read (paused a q t k) refl refl (start a n q t k (rw (BendMir.TimerScan.values user f,BendMir.TimerScan.values user b) refl) (cells xs) v)
-      (λ r events p. prepend input (book user) (after a q t k r (BendMir.Monotonic.octets input p refl)) (branch r events p (due a r.bytes) refl))
+    issue user input _ read (paused a q t k) refl refl (start a n q t k (rw (BendMir.TimerScan.values user f,BendMir.TimerScan.values user b) refl) (cells xs) v)
+      (λ r events p. prefix user input (after a q t k r (BendMir.Monotonic.octets input p refl)) (branch r events p (due a r.bytes) refl))
     where
       branch : (r : Reply) (events : List Event) → Replies input read r events → (d : Bool) → due a r.bytes ≡ d →
-          Implements input (book user) (checked a (queue user f b) (table user xs) k d) (model r)
+          Tracked user input (checked a (queue user f b) (table user xs) k d) (model r)
       branch r events p false eq = early r events p eq
-      branch r events p true eq = let g = fire a xs f b k h in prepend input (book user) g.3 (expired r events p eq g.2)
+      branch r events p true eq = let g = fire a xs f b k h in prefix user input g.3 (expired r events p eq g.2)

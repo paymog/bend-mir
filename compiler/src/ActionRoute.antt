@@ -1,0 +1,72 @@
+from Prim.Native.Nat use ℕ, ◌≤◌
+from BendMir.ActionForm use Has
+from BendMir.ActionRequest use Packet, request
+from BendMir.Behaves use Request, Reply, Job, request_term, are_words, is_supported
+from BendMir.Calls use both
+from BendMir.TimerScan use Alarm
+from native.Bool use ltb-eq-true_iff
+from BendMir.Registers use modulus
+from BendMir.Bend use is_value, Book, Term, Evaluates, all, lab, once, ref, tup
+from BendMir.Callback use op
+from BendMir.Close use list
+from BendMir.Dispatch use shared_queue
+from BendMir.Events use Follow
+from BendMir.JobCode use Decoded, known, unknown, decode, Route, route, unsupported, sleep, poll, regular
+from BendMir.Mailboxes use Cell
+from BendMir.Prefix use At
+from BendMir.ProcessHistory use History
+from BendMir.RequestTurn use Selected, action, selected
+from BendMir.Semantics use Trace, perform, Implements
+from BendMir.Source use Runtime
+from BendMir.IdleScan use Slot
+from BendMir.IdleTurn use queue_of
+from BendMir.Utf8 use book
+from RattleLinuxInputs.Inputs use Inputs
+from std.Bool use true, false
+from std.List use List, ◌∷◌
+from std.Path use refl, subst, ◌≡◌
+
+mod _ (user : Book) (rt : Runtime (book user)) (input : Inputs) (source : Term) (xs : List (Cell user))
+    (front0 back0 : List (Slot user)) (n : ℕ) (w : Selected user) (k : Term) where
+  abbrev f : List (BendMir.TimerScan.Task user)
+  f = queue_of user front0
+  abbrev b : List (BendMir.TimerScan.Task user)
+  b = queue_of user back0
+  abbrev Regular : Request → Term → Type 1
+  Regular q cb = (model : Reply → Trace) → Follow user input source f b n w k xs q cb model → Implements input (book user) source (perform input q model)
+
+  abbrev Poll : Request → Term → Type 1
+  Poll q cb = (v : is_value (book user) cb ≡ true) × ((success : Reply → Trace) (retry : Reply → Reply → Trace) →
+    BendMir.ParkHistory.Poll user input xs k cb v front0 back0 source n q success retry)
+
+  abbrev Sleep : Request → Term → Type 1
+  Sleep q cb = (v : is_value (book user) cb ≡ true) × ((a : Alarm) → q ≡ BendMir.Parking.sleep a → (late : Reply → Trace) (early : Trace) →
+    BendMir.ParkHistory.Sleep user input xs k cb v front0 back0 a late early source)
+
+  pub data Disposition (q : Request) (cb : Term) : Type 1 where
+    refused : is_supported q.job q ≡ false → Disposition q cb
+    run : Regular q cb → Disposition q cb
+    defer : is_supported q.job q ≡ true → shared_queue (list user f) (list user b) ≡ true → q.job ≡ Job.sleeps → Sleep q cb → Disposition q cb
+    check : shared_queue (list user f) (list user b) ≡ true → q.job ≡ Job.poll_one → Poll q cb → Disposition q cb
+
+  pub data Result : Term → Type 1 where
+    invalid : (x : Term) (p : Packet (book user) rt x) → 25 ≤ p.0 → Result (tup once (lab "io.linux") x)
+    identified : (q : Request) (cb : Term) → are_words q ≡ true → Has (book user) rt cb (all once (ref "io.Raw") op) → Disposition q cb → Result (request_term q cb)
+
+  mod _ (h : At user source xs (selected user w ∷ f) b n k) (hist : History user input source) where
+    choose : (q : Request) (cb : Term) → are_words q ≡ true → Has (book user) rt cb (all once (ref "io.Raw") op) →
+      Evaluates (book user) (action user w) (request_term q cb) → Route (list user f) (list user b) q → Disposition q cb
+    choose q cb _ _ _ (unsupported bad) = refused bad
+    choose q cb ok v e (regular allowed g) = run (λ model. BendMir.Events.request user input source f b n w k hist xs h q cb model v.0 e (rw (ok,allowed) refl) g)
+    choose q cb _ v e (sleep ok g id) = defer ok g id (v.0,λ a eq late early. BendMir.ParkHistory.start user input xs k cb v.0 front0 back0 a late early source n w h (subst (λ r. Evaluates (book user) (action user w) (request_term r cb)) eq e) g)
+    choose q cb bounds v e (poll _ g id) = let t = (both _ _ bounds).1 in let p = both _ _ t in
+      check g id (v.0,λ success retry. BendMir.ParkHistory.check user input xs k cb v.0 front0 back0 source n w q success retry h e g id
+        ((ltb-eq-true_iff q.b modulus).0 p.0) ((ltb-eq-true_iff q.c modulus).0 (both _ _ p.1).0))
+
+    pub classify : {x : Term} → Packet (book user) rt x → Evaluates (book user) (action user w) (tup once (lab "io.linux") x) → Result (tup once (lab "io.linux") x)
+    classify {x = x} p e = decide (decode p.0) refl
+      where
+        decide : {j : ℕ} → Decoded j → p.0 ≡ j → Result (tup once (lab "io.linux") x)
+        decide (unknown _ bad) eq = invalid x p (rw (eq) bad)
+        decide (known job) eq = let r = request (book user) rt p job eq in
+          subst Result (std.Path.sym r.3) (identified r.0 p.6 r.2 p.9 (choose r.0 p.6 r.2 p.9 (subst (Evaluates (book user) (action user w)) r.3 e) (route (list user f) (list user b) r.0)))

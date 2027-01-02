@@ -2,7 +2,7 @@ from Prim.Native.Nat use ℕ, zero, suc
 from BendMir.Bend use Book, Term, Evaluates, is_value
 from BendMir.Source use Runtime
 from BendMir.ActionMove use Outcome, turn
-from BendMir.Worker use History
+from BendMir.ProcessHistory use History
 from RattleLinuxInputs.Inputs use Inputs
 from BendMir.Capacity use Shift, stayed, handed, released
 from BendMir.Close use Blocked, release, returned
@@ -152,9 +152,9 @@ mod _ (user : Book) where
         → (At user source xs [] [] n k → Goal)
         → ((s : Selected user) (u z : List (Slot user)) → Head (BendMir.RequestTurn.selected user s) u z →
             ((x : Term) → Evaluates (book user) (BendMir.RequestTurn.action user s) x → is_value (book user) x ≡ true →
-              Outcome user rt input source xs (queue_of user u) (queue_of user z) n s k x) → Goal)
+              Outcome user rt input source xs u z n s k x) → Goal)
         → ((a : Alarm) (u z : List (Slot user)) → Head (BendMir.TimerScan.timer a) u z → Goal)
         → ((a : Alarm) (cb : Term) (v : is_value (book user) cb ≡ true) (u z : List (Slot user)) → Head (slot user (BendMir.IdleScan.park a (BendMir.RequestTurn.saved cb) (rw (v) refl))) u z → Goal)
         → Goal
     select rt input hist f b h empty worker = dispatch f b h empty
-      (λ s u z g. worker s u z g (λ _ e v. turn user rt input source xs (queue_of user u) (queue_of user z) n s k g hist e v))
+      (λ s u z g. worker s u z g (λ _ e v. turn user rt input source xs u z n s k g hist e v))

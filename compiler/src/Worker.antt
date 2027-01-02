@@ -1,11 +1,8 @@
 from Prim.Native.Nat use ℕ
 from BendMir.AlarmTurn use cells
 from BendMir.Arguments use head
-from BendMir.Bend use Book, Term, app, erased, once, ref, Evaluates
+from BendMir.Bend use Book, Term, app, erased, once, ref
 from BendMir.Callback use op
-from BendMir.Behaves use Reply, Request, reply_term, request_term, Replies
-from RattleLinuxInputs.Inputs use Inputs
-from RattleDenotation.Platform use Event
 from BendMir.Calls use and_then, argument, in_spine
 from BendMir.Close use list, valid_list
 from BendMir.DriverTurn use drive, callback
@@ -46,15 +43,3 @@ mod _ (user : Book) (rt : Runtime (book user)) where
     let fit = fits_all rt.full (subst (λ x. BendMir.Typing.Fits rt.full (BendMir.Bend.substitute fn.1 x) (BendMir.Bend.all once v.0 v.1))
       (action_signature rt.types rt.driver fn.0 fn.2) fn.3) in
     widen v.2.1 fit.1
-
-mod _ (user : Book) (input : Inputs) where
-  pub data History : Term → Type 0 where
-    initial : History (ref "io.start")
-    advance : {source t : Term} → History source → Evaluates (book user) source t → History t
-    reply : {source : Term} (q : Request) (cb : Term) (r : Reply) (events : List Event) → History source →
-        Evaluates (book user) source (request_term q cb) → Replies input q r events → History (app once cb (reply_term r))
-
-  pub typed : (rt : Runtime (book user)) {t : Term} → History t → Typed rt.full rt.types [] t op
-  typed rt initial = rt.entry
-  typed rt (advance h e) = preserved rt.full rt.types rt.definitions (typed rt h) (evaluation rt.full rt.closed (run (book user) rt.full rt.includes e).0)
-  typed rt (reply q cb r events h e p) = BendMir.Source.resume input (book user) rt q cb e (typed rt h) r

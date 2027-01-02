@@ -231,3 +231,6 @@ pub mod ActionRequest
 pub mod Worker
 pub mod ActionMail
 pub mod ActionMove
+pub mod ProcessHistory
+pub mod JobCode
+pub mod ActionRoute

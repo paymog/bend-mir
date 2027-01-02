@@ -54,7 +54,7 @@ mod _ (user : Book) where
         → Runs n w k (BendMir.Semantics.perform input q model)
     single n w k q c model v vk vc p ok next = regular_turn user input n (one "RunTask" w) [] [] rows k q c model refl refl vr vc
       (launch user n (fresh w v) [] [] rows k q c vc refl refl vr vk p) ok (λ h. absurd (false≢true h))
-      (λ r events legal. rw (rotate n (task (saved c) (boxed r))) (next r events legal))
+      (λ r events legal _. rw (rotate n (task (saved c) (boxed r))) (next r events legal))
       where
         rotate : (i : ℕ) (t : Term) → running (quantum i) (BendMir.Allocation.front i [] t) (BendMir.Allocation.back i [] t) rows ≡ running (quantum i) (run t ∷ []) [] rows
         rotate zero _ = refl

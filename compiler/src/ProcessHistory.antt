@@ -1,0 +1,38 @@
+from BendMir.Behaves use Reply, Request, reply_term, request_term, Replies, are_words, is_supported
+from BendMir.Bend use Book, Term, Evaluates, app, once, ref, is_value
+from BendMir.Callback use op
+from BendMir.Extension use run
+from BendMir.Preservation use preserved
+from BendMir.Reduces use evaluation
+from BendMir.Source use Runtime
+from BendMir.Semantics use Trace, Implements, perform
+from std.Bool use true, ◌&&◌
+from std.Path use ◌≡◌
+from BendMir.Typing use Typed
+from BendMir.Utf8 use book
+from RattleLinuxInputs.Inputs use Inputs
+from RattleDenotation.Platform use Event
+from std.List use List, []
+
+mod _ (user : Book) (input : Inputs) where
+  pub data History : Term → Type 0 where
+    initial : History (ref "io.start")
+    advance : {source t : Term} → History source → Evaluates (book user) source t → History t
+    reply : {source : Term} (q : Request) (cb : Term) (r : Reply) (events : List Event) → History source →
+        Evaluates (book user) source (request_term q cb) → Replies input q r events → History (app once cb (reply_term r))
+
+  pub typed : (rt : Runtime (book user)) {t : Term} → History t → Typed rt.full rt.types [] t op
+  typed rt initial = rt.entry
+  typed rt (advance h e) = preserved rt.full rt.types rt.definitions (typed rt h) (evaluation rt.full rt.closed (run (book user) rt.full rt.includes e).0)
+  typed rt (reply q cb r events h e p) = BendMir.Source.resume input (book user) rt q cb e (typed rt h) r
+
+  abbrev pub Tracked : Term → Trace → Type 1
+  Tracked t s = History t → Implements input (book user) t s
+
+  pub prefix : {x y : Term} {s : Trace} → Evaluates (book user) x y → Tracked y s → Tracked x s
+  prefix e rest h = BendMir.Semantics.prepend input (book user) e (rest (advance h e))
+
+  pub issue : (t : Term) (q : Request) (cb : Term) {next : Reply → Trace} →
+      (are_words q && is_supported q.job q) ≡ true → is_value (book user) cb ≡ true → Evaluates (book user) t (request_term q cb) →
+      ((r : Reply) (events : List Event) → Replies input q r events → Tracked (app once cb (reply_term r)) (next r)) → Tracked t (perform input q next)
+  issue t q cb ok v e rest h = BendMir.Semantics.invoke t q cb ok v e (λ r events p. rest r events p (reply q cb r events h e p))

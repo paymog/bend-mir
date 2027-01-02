@@ -19,7 +19,8 @@ from BendMir.Registers use modulus
 from BendMir.Repark use callback as prepared
 from BendMir.RequestTurn use Selected, action, active_task, launch, next, saved, scheduled
 from BendMir.RunCall use task
-from BendMir.Semantics use Trace, Implements, invoke, prepend, perform
+from BendMir.Semantics use Trace, perform
+from BendMir.ProcessHistory use Tracked, prefix, issue
 from BendMir.SharedPoll use poll, waiting, valid, paused, after, start, sample, decide, again, idle, ready
 from BendMir.SharedSleep use wrap, strip
 from BendMir.SleepTurn use park
@@ -65,36 +66,36 @@ mod _ (user : Book) (input : Inputs) (xs : List (Cell user)) (f b : List (Slot u
       abbrev pub Returns : Type 1
       Returns = (r : Reply) (events : List Event) → Replies input (poll q.b q.c) r events → waiting r ≡ false →
           let t = task (saved cb) (boxed r) in let i = front user n u t in let j = later user n z t in
-          Valid user xs i j → Implements input (book user) (next user xs (quantum n) i j k) (success r)
+          Valid user xs i j → Tracked user input (next user xs (quantum n) i j k) (success r)
 
       abbrev pub Parks : Type 1
       Parks = (r : Reply) (events : List Event) → Replies input (poll q.b q.c) r events → waiting r ≡ true →
           (now : Reply) (ev : List Event) → Replies input read now ev → let a = due 0 1 now.bytes in
           let out = held a r ∷ back user (first user f a) b in Valid user xs (scanned user f) out →
-            Implements input (book user) (next user xs 63 (scanned user f) out k) (retry r now)
+            Tracked user input (next user xs 63 (scanned user f) out k) (retry r now)
 
       branch : Returns → Parks → (r : Reply) (events : List Event) → Replies input (poll q.b q.c) r events → (d : Bool) → waiting r ≡ d
-          → Implements input (book user) (finish (decide d n q0 r (saved cb) (wrap 2 base))) (choose d (perform input read (rest r)) (success r))
+          → Tracked user input (finish (decide d n q0 r (saved cb) (wrap 2 base))) (choose d (perform input read (rest r)) (success r))
       branch returns _ r events p false eq = let bk = book user in let g = scheduled user xs u z k n cb (wrap 7 base) r h (strip user 7 base) in
-        prepend input bk (argument bk once (ref "io.finish") refl refl (and_then bk
+        prefix user input (argument bk once (ref "io.finish") refl refl (and_then bk
           (ready user n (list user u) (list user z) r (saved cb) (wrap 2 base) (valid_list user u) (valid_list user z) (rw (v) refl)) g.1)) (returns r events p eq g.0)
       branch _ parks r events p true eq = let bk = book user in let c = again q0 r (saved cb) (wrap 2 base) in
-        invoke _ read c refl refl (called bk "io.finish" _ refl (another once _ (request_term read c) _ _ refl refl
+        issue user input _ read c refl refl (called bk "io.finish" _ refl (another once _ (request_term read c) _ _ refl refl
           (sample user n q0 r (saved cb) (wrap 2 base) (rw (valid_list user u,valid_list user z) refl) (rw (v) refl)) no_more) refl refl (done _))
-          (λ now ev g. let a = due 0 1 now.bytes in prepend input bk (idle user q0 r (saved cb) (wrap 2 base) now (octets input g refl))
+          (λ now ev g. let a = due 0 1 now.bytes in prefix user input (idle user q0 r (saved cb) (wrap 2 base) now (octets input g refl))
             (park user input xs f b k a (held a r) 8 (retry r now) (rw (list_value user r.bytes,v) refl)
               (owns (first user f a) a r h) (parks r events p eq now ev g)))
 
       pub turn : (w : Selected user) → is_value (book user) k ≡ true
           → Evaluates (book user) (action user w) (request_term q cb) → shared_queue (list user u) (list user z) ≡ true
           → q.job ≡ poll_one → q.b < modulus → q.c < modulus → Returns → Parks
-          → Implements input (book user) (finish (execute (app once (ref "io.drive") (active n (active_task user w) q0 rows)) k))
+          → Tracked user input (finish (execute (app once (ref "io.drive") (active n (active_task user w) q0 rows)) k))
               (perform input (poll q.b q.c) model)
       turn w vk e busy job fd events returns parks = let bk = book user in let c = paused n q0 (saved cb) (wrap 2 base) in
-        invoke _ (poll q.b q.c) c (rw ((ltb-eq-true_iff q.b modulus).1 fd,(ltb-eq-true_iff q.c modulus).1 events) refl) refl
+        issue user input _ (poll q.b q.c) c (rw ((ltb-eq-true_iff q.b modulus).1 fd,(ltb-eq-true_iff q.c modulus).1 events) refl) refl
           (called bk "io.finish" _ refl (another once _ (request_term (poll q.b q.c) c) _ _ refl refl
             (and_then bk (launch user n w (list user u) (list user z) rows k q cb v (valid_list user u) (valid_list user z) (cells user xs) vk e)
               (rw (share (list user u) (list user z) n q (saved cb) busy)
                 (start user n q0 q (saved cb) (wrap 2 base) (rw (valid_list user u,valid_list user z) refl) (rw (v) refl) refl job))) no_more) refl refl (done _))
-          (λ r ev p. let bounds = valid input p refl in prepend input bk (after user n q0 (saved cb) (wrap 2 base) r bounds.0 bounds.1)
+          (λ r ev p. let bounds = valid input p refl in prefix user input (after user n q0 (saved cb) (wrap 2 base) r bounds.0 bounds.1)
             (branch returns parks r ev p (waiting r) refl))

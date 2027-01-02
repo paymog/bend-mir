@@ -5,7 +5,8 @@ from BendMir.Allocation use assignment, quantum
 from BendMir.Behaves use Reply, Replies
 from BendMir.DriverTurn use active
 from BendMir.Registers use modulus
-from BendMir.Semantics use Implements, Trace, perform
+from BendMir.Semantics use Trace, perform
+from BendMir.ProcessHistory use Tracked
 from BendMir.WriteReply use finish
 from RattleDenotation.Platform use Event
 from RattleLinuxInputs.Inputs use Inputs
@@ -206,9 +207,9 @@ mod _ (user : Book) where
         → ((r : Reply) (events : List Event) (ok : Replies input BendMir.Monotonic.read r events)
           → let p = BendMir.Mailboxes.resume user xs ys x f b n w k vw vk put item cb ms input r events small vi tag ok in
             (u v : List (Task user)) → at p.0 u v → list user u ≡ p.1 → list user v ≡ p.2 →
-            Implements input (book user) (finish (execute (app once (ref "io.drive")
+            Tracked user input (finish (execute (app once (ref "io.drive")
               (running p.3 (list user u) (list user v) (table user (xs ++ (p.0 ∷ ys))))) (eta (eta (eta k))))) (next r))
-        → Implements input (book user) (finish (execute (app once (ref "io.drive") (active n w
+        → Tracked user input (finish (execute (app once (ref "io.drive") (active n w
             (BendMir.TimerQueue.queue user f b) (table user (xs ++ (x ∷ ys))))) k)) (perform input BendMir.Monotonic.read next)
     timed f b n w k vw vk put item cb ms input next h pos small vi vc tag task rest0 =
       BendMir.Mailboxes.timed user xs ys x f b n w k vw vk put item cb ms input next pos small vi vc tag task

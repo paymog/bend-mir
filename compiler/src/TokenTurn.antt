@@ -9,7 +9,8 @@ from BendMir.Reachable use change, pop, ordinary
 from BendMir.Registers use modulus
 from BendMir.RequestTurn use active_task, live, Selected, selected, action
 from BendMir.Schedule use state
-from BendMir.Semantics use Trace, Implements, perform
+from BendMir.Semantics use Trace, perform
+from BendMir.ProcessHistory use Tracked
 from BendMir.Tags use pack
 from BendMir.TimedAdapter use name, immediate
 from RattleDenotation.Platform use Event
@@ -61,8 +62,8 @@ mod _ (user full : Book) (ctx : List Term) (s : ℕ → Term) (start : Term) (ce
           let g = change user xs ys row f b p.0 p.8 refl (p.4,p.5) (pop (xs ++ (row ∷ ys)) f b (selected user w) (ordinary user w) before.0) in
           let rows = xs ++ (p.0 ∷ ys) in let target = state user rows g.0 g.1 p.3 (resume k) in
           (next : At user target rows g.0 g.1 p.3 (resume k)) → allocations user h.0 ≡ allocations user next.0 →
-          World full ctx (allocations user next.0) s → Implements input (book user) target (model r))
-      → Implements input (book user) start (perform input read model)
+          World full ctx (allocations user next.0) s → Tracked user input target (model r))
+      → Tracked user input start (perform input read model)
   timed put item cb ms (cap,tag,x,handle,(xs,ys,row,e,_,_,req)) input model pos small rest =
     let before : At user start (xs ++ (row ∷ ys)) (selected user w ∷ f) b n k = (rw (← e) h.0,h.1,h.2,rw (← e) h.3) in
     BendMir.Events.timed user input start f b n w k xs ys row before put item cb ms model pos small req

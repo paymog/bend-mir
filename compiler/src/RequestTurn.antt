@@ -17,6 +17,7 @@ from BendMir.Print use eta, execute
 from BendMir.QueueOrder use All, items, next_value
 from BendMir.Repark use prepare, callback as prepared
 from BendMir.RunCall use task, reply, state
+from BendMir.ProcessHistory use History, advance
 from BendMir.Semantics use Implements, Trace, invoke, prepend, perform
 from BendMir.Timed use unwrap
 from BendMir.TimerScan use Task, Alarm, time
@@ -171,15 +172,17 @@ mod _ (user : Book) where
       → Evaluates (book user) (execute (app once (ref "io.drive") (active n w (queue (items a) (items z)) rows)) k)
           (execute (path a z n q (saved cb)) (eta (handler rows k))) → (are_words q && is_supported q.job q) ≡ true → regular_job a z q
       → ((r : Reply) (events : List Event) → Replies input q r events → let m = remaining a z n q in let t = task (saved cb) (boxed r) in
-          Implements input (book user) (finish (execute (app once (ref "io.drive") (running (quantum m) (BendMir.Allocation.front m a t) (BendMir.Allocation.back m z t) rows)) (eta (eta (eta k))))) (model r))
+          let target = (finish (execute (app once (ref "io.drive") (running (quantum m) (BendMir.Allocation.front m a t) (BendMir.Allocation.back m z t) rows)) (eta (eta (eta k))))) in
+          (History user input (finish (execute (app once (ref "io.drive") (active n w (queue (items a) (items z)) rows)) k)) → History user input target) → Implements input (book user) target (model r))
       → Implements input (book user) (finish (execute (app once (ref "io.drive") (active n w (queue (items a) (items z)) rows)) k)) (perform input q model)
   regular_turn input n w a z rows k q cb model vf vb vr v e ok standard cont0 = let bk = book user in
     let m = remaining a z n q in let c = cont a z rows k in let cb0 = reply m (queue (items a) (items z)) (saved cb) c in
-    invoke _ q cb0 ok refl (called bk "io.finish" _ refl (another once _ (request_term q cb0) _ _ refl (rw (list_value user q.bytes) refl)
-      (and_then bk e (request n a z q cb rows k vf vb v standard)) no_more) refl refl (done _))
-      (λ r events p. prepend input bk (and_then bk (BendMir.RunCall.after user m a z (saved cb) c r vf vb)
-        (argument bk once (ref "io.finish") refl refl (restore_queue m a z rows k (task (saved cb) (boxed r)) c vf vb vr (λ s. restore (shared_queue a z) s rows k))))
-        (cont0 r events p))
+    let issued = called bk "io.finish" _ refl (another once _ (request_term q cb0) _ _ refl (rw (list_value user q.bytes) refl)
+      (and_then bk e (request n a z q cb rows k vf vb v standard)) no_more) refl refl (done _) in
+    invoke _ q cb0 ok refl issued
+      (λ r events p. let restored = and_then bk (BendMir.RunCall.after user m a z (saved cb) c r vf vb)
+        (argument bk once (ref "io.finish") refl refl (restore_queue m a z rows k (task (saved cb) (boxed r)) c vf vb vr (λ s. restore (shared_queue a z) s rows k))) in
+        prepend input bk restored (cont0 r events p (λ h. advance (BendMir.ProcessHistory.reply q cb0 r events h issued p) restored)))
 
   mod _ (xs : List (Cell user)) (f b : List (Task user)) (k : Term) where
     pub scheduled : (n : ℕ) (cb c : Term) (r : Reply) → Valid user xs f b →
@@ -204,19 +207,21 @@ mod _ (user : Book) where
         → Evaluates (book user) (execute (app once (ref "io.drive") (active n w (queue (items (list user f)) (items (list user b))) (table user xs))) k)
             (execute (path (list user f) (list user b) n q (saved cb)) (eta (handler (table user xs) k))) → (are_words q && is_supported q.job q) ≡ true → regular_job (list user f) (list user b) q
         → ((r : Reply) (events : List Event) → Replies input q r events → let m = remaining (list user f) (list user b) n q in let t = task (saved cb) (boxed r) in
-            Valid user xs (front user m f t) (back user m b t) → Implements input (book user) (next xs (quantum m) (front user m f t) (back user m b t) k) (model r))
+            Valid user xs (front user m f t) (back user m b t) →
+            (History user input (finish (execute (app once (ref "io.drive") (active n w (queue (items (list user f)) (items (list user b))) (table user xs))) k)) → History user input (next xs (quantum m) (front user m f t) (back user m b t) k)) → Implements input (book user) (next xs (quantum m) (front user m f t) (back user m b t) k) (model r))
         → Implements input (book user) (finish (execute (app once (ref "io.drive") (active n w
             (queue (items (list user f)) (items (list user b))) (table user xs))) k)) (perform input q model)
     route_turn input n w q cb model h v e ok standard cont0 = let a = list user f in let z = list user b in
       regular_turn input n w a z (table user xs) k q cb model (valid_list user f) (valid_list user b) (cells user xs) v e ok standard
-        (λ r events p. let m = remaining a z n q in let g = resume user xs f b m (task (saved cb) (boxed r)) h in
-          rw (← g.1,← g.2) (cont0 r events p g.0))
+        (λ r events p lift. let m = remaining a z n q in let g = resume user xs f b m (task (saved cb) (boxed r)) h in
+          rw (← g.1,← g.2) (cont0 r events p g.0 (rw (g.1,g.2) lift)))
 
     pub turn : (input : Inputs) (n : ℕ) (w : Selected user) (q : Request) (cb : Term) (model : Reply → Trace)
         → Valid user xs f b → is_value (book user) k ≡ true → is_value (book user) cb ≡ true
         → Evaluates (book user) (action user w) (request_term q cb) → (are_words q && is_supported q.job q) ≡ true → regular_job (list user f) (list user b) q
         → ((r : Reply) (events : List Event) → Replies input q r events → let m = remaining (list user f) (list user b) n q in let t = task (saved cb) (boxed r) in
-            Valid user xs (front user m f t) (back user m b t) → Implements input (book user) (next xs (quantum m) (front user m f t) (back user m b t) k) (model r))
+            Valid user xs (front user m f t) (back user m b t) →
+            (History user input (finish (execute (app once (ref "io.drive") (active n (active_task user w) (queue (items (list user f)) (items (list user b))) (table user xs))) k)) → History user input (next xs (quantum m) (front user m f t) (back user m b t) k)) → Implements input (book user) (next xs (quantum m) (front user m f t) (back user m b t) k) (model r))
         → Implements input (book user) (finish (execute (app once (ref "io.drive") (active n (active_task user w)
             (queue (items (list user f)) (items (list user b))) (table user xs))) k)) (perform input q model)
     turn input n w q cb model h vk v e ok standard cont0 =

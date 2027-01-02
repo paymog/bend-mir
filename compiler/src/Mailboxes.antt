@@ -5,7 +5,8 @@ from BendMir.Bend use Book, Term, Evaluates, app, is_value, once, ref
 from BendMir.Calls use and_then, argument, called, another, no_more
 from BendMir.Behaves use Replies, Reply
 from BendMir.WriteReply use finish
-from BendMir.Semantics use Implements, Trace, perform, invoke, prepend
+from BendMir.Semantics use Trace, perform
+from BendMir.ProcessHistory use Tracked, prefix, issue
 from RattleLinuxInputs.Inputs use Inputs
 from RattleDenotation.Platform use Event
 from BendMir.Capacity use Moves, peers, Row, valid, deliver, receive, close
@@ -200,17 +201,17 @@ mod _ (user : Book) where
         → (tag : put ≡ true → x.accept item ≡ true) → Runs (BendMir.Select.message id (std.Bool.cond put (one "Some" item) nothing) ms cb)
         → ((r : Reply) (events : List Event) (ok : Replies input BendMir.Monotonic.read r events)
           → let p = resume put item cb ms input r events small vi tag ok in
-            Implements input (book user) (finish (execute (app once (ref "io.drive")
+            Tracked user input (finish (execute (app once (ref "io.drive")
               (running p.3 p.1 p.2 (table (xs ++ (p.0 ∷ ys))))) (eta (eta (eta k))))) (next_trace r))
-        → Implements input (book user) (finish (execute (app once (ref "io.drive") (active n w q (table (xs ++ (x ∷ ys))))) k))
+        → Tracked user input (finish (execute (app once (ref "io.drive") (active n w q (table (xs ++ (x ∷ ys))))) k))
             (perform input BendMir.Monotonic.read next_trace)
     timed put item cb ms input next_trace pos small vi h tag p rest =
       let t = std.Bool.cond put (one "Some" item) nothing in let vt = option put item vi in
       let reply = BendMir.Monotonic.reply (paused t cb ms) in
-      invoke _ BendMir.Monotonic.read reply refl refl
+      issue user input _ BendMir.Monotonic.read reply refl refl
         (called (book user) "io.finish" _ refl (another once _ (BendMir.Behaves.request_term BendMir.Monotonic.read reply) _ _ refl refl
           (suspend t cb ms pos small vt h p) no_more) refl refl (BendMir.Bend.done _))
-        (λ r events ok. prepend input (book user) (resume put item cb ms input r events small vi tag ok).9 (rest r events ok))
+        (λ r events ok. prefix user input (resume put item cb ms input r events small vi tag ok).9 (rest r events ok))
 
   abbrev pub empty : Term
   empty = table []

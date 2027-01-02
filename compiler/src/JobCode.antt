@@ -1,0 +1,81 @@
+from Prim.Native.Nat use ℕ, suc, zero, ◌≤◌, ◌+◌
+from BendMir.Behaves use Job, number_of, few_jobs, Request, is_supported
+from BendMir.Bend use Term
+from BendMir.Dispatch use shared_queue
+from BendMir.RequestTurn use regular_job
+from native.Bool use eqb, eqb-eq-true_iff, leb, leb-eq-true_iff
+from std.Bool use Bool, true, false, false≢true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ap, subst, sym, ◌∙◌, ◌≡◌
+
+pub data Decoded : ℕ → Type 0 where
+  known : (j : Job) → Decoded (number_of j)
+  unknown : (n : ℕ) → 25 ≤ n → Decoded n
+
+abbrev Table : ℕ → List Job → Bool
+Table i [] = leb 25 i
+Table i (j ∷ js) = eqb (number_of j) i && Table (suc i) js
+
+lookup : (i : ℕ) (js : List Job) → Table i js ≡ true → (n : ℕ) → Decoded (i + n)
+lookup i [] h n = unknown _ (omega only ((leb-eq-true_iff 25 i).0 h))
+lookup i (j ∷ js) h zero = subst Decoded (omega only ((eqb-eq-true_iff (number_of j) i).0 (BendMir.Calls.both _ _ h).0)) (known j)
+lookup i (j ∷ js) h (suc n) = subst Decoded omega (lookup (suc i) js (BendMir.Calls.both _ _ h).1 n)
+
+abbrev jobs : List Job
+jobs = [ Job.writes, Job.gets_time, Job.gives_input, Job.opens, Job.reads,
+         Job.reads_at, Job.writes_at, Job.measures, Job.gets_flags, Job.closes,
+         Job.entropy, Job.sleeps, Job.stream_socket, Job.datagram_socket, Job.bind_ip,
+         Job.connect_ip, Job.listen_on, Job.accept_one, Job.reuse, Job.send_tcp,
+         Job.send_udp, Job.send_empty, Job.recv_udp, Job.poll_one, Job.socket_error ]
+
+pub decode : (n : ℕ) → Decoded n
+decode n = subst Decoded omega (lookup 0 jobs refl n)
+
+pub outside : (n : ℕ) → 25 ≤ n → (j : Job) → n ≡ number_of j → ⊥
+outside n h j p = absurd (omega only (h,p,few_jobs j))
+
+inverse : (j : Job) → native.List.get_or jobs (number_of j) Job.writes ≡ j
+inverse Job.writes = refl
+inverse Job.gets_time = refl
+inverse Job.gives_input = refl
+inverse Job.opens = refl
+inverse Job.reads = refl
+inverse Job.reads_at = refl
+inverse Job.writes_at = refl
+inverse Job.measures = refl
+inverse Job.gets_flags = refl
+inverse Job.closes = refl
+inverse Job.entropy = refl
+inverse Job.sleeps = refl
+inverse Job.stream_socket = refl
+inverse Job.datagram_socket = refl
+inverse Job.bind_ip = refl
+inverse Job.connect_ip = refl
+inverse Job.listen_on = refl
+inverse Job.accept_one = refl
+inverse Job.reuse = refl
+inverse Job.send_tcp = refl
+inverse Job.send_udp = refl
+inverse Job.send_empty = refl
+inverse Job.recv_udp = refl
+inverse Job.poll_one = refl
+inverse Job.socket_error = refl
+
+pub unique : {a b : Job} → number_of a ≡ number_of b → a ≡ b
+unique {a = a} {b = b} h = sym (inverse a) ∙ ap (λ i. native.List.get_or jobs i Job.writes) h ∙ inverse b
+
+pub data Route (f b : List Term) (q : Request) : Type 0 where
+  unsupported : is_supported q.job q ≡ false → Route f b q
+  regular : is_supported q.job q ≡ true → regular_job f b q → Route f b q
+  sleep : is_supported q.job q ≡ true → shared_queue f b ≡ true → q.job ≡ Job.sleeps → Route f b q
+  poll : is_supported q.job q ≡ true → shared_queue f b ≡ true → q.job ≡ Job.poll_one → Route f b q
+
+pub route : (f b : List Term) (q : Request) → Route f b q
+route f b q = choose (is_supported q.job q) (shared_queue f b) (eqb (number_of q.job) 11) (eqb (number_of q.job) 23) refl refl refl refl
+  where
+    choose : (s z x y : Bool) → is_supported q.job q ≡ s → shared_queue f b ≡ z → eqb (number_of q.job) 11 ≡ x → eqb (number_of q.job) 23 ≡ y → Route f b q
+    choose false _ _ _ h _ _ _ = unsupported h
+    choose true false _ _ h g _ _ = regular h (λ e. absurd (false≢true (sym g ∙ e)))
+    choose true true true _ h g a _ = sleep h g (unique ((eqb-eq-true_iff _ _).0 a))
+    choose true true false true h g _ a = poll h g (unique ((eqb-eq-true_iff _ _).0 a))
+    choose true true false false h _ a c = regular h (λ _. (a,c))

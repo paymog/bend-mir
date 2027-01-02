@@ -13,6 +13,7 @@ from BendMir.Drain use extend
 from BendMir.Mailboxes use Cell, table
 from BendMir.Monotonic use read
 from BendMir.Ownership use front, back
+from BendMir.ProcessHistory use History, advance, Tracked, prefix
 from BendMir.Prefix use At, resume
 from BendMir.Reachable use ordinary, change, invariant, pop, run
 from BendMir.Registers use modulus
@@ -30,19 +31,22 @@ from std.List use List, ◌∷◌, ◌++◌
 from std.Path use refl, ◌≡◌
 
 mod _ (user : Book) (input : Inputs) (source : Term) (f b : List (Task user)) (n : ℕ) (w : Selected user) (k : Term) where
-  pub request : (xs : List (Cell user)) (h : At user source xs (selected user w ∷ f) b n k) (q : Request) (cb : Term) (model : Reply → Trace)
-      → is_value (book user) cb ≡ true → Evaluates (book user) (action user w) (request_term q cb)
-      → (are_words q && is_supported q.job q) ≡ true → regular_job (list user f) (list user b) q
-      → ((r : Reply) (events : List Event) → Replies input q r events → let m = remaining (list user f) (list user b) n q in
+  abbrev pub Follow : List (Cell user) → Request → Term → (Reply → Trace) → Type 1
+  Follow xs q cb model = ((r : Reply) (events : List Event) → Replies input q r events → let m = remaining (list user f) (list user b) n q in
           let t = task (saved cb) (boxed r) in let a = front user m f t in let z = back user m b t in
           let target = state user xs a z (quantum m) (resume k) in
-          At user target xs a z (quantum m) (resume k) → Implements input (book user) target (model r))
+          History user input target → At user target xs a z (quantum m) (resume k) → Implements input (book user) target (model r))
+
+  pub request : History user input source → (xs : List (Cell user)) (h : At user source xs (selected user w ∷ f) b n k) (q : Request) (cb : Term) (model : Reply → Trace)
+      → is_value (book user) cb ≡ true → Evaluates (book user) (action user w) (request_term q cb)
+      → (are_words q && is_supported q.job q) ≡ true → regular_job (list user f) (list user b) q
+      → Follow xs q cb model
       → Implements input (book user) source (perform input q model)
-  request xs h q cb model vc e ok regular rest = let removed = pop xs f b (selected user w) (ordinary user w) h.0 in
+  request hist xs h q cb model vc e ok regular rest = let removed = pop xs f b (selected user w) (ordinary user w) h.0 in
     let m = remaining (list user f) (list user b) n q in
     prepend input (book user) h.3
       (turn user xs f b k input n w q cb model (invariant user removed) h.1 vc e ok regular
-        (λ r events p _. rest r events p (run xs f b m (task (saved cb) (boxed r)) removed,refl,extend user k h.2,done _)))
+        (λ r events p _ lift. rest r events p (lift (advance hist h.3)) (run xs f b m (task (saved cb) (boxed r)) removed,refl,extend user k h.2,done _)))
 
   mod _ (xs : List (Cell user)) (h : At user source xs (selected user w ∷ f) b n k) where
     pub exit : (code : ℕ) → code < modulus → Evaluates (book user) (action user w) (exit_term code)
@@ -65,10 +69,10 @@ mod _ (user : Book) (input : Inputs) (source : Term) (f b : List (Task user)) (n
           let cells = xs ++ (p.0 ∷ ys) in
           let g = change user xs ys x f b p.0 p.8 refl (p.4,p.5) (pop (xs ++ (x ∷ ys)) f b (selected user w) (ordinary user w) h.0) in
           let target = state user cells g.0 g.1 p.3 (resume k) in
-          At user target cells g.0 g.1 p.3 (resume k) → Implements input (book user) target (model r))
-      → Implements input (book user) source (perform input read model)
+          At user target cells g.0 g.1 p.3 (resume k) → Tracked user input target (model r))
+      → Tracked user input source (perform input read model)
   timed xs ys x h put item cb ms model pos small request0 rest =
-    prepend input (book user) h.3 (rw (repr user f,repr user b)
+    prefix user input h.3 (rw (repr user f,repr user b)
       (BendMir.Mailboxes.timed user xs ys x f b n (active_task user w) k (live user w) h.1 put item cb ms input model pos small request0.0 request0.1 request0.2 (observed user w request0.3)
         (λ r events ok. let p = BendMir.Mailboxes.resume user xs ys x f b n (active_task user w) k (live user w) h.1 put item cb ms input r events small request0.0 request0.2 ok in
           let g = change user xs ys x f b p.0 p.8 refl (p.4,p.5) (pop (xs ++ (x ∷ ys)) f b (selected user w) (ordinary user w) h.0) in
