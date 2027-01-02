@@ -1,0 +1,118 @@
+from Prim.Native.Nat use ℕ, ◌+◌
+from BendMir.Bend use Book, Term, is_value, once, ref, Evaluates
+from BendMir.Calls use argument
+from BendMir.Print use eta
+from BendMir.IdleTurn use scanned, counts, queue_of
+from BendMir.IdleScan use Slot
+from BendMir.Capacity use peers, count_peers, Shift, Moves, continued, blocked
+from BendMir.Close use Blocked, list, repr
+from BendMir.Drain use main, Emit, empty, outcome
+from BendMir.Expiry use End, forever, until
+from BendMir.Expired use keep
+from BendMir.Ledger use add, charge, owed, self
+from BendMir.Mailboxes use Cell, rows, total, good
+from BendMir.Ownership use Valid, allocate, alarm, due, front, back, initial, continued_at, park, repark, roll, runnable
+from BendMir.Schedule use state, current
+from BendMir.Semantics use Implements
+from BendMir.TimerScan use Task, Alarm, timer, other
+from BendMir.TimerQueue use order
+from BendMir.Utf8 use book
+from RattleLinuxInputs.Inputs use Inputs
+from native.List use length
+from std.Bool use true
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use refl, ◌≡◌
+
+mod _ (user : Book) where
+  abbrev pub NonTimer : Task user → Type 0
+  NonTimer (other _ _ _ _) = Unit
+  NonTimer (timer _) = ⊥
+
+  pub data Reach : List (Cell user) → List (Task user) → List (Task user) → Type 0 where
+    entry : Reach [] [ runnable user main ] []
+    pop : (xs : List (Cell user)) (f b : List (Task user)) (t : Task user) → NonTimer t → Reach xs (t ∷ f) b → Reach xs f b
+    push : (xs : List (Cell user)) (f b : List (Task user)) (t : Task user) → NonTimer t → Reach xs f b → Reach xs f (t ∷ b)
+    run : (xs : List (Cell user)) (f b : List (Task user)) (n : ℕ) (w : Term) → Reach xs f b → Reach xs (front user n f w) (back user n b w)
+    flip_back : (xs : List (Cell user)) (b : List (Task user)) → Reach xs [] b → Reach xs (order user [] b) []
+    defer : (xs : List (Cell user)) (f b : List (Task user)) (a : Alarm) → Reach xs (timer a ∷ f) b → Reach xs f (timer a ∷ b)
+    scan : (xs : List (Cell user)) (f b : List (Slot user)) → Reach xs (queue_of user f) (queue_of user b) → Reach xs (scanned user f) (scanned user b)
+    scan_front : (xs : List (Cell user)) (f : List (Slot user)) (b : List (Task user)) → Reach xs (queue_of user f) b → Reach xs (scanned user f) b
+    create : (xs : List (Cell user)) (f b : List (Task user)) (x : Cell user) → peers user x.ok ≡ [] → Reach xs f b → Reach (xs ++ [ x ]) f b
+    update : (xs ys : List (Cell user)) (x y : Cell user) (f b u v : List (Task user)) (n : ℕ) (t : Term)
+        → Shift user f b (peers user x.ok) (peers user y.ok) u v → Reach (xs ++ (x ∷ ys)) f b
+        → Reach (xs ++ (y ∷ ys)) (front user n u t) (back user n v t)
+    block : (xs ys : List (Cell user)) (x y : Cell user) (f b : List (Task user)) (w : Blocked user)
+        → w.id ≡ length (rows user xs) → peers user y.ok ≡ peers user x.ok ++ [ w ] → Reach (xs ++ (x ∷ ys)) f b
+        → Reach (xs ++ (y ∷ ys)) f (add user w.id w.end b)
+    expire : (xs ys : List (Cell user)) (x y : Cell user) (f b : List (Task user)) (a : Alarm)
+        → a.id ≡ length (rows user xs) → peers user y.ok ≡ keep user a (peers user x.ok) → Reach (xs ++ (x ∷ ys)) (timer a ∷ f) b
+        → Reach (xs ++ (y ∷ ys)) f b
+
+  pub invariant : {xs : List (Cell user)} {f b : List (Task user)} → Reach xs f b → Valid user xs f b
+  invariant entry = initial user
+  invariant (pop _ _ _ (timer _) h _) = absurd h
+  invariant (pop _ _ _ (other _ _ _ _) _ r) = let g = invariant r in (g.0,λ a. omega only (g.1 a))
+  invariant (push _ _ _ (timer _) h _) = absurd h
+  invariant (push _ _ _ (other _ _ _ _) _ r) = let g = invariant r in (g.0,λ a. omega only (g.1 a))
+  invariant (run xs f b n w r) = (BendMir.Ownership.resume user xs f b n w (invariant r)).0
+  invariant (flip_back xs b r) = roll user xs [] b (invariant r)
+  invariant (defer xs f b a r) = repark user xs a f b (invariant r)
+  invariant (scan xs f b r) = let h = invariant r in (h.0,λ a. omega only (h.1 a,counts user f a,counts user b a))
+  invariant (scan_front xs f b r) = let h = invariant r in (h.0,λ a. omega only (h.1 a,counts user f a))
+  invariant (create xs f b x e r) = allocate user xs x f b (invariant r) e
+  invariant (update xs ys x y f b u v n t s r) =
+    (continued_at user xs ys x y f b u v n t s (invariant r) refl).0
+  invariant (block xs ys x y f b w e p r) = park user xs ys x y w f b (invariant r) e p
+  invariant (expire xs ys x y f b a e p r) = alarm user xs ys x y a f b (invariant r) e p
+
+  abbrev pub Untimed : List (Blocked user) → Type 0
+  Untimed [] = Unit
+  Untimed (w ∷ ws) = (w.end ≡ forever) × Untimed ws
+
+  abbrev pub Waiting : List (Cell user) → Type 0
+  Waiting [] = Unit
+  Waiting (x ∷ xs) = Untimed (peers user x.ok) × Waiting xs
+
+  no_deadline : (id : ℕ) (e : End) → ((a : Alarm) → charge user a id e ≡ 0) → e ≡ forever
+  no_deadline _ forever _ = refl
+  no_deadline id (until t) h = let a = record t { id = id; } in
+    let eq : charge user a id (until t) ≡ 1 = rw (self a) refl in absurd (omega only (eq,h a))
+
+  untimed : (ws : List (Blocked user)) → ((a : Alarm) → owed user a ws ≡ 0) → Untimed ws
+  untimed [] _ = tt
+  untimed (w ∷ ws) h = (no_deadline w.id w.end (λ a. omega only (h a)),untimed ws (λ a. omega only (h a)))
+
+  none_due : (xs : List (Cell user)) → ((a : Alarm) → due user xs a ≡ 0) → Waiting xs
+  none_due [] _ = tt
+  none_due (x ∷ xs) h = (untimed (peers user x.ok) (λ a. omega only (h a)),none_due xs (λ a. omega only (h a)))
+
+  abbrev pub size : List (Cell user) → ℕ
+  size [] = 0
+  size (x ∷ xs) = length (peers user x.ok) + size xs
+
+  pub exact : (xs : List (Cell user)) → total user xs ≡ size xs
+  exact [] = refl
+  exact (x ∷ xs) = omega only (count_peers user x.ok,exact xs)
+
+  pub stopped : (input : Inputs) (xs : List (Cell user)) (n : ℕ) (k : Term) → Reach xs [] [] → is_value (book user) k ≡ true → Emit user k
+      → Waiting xs × Implements input (book user) (state user xs [] [] n k) (outcome input (size xs))
+  stopped input xs n k r v e = let h = invariant r in
+    (none_due xs (λ a. omega only (h.1 a)),rw (← exact xs) (empty user n input (length (rows user xs)) (rows user xs) (total user xs) (good user xs) k v e))
+
+  mod _ (xs ys : List (Cell user)) (x : Cell user) (f b : List (Task user)) where
+    pub change : (y : Cell user) {ws : List (Blocked user)} {a z : List Term}
+        → Moves user (length (rows user xs)) f b (peers user x.ok) ws a z → peers user y.ok ≡ ws → Reach (xs ++ (x ∷ ys)) f b
+        → (u v : List (Task user)) × Reach (xs ++ (y ∷ ys)) u v × (list user u ≡ a) × (list user v ≡ z)
+    change y (continued zs a z n t s) eq r = let g = update xs ys x y f b a z n t (rw (eq) s) r in
+      let p = continued_at user xs ys x y f b a z n t s (invariant r) eq in
+      (front user n a t,back user n z t,g,p.1,p.2)
+    change y (blocked w e) eq r = (f,add user w.id w.end b,block xs ys x y f b w e eq r,refl,BendMir.Ownership.encoded user xs ys x w.id w.end b)
+
+    pub mailbox : (n : ℕ) (w k : Term) (vw : is_value (book user) w ≡ true) (vk : is_value (book user) k ≡ true)
+        → Reach (xs ++ (x ∷ ys)) (current user w vw ∷ f) b → (p : BendMir.Mailboxes.Preserved user xs ys x f b n w k vw vk)
+        → (u v : List (Task user)) × Reach (xs ++ (p.0 ∷ ys)) u v × Evaluates (book user)
+          (state user (xs ++ (x ∷ ys)) (current user w vw ∷ f) b n k)
+          (state user (xs ++ (p.0 ∷ ys)) u v p.3 (eta (eta (eta k))))
+    mailbox n w k vw vk r p = let h = pop (xs ++ (x ∷ ys)) f b (current user w vw) tt r in
+      let g = change p.0 p.8 refl h in
+      (g.0,g.1,g.2,argument (book user) once (ref "io.finish") refl refl (rw (g.3,g.4,repr user f,repr user b) p.9))

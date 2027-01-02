@@ -164,17 +164,24 @@ mod _ (user : Book) where
     shifted {f = f} {b = b} (handed w ws item) g h = (g.1,wake user rest w ws f b item h)
     shifted {f = f} {b = b} (released send ws) _ h = (tt,close user rest send ws f b h)
 
-    encoded : (i : ℕ) (e : BendMir.Expiry.End) (b : List (Task user)) → list user (add user i e b) ≡ add_timer user i e (list user b)
+    pub encoded : (i : ℕ) (e : BendMir.Expiry.End) (b : List (Task user)) → list user (add user i e b) ≡ add_timer user i e (list user b)
     encoded _ forever _ = refl
     encoded _ (until _) _ = refl
+
+    pub continued_at : (y : Cell user) (f b a z : List (Task user)) (n : ℕ) (t : Term) {ws : List (Blocked user)}
+        → Shift user f b here ws a z → at x f b → peers user y.ok ≡ ws
+        → at y (front n a t) (back n z t) × (list user (front n a t) ≡ BendMir.Allocation.front n (list user a) t)
+          × (list user (back n z t) ≡ BendMir.Allocation.back n (list user z) t)
+    continued_at y f b a z n t step h eq =
+      let p = shifted step (owned f b h).1 (balance f b h) in
+      let g = replace y f b a z h (rw (eq) p.0) (rw (eq) p.1) in
+      resume (xs ++ (y ∷ ys)) a z n t g
 
     pub moved : (y : Cell user) (f b : List (Task user)) {ws : List (Blocked user)} {a z : List Term}
         → Moves user id f b here ws a z → at x f b → peers user y.ok ≡ ws
         → (u v : List (Task user)) × at y u v × (list user u ≡ a) × (list user v ≡ z)
     moved y f b (continued zs a z n t step) h eq =
-      let p = shifted step (owned f b h).1 (balance f b h) in
-      let g = replace y f b a z h (rw (eq) p.0) (rw (eq) p.1) in
-      let r = resume (xs ++ (y ∷ ys)) a z n t g in (front n a t,back n z t,r.0,r.1,r.2)
+      let r = continued_at y f b a z n t step h eq in (front n a t,back n z t,r.0,r.1,r.2)
     moved y f b (blocked w e) h eq = (f,add user w.id w.end b,park y w f b h e eq,refl,encoded w.id w.end b)
 
     pub turn : (f b : List (Task user)) (n : ℕ) (w k : Term) (vw : is_value (book user) w ≡ true) (vk : is_value (book user) k ≡ true)

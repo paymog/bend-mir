@@ -192,3 +192,6 @@ pub mod SharedSleep
 pub mod SleepTurn
 pub mod SharedPoll
 pub mod PollTurn
+pub mod Reachable
+pub mod Prefix
+pub mod Deadlock

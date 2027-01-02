@@ -261,10 +261,25 @@ def jobs (bk : Book) : Nat → Term → Jobs → Option (Jobs × Nat)
   | _, _, _ => none
 termination_by fuel _ _ => fuel
 
+def action? : Term → Option Term
+  | Lam Q0 (Lam Q1 (App Q1 (App Q0 act (Var 1)) (Lam Q1 (App Q1 (Var 1) (Var 0))))) => some act
+  | _ => none
+
+def boundAction (t : Term) : Option (Term × Term) := do
+  let App Q1 (App Q1 (App Q0 (App Q0 (Ref "IO.bind") _) _) f) (Lam Q1 g) ← action? t | none
+  return (← action? f, g)
+
+def blockedReceive (bk : Book) (t : Term) : Option String := do
+  let (App Q1 (App Q0 (Ref "Chan.new") _) (Ref key), body) ← boundAction t | none
+  let (App Q1 (App Q1 (App Q0 (Ref "io.mail__recv") _) _) (Var 4), _) ← boundAction body | none
+  let cap ← word bk key
+  return establish "BendMir.Drain.outcome input 1" s!"BendMir.Deadlock.certify user 2000 {cap} omega input (refl,refl,refl,refl) refl"
+
 def scheduled (bk : Book) : Option String := do
   let entry ← bk.get "io.start"
   let App Q1 (Ref "io.finish") (App Q1 (App Q0 (App Q1 (Ref "io.schedule") _) (Ref "Unit")) (Ref "io.emit")) := entry.v | none
   let d ← bk.get "main"
+  if let some proof := blockedReceive bk d.v then return proof
   let (tree,_) ← jobs bk 2000 d.v .done
   let (shape,h) := tree.evidence
   return establish "BendMir.Semantics.finish 0" s!"BendMir.Spawn.certify user 2000 {shape} input {h} refl"

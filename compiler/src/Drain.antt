@@ -69,17 +69,17 @@ mod _ (user : Book) where
   reversed [] _ = refl
   reversed (x ∷ xs) ys = reversed xs (x ∷ ys)
 
-  abbrev Emit : Term → Type 0
+  abbrev pub Emit : Term → Type 0
   Emit k = Evaluates (book user) (app once k token) (app once (ref "io.emit") token)
 
-  extend : (k : Term) → Emit k → Emit (eta (eta (eta k)))
+  pub extend : (k : Term) → Emit k → Emit (eta (eta (eta k)))
   extend k p = and_then (book user) (unwrap user (eta (eta k))) (and_then (book user) (unwrap user (eta k)) (and_then (book user) (unwrap user k) p))
 
   mod _ (input : Inputs) (count : ℕ) (rows : List Term) (n : ℕ) (h : All user rows) where
     abbrev Runs : Term → Term → Type 1
     Runs x k = Implements input (book user) (finish (drive x k)) (outcome input n)
 
-  empty : (slice : ℕ) (input : Inputs) (count : ℕ) (rows : List Term) (n : ℕ) (h : All user rows) (k : Term) → is_value (book user) k ≡ true → Emit k
+  pub empty : (slice : ℕ) (input : Inputs) (count : ℕ) (rows : List Term) (n : ℕ) (h : All user rows) (k : Term) → is_value (book user) k ≡ true → Emit k
       → Runs input count rows n h (running slice [] [] (boxes count rows n)) k
   empty slice input count rows zero h k v p = done_tasks user k v input slice count rows h p
   empty slice input count rows (suc n) h k v _ = deadlock user k v input slice count rows n h
