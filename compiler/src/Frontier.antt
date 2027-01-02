@@ -1,0 +1,88 @@
+from BendMir.Arrival use All
+from BendMir.Behaves use Request, Reply, Replies, request_term, reply_term, are_words, is_supported
+from BendMir.Bend use Term, Book, Evaluates, app, once, is_value, done, ref, get
+from BendMir.Calls use both, and_then
+from BendMir.Determined use result_unique
+from BendMir.ProcessHistory use History, initial, advance, reply
+from BendMir.Progress use progress, Boundary, terminal, exchange, multiple, irregular, Irregular
+from BendMir.Replay use Execution
+from BendMir.Segment use Plan, Segment, reached, issue
+from BendMir.Semantics use invoke, end
+from BendMir.Source use Runtime
+from BendMir.Utf8 use book, list_value
+from RattleDenotation.Platform use Event
+from RattleLinuxInputs.Inputs use Inputs
+from std.Bool use true, ◌&&◌, false≢true
+from std.List use List, [], ◌∷◌
+from std.Option use some, none, Option
+from std.Path use ◌≡◌, ◌∙◌, refl, subst, ap, sym
+
+pub data Either (a b : Type 0) : Type 0 where
+  left : a → Either a b
+  right : b → Either a b
+
+mod _ (user : Book) (input : Inputs) where
+  abbrev pub origin : {x : Term} → History user input x → Term
+  origin initial = ref "io.start"
+  origin (advance h _) = origin h
+  origin (reply _ cb r _ _ _ _ _ _) = app once cb (reply_term r)
+
+  pub previous : {x : Term} (h : History user input x) → Evaluates (book user) (origin h) x
+  previous initial = done _
+  previous (advance h e) = and_then (book user) (previous h) e
+  previous (reply _ _ _ _ _ _ _ _ _) = done _
+
+  abbrev pub Exception : {x : Term} → History user input x → Type 0
+  Exception initial = ⊥
+  Exception (advance h _) = Exception h
+  Exception (reply _ _ _ _ h _ _ _ _) = Either (Irregular user input (origin h)) (Exception h)
+
+  pub data Phase (t : Term) (bad : Type 0) : Type 1 where
+    normal : Boundary user input t → Phase t bad
+    earlier : bad → Phase t bad
+
+  mod _ (rt : Runtime (book user)) (run0 : Execution user input) where
+    resume : {x : Term} {s : Plan} → History user input x → All user s → Segment user input x s → Boundary user input x
+    resume h a (reached e p) = BendMir.Progress.prepend user input e (progress user input rt run0 (advance h e) (a p))
+    resume h a (issue x q cb ok v e next) = multiple q _ (a,issue x q cb ok v e next)
+
+    mod _ (x : Term) (j : Request) (k : Term) (r : Reply) (es : List Event) (words : are_words j ≡ true)
+        (live : is_value (book user) k ≡ true) (p : Evaluates (book user) x (request_term j k)) (answer : Replies input j r es)
+        (hist : History user input (app once k (reply_term r))) (bad : Type 0) where
+      abbrev Result : Type 1
+      Result = Phase (app once k (reply_term r)) (Either (Irregular user input x) bad)
+
+      match_reply : (q : Request) (cb : Term) → (are_words q && is_supported q.job q) ≡ true → is_value (book user) cb ≡ true →
+          Evaluates (book user) x (request_term q cb) →
+          (Replies input q r es → History user input (app once cb (reply_term r)) → Boundary user input (app once cb (reply_term r))) → Result
+      match_reply q cb ok v e cont = let eq = result_unique (book user) e (rw (list_value user q.bytes,v) refl) p (rw (list_value user j.bytes,live) refl) in
+        let g = BendMir.RequestIdentity.same q j cb k (both _ _ ok).0 words eq in
+        normal (subst (λ f. Boundary user input (app once f (reply_term r))) g.1
+          (cont (subst (λ job. Replies input job r es) (sym g.0) answer) (subst (λ f. History user input (app once f (reply_term r))) (sym g.1) hist)))
+
+      consume : Phase x bad → Result
+      consume (earlier h) = earlier (right h)
+      consume (normal (irregular e _ _ _)) = earlier (left e)
+      consume (normal (exchange q cb ok v e rest)) = match_reply q cb ok v e (λ a h. progress user input rt run0 h (rest r es a))
+      consume (normal (terminal _ (end _ _ _ e))) = absurd (false≢true (ap BendMir.Replay.linux
+        (result_unique (book user) e refl p (rw (list_value user j.bytes,live) refl))))
+      consume (normal (terminal _ (invoke _ q cb ok v e rest))) = match_reply q cb ok v e (λ a _. terminal _ (rest r es a))
+      consume (normal (multiple q next (all,issue _ _ cb ok v e rest))) = match_reply q cb ok v e (λ a h. resume h (all r) (rest r es a))
+
+    pub cover : get (book user) "io.start" ≡ some BendMir.Drain.start → {x : Term} (h : History user input x) → Phase (origin h) (Exception h)
+    cover root initial = normal (progress user input rt run0 initial ([],[ BendMir.Ownership.runnable user BendMir.Drain.main ],[],63,BendMir.Print.eta (ref "io.emit"),BendMir.Prefix.begin user root))
+    cover root (advance h _) = cover root h
+    cover root (reply q cb r es h ok v e p) = consume (origin h) q cb r es (both _ _ ok).0 v (and_then (book user) (previous h) e) p
+      (reply q cb r es h ok v e p) (Exception h) (cover root h)
+
+    pub data Coverage (types : Book) : Type 1 where
+      direct : get types "io.schedule" ≡ none → Coverage types
+      scheduled : (signature : Term) → get types "io.schedule" ≡ some signature →
+        ((x : Term) (h : History user input x) → Phase (origin h) (Exception h)) → Coverage types
+
+    pub checked : (types : Book) → BendMir.Slots.Entry user types → Coverage types
+    checked types e = decide (get types "io.schedule") refl
+      where
+        decide : (o : Option Term) → get types "io.schedule" ≡ o → Coverage types
+        decide none eq = direct eq
+        decide (some t) eq = scheduled t eq (λ _ h. cover (e ∙ ap (BendMir.Slots.expected user) eq) h)

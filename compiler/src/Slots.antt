@@ -183,7 +183,7 @@ mod _ (user : Book) where
   resume rt input run0 turn0 hist p = let g = BendMir.Arrival.resume user input turn0 hist p in let a = g.1 in
     (a,coverage rt input run0 _ a.0 a.3 a.4 g.2 a.1 a.2 a.5)
 
-  abbrev expected : Option Term → Option Term
+  abbrev pub expected : Option Term → Option Term
   expected none = get (book user) "io.start"
   expected (some _) = some BendMir.Drain.start
 

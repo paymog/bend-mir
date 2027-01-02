@@ -245,3 +245,7 @@ pub mod Stamp
 pub mod Residual
 pub mod Segment
 pub mod Arrival
+pub mod Advance
+pub mod Forget
+pub mod Progress
+pub mod Frontier

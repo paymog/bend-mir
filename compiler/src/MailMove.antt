@@ -3,6 +3,7 @@ from BendMir.Bend use once, ref, Book, Term, Evaluates, is_value
 from BendMir.Calls use and_then, argument
 from BendMir.Close use list, valid_list
 from BendMir.ExpireRow use queue
+from BendMir.Forget use erase, cell, any
 from BendMir.Mailboxes use table, total, good, Cell, rows, new, Preserved
 from BendMir.MissingRow use timed_error, error
 from BendMir.Print use eta, execute
@@ -47,6 +48,13 @@ mod _ (user : Book) where
   allowed row (send x _ _ _) = row x
   allowed row (wait true x _ _ _ _ _) = row x
   allowed _ _ = true
+
+  unrestricted : (c : Command) → allowed any c ≡ true
+  unrestricted (send _ _ _ _) = refl
+  unrestricted (take _ _) = refl
+  unrestricted (close _ _) = refl
+  unrestricted (wait true _ _ _ _ _ _) = refl
+  unrestricted (wait false _ _ _ _ _ _) = refl
 
   accepts : (row : Cell user) (put : Bool) (x cb : Term) (ms : ℕ) (small : ms < modulus)
       (v : is_value (book user) x ≡ true) (h : is_value (book user) cb ≡ true) →
@@ -103,16 +111,21 @@ mod _ (user : Book) where
         let req : BendMir.TimedAdapter.Checked user xs row w put x cb (suc ms) = (v,u,accepts row put x cb (suc ms) small v u ok,e) in
         (req,λ input. BendMir.Events.sample user input source f b n w k xs ys row h put x cb (suc ms) omega small req)
 
+    mod _ (xs ys : List (Cell user)) (row : Cell user) (h : Before (xs ++ (row ∷ ys))) where
       pub data Status (c : Command) : Type 0 where
-        wrong : allowed row.accept c ≡ false → Status c
-        accepted : allowed row.accept c ≡ true → Effect c → Status c
+        wrong : allowed row.accept c ≡ false →
+          (g : Before (erase user xs ++ (cell user row ∷ erase user ys))) →
+          Effect (erase user xs) (erase user ys) (cell user row) g c → Status c
+        accepted : allowed row.accept c ≡ true → Effect xs ys row h c → Status c
 
-      check : (c : Command) → Runs (encode c id) → Status c
+      check : (c : Command) → Runs (encode c (length (rows user xs))) → Status c
       check c e = decide (allowed row.accept c) refl
         where
           decide : (d : Bool) → allowed row.accept c ≡ d → Status c
-          decide false eq = wrong eq
-          decide true eq = accepted eq (apply_command c eq e)
+          decide false eq = let g : Before (erase user xs ++ (cell user row ∷ erase user ys)) =
+              subst Before (BendMir.Forget.split user xs (row ∷ ys)) (BendMir.Forget.forget user source (xs ++ (row ∷ ys)) (selected user w ∷ f) b n k h) in
+            wrong eq g (apply_command (erase user xs) (erase user ys) (cell user row) g c (unrestricted c) (rw (BendMir.Forget.same user xs) e))
+          decide true eq = accepted eq (apply_command xs ys row h c eq e)
 
     mod _ (cells : List (Cell user)) where
       abbrev q : Term

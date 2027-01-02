@@ -1,0 +1,70 @@
+from Prim.Native.Nat use ℕ
+from BendMir.Bend use Book, Term
+from BendMir.Capacity use Row, space, full, waiting, closed, Stored, Sending, peers
+from BendMir.Close use Blocked
+from BendMir.Mailboxes use Cell, rows, total
+from BendMir.Prefix use At
+from BendMir.Reachable use Reach, entry, pop, push, run, flip_back, defer, scan, scan_front, create, update, block, expire
+from BendMir.TimerScan use Task
+from std.Bool use Bool, true
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use refl, ◌≡◌
+
+abbrev pub any : Term → Bool
+any _ = true
+
+stored : (xs : List Term) → Stored any xs
+stored [] = tt
+stored (_ ∷ xs) = (refl,stored xs)
+
+mod _ (user : Book) where
+  sending : (ws : List (Blocked user)) → Sending user any ws
+  sending [] = tt
+  sending (_ ∷ ws) = (refl,sending ws)
+
+  pub loosen : {a : Term → Bool} {cap : ℕ} {t : Term} {n : ℕ} (r : Row user a cap t n) →
+      (p : Row user any cap t n) × (peers user p ≡ peers user r)
+  loosen (space m xs h _) = (space m xs h (stored xs),refl)
+  loosen (full xs ws h _ _) = (full xs ws h (stored xs) (sending ws),refl)
+  loosen (waiting m ws) = (waiting m ws,refl)
+  loosen (closed m xs h _ b) = (closed m xs h (stored xs) b,refl)
+
+  abbrev pub cell : Cell user → Cell user
+  cell x = record x { accept = any; ok = (loosen x.ok).0; }
+
+  abbrev pub erase : List (Cell user) → List (Cell user)
+  erase [] = []
+  erase (x ∷ xs) = cell x ∷ erase xs
+
+  pub same : (xs : List (Cell user)) → rows user (erase xs) ≡ rows user xs
+  same [] = refl
+  same (x ∷ xs) = rw (same xs) refl
+
+  count : (xs : List (Cell user)) → total user (erase xs) ≡ total user xs
+  count [] = refl
+  count (x ∷ xs) = rw (count xs) refl
+
+  pub split : (xs ys : List (Cell user)) → erase (xs ++ ys) ≡ erase xs ++ erase ys
+  split [] ys = refl
+  split (x ∷ xs) ys = rw (split xs ys) refl
+
+  pub reached : {xs : List (Cell user)} {f b : List (Task user)} → Reach user xs f b → Reach user (erase xs) f b
+  reached entry = entry
+  reached (pop xs f b t v h) = pop (erase xs) f b t v (reached h)
+  reached (push xs f b s v h) = push (erase xs) f b s v (reached h)
+  reached (run xs f b n t h) = run (erase xs) f b n t (reached h)
+  reached (flip_back xs b h) = flip_back (erase xs) b (reached h)
+  reached (defer xs f b a h) = defer (erase xs) f b a (reached h)
+  reached (scan xs f b h) = scan (erase xs) f b (reached h)
+  reached (scan_front xs f b h) = scan_front (erase xs) f b (reached h)
+  reached (create xs f b x e h) = rw (split xs [ x ]) (create (erase xs) f b (cell x) (rw ((loosen x.ok).1) e) (reached h))
+  reached (update xs ys x y f b u v n t s p h) = rw (split xs (y ∷ ys))
+    (update (erase xs) (erase ys) (cell x) (cell y) f b u v n t (rw ((loosen x.ok).1,(loosen y.ok).1) s) (p.0,refl) (rw (← split xs (x ∷ ys)) (reached h)))
+  reached (block xs ys x y f b w i e p h) = rw (split xs (y ∷ ys))
+    (block (erase xs) (erase ys) (cell x) (cell y) f b w (rw (same xs) i) (rw ((loosen x.ok).1,(loosen y.ok).1) e) (p.0,refl) (rw (← split xs (x ∷ ys)) (reached h)))
+  reached (expire xs ys x y f b a i e p h) = rw (split xs (y ∷ ys))
+    (expire (erase xs) (erase ys) (cell x) (cell y) f b a (rw (same xs) i) (rw ((loosen x.ok).1,(loosen y.ok).1) e) (p.0,refl) (rw (← split xs (x ∷ ys)) (reached h)))
+
+  pub forget : (t : Term) (xs : List (Cell user)) (f b : List (Task user)) (n : ℕ) (k : Term) →
+      At user t xs f b n k → At user t (erase xs) f b n k
+  forget t xs f b n k h = (reached h.0,h.1,h.2,rw (same xs,count xs) h.3)
