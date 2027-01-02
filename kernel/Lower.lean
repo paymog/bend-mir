@@ -124,6 +124,45 @@ def printed (bk : Book) : Option String := do
   let (spec,proof) ← actions bk d.v
   return establish s!"{spec} (BendMir.Semantics.finish 0)" s!"BendMir.OutputEntry.run user input {proof} refl refl"
 
+-- This predicts only the tree shape. AnTT derives each fork and completion from the linked book.
+inductive Jobs where
+  | done
+  | fork (child parent : Jobs)
+
+def Jobs.evidence : Jobs → String × String
+  | .done => ("BendMir.Spawn.leaf", "(refl,refl)")
+  | .fork child parent =>
+    let (c,h) := child.evidence
+    let (p,g) := parent.evidence
+    (s!"(BendMir.Spawn.branch {c} {p})", s!"(refl,refl,refl,refl,{h},{g})")
+
+def jobs (bk : Book) : Nat → Term → Jobs → Option (Jobs × Nat)
+  | 0, _, _ => none
+  | n+1, Lam Q0 (Lam Q1 (App Q1 (App Q0 action (Var 1)) (Lam Q1 (App Q1 (Var 1) (Var 0))))), rest => do
+    match action with
+    | Ref k =>
+      let d ← bk.get k
+      guard (!d.o)
+      jobs bk n d.v rest
+    | App Q1 (App Q0 (Ref "IO.pure") (Ref "Unit")) (Tup Q1 (Lab "Unit") (Lab "()")) => return (rest,n)
+    | App Q1 (App Q0 (Ref "IO.spawn") (Ref "Unit")) child =>
+      let (c,left) ← jobs bk n child .done
+      return (.fork c rest,left)
+    | App Q1 (App Q1 (App Q0 (App Q0 (Ref "IO.bind") (Ref "Unit")) (Ref "Unit")) first) (Lam Q1 next) =>
+      let (tail,left) ← jobs bk n next rest
+      jobs bk (min left n) first tail
+    | _ => none
+  | _, _, _ => none
+termination_by fuel _ _ => fuel
+
+def scheduled (bk : Book) : Option String := do
+  let entry ← bk.get "io.start"
+  let App Q1 (Ref "io.finish") (App Q1 (App Q0 (App Q1 (Ref "io.schedule") _) (Ref "Unit")) (Ref "io.emit")) := entry.v | none
+  let d ← bk.get "main"
+  let (tree,_) ← jobs bk 2000 d.v .done
+  let (shape,h) := tree.evidence
+  return establish "BendMir.Semantics.finish 0" s!"BendMir.Spawn.certify user 2000 {shape} input {h} refl"
+
 def compile (bk : Book) : String := (proof bk).getD "
 abbrev pub compiled_user : Book
 compiled_user = user
@@ -136,6 +175,6 @@ compiled_extra = extra
 
 pub transfer : (n : ℕ) → Evaluates book (ref \"io.start\") (exit_term n)
     → Evaluates (with_base compiled_user) (ref \"io.start\") (exit_term n)
-transfer _ h = h" ++ (printed bk).getD ""
+transfer _ h = h" ++ (printed bk <|> scheduled bk).getD ""
 
 end Lower

@@ -1,0 +1,49 @@
+from Prim.Native.Nat use ℕ, suc, ◌+◌
+from BendMir.Bend use Book, Term, get, is_value, lab, once, ref, rfl, tup
+from BendMir.Drain use Job, returns, splits, main, scheduled, start
+from BendMir.DriverTurn use stop
+from BendMir.Evaluator use find, settled, summary
+from BendMir.ExpireRow use box
+from BendMir.Fork use fork, task
+from BendMir.Print use eta, execute
+from BendMir.Semantics use Implements, finish
+from BendMir.Utf8 use book
+from BendMir.Words use unit
+from RattleLinuxInputs.Inputs use Inputs
+from std.Bool use true
+from std.List use []
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+pub data Tree : Type 0 where
+  leaf : Tree
+  branch : Tree → Tree → Tree
+
+abbrev cost : Tree → ℕ
+cost leaf = 1
+cost (branch x y) = suc (cost x + cost y)
+
+abbrev children : Option (Term × std.List.List BendMir.Evaluator.Claimed) → Term × Term
+children (some (tup once _ (tup once c (tup once p _)),_)) = (c,p)
+children _ = (rfl,rfl)
+
+mod _ (user : Book) (fuel : ℕ) where
+  abbrev run : Term → Option (Term × std.List.List BendMir.Evaluator.Claimed)
+  run w = summary (book user) (find (book user) (λ _ _. none) fuel (execute w (eta stop)))
+
+  abbrev pub Checks : Tree → Term → Type 0
+  Checks leaf w = (is_value (book user) w ≡ true) × (run w ≡ some (tup once (lab "io.done") unit,[]))
+  Checks (branch x y) w = let r = children (run w) in
+    (is_value (book user) w ≡ true) × (is_value (book user) r.0 ≡ true) × (is_value (book user) r.1 ≡ true)
+      × (run w ≡ some (fork r.0 r.1,[])) × Checks x (box (task r.0)) × Checks y (box (box (task r.1)))
+
+  job : (t : Tree) (w : Term) → Checks t w → Job user w (cost t)
+  job leaf w h = returns w h.0 (settled (book user) (find (book user) (λ _ _. none) fuel (execute w (eta stop))) _ [] h.1 tt).0
+  job (branch x y) w h = let r = children (run w) in
+    splits w r.0 r.1 (cost x) (cost y) h.0 h.1 h.2
+      (settled (book user) (find (book user) (λ _ _. none) fuel (execute w (eta stop))) _ [] h.3 tt).0
+      (job x (box (task r.0)) h.4) (job y (box (box (task r.1))) h.5)
+
+  pub certify : (t : Tree) (input : Inputs) → Checks t (box main) → get (book user) "io.start" ≡ some start
+      → Implements input (book user) (ref "io.start") (finish 0)
+  certify t input h = scheduled user input (cost t) (job t (box main) h)
