@@ -84,17 +84,93 @@ pub bind_value : (bk : Book) (q : Quantity) (env : List Term) (body v : Term) {x
 bind_value bk q env body v h d val path next0 = BendMir.Calls.and_then bk (let_step bk q _ h path)
   (step _ _ _ (lets q v _ (rw (h) val) (accept q v h d)) (rw (BendMir.Substitution.one_after v env body) next0))
 
+pub data Opening : Type 0 where
+  closed_step : Redex → Opening
+  captured : Quantity → Term → Term → Term → Opening
+
+abbrev original_step : Opening → Term
+original_step (closed_step r) = start r
+original_step (captured p f ty body) = lett once (BendMir.Bend.ann (lam p f) ty) body
+
+mod _ (bk : Book) (env : List Term) where
+  abbrev Opens : Opening → Term → Type 0
+  Opens (closed_step r) t = (substitute (bound env) (start r) ≡ start r) × Reduces bk r (substitute (bound env) t)
+  Opens (captured p f _ body) t = substitute (bound [ lam p f ]) body ≡ t
+
+  open_step : (r : Opening) (t : Term) → Opens r t →
+      Evaluates bk (substitute (bound env) (original_step r)) (substitute (bound env) t)
+  open_step (closed_step r) t h = rw (h.0) (step _ _ _ (reduce bk r (substitute (bound env) t) h.1) (done _))
+  open_step (captured p f ty body) t h = let v = substitute (bound env) (lam p f) in
+    let same : (λ i. substitute (bound env) (bound [ lam p f ] i)) ≡ bound (v ∷ env) = std.Path.fun_ext λ i.
+      elim i as (λ i. substitute (bound env) (bound [ lam p f ] i) ≡ bound (v ∷ env) i) [ zero ↦ refl | suc _ ↦ refl ] in
+    step _ _ _ (in_let once _ _ _ refl (BendMir.Bend.unannotate v (substitute (bound env) ty)))
+      (step _ _ _ (lets once v _ refl refl)
+        (rw (BendMir.Substitution.one_after v env body,← h,BendMir.Substitution.substitute_twice (bound env) (bound [ lam p f ]) body,same) (done _)))
+
+pub data Binding : Type 0 where
+  local : Quantity → Binding
+  lambda : Quantity → Quantity → Binding
+  helper : String → Term → List Argument → Quantity → Quantity → Binding
+
+abbrev quantity : Binding → Quantity
+quantity (local q) = q
+quantity (lambda p _) = p
+quantity (helper _ _ _ p _) = p
+
+abbrev form : Binding → Term → Term → Term
+form (local q) x body = lett q x body
+form (lambda p q) x body = app q (lam p body) x
+form (helper k _ args _ q) x _ = app q (spine (ref k) args) x
+
+abbrev actual : List Term → List Argument → Argument → List Argument
+actual _ [] last = [ last ]
+actual env (x ∷ xs) last = (x.0,substitute (bound env) x.1) ∷ actual env xs last
+
+abbrev Checks : Book → List Term → Binding → Term → Type 0
+Checks _ _ (local q) _ = live q ≡ true
+Checks _ _ (lambda p q) _ = (live p ≡ true) × (live q ≡ true)
+Checks bk env (helper k defn args p q) body = (live p ≡ true) × (live q ≡ true) × (get bk k ≡ some defn) ×
+  (is_value bk (substitute (bound env) (spine (ref k) args)) ≡ true) ×
+  ((n : ℕ) → let xs = actual env args (q,width n) in
+    (spine (ref k) xs ≡ app q (substitute (bound env) (spine (ref k) args)) (width n)) ×
+    (are_values bk xs ≡ true) × (walk defn [] xs ≡ reaches (substitute (bound (width n ∷ env)) body)))
+
+used : (bk : Book) (env : List Term) (b : Binding) (body : Term) → Checks bk env b body → live (quantity b) ≡ true
+used _ _ (local _) _ h = h
+used _ _ (lambda _ _) _ h = h.0
+used _ _ (helper _ _ _ _ _) _ h = h.0
+
+accepted : (p q : Quantity) (n : ℕ) → live p ≡ true → live q ≡ true → accepts p q (width n) ≡ true
+accepted erased _ _ h _ = absurd (std.Bool.false≢true h)
+accepted once _ _ _ h = h
+accepted many q n _ h = rw (h,BendMir.Words.data_width n) refl
+
+bind_source : (user : Book) (b : Binding) (env : List Term) (body : Term) (n : ℕ) {x y : Term} → Checks (with_base user) env b body →
+    Evaluates (with_base user) (substitute (bound env) x) (width n) →
+    Evaluates (with_base user) (substitute (bound (width n ∷ env)) body) y →
+    Evaluates (with_base user) (substitute (bound env) (form b x body)) y
+bind_source user (local q) env body n h e t = bind_value (with_base user) q env body (width n) h (BendMir.Words.data_width n)
+  (BendMir.Words.value_width (with_base user) (BendMir.Utf8.core user) n) e t
+bind_source user (lambda p q) env body n h e t = let bk = with_base user in
+  BendMir.Calls.and_then bk (BendMir.Calls.argument bk q (lam p (substitute (under (bound env)) body)) refl h.1 e)
+    (step _ _ _ (applies p q _ _ (rw (h.1,BendMir.Words.value_width bk (BendMir.Utf8.core user) n) refl) (accepted p q n h.0 h.1))
+      (rw (BendMir.Substitution.one_after (width n) env body) t))
+bind_source user (helper k defn args p q) env body n h e t = let bk = with_base user in
+  let w = h.4 n in
+  BendMir.Calls.and_then bk (BendMir.Calls.argument bk q (substitute (bound env) (spine (ref k) args)) h.3 h.1 e)
+    (rw (← w.0) (step _ _ _ (calls k (actual env args (q,width n)) defn _ h.2 w.1 w.2) t))
+
 pub data Expr : Type 0 where
   slot : ℕ → ℕ → Expr
   additive : String → ℕ → ℕ → Expr → Expr
   inspect_nat : String → Expr → Expr → Expr → Expr
-  local_value_nat : Quantity → Expr → Expr → Expr
+  local_value_nat : Binding → Expr → Expr → Expr
   predecessor : String → Expr → Expr
   smaller larger : Expr → Expr → Expr
   word literal : ℕ → Expr
   more twice_nat : Expr → Expr
   total times minus divide modulo : Expr → Expr → Expr
-  call : Redex → Expr → Expr
+  call : Opening → Expr → Expr
 
 abbrev pub number : Expr → ℕ
 number (local_value_nat _ _ e) = number e
@@ -116,8 +192,8 @@ number (divide x y) = number x / number y
 number (modulo x y) = number x % number y
 
 abbrev pub original : Expr → Term
-original (local_value_nat q x e) = lett q (original x) (original e)
-original (call r _) = start r
+original (local_value_nat q x e) = form q (original x) (original e)
+original (call r _) = original_step r
 original (additive k _ _ x) = app once (ref k) (original x)
 original (inspect_nat k x _ _) = app once (ref k) (original x)
 original (slot i _) = var i
@@ -135,7 +211,7 @@ original (divide x y) = app once (app once (ref "Nat.div") (original x)) (origin
 original (modulo x y) = app once (app once (ref "Nat.mod") (original x)) (original y)
 
 abbrev pub lower : Expr → Term
-lower (local_value_nat q x e) = lett q (lower x) (lower e)
+lower (local_value_nat q x e) = lett (quantity q) (lower x) (lower e)
 lower (call _ x) = lower x
 lower (additive _ z d x) = app once (app once (ref "big.add") (app once (ref "big.from__word") (u32_term (z % modulus))))
   (app many (app once (ref "big.mul") (lower x)) (app once (ref "big.from__word") (u32_term (d % modulus))))
@@ -157,11 +233,11 @@ lower (modulo x y) = app once (app once (ref "big.mod") (lower x)) (lower y)
 pub data Output : Type 0 where
   inspect_word : String → Expr → Output → Output → Output
   constant : String → ℕ → Output
-  local_nat : Quantity → Expr → Output → Output
+  local_nat : Binding → Expr → Output → Output
   narrow : Expr → Output
   left_by right_by : ℕ → Expr → Output
   rank : String → Arm → Arm → Arm → Expr → Expr → Output
-  invoke : Redex → Output → Output
+  invoke : Opening → Output → Output
 
 abbrev pub output : Output → ℕ
 output (constant _ n) = n % modulus
@@ -176,9 +252,9 @@ output (right_by a e) = (a % modulus) / factor_of (number e)
 abbrev pub source : Output → Term
 source (constant k _) = ref k
 source (inspect_word k x _ _) = app once (ref k) (original x)
-source (local_nat q x e) = lett q (original x) (source e)
+source (local_nat q x e) = form q (original x) (source e)
 source (rank k _ _ _ x y) = app once (ref k) (app once (app once (ref "Nat.cmp") (original x)) (original y))
-source (invoke r _) = start r
+source (invoke r _) = original_step r
 source (narrow e) = app once (ref "U32.from__nat") (original e)
 source (left_by a e) = app once (app once (ref "U32.shln") (u32_term (a % modulus))) (original e)
 source (right_by a e) = app once (app once (ref "U32.shrn") (u32_term (a % modulus))) (original e)
@@ -186,7 +262,7 @@ source (right_by a e) = app once (app once (ref "U32.shrn") (u32_term (a % modul
 abbrev pub target : Output → Term
 target (constant _ n) = u32_term (n % modulus)
 target (inspect_word _ x z s) = BendMir.LimbCase.inspect (ref "U32") (lower x) (target z) (target s)
-target (local_nat q x e) = lett q (lower x) (target e)
+target (local_nat q x e) = lett (quantity q) (lower x) (target e)
 target (rank _ l e g x y) = choose l e g (app once (app once (ref "big.cmp") (lower x)) (lower y))
 target (invoke _ e) = target e
 target (narrow e) = app once (ref "big.to__word") (lower e)
@@ -198,7 +274,7 @@ finish x = tup once (lab "Exit") (tup once x unit)
 
 mod _ (user : Book) where
   abbrev pub Valid : List Term → Expr → Type 0
-  Valid env (local_value_nat q x e) = (live q ≡ true) × Valid env x × Valid (width (number x) ∷ env) e
+  Valid env (local_value_nat q x e) = Checks (with_base user) env q (original e) × Valid env x × Valid (width (number x) ∷ env) e
   Valid env (slot i n) = bound env i ≡ width n
   Valid env (additive k z d x) = BendMir.LimbCase.Cases user k [] (width (z % modulus)) (BendMir.NatFold.body k (d % modulus)) × Valid env x
   Valid env (inspect_nat k x z s) = BendMir.LimbCase.Cases user k env (original z) (original s) × Valid env x × Valid env z × Valid (width (number x - 1) ∷ env) s
@@ -214,7 +290,7 @@ mod _ (user : Book) where
   Valid env (minus x y) = Valid env x × Valid env y
   Valid env (divide x y) = Valid env x × Valid env y
   Valid env (modulo x y) = Valid env x × Valid env y
-  Valid env (call r x) = (substitute (bound env) (start r) ≡ start r) × Reduces (with_base user) r (substitute (bound env) (original x)) × Valid env x
+  Valid env (call r x) = Opens (with_base user) env r (original x) × Valid env x
 
   abbrev pub Open : List Term → Output → Type 0
   Open env (constant k n) = get (with_base user) k ≡ some (u32_term (n % modulus))
@@ -222,13 +298,13 @@ mod _ (user : Book) where
   Open env (narrow e) = Valid env e
   Open env (left_by _ e) = Valid env e
   Open env (right_by _ e) = Valid env e
-  Open env (local_nat q x e) = (live q ≡ true) × Valid env x × Open (width (number x) ∷ env) e
+  Open env (local_nat q x e) = Checks (with_base user) env q (source e) × Valid env x × Open (width (number x) ∷ env) e
   Open env (rank k l e g x y) = (get (with_base user) k ≡ some (cases l e g)) × Known user l × Known user e × Known user g × Valid env x × Valid env y
-  Open env (invoke r e) = (substitute (bound env) (start r) ≡ start r) × Reduces (with_base user) r (substitute (bound env) (source e)) × Open env e
+  Open env (invoke r e) = Opens (with_base user) env r (source e) × Open env e
 
   pub before : (env : List Term) (x : Expr) → Valid env x → Evaluates (with_base user) (substitute (bound env) (original x)) (width (number x))
-  before env (local_value_nat q x e) h = bind_value (with_base user) q env (original e) (width (number x)) h.0 (BendMir.Words.data_width (number x))
-    (BendMir.Words.value_width (with_base user) (basic (with_base user) (extended [] user)) (number x)) (before env x h.1) (before (width (number x) ∷ env) e h.2)
+  before env (local_value_nat q x e) h = bind_source user q env (original e) (number x) h.0
+    (before env x h.1) (before (width (number x) ∷ env) e h.2)
   before env (additive k z d x) h = BendMir.NatFold.run user k (z % modulus) (d % modulus) h.0 (number x) (before env x h.1)
   before env (inspect_nat k x z s) h = BendMir.Calls.and_then (with_base user)
     (BendMir.LimbCase.source user k env (number x) (original z) (original s) h.0 (before env x h.1))
@@ -250,7 +326,7 @@ mod _ (user : Book) where
   before env (divide x y) h = div_gives (with_base user) (basic (with_base user) (extended [] user)) once once (number x) (number y) refl refl (before env x h.0) (before env y h.1)
   before env (modulo x y) h = mod_gives (with_base user) (basic (with_base user) (extended [] user)) once once (number x) (number y) refl refl (before env x h.0) (before env y h.1)
 
-  before env (call r x) h = rw (h.0) (step _ _ _ (reduce (with_base user) r (substitute (bound env) (original x)) h.1) (before env x h.2))
+  before env (call r x) h = BendMir.Calls.and_then (with_base user) (open_step (with_base user) env r (original x) h.0) (before env x h.1)
 
   abbrev pub Related : List Term → List Term → Type 0
   Related env vals = (i n : ℕ) → bound env i ≡ width n → Gives user (bound vals i) n
@@ -269,8 +345,8 @@ mod _ (user : Book) where
     (BendMir.LimbCase.source user k env (number x) (source z) (source s) h.0 (before env x h.1))
     (BendMir.LimbCase.choose_source (λ t n. Evaluates (with_base user) t (u32_term n)) env (number x) (source z) (source s) (output z) (output s)
       (evaluate env z h.2) (evaluate (width (number x - 1) ∷ env) s h.3))
-  evaluate env (local_nat q x e) h = bind_value (with_base user) q env (source e) (width (number x)) h.0 (BendMir.Words.data_width (number x))
-    (BendMir.Words.value_width (with_base user) (basic (with_base user) (extended [] user)) (number x)) (before env x h.1) (evaluate (width (number x) ∷ env) e h.2)
+  evaluate env (local_nat q x e) h = bind_source user q env (source e) (number x) h.0
+    (before env x h.1) (evaluate (width (number x) ∷ env) e h.2)
   evaluate env (narrow e) h = from_nat_u32 (with_base user) (basic (with_base user) (extended [] user)) once (number e) refl (before env e h)
 
   evaluate env (left_by a e) h = same_number (with_base user) (basic (with_base user) (extended [] user))
@@ -285,7 +361,7 @@ mod _ (user : Book) where
   evaluate env (rank k l e g x y) h = BendMir.Choice.original user k l e g (number x) (number y)
       (app once (app once (ref "Nat.cmp") (substitute (bound env) (original x))) (substitute (bound env) (original y))) h.0 h.1 h.2 h.3
       (BendMir.Choice.source user (number x) (number y) (before env x h.4) (before env y h.5))
-  evaluate env (invoke r e) h = rw (h.0) (step _ _ _ (reduce (with_base user) r (substitute (bound env) (source e)) h.1) (evaluate env e h.2))
+  evaluate env (invoke r e) h = BendMir.Calls.and_then (with_base user) (open_step (with_base user) env r (source e) h.0) (evaluate env e h.1)
 
   abbrev pub Checked : Output → Type 0
   Checked e = Open [] e
@@ -298,8 +374,8 @@ mod _ (user : Book) where
   after src env vals rel (local_value_nat q x e) h =
     let v = after src env vals rel x h.1 in
     let t = after src (width (number x) ∷ env) (encode v.0 ∷ vals) (extend user env vals rel v.0 (number x) v.1) e h.2 in
-    (t.0,t.1,bind_value (linked user) q vals (lower e) (encode v.0) h.0 (copyable v.0) (value (linked user) v.0) v.2 t.2)
-  after src env vals rel (call _ x) h = after src env vals rel x h.2
+    (t.0,t.1,bind_value (linked user) (quantity q) vals (lower e) (encode v.0) (used (with_base src) env q (original e) h.0) (copyable v.0) (value (linked user) v.0) v.2 t.2)
+  after src env vals rel (call _ x) h = after src env vals rel x h.1
   after src env vals rel (slot i n) h = rel i n h
   after src env vals rel (additive k z d x) h = sum user (z % modulus) (number x * (d % modulus))
     (of_u32 user (z % modulus) omega (done _)) (product user (number x) (d % modulus)
@@ -335,9 +411,9 @@ mod _ (user : Book) where
       (BendMir.Choice.compared user (number x) (number y) (after src env vals rel x h.4) (after src env vals rel y h.5))
   run_target src env vals rel (local_nat q x e) h =
     let v = after src env vals rel x h.1 in
-    bind_value (linked user) q vals (target e) (encode v.0) h.0 (copyable v.0) (value (linked user) v.0) v.2
+    bind_value (linked user) (quantity q) vals (target e) (encode v.0) (used (with_base src) env q (source e) h.0) (copyable v.0) (value (linked user) v.0) v.2
       (run_target src (width (number x) ∷ env) (encode v.0 ∷ vals) (extend user env vals rel v.0 (number x) v.1) e h.2)
-  run_target src env vals rel (invoke _ e) h = run_target src env vals rel e h.2
+  run_target src env vals rel (invoke _ e) h = run_target src env vals rel e h.1
   run_target src env vals rel (narrow e) h = low user (number e) (after src env vals rel e h)
   run_target src env vals rel (left_by a e) h = by (after src env vals rel e h)
     where

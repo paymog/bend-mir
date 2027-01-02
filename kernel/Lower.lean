@@ -67,14 +67,11 @@ def constantBranch (bk : Book) (out : Bool) (fuel : Nat) (t : Term) : Option Ari
 def arithmetic (bk : Book) (env : List String) (out : Bool) (fuel : Nat) (t : Term) : Option Arithmetic := do
   let n+1 := fuel | none
   match out, t with
-  | _, Let q x body =>
-    if q != Q0 then
-      if let some a := arithmetic bk env false n x then
-        let name := s!"saved{env.length}"
-        let op := if out then "local_nat" else "local_value_nat"
-        let b ← arithmetic bk (s!"(BendMir.LimbProgram.number {name})" :: env) out (min n a.left) body
-        return ⟨s!"(let {name} = {a.expr} in BendMir.LimbProgram.{op} {quantity q} {name} {b.expr})",
-          s!"(refl,{a.valid},{b.valid})", b.left⟩
+  | _, Let Q1 (Ann (Lam p f) ty) body =>
+    let a ← arithmetic bk env out n (inst body (Lam p f))
+    let op := if out then "invoke" else "call"
+    let r := s!"(BendMir.LimbProgram.captured {quantity p} {emit f} {emit ty} {emit body})"
+    return ⟨s!"(BendMir.LimbProgram.{op} {r} {a.expr})", s!"(refl,{a.valid})", a.left⟩
   | false, Var i =>
     let x ← env[i]?
     return ⟨s!"(BendMir.LimbProgram.slot {i} {x})", "refl", n⟩
@@ -155,10 +152,41 @@ def arithmetic (bk : Book) (env : List String) (out : Bool) (fuel : Nat) (t : Te
     return ⟨s!"(let {name} = {a.expr} in BendMir.LimbProgram.{op} {reprStr k} {name} {b.expr} {c.expr})",
       s!"({arms},{a.valid},{b.valid},{c.valid})", c.left⟩
   if let some a := matched then return a
+  let bound : Option Arithmetic := do
+    let (x,body,kind,h) ← match t with
+      | Let q x body => do
+        guard q.live
+        pure (x,body,s!"(BendMir.LimbProgram.local {quantity q})","refl")
+      | App q (Lam p body) x => do
+        guard (q.live && p.live)
+        pure (x,body,s!"(BendMir.LimbProgram.lambda {quantity p} {quantity q})","(refl,refl)")
+      | App q f x => do
+        let (Ref k,args) := f.unspine [] | none
+        let d ← bk.get k
+        guard (!d.o && q.live && isValue bk f && !(Projection.refs d.v).contains k)
+        let mut head := d.v
+        for _ in args do
+          let Lam _ rest := head | none
+          head := rest
+        let Lam p body := head | none
+        guard p.live
+        let capturedArgs := args.reverse.map fun a => ren Nat.succ a.2
+        let .reaches b := walk body (Var 0 :: capturedArgs) [] | none
+        let kind := s!"(BendMir.LimbProgram.helper {reprStr k} {emit d.v} ({arguments args}) {quantity p} {quantity q})"
+        let ok := if p == Q2 then "rw (BendMir.Words.data_width u) refl" else "refl"
+        pure (x,b,kind,s!"(refl,refl,refl,refl,(λ u. (refl,rw (BendMir.Words.value_width _ (BendMir.Utf8.core user) u) refl,{ok})))")
+      | _ => none
+    let a ← arithmetic bk env false n x
+    let name := s!"saved{env.length}"
+    let op := if out then "local_nat" else "local_value_nat"
+    let b ← arithmetic bk (s!"(BendMir.LimbProgram.number {name})" :: env) out (min n a.left) body
+    return ⟨s!"(let {name} = {a.expr} in BendMir.LimbProgram.{op} {kind} {name} {b.expr})",
+      s!"({h},{a.valid},{b.valid})", b.left⟩
+  if let some a := bound then return a
   let (r,x,h) ← reduction bk t
   let a ← arithmetic bk env out n x
   let op := if out then "invoke" else "call"
-  return ⟨s!"(BendMir.LimbProgram.{op} {r} {a.expr})", s!"(refl,{h},{a.valid})", a.left⟩
+  return ⟨s!"(BendMir.LimbProgram.{op} (BendMir.LimbProgram.closed_step {r}) {a.expr})", s!"((refl,{h}),{a.valid})", a.left⟩
 termination_by fuel
 
 def establish (spec evidence : String) := s!"
