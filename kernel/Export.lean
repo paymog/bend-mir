@@ -1,4 +1,5 @@
 import Pool
+import Channels
 import Projection
 
 import Encoding
@@ -29,7 +30,7 @@ def exportBook (path : String) : IO Unit := do
       IO.FS.withFile (path ++ ".bindings") .write fun out => do
         for (name, target) in Link.bindings do
           out.putStrLn s!"{name}\t{target}"
-      pure linked
+      IO.ofExcept (Loops.link "" linked)
   let bk ← match ← IO.getEnv "BENDTT_LINK" with
     | none => pure bk
     | some dir => do
@@ -40,7 +41,8 @@ def exportBook (path : String) : IO Unit := do
       let floats ← read "f32.bendtt"
       let clocks := ((← IO.getEnv "BENDTT_CLOCKS").getD "").splitOn "\t" |>.filter (!·.isEmpty)
       let linked ← IO.ofExcept (Link.program clocks effects runtime floats bk (← IO.FS.readFile (path ++ ".link")))
-      IO.ofExcept (Pool.share linked bk)
+      let channels ← IO.ofExcept (Channels.specialize linked bk)
+      IO.ofExcept (Pool.share channels bk)
   if bk.defs.any (fun d => !(operands d.k).isEmpty) && !numericBase bk then
     throw (IO.userError "unexpected Bend numeric representation")
   for d in bk.defs do

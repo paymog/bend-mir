@@ -502,7 +502,7 @@ variable {start T current : Term}
 def BaseChecked (bk : Book) : Prop :=
   (bk.defs.any fun d => !(operands d.k).isEmpty) = true → numericBase bk = true
 
-theorem step_fits (ok : bk.check = .ok ()) (base : BaseChecked bk)
+theorem step_fits (ok : bk.WellTyped) (base : BaseChecked bk)
     (sigs : ∀ d ∈ bk.defs, signature (operands d.k) d.T = true)
     (typed : Typed bk [] start T) (steps : Reached bk start current)
     (s : Step bk t u) (pos : ∀ z, Position t z → Position current z) : stepFits s = true := by
@@ -533,7 +533,7 @@ theorem step_fits (ok : bk.check = .ok ()) (base : BaseChecked bk)
   | in_right _ _ ih => exact ih (fun z p => pos z (.right p))
   | _ => rfl
 
-theorem all_fit (ok : bk.check = .ok ()) (base : BaseChecked bk)
+theorem all_fit (ok : bk.WellTyped) (base : BaseChecked bk)
     (sigs : ∀ d ∈ bk.defs, signature (operands d.k) d.T = true)
     (typed : Typed bk [] start T) (run : Evaluates bk start v) : allFit run = true := by
   suffices ∀ {a b}, Reached bk start a → ∀ h : Evaluates bk a b, allFit h = true from this .initial run

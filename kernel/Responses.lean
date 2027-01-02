@@ -15,7 +15,7 @@ def fields := Sig Q1 (Ref "U32") (Sig Q1 (Ref "U32") (Sig Q1 (Ref "U32")
 
 def checks (bk : Book) : Bool :=
   natBase bk && wordBase bk &&
-  sameType bk op (Sig Q1 (Enu ["Emit", "Halt", "Exit", "io.linux"]) (App Q1 opArms (Var 0))) &&
+  sameType bk op (Sig Q1 (Enu ["Emit", "Halt", "Exit", "io.linux", "io.fork", "io.done", "io.mail"]) (App Q1 opArms (Var 0))) &&
   sameType bk (App Q1 opArms (Lab "io.linux")) fields &&
   sameType bk (Ref "io.Raw") raw &&
   sameType bk bytes (Sig Q1 (Enu ["Nil", "Con"]) (App Q1 byteArms (Var 0))) &&
@@ -23,10 +23,9 @@ def checks (bk : Book) : Bool :=
   sameType bk (App Q1 byteArms (Lab "Con")) (Sig Q1 (Ref "U32") (Sig Q1 bytes unitTy))
 
 structure Runtime (bk : Book) : Prop where
-  ok : bk.check = .ok ()
   num : Base bk
   sigs : ∀ d ∈ bk.defs, signature (operands d.k) d.T = true
-  io : Conv bk op (Sig Q1 (Enu ["Emit", "Halt", "Exit", "io.linux"]) (App Q1 opArms (Var 0)))
+  io : Conv bk op (Sig Q1 (Enu ["Emit", "Halt", "Exit", "io.linux", "io.fork", "io.done", "io.mail"]) (App Q1 opArms (Var 0)))
   linux : Conv bk (App Q1 opArms (Lab "io.linux")) fields
   reply : Conv bk (Ref "io.Raw") raw
   list : Conv bk bytes (Sig Q1 (Enu ["Nil", "Con"]) (App Q1 byteArms (Var 0)))
@@ -34,14 +33,14 @@ structure Runtime (bk : Book) : Prop where
   con : Conv bk (App Q1 byteArms (Lab "Con")) (Sig Q1 (Ref "U32") (Sig Q1 bytes unitTy))
   base : BaseChecked bk
 
-theorem runtime (ok : bk.check = .ok ()) (reps : checks bk = true)
+theorem runtime (ok : bk.WellTyped) (reps : checks bk = true)
     (sigs : ∀ d ∈ bk.defs, signature (operands d.k) d.T = true) : Runtime bk := by
   simp only [checks, Bool.and_eq_true] at reps
   obtain ⟨⟨⟨⟨⟨⟨⟨n,w⟩,i⟩,l⟩,r⟩,b⟩,e⟩,c⟩ := reps
   have num := (checked ok n).2 w
   have sees : Sees bk bk := fun k d h => ⟨d.o,h,(num.wt _ _ h).2.2⟩
   have cv {x y} (h : sameType bk x y = true) : Conv bk x y := conv_sound sees h
-  exact ⟨ok,num,sigs,cv i,cv l,cv r,cv b,cv e,cv c,fun _ => by simp [numericBase,n,w]⟩
+  exact ⟨num,sigs,cv i,cv l,cv r,cv b,cv e,cv c,fun _ => by simp [numericBase,n,w]⟩
 
 theorem unitTyped : Typed bk [] (Lab "()") unitTy := .lab (by simp)
 
@@ -115,7 +114,7 @@ theorem resume (r : Runtime bk) (typed : Typed bk [] t op) {j a b c d data k : T
     generalize request j a b c d data k = endTerm at eval ⊢
     induction eval with
     | initial => exact typed
-    | next _ e ih => exact pars_sr r.num.wt ih (eval_pars (book_check bk r.ok).2.1 e)
+    | next _ e ih => exact pars_sr r.num.wt ih (eval_pars (fun k d g => (r.num.wt k d g).2.2) e)
   have h := (parts endTy r.io).2
   have h := (parts h r.linux).2
   have h := (parts h crefl).2
@@ -133,7 +132,7 @@ inductive Active (bk : Book) : Term → Prop
 
 theorem safe {start : Def} (r : Runtime bk) (get : bk.get "io.start" = some start) (type : start.T = op)
     (active : Active bk t) (run : Evaluates bk t v) : allFit run = true := by
-  apply all_fit r.ok r.base r.sigs (T := op) _ run
+  apply all_fit r.num.wt r.base r.sigs (T := op) _ run
   clear run
   induction active with
   | start =>

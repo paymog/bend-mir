@@ -37,11 +37,17 @@ def checkCode (t : Term) := App Q1 (call "U32.is__lt" t) (Ref "io.statuses")
 def dispatch (valid code : Term) := App Q1 (call "io.exit" valid) code
 def statusBody := Lam Q2 (dispatch (checkCode (Var 0)) (Var 0))
 
+def fork (child parent : Term) := Tup Q1 (Lab "io.fork") (Tup Q1 child (Tup Q1 parent (Lab "()")))
+def doneTask := nilTag "io.done"
+def launch (act : Term) := App Q1 (App Q0 act (Ref "Unit")) (Lam Q1 doneTask)
+def spawnBody := Lam Q0 (Lam Q1 (Lam Q0 (Lam Q1 (fork (Lam Q1 (launch (Var 3)))
+  (Lam Q1 (App Q1 (Var 1) (nilTag "Unit")))))))
+
 def bodies : List (String × Term) :=
   [("io.linux", linuxBody), ("io.answer", answerBody), ("io.finish", finishBody), ("io.tell", tellBody),
    ("io.emit", emitBody), ("io.exit", exitBody), ("io.status", statusBody), ("io.zero", Ref "U32.lit0"),
    ("U32.lit0", u32Term 0), ("io.statuses", Ref "U32.lit256"), ("U32.lit256", u32Term 256),
-   ("io.first", Ref "U32.lit1"), ("U32.lit1", u32Term 1), ("io.second", Ref "U32.lit2"), ("U32.lit2", u32Term 2)]
+   ("io.first", Ref "U32.lit1"), ("U32.lit1", u32Term 1), ("io.second", Ref "U32.lit2"), ("U32.lit2", u32Term 2), ("io.spawn", spawnBody)]
 
 def checks (bk : Book) : Bool :=
   bodies.all fun (name, body) => decide ((bk.get name).map Def.v = some body)
@@ -57,6 +63,21 @@ theorem reduce {name : String} {body : Term} {args : List Arg}
   exact .call g vs (walk_sound (o := some _) w)
 
 attribute [local simp] bodies
+
+theorem spawn (ok : checks bk = true) (A R : Term) (act : Value bk t) (parent : Value bk k) :
+    Eval bk (spine (Ref "io.spawn") [(Q0,A),(Q1,t),(Q0,R),(Q1,k)])
+      (fork (Lam Q1 (launch (ren Nat.succ t))) (Lam Q1 (App Q1 (ren Nat.succ k) (nilTag "Unit")))) := by
+  refine reduce (lookupBody ok (body := spawnBody) (by simp))
+    (.cons (by simp [Quan.live]) (.cons (fun _ => act) (.cons (by simp [Quan.live]) (.cons (fun _ => parent) .nil)))) ?_
+  rfl
+
+theorem finishFork (ok : checks bk = true) (h : Value bk (fork t u)) :
+    Eval bk (finish (fork t u)) (fork t u) :=
+  reduce (args := [(Q1,fork t u)]) (lookupBody ok (body := finishBody) (by simp)) (.cons (fun _ => h) .nil) rfl
+
+theorem finishTask (ok : checks bk = true) : Eval bk (finish doneTask) doneTask :=
+  reduce (args := [(Q1,doneTask)]) (lookupBody ok (body := finishBody) (by simp))
+    (.cons (fun _ => .tup (fun _ => .lab) .lab) .nil) rfl
 
 theorem emitCall (ok : checks bk = true) (h : Value bk t) :
     Eval bk (call "io.emit" t) (cons "Emit" t) :=

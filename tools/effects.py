@@ -34,10 +34,10 @@ def main():
                    (line.rstrip("\n").split("\t") for line in bindings)}
     found.update(aliases)
     terms, waiting = {}, ["io.emit", "io.finish", "io.status", "io.exit", "io.tell", "io.answer", "io.linux",
-                          *aliases, "io.monotonic", "io.wall"]
+                          *aliases, "io.monotonic", "io.wall", "io.schedule", "io.mail__send", "io.mail__recv", "io.mail__try__send", "io.mail__try__recv"]
     while waiting:
         name = waiting.pop(0)
-        if name not in terms and name not in base:
+        if name not in terms and name not in base and name not in ("DriverPayload", "DriverPayload.arms"):
             if name not in found:
                 raise SystemExit(f"no checked effect body or adapter for {name}")
             terms[name] = found[name]

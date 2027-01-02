@@ -55,9 +55,8 @@ structure Base (bk : Book) : Prop extends NatBase bk where
   nil : Conv bk (arm "Word.Nil" "WNil") unitTy
   cell : ∀ n, n < 32 → Conv bk (wordTy (n+1)) (wordCons n) ∧ Conv bk (wordArm n) (wordBody n)
 
-theorem checked (ok : bk.check = .ok ()) (base : natBase bk = true) :
+theorem checked (wt : bk.WellTyped) (base : natBase bk = true) :
     NatBase bk ∧ (wordBase bk = true → Base bk) := by
-  have wt := (book_check bk ok).1
   have sees : Sees bk bk := fun k d h => ⟨d.o, h, (wt _ _ h).2.2⟩
   have cv {x y} (h : sameType bk x y = true) : Conv bk x y := conv_sound sees h
   simp only [natBase, Bool.and_eq_true] at base
@@ -236,19 +235,19 @@ inductive Reached (bk : Book) (start : Term) : Term → Prop
   | next : Reached bk start s → Eval bk s u → Reached bk start u
 
 theorem safe {start : Term} {k : String} {d : Def} {xs : List Arg}
-    (ok : bk.check = .ok ()) (base : numericBase bk = true)
+    (wt : bk.WellTyped) (base : numericBase bk = true)
     (get : bk.get k = some d) (sg : signature (operands k) d.T = true)
     (h : Typed bk [] start T) (steps : Reached bk start t)
     (pos : Position t (spine (Ref k) xs)) (vs : Values bk xs) : matchesArgs (operands k) xs := by
-  have ⟨wt,lv⟩ := book_check bk ok
+  have cl : bk.Closed := fun k d g => (wt k d g).2.2
   have ht : Typed bk [] t T := by
     clear pos
     induction steps with
     | initial => exact h
-    | next _ e ih => exact pars_sr wt ih (eval_pars lv.1 e)
+    | next _ e ih => exact pars_sr wt ih (eval_pars cl e)
   obtain ⟨_,hc⟩ := subterm ht pos
   obtain ⟨hn, hw⟩ := Bool.and_eq_true _ _ |>.mp base
-  obtain ⟨natural, words⟩ := checked ok hn
+  obtain ⟨natural, words⟩ := checked wt hn
   refine arguments natural _ xs (f := Ref k) ?_ vs hc ?_
   · intro mem
     apply words

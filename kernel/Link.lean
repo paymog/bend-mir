@@ -1,4 +1,5 @@
 import Primitives
+import Tasks
 
 open Term Quan
 namespace Link
@@ -28,6 +29,11 @@ def command (bk : Book) : List String → Except String Term
   | [] => do
     let some d := bk.get "main" | throw "no main"
     let App Q0 (Ref "IO") a := d.T | throw "main is not IO"
+    if (bk.get "IO.spawn").isSome || (bk.get "Chan").isSome then
+      let task := Lam Q0 (Lam Q1 (App Q1 (App Q0 (Ref "main") (Ref "Unit"))
+        (Lam Q1 (App Q1 (Var 1) (Numeric.nilTag "Unit")))))
+      let scheduled := App Q1 (Ref "io.schedule") task
+      return App Q1 (Ref "io.finish") (App Q1 (App Q0 scheduled (Ref "Unit")) (Ref "io.emit"))
     let emit := if a == Ref "Unit" then Ref "io.emit" else Lam Q1 (Numeric.cons "Emit" (Numeric.nilTag "Unit"))
     return App Q1 (Ref "io.finish") (App Q1 (App Q0 (Ref "main") (Ref "Unit")) emit)
   | name :: numbers => do
@@ -52,6 +58,10 @@ def bindings : List (String × String) :=
    ("IO.print__err", "io.print__err"),
    ("IO.now", "io.now"),
    ("IO.random__u32", "io.random__u32"),
+   ("Chan", "io.channel"),
+   ("Chan.new", "io.allocate"),
+   ("Chan.close", "io.shut"),
+   ("IO.spawn", "io.spawn"),
    ("IO.sleep", "io.sleep"),
    ("TCP.try__accept", "io.try__accept"),
    ("TCP.try__recv", "io.try__recv"),
@@ -180,6 +190,7 @@ def program (localClocks : List String) (originalIO ioDefs floats user : Book) (
   unless linked localClocks user result do throw "linked definitions differ from the authorized replacements"
   unless Responses.checks result do throw "incompatible Linux request or reply representation"
   unless Protocol.checks result do throw "unrecognized Linux adapter implementation"
+  unless Tasks.checks result do throw "unrecognized task queue or continuation adapter"
   unless Primitives.checks result do throw "unrecognized clock or entropy adapter"
   return result
 

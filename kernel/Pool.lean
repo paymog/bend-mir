@@ -1,4 +1,5 @@
 import Link
+import Loops
 import Projection
 
 namespace Pool
@@ -372,11 +373,13 @@ def share (original user : Book) : Except String Book := do
         extra := s.defs ++ extra
         continue
     defs := d :: defs
-  if extra.isEmpty then return original
+  let core ← Loops.link "io." original
+  if extra.isEmpty then return core
   let out := Book.of defs.reverse
   let pool := Book.of extra
-  unless (pool.get "io.start").isNone && verified pool original out do throw "invalid literal sharing"
   out.check
-  return out
+  let shared ← Loops.link "io." out
+  unless (pool.get "io.start").isNone && verified pool core shared do throw "invalid literal sharing"
+  return shared
 
 end Pool
