@@ -1,6 +1,6 @@
 from Prim.Native.Nat use ℕ
 from BendMir.Behaves use Reply, Replies, octets
-from BendMir.Semantics use Trace, finish, specification, refine
+from BendMir.Semantics use Trace, finish, specification, map_trace
 from Rattle.linux.specs.Claim use MeetsClaim
 from RattleBehavior.Budget use RuntimeConfig
 from RattleDenotation.Program use Program
@@ -89,8 +89,5 @@ mod _ (fd : ℕ) (model : Inputs → Trace) (stream : (input : Inputs) → Strea
 
   pub executable : {config : RuntimeConfig} {program : Program} {main : FunctionId} {image : File} →
       MeetsClaim config program main (specification model) image → MeetsClaim config program main (specification observed) image
-  executable = refine (specification model) (λ i. (specification observed i).always) (λ i. (specification observed i).ensures)
-    (λ i _ h p. let w = h p in (w.0,w.1,show i w.0 _ w.2)) (λ i n es h p. show i n es (h p))
-    where
-      show : (i : Inputs) (n : ℕ) (es : List Event) → model i n es → observed i n es
-      show i n es h = (h,λ ne. (synced i fd (direct i fd (stream i).1 n es ne h),equivalent i fd (stream i).1 n es ne h))
+  executable = map_trace model observed λ i n es h.
+    (h,λ ne. (synced i fd (direct i fd (stream i).1 n es ne h),equivalent i fd (stream i).1 n es ne h))

@@ -252,3 +252,4 @@ pub mod Frontier
 pub mod Buffered
 pub mod Shutdown
 pub mod ImageHistory
+pub mod Quantum

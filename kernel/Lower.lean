@@ -520,7 +520,16 @@ def scheduled (bk : Book) : Option String := do
   let some (tree,_) := jobs bk 2000 d.v .done | channelTerminal bk schedule
   guard (tree.isolated 63)
   let (shape,h) := tree.evidence false
-  return establish s!"BendMir.Drain.model input {shape}" s!"BendMir.Spawn.certify user 2000 {shape} input refl {h} refl"
+  let decl := s!"
+
+abbrev pub tasks : BendMir.Drain.Tree
+tasks = {shape}"
+  let proof := establish "BendMir.Drain.model input tasks" s!"BendMir.Spawn.certify user 2000 tasks input refl {h} refl"
+  unless tree.noSleep do return decl ++ proof
+  return decl ++ proof ++ "
+
+pub nonparking : BendMir.Quantum.awake tasks ≡ true
+nonparking = refl"
 
 def compile (bk : Book) : String := (proof bk <|> computedExit bk <|> liveArithmetic bk).getD "
 abbrev pub compiled_user : Book

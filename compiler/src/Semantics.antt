@@ -110,6 +110,14 @@ refine claim always ensures prefix exit0 checked_file = record {
     };
 }
 
+pub map_trace : (source_model target : Inputs → Trace)
+    → ((i : Inputs) (n : ℕ) (es : List Event) → source_model i n es → target i n es)
+    → {config : RuntimeConfig} {program : Program} {main : FunctionId} {image : File}
+    → MeetsClaim config program main (specification source_model) image → MeetsClaim config program main (specification target) image
+map_trace source_model target to = refine (specification source_model)
+  (λ i. (specification target i).always) (λ i. (specification target i).ensures)
+  (λ i _ h p. let w = h p in (w.0,w.1,to i w.0 _ w.2)) (λ i n es h p. to i n es (h p))
+
 pub executable : (book : Book) (rt : Runtime book) (model : Inputs → Trace)
     (proof : (input : Inputs) → Implements input book (ref "io.start") (model input))
     {config : RuntimeConfig} {program : Program} {main : FunctionId} {image : File}
