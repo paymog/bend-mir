@@ -3,7 +3,7 @@ from BendMir.Behaves use Reply, Replies
 from BendMir.Monotonic use read
 from BendMir.ProcessHistory use History
 from RattleDenotation.Platform use Event
-from BendMir.CheckHandle use Checked, recover, Site, identify
+from BendMir.CheckHandle use Checked, recover, identify
 from BendMir.Opaque use token
 from BendMir.Preservation use Definitions
 from BendMir.Reduces use ClosedBook
@@ -260,35 +260,41 @@ mod _ (user : Book) where
             sym (admitted (tagged label) d.0 d.1) ∙ sym (ap (BendMir.HandleCall.fits (tagged label)) d.2) ∙ ok,
             subst (BendMir.HandleCall.Responds user label cb) d.2 info.1)
 
-        abbrev pub Authorization : Book → Book → Runtime (book user) → Type 0
-        Authorization original types rt = (input : Inputs) →
-            History user input source → BendMir.Replay.Execution user input → (tags : Tagged rt.full (allocations user h.0)) →
-            let env = reconstruct rt.full tags in let ctx = env.0 in let s = env.1 in (t a x : Term) (label : Prim.Native.String.String) →
-            Site original types user ctx (allocations user h.0) s t a x label → (cb call : Term) → BendMir.HandleCall.Call user label a cb x call → is_value (book user) cb ≡ true →
-            Evaluates (book user) (action user w) call → (c : Command) × (index : ℕ) × Runs (encode c index) ×
+        abbrev pub Decision : (original types : Book) (rt : Runtime (book user)) (tags : Tagged rt.full (layout user cells)) (t : Term) →
+          let env = reconstruct rt.full tags in BendMir.Discover.Found user original types env.0 (layout user cells) env.1 t (action user w) → Type 0
+        Decision original types rt tags t hit = let env = reconstruct rt.full tags in let ctx = env.0 in let s = env.1 in
+            let label = hit.2.0 in let a = hit.2.1 in let x = hit.2.2 in let cb = hit.2.3 in
+            (c : Command) × (index : ℕ) × Runs (encode c index) ×
             BendMir.HandleCall.Responds user label cb (one "io.mail" (encode c index)) ×
-            (tag : Prim.Native.String.String) × (tag ≡ label) × (p : Checked original types user ctx (allocations user h.0) s t a x tag) ×
+            (tag : Prim.Native.String.String) × (tag ≡ label) × (p : Checked original types user ctx (layout user cells) s t a x tag) ×
             (p.6.0 ≡ index) × (xs ys : List (Cell user)) × (row : Cell user) × (cells ≡ xs ++ (row ∷ ys)) × (index ≡ length (rows user xs)) ×
             (row.capacity ≡ p.5) × (row.accept ≡ tagged label) × (before : Before (xs ++ (row ∷ ys))) ×
             (effect : Effect xs ys row before c) × Keeps xs ys row before (Tagged rt.full) c effect
 
+        abbrev pub Authorization : Book → Book → Runtime (book user) → Type 0
+        Authorization original types rt = (input : Inputs) →
+            History user input source → BendMir.Replay.Execution user input → (tags : Tagged rt.full (layout user cells)) →
+            let env = reconstruct rt.full tags in let ctx = env.0 in let s = env.1 in (t : Term) →
+            (hit : BendMir.Discover.Found user original types ctx (layout user cells) s t (action user w)) →
+            Decision original types rt tags t hit
+
         pub authorized : (original types : Book) (hidden : get original "Chan" ≡ none) (closed : ClosedBook original) →
             Definitions original types → ClosedBook (book user) → (rt : Runtime (book user)) → Authorization original types rt
-        authorized original types hidden closed defs safe rt input hist execution tags t a x label site cb call adapter vcb reached =
+        authorized original types hidden closed defs safe rt input hist execution tags t (call,reached,(label,a,x,cb,site,adapter,vcb)) =
           let reads = BendMir.HandleCall.reads user label a cb x adapter vcb in
           let library = rt.full in
           let env = reconstruct library tags in
           let selected0 = selected_call rt input hist execution label cb x call reads reached in
           let c = selected0.0 in let index = selected0.1 in
-          let p = recover original types hidden closed defs user safe library env.0 (allocations user h.0) env.1 env.2 t (var site.1) a x index site.0 site.2 (token site.1) site.4 selected0.3 in
-          let same = identify (allocations user h.0) (env.1 site.1) p.1.6.0 p.1.5 label p.0
+          let p = recover original types hidden closed defs user safe library env.0 (layout user cells) env.1 env.2 t (var site.1) a x index site.0 site.2 (token site.1) site.4 selected0.3 in
+          let same = identify (layout user cells) (env.1 site.1) p.1.6.0 p.1.5 label p.0
             (ap env.1 (ap slot p.5) ∙ p.1.7) p.1.6.1 site.3 in
           let g = BendMir.Handles.locate user cells index (BendMir.Origins.channel p.1.5 p.0)
-            (ap (λ l. lookup l index) (sym (stable user h.0)) ∙ ap (lookup (allocations user h.0)) (sym p.2) ∙ p.1.6.1) in
+            (ap (lookup (layout user cells)) (sym p.2) ∙ p.1.6.1) in
           let before = subst Before g.3 h in
           let effect = apply_command g.0 g.1 g.2 before c (rw (g.6,← same) selected0.4) (subst (λ j. Runs (encode c j)) g.4 selected0.2) in
           (c,index,selected0.2,selected0.5,p.0,sym same,p.1,p.2,g.0,g.1,g.2,g.3,g.4,g.5,rw (same) g.6,before,effect,keeps g.0 g.1 g.2 before (Tagged library)
-            (subst (Tagged library) (stable user h.0 ∙ ap (layout user) g.3) tags) c effect)
+            (subst (Tagged library) (ap (layout user) g.3) tags) c effect)
 
         pub move : (rt : Runtime (book user)) {x : Term} → View (book user) rt x → Runs x → Result x
         move rt view = route (envelope rt view)

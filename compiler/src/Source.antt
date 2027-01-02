@@ -104,3 +104,9 @@ runtime user extra types closed_book start driver sigs typed = record {
     driver = driver;
     entry = reference "io.start" op var start;
   }
+
+pub runtime_book : (user extra types : Book) (c : ClosedBook (with_base (user ++ extra)))
+    (h : get types "io.start" ≡ some op) (d : Driver types) (s : Rows Signature types) (r : Rows (Declared (with_base (user ++ extra)) types) types) →
+    (runtime user extra types c h d s r).full ≡ with_base (user ++ extra)
+unfolding runtime
+runtime_book user extra types c h d s r = std.Path.refl

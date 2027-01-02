@@ -223,6 +223,9 @@ pub mod AllocateToken
 pub mod Unlinked
 pub mod CommonBook
 pub mod HandleCall
+pub mod Focus
+pub mod Discover
+pub mod FirstMail
 pub mod CheckHandle
 pub mod TokenExchange
 pub mod TokenTurn

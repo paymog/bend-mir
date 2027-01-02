@@ -90,6 +90,42 @@ buffered = BendMir.Buffered.executable Build.Whole.model Build.Whole.stream esta
 ANTT
     fi
   fi
+  if grep -q 'get book "io.allocate"' src/Whole.antt; then
+    cp /work/tools/Mail.antt src/
+    echo 'pub mod Mail' >> src/Lib.antt
+    found=$("$ANTT" nf --whole "${limits[@]}" src/Mail.antt found)
+    case "$found" in
+      true|std.Bool.true)
+        cat >> src/Certificate.antt <<'ANTT'
+
+pub library_eq : typed.full ≡ with_base (user ++ extra)
+unfolding typed
+library_eq = let c = closed (with_base (user ++ extra)) refl in
+  let rows = extract (evidence (with_base (user ++ extra)) types c 400000000) refl in
+  BendMir.Source.runtime_book user extra types c refl refl rows.0 rows.1
+
+pub first_site : BendMir.FirstMail.First user (with_base (user ++ extra)) input_book input_types
+first_site = extract Build.Mail.prefix refl
+
+abbrev pub FirstOperation : Type 0
+FirstOperation = BendMir.FirstMail.Outcome user (with_base (user ++ extra)) input_book input_types typed library_eq first_site
+
+pub first_operation : (input : Inputs) → BendMir.Replay.Execution user input → FirstOperation
+first_operation = BendMir.FirstMail.authorize user (with_base (user ++ extra)) input_book input_types typed library_eq authorized_mail first_site
+ANTT
+        if grep -q '^abbrev pub proven_runs :' src/Whole.antt; then
+          cat >> src/Certificate.antt <<'ANTT'
+
+pub first_selected : (input : Inputs) → are_possible input ≡ true → FirstOperation
+first_selected input possible = first_operation input (BendMir.Replay.finite (Build.Whole.proven_runs input possible))
+ANTT
+        fi
+        ;;
+      false|std.Bool.false) ;;
+      *) echo "unexpected first mailbox verdict: $found" >&2; exit 1 ;;
+    esac
+    echo "first mailbox operation: ${found##*.}" >&2
+  fi
   "$ANTT" check "${limits[@]}" src/Certificate.antt
   mv program "$output"
 fi

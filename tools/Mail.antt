@@ -1,0 +1,13 @@
+from Build.Whole use input_book, input_types, compiled_book as book, compiled_extra as extra, compiled_user as user
+from BendMir.Effects use with_base
+from BendMir.FirstMail use First, from_entry
+from BendMir.Scope use closed
+from std.List use ◌++◌
+from std.Path use refl
+
+abbrev pub prefix : std.Option.Option (First user (with_base (user ++ extra)) input_book input_types)
+prefix = let full = with_base (user ++ extra) in
+  from_entry user full input_book input_types (closed full refl) (closed input_book refl) (closed book refl) 2000
+
+abbrev pub found : std.Bool.Bool
+found = BendMir.Declarations.passed prefix
