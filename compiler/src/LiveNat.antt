@@ -1,0 +1,51 @@
+from Prim.Native.Nat use ℕ, ◌<◌
+from Prim.Native.String use String
+from BendMir.Bend use Book, Term, Evaluates, app, once, many, ref, var, lam, lett, get, bound, done, same
+from BendMir.Calls use called, another, no_more
+from BendMir.LimbBook use limbs
+from BendMir.LimbCorrect use linked, of_u32
+from BendMir.LimbProgram use Output, output, Open, source, target, bind_value, evaluate, run_target, empty, extend
+from BendMir.LimbValues use copyable, value, encode
+from BendMir.Numbers use to_nat_u32, u32_term
+from BendMir.Registers use modulus
+from BendMir.Scope use scoped, one_free
+from BendMir.Utf8 use book, core
+from BendMir.Words use width, value_width, data_width
+from std.Bool use true, cond
+from std.List use [], ◌∷◌, ◌++◌
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+abbrev pub Plan : Type 0
+Plan = ℕ → Output
+
+abbrev pub helper : String → Term → Term
+helper f body = lam once (lett many (app once (ref f) (var 0)) body)
+
+abbrev pub Valid : Book → Plan → Type 0
+Valid src e = (n : ℕ) → n < modulus → Open src [ width n ] (e n) ×
+    (source (e n) ≡ source (e 0)) × (target (e n) ≡ target (e 0))
+
+abbrev pub replace : String → Plan → Book → Book
+replace _ _ [] = []
+replace k e ((j,t) ∷ rest) = (j,cond (same k j) (helper "big.from__word" (target (e 0))) t) ∷ replace k e rest
+
+pub data Witness : Book → String → Plan → Type 0 where
+  original : (user : Book) (k : String) (e : Plan) → Valid user e → scoped [ true ] (source (e 0)) ≡ true
+      → get (book user) k ≡ some (helper "U32.to__nat" (source (e 0))) → Witness user k e
+  compiled : (user src : Book) (k : String) (e : Plan) → Valid src e → scoped [ true ] (target (e 0)) ≡ true
+      → get (linked user) k ≡ some (helper "big.from__word" (target (e 0))) → Witness (limbs ++ user) k e
+
+pub run : {user : Book} {k : String} {e : Plan} → Witness user k e → (x : Term) (n : ℕ) → n < modulus → Evaluates (book user) x (u32_term n)
+    → (output (e n) < modulus) × Evaluates (book user) (app once (ref k) x) (u32_term (output (e n)))
+run (original user k e h scoped0 found) x n small path = let v = h n small in let body = source (e 0) in
+  (BendMir.LimbProgram.small (e n),called (book user) k _ found (another once x (u32_term n) _ _ refl refl path no_more) refl refl
+    (rw (one_free body scoped0 (bound [ u32_term n ]),← one_free body scoped0 (bound []))
+      (bind_value (book user) many [] body (width n) refl (data_width n) (value_width (book user) (core user) n)
+        (to_nat_u32 (book user) (core user) once n refl small (done _)) (rw (← v.1) (evaluate user [ width n ] (e n) v.0)))))
+run (compiled user src k e h scoped0 found) x n small path = let v = h n small in let body = target (e 0) in
+  let a = of_u32 user n small (done _) in
+  (BendMir.LimbProgram.small (e n),called (linked user) k _ found (another once x (u32_term n) _ _ refl refl path no_more) refl refl
+    (rw (one_free body scoped0 (bound [ u32_term n ]),← one_free body scoped0 (bound []))
+      (bind_value (linked user) many [] body (encode a.0) refl (copyable a.0) (value (linked user) a.0) a.2
+        (rw (← v.2) (run_target user src [ width n ] [ encode a.0 ] (extend user [] [] (empty user) a.0 n a.1) (e n) v.0)))))

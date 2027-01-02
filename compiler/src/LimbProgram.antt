@@ -1,5 +1,5 @@
 -- A checked lowering of closed arithmetic. The original and compiled terms are both explicit.
-from Prim.Native.Nat use zero, suc, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌
+from Prim.Native.Nat use ◌<◌, zero, suc, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌
 from BendMir.Bend use erased, var, under, Quantity, Step, in_argument, in_let, in_function, applies, accepts, bound, lam, lett, lets, live, is_value, substitute, Argument, Book, Term, Evaluates, are_values, spine, app, calls, done, get, lab, many, once, ref, step, tup, walk, reaches
 from BendMir.LimbValues use encode, copyable, value
 from BendMir.Operators use a_nat, comparison
@@ -79,7 +79,7 @@ let_step : (bk : Book) (q : Quantity) (body : Term) {x y : Term} → live q ≡ 
 let_step bk q body h (done _) = done _
 let_step bk q body h (step x y z p ps) = step _ _ _ (in_let q x y body h p) (let_step bk q body h ps)
 
-bind_value : (bk : Book) (q : Quantity) (env : List Term) (body v : Term) {x y : Term} → live q ≡ true → BendMir.Bend.is_data v ≡ true → is_value bk v ≡ true
+pub bind_value : (bk : Book) (q : Quantity) (env : List Term) (body v : Term) {x y : Term} → live q ≡ true → BendMir.Bend.is_data v ≡ true → is_value bk v ≡ true
     → Evaluates bk x v → Evaluates bk (substitute (bound (v ∷ env)) body) y → Evaluates bk (lett q x (substitute (under (bound env)) body)) y
 bind_value bk q env body v h d val path next0 = BendMir.Calls.and_then bk (let_step bk q _ h path)
   (step _ _ _ (lets q v _ (rw (h) val) (accept q v h d)) (rw (BendMir.Substitution.one_after v env body) next0))
@@ -195,7 +195,7 @@ mod _ (user : Book) where
   abbrev pub Valid : List Term → Expr → Type 0
   Valid env (local_value_nat q x e) = (live q ≡ true) × Valid env x × Valid (width (number x) ∷ env) e
   Valid env (slot i n) = bound env i ≡ width n
-  Valid env (inspect_nat k x z s) = BendMir.LimbCase.Cases user k env (number x) (original z) (original s) × Valid env x × Valid env z × Valid (width (number x - 1) ∷ env) s
+  Valid env (inspect_nat k x z s) = BendMir.LimbCase.Cases user k env (original z) (original s) × Valid env x × Valid env z × Valid (width (number x - 1) ∷ env) s
   Valid env (predecessor k x) = (get (with_base user) k ≡ some BendMir.Extrema.pred_body) × Valid env x
   Valid env (smaller x y) = Valid env x × Valid env y
   Valid env (larger x y) = (get (with_base user) "Nat.max" ≡ some BendMir.Extrema.max_body) × Valid env x × Valid env y
@@ -212,7 +212,7 @@ mod _ (user : Book) where
 
   abbrev pub Open : List Term → Output → Type 0
   Open env (constant k n) = get (with_base user) k ≡ some (u32_term (n % modulus))
-  Open env (inspect_word k x z s) = BendMir.LimbCase.Cases user k env (number x) (source z) (source s) × Valid env x × Open env z × Open (width (number x - 1) ∷ env) s
+  Open env (inspect_word k x z s) = BendMir.LimbCase.Cases user k env (source z) (source s) × Valid env x × Open env z × Open (width (number x - 1) ∷ env) s
   Open env (narrow e) = Valid env e
   Open env (left_by _ e) = Valid env e
   Open env (right_by _ e) = Valid env e
@@ -248,10 +248,10 @@ mod _ (user : Book) where
   abbrev pub Related : List Term → List Term → Type 0
   Related env vals = (i n : ℕ) → bound env i ≡ width n → Gives user (bound vals i) n
 
-  empty : Related [] []
+  pub empty : Related [] []
   empty i n e = absurd (std.Bool.false≢true (std.Path.ap BendMir.Bend.is_data e ∙ BendMir.Words.data_width n))
 
-  extend : (env vals : List Term) → Related env vals → (xs : List ℕ) (n : ℕ) → Represents xs n →
+  pub extend : (env vals : List Term) → Related env vals → (xs : List ℕ) (n : ℕ) → Represents xs n →
       Related (width n ∷ env) (encode xs ∷ vals)
   extend env vals h xs n rep zero m e = (xs,(rep.0,rep.1 ∙ sym (width_amount n) ∙ ap (amount a_nat) e ∙ width_amount m),done _)
   extend env vals h xs n rep (suc i) m e = h i m e
@@ -313,7 +313,7 @@ mod _ (user : Book) where
   after src env vals rel (divide x y) h = quotient user (number x) (number y) (after src env vals rel x h.0) (after src env vals rel y h.1)
   after src env vals rel (modulo x y) h = remainder user (number x) (number y) (after src env vals rel x h.0) (after src env vals rel y h.1)
 
-  run_target : (src : Book) (env vals : List Term) → Related user env vals → (e : Output) → Open src env e → Evaluates (linked user) (substitute (bound vals) (target e)) (u32_term (output e))
+  pub run_target : (src : Book) (env vals : List Term) → Related user env vals → (e : Output) → Open src env e → Evaluates (linked user) (substitute (bound vals) (target e)) (u32_term (output e))
   run_target src env vals rel (constant _ _) _ = done _
   run_target src env vals rel (inspect_word k x z s) h =
     let v = after src env vals rel x h.1 in
@@ -372,3 +372,22 @@ pub preserve : (src b : Book) (closed : ClosedBook b) (e : Output) → Checked s
     → Evaluates (linked (program e)) (ref "io.start") (exit_term n)
 preserve source0 b closed e checked src n h = subst (Evaluates (linked (program e)) (ref "io.start"))
     (unique b closed (status _) (status n) src h) (translated source0 e checked)
+
+pub small : (e : Output) → output e < modulus
+small (constant _ n) = BendMir.Operators.small_wrapped n
+small (local_nat _ _ e) = small e
+small (invoke _ e) = small e
+small (narrow x) = BendMir.Operators.small_wrapped (number x)
+small (left_by a x) = BendMir.Operators.small_wrapped _
+small (right_by a x) = BendMir.Operators.small_over _ _ (BendMir.Operators.small_wrapped a)
+small (inspect_word _ x z s) = by (number x) (output z) (output s) (small z) (small s)
+  where
+    by : (n a b : ℕ) → a < modulus → b < modulus → BendMir.LimbCase.pick n a b < modulus
+    by zero a b p _ = p
+    by (suc _) a b _ q = q
+small (rank _ l e g x y) = by (BendMir.Bend.same (comparison (number x) (number y)) "LT") (BendMir.Bend.same (comparison (number x) (number y)) "EQ")
+  where
+    by : (a b : std.Bool.Bool) → cond a (BendMir.Choice.value l) (cond b (BendMir.Choice.value e) (BendMir.Choice.value g)) < modulus
+    by true _ = BendMir.Operators.small_wrapped _
+    by std.Bool.false true = BendMir.Operators.small_wrapped _
+    by std.Bool.false std.Bool.false = BendMir.Operators.small_wrapped _

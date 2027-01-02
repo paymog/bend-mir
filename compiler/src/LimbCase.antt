@@ -44,15 +44,20 @@ reduce many (suc n) z s h = rw (BendMir.Words.data_width n) refl
 reduce erased (suc n) z s h = absurd (std.Bool.false≢true h)
 
 mod _ (user : Book) where
-  abbrev pub Cases : String → List Term → ℕ → Term → Term → Type 0
-  Cases k env n z s = (q : Quantity) × (u v : Term) × (get (book user) k ≡ some (arms q u v)) ×
+  abbrev pub Cases : String → List Term → Term → Term → Type 0
+  Cases k env z s = (q : Quantity) × (u v : Term) × (get (book user) k ≡ some (arms q u v)) ×
     (BendMir.Bend.live q ≡ std.Bool.true) × (BendMir.Bend.is_value (book user) (ref k) ≡ std.Bool.true) ×
-    (leaf n u v ≡ reaches (branch env n z s))
+    (leaf 0 u v ≡ reaches (branch env 0 z s)) × ((j : ℕ) → leaf (suc j) u v ≡ reaches (substitute (bound (width j ∷ env)) s))
 
-  pub source : (k : String) (env : List Term) (n : ℕ) (z s : Term) {x : Term} → Cases k env n z s →
+  select_leaf : (n : ℕ) (env : List Term) (u v z s : Term) → (leaf 0 u v ≡ reaches (branch env 0 z s)) →
+      ((j : ℕ) → leaf (suc j) u v ≡ reaches (substitute (bound (width j ∷ env)) s)) → leaf n u v ≡ reaches (branch env n z s)
+  select_leaf zero _ _ _ _ _ p _ = p
+  select_leaf (suc n) _ _ _ _ _ _ r = let h : previous (suc n) ≡ n = omega in rw (h) (r n)
+
+  pub source : (k : String) (env : List Term) (n : ℕ) (z s : Term) {x : Term} → Cases k env z s →
       Evaluates (book user) x (width n) → Evaluates (book user) (app once (ref k) x) (branch env n z s)
-  source k env n z s (q,u,y,h,l,v,path) p = and_then (book user) (argument (book user) once (ref k) v refl p)
-    (by_step (book user) (BendMir.Bend.calls k [ (once,width n) ] (arms q u y) _ h (rw (BendMir.Words.value_width (book user) (core user) n) refl) (reduce q n u y l ∙ path)) (done _))
+  source k env n z s (q,u,y,h,l,v,left,right) p = and_then (book user) (argument (book user) once (ref k) v refl p)
+    (by_step (book user) (BendMir.Bend.calls k [ (once,width n) ] (arms q u y) _ h (rw (BendMir.Words.value_width (book user) (core user) n) refl) (reduce q n u y l ∙ select_leaf n env u y z s left right)) (done _))
 
   abbrev pub selected : List Term → List ℕ → Term → Term → Term
   selected vals [] z s = substitute (bound vals) z

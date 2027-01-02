@@ -16,7 +16,11 @@ from BendMir.Semantics use Implements, prepend
 from BendMir.Utf8 use book
 from RattleLinuxInputs.Inputs use Inputs
 from std.Bool use false
-from std.Option use some
+from std.Option use some, none, Option
+from BendMir.Evaluator use Found, find
+from BendMir.Bend use same
+from BendMir.Operators use same_is
+from BendMir.Declarations use passed, extract
 from std.List use [], ◌∷◌, ◌++◌
 from std.Path use refl, subst, ◌≡◌
 
@@ -57,6 +61,20 @@ mod _ (bk : Book) where
 
   impossible : (n : ℕ) → Submitted (exit_term n) → ⊥
   impossible n h = elim h [ ]
+
+abbrev Pending : Book → Type 0
+Pending bk = (t : Term) × Submitted t × Evaluates bk (ref "io.start") t
+
+abbrev pending : (bk : Book) → Option (Found bk (ref "io.start")) → Option (Pending bk)
+pending bk (some (tup once (lab k) x,[],f,_)) = BendMir.Evaluator.when (same k "io.linux") λ h.
+  some (tup once (lab k) x,rw (same_is k "io.linux" h) (request x),(f tt).0)
+pending _ _ = none
+
+pub requested : (bk : Book) (fuel : ℕ) → ClosedBook bk → passed (pending bk (find bk (λ _ _. none) fuel (ref "io.start"))) ≡ std.Bool.true
+    → (n : ℕ) → Evaluates bk (ref "io.start") (exit_term n) → ⊥
+requested bk fuel cl ok n h = let r = extract (pending bk (find bk (λ _ _. none) fuel (ref "io.start"))) ok in
+  let c = confluent bk (evaluation bk cl h) (evaluation bk cl r.2) in
+  impossible bk n (subst Submitted (std.Path.sym (unchanged bk (status n) c.1)) (still bk c.2 r.1))
 
 pub transfer : (user : Book) (e : Output) → ClosedBook (book user) → output e < modulus
     → Evaluates (book user) (ref "io.start") (app once (ref "io.status") (u32_term (output e)))

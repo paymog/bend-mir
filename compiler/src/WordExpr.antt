@@ -33,32 +33,38 @@ apply op_or a b = bit_or a b
 apply op_xor a b = bit_xor a b
 
 pub data Expr : Type 0 where
+  lifted : String → BendMir.LiveNat.Plan → Expr
   input : Expr
   word : String → ℕ → Expr
   binary : Op → Expr → Expr → Expr
 
 abbrev pub term : Expr → Term → Term
+term (lifted k _) v = app once (ref k) v
 term input v = v
 term (word key _) _ = ref key
 term (binary op x y) v = app once (app once (ref (name op)) (term x v)) (term y v)
 
 abbrev pub number : Expr → ℕ → ℕ
+number (lifted _ e) n = BendMir.LimbProgram.output (e n)
 number input n = n
 number (word _ m) _ = m
 number (binary op x y) n = apply op (number x n) (number y n)
 
 pub subst : (e : Expr) (v : Term) (s : ℕ → Term) → substitute s (term e v) ≡ term e (substitute s v)
+subst (lifted _ _) _ _ = refl
 subst input _ _ = refl
 subst (word _ _) _ _ = refl
 subst (binary op x y) v s = rw (subst x v s,subst y v s) refl
 
 pub ren : (e : Expr) (v : Term) (s : ℕ → ℕ) → rename s (term e v) ≡ term e (rename s v)
+ren (lifted _ _) _ _ = refl
 ren input _ _ = refl
 ren (word _ _) _ _ = refl
 ren (binary op x y) v s = rw (ren x v s,ren y v s) refl
 
 mod _ (user : Book) where
   abbrev pub Valid : Expr → Type 0
+  Valid (lifted k e) = BendMir.LiveNat.Witness user k e
   Valid input = Unit
   Valid (word key m) = (m < modulus) × (get (book user) key ≡ some (u32_term m))
   Valid (binary _ x y) = Valid x × Valid y
@@ -77,6 +83,7 @@ mod _ (user : Book) where
   combine op_xor x y a b p q = (small_xor a b p.0 q.0,xor_u32 (book user) (core user) once once a b refl refl p.0 q.0 p.1 q.1)
 
   pub evaluate : (e : Expr) (v : Term) (n : ℕ) → Valid e → Gives v n → Gives (term e v) (number e n)
+  evaluate (lifted k e) v n h p = BendMir.LiveNat.run h v n p.0 p.1
   evaluate input _ _ _ p = p
   evaluate (word key m) _ _ h _ = (h.0,literal user key m h.1)
   evaluate (binary op x y) v n h p = combine op (term x v) (term y v) (number x n) (number y n) (evaluate x v n h.0 p) (evaluate y v n h.1 p)

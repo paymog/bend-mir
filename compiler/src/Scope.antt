@@ -75,3 +75,6 @@ closed (d ∷ ds) ok k v g = pick (closed ds (both _ _ ok).1) (same d.0 k) g
     pick _ true eq s = subst (λ t. substitute s t ≡ t) (some-injective _ _ eq)
         (term_closed d.1 (both _ _ ok).0 s)
     pick rest false eq s = rest k v eq s
+
+pub one_free : (t : Term) → scoped [ true ] t ≡ true → (s : ℕ → Term) → substitute (under s) t ≡ t
+one_free t h s = fixed [ true ] (under s) t (more {e = []} {s = s} (λ i bad. absurd (false≢true bad))) h
