@@ -288,15 +288,22 @@ def now() -> IO(Nat):
     bytes : List<&2, U32> <- clock(1)
     return milliseconds(bytes)
 
-def args() -> IO(List<&2, String>):
-  do IO<List<&2, String>>:
-    reply : Reply <- linux(2, 0, 0, 0, 0, [])
-    return texts(strings(received(reply)))
+def affine(-A: Data, xs: List<&2, A>) -> List<&1, A>:
+  match xs:
+    case Nil{}:
+      []
+    case Con{h, t}:
+      h <> affine(A, t)
 
-def args_bytes() -> IO(List<&2, List<&2, U32>>):
-  do IO<List<&2, List<&2, U32>>>:
+def args() -> IO(List<&1, String>):
+  do IO<List<&1, String>>:
     reply : Reply <- linux(2, 0, 0, 0, 0, [])
-    return strings(received(reply))
+    return affine(String, texts(strings(received(reply))))
+
+def args_bytes() -> IO(List<&1, List<&2, U32>>):
+  do IO<List<&1, List<&2, U32>>>:
+    reply : Reply <- linux(2, 0, 0, 0, 0, [])
+    return affine(List<&2, U32>, strings(received(reply)))
 
 def get_env(name: String) -> IO(Result<&1, &1, U32 & String, String>):
   do IO<Result<&1, &1, U32 & String, String>>:
@@ -448,7 +455,8 @@ def open_checked(+error: U32, path: List<&2, U32>, flags: U32) -> IO(Result<&1, 
   either(Result<&1, &1, U32 & String, U32>, U32.is_eq(error, 0), open_file(path, flags),
     IO.pure(Result<&1, &1, U32 & String, U32>, failure(U32, error)))
 
-def open_bytes(+path: List<&2, U32>, mode: String) -> IO(Result<&1, &1, U32 & String, U32>):
+def open_bytes(path_in: List<&2, U32>, mode: String) -> IO(Result<&1, &1, U32 & String, U32>):
+  +path = path_in
   +f = flags(mode)
   open_checked(open_error(path, f), path, f)
 
@@ -499,22 +507,26 @@ def as_text(r: Result<&1, &1, U32 & String, List<&2, U32>>) -> Result<&1, &1, U3
     case Fail{e}:
       Fail{e}
 
-def read_bytes(+file: U32, max: U32) -> IO(U32 & Result<&1, &1, U32 & String, List<&2, U32>>):
+def read_bytes(file_in: U32, max: U32) -> IO(U32 & Result<&1, &1, U32 & String, List<&2, U32>>):
+  +file = file_in
   do IO<U32 & Result<&1, &1, U32 & String, List<&2, U32>>>:
     r : Result<&1, &1, U32 & String, List<&2, U32>> <- fill_all(4, file, False{}, 0, max)
     return (file, r)
 
-def read_at(+file: U32, offset: U32, max: U32) -> IO(U32 & Result<&1, &1, U32 & String, List<&2, U32>>):
+def read_at(file_in: U32, offset: U32, max: U32) -> IO(U32 & Result<&1, &1, U32 & String, List<&2, U32>>):
+  +file = file_in
   do IO<U32 & Result<&1, &1, U32 & String, List<&2, U32>>>:
     r : Result<&1, &1, U32 & String, List<&2, U32>> <- fill_all(5, file, False{}, offset, max)
     return (file, r)
 
-def read(+file: U32, max: U32) -> IO(U32 & Result<&1, &1, U32 & String, String>):
+def read(file_in: U32, max: U32) -> IO(U32 & Result<&1, &1, U32 & String, String>):
+  +file = file_in
   do IO<U32 & Result<&1, &1, U32 & String, String>>:
     r : Result<&1, &1, U32 & String, List<&2, U32>> <- fill_all(4, file, False{}, 0, max)
     return (file, as_text(r))
 
-def read_line(+file: U32, max: U32) -> IO(U32 & Result<&1, &1, U32 & String, String>):
+def read_line(file_in: U32, max: U32) -> IO(U32 & Result<&1, &1, U32 & String, String>):
+  +file = file_in
   do IO<U32 & Result<&1, &1, U32 & String, String>>:
     r : Result<&1, &1, U32 & String, List<&2, U32>> <- fill_all(4, file, True{}, 0, max)
     return (file, as_text(r))
@@ -534,14 +546,18 @@ def refused(file: U32) -> IO(U32 & Result<&1, &1, U32 & String, Unit>):
 def write_text(file: U32, text: String) -> IO(U32 & Result<&1, &1, U32 & String, Unit>):
   write_file(0, file, 0, utf8(text, []))
 
-def write_bytes(+file: U32, +bytes: List<&2, U32>) -> IO(U32 & Result<&1, &1, U32 & String, Unit>):
+def write_bytes(file_in: U32, bytes_in: List<&2, U32>) -> IO(U32 & Result<&1, &1, U32 & String, Unit>):
+  +file = file_in
+  +bytes = bytes_in
   either(U32 & Result<&1, &1, U32 & String, Unit>, has(~is_wide, bytes), refused(file),
     write_file(0, file, 0, bytes))
 
 def appends(+reply: Reply) -> Bool:
   Bool.and(U32.is_eq(error_of(reply), 0), Bool.not(U32.is_eq(U32.and(value_in(reply), 1024), 0)))
 
-def write_at(+file: U32, offset: U32, +bytes: List<&2, U32>) -> IO(U32 & Result<&1, &1, U32 & String, Unit>):
+def write_at(file_in: U32, offset: U32, bytes_in: List<&2, U32>) -> IO(U32 & Result<&1, &1, U32 & String, Unit>):
+  +file = file_in
+  +bytes = bytes_in
   do IO<U32 & Result<&1, &1, U32 & String, Unit>>:
     reply : Reply <- linux(8, file, 0, 0, 0, [])
     either(U32 & Result<&1, &1, U32 & String, Unit>, Bool.or(has(~is_wide, bytes), appends(reply)),
@@ -554,7 +570,8 @@ def size_in(+reply: Reply) -> Result<&1, &1, U32 & String, U32>:
     Bool.pick(U32, U32.is_eq(word_at(bytes, 52n), 0), 0, 75), error_of(reply))
   result(U32, error, word_at(bytes, 48n))
 
-def size(+file: U32) -> IO(U32 & Result<&1, &1, U32 & String, U32>):
+def size(file_in: U32) -> IO(U32 & Result<&1, &1, U32 & String, U32>):
+  +file = file_in
   do IO<U32 & Result<&1, &1, U32 & String, U32>>:
     reply : Reply <- linux(7, file, 0, 0, 0, [])
     return (file, size_in(reply))
@@ -617,7 +634,8 @@ def listen(host: String, port: U32) -> IO(Result<&1, &1, U32 & String, U32>):
 def udp_bind(host: String, port: U32) -> IO(Result<&1, &1, U32 & String, U32>):
   socket_at(14, address(host, port))
 
-def accept(+fd: U32) -> IO(U32 & Result<&1, &1, U32 & String, U32>):
+def accept(fd_in: U32) -> IO(U32 & Result<&1, &1, U32 & String, U32>):
+  +fd = fd_in
   do IO<U32 & Result<&1, &1, U32 & String, U32>>:
     reply : Reply <- linux(17, fd, 0, 0, 0, [])
     +r : Reply = reply
@@ -626,14 +644,16 @@ def accept(+fd: U32) -> IO(U32 & Result<&1, &1, U32 & String, U32>):
 def recv_raw(+fd: U32, +max: U32) -> IO(Reply):
   either(Reply, is_zero(max), IO.pure(Reply, Reply{22, 0, []}), linux(4, fd, U32.min(65536, max), 0, 0, []))
 
-def recv_bytes(+fd: U32, max: U32) -> IO(U32 & Result<&1, &1, U32 & String, Maybe<&1, List<&2, U32>>>):
+def recv_bytes(fd_in: U32, max: U32) -> IO(U32 & Result<&1, &1, U32 & String, Maybe<&1, List<&2, U32>>>):
+  +fd = fd_in
   do IO<U32 & Result<&1, &1, U32 & String, Maybe<&1, List<&2, U32>>>>:
     raw : Reply <- recv_raw(fd, max)
     +r : Reply = raw
     return (fd, result(Maybe<&1, List<&2, U32>>, error_of(r),
       Bool.pick(Maybe<&1, List<&2, U32>>, is_zero(value_in(r)), None{}, Some{received(r)})))
 
-def recv(+fd: U32, max: U32) -> IO(U32 & Result<&1, &1, U32 & String, Maybe<&1, String>>):
+def recv(fd_in: U32, max: U32) -> IO(U32 & Result<&1, &1, U32 & String, Maybe<&1, String>>):
+  +fd = fd_in
   do IO<U32 & Result<&1, &1, U32 & String, Maybe<&1, String>>>:
     raw : Reply <- recv_raw(fd, max)
     +r : Reply = raw
@@ -657,7 +677,9 @@ def send_loop(fuel: Nat, +fd: U32, bytes: List<&2, U32>) -> IO(U32 & Result<&1, 
           unsent(fd, Bool.pick(U32, is_zero(error_of(r)), 5, error_of(r)), b <> rest),
           send_loop(n, fd, List.drop(&2, U32, b <> rest, U32.to_nat(value_in(r)))))
 
-def send_bytes(+fd: U32, +bytes: List<&2, U32>) -> IO(U32 & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit>):
+def send_bytes(fd_in: U32, bytes_in: List<&2, U32>) -> IO(U32 & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit>):
+  +fd = fd_in
+  +bytes = bytes_in
   either(U32 & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit>, has(~is_wide, bytes),
     unsent(fd, 22, bytes), send_loop(List.length(&2, U32, bytes), fd, bytes))
 
@@ -667,8 +689,8 @@ def send(fd: U32, data: String) -> IO(U32 & Result<&1, &1, (U32 & String) & List
 
 def main() -> IO(Unit):
   do IO<Unit>:
-    a : List<&2, String> <- args()
-    b : List<&2, List<&2, U32>> <- args_bytes()
+    a : List<&1, String> <- args()
+    b : List<&1, List<&2, U32>> <- args_bytes()
     c : Result<&1, &1, U32 & String, String> <- get_env("A")
     d : Nat <- now()
     e : U32 & U32 & U32 <- monotonic()

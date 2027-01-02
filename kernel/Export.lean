@@ -1,4 +1,4 @@
-import Operators
+import Link
 
 open Term Quan Numeric
 
@@ -28,24 +28,42 @@ def emit : Term → String
   | Rfl => "rfl"
   | Rwt e p f => s!"(rwt {emit e} {emit p} {emit f})"
 
+def linkEffects (bk : Book) (adapters : Book) : Except String Book := do
+  let some linux := bk.get "linux" | throw "missing linux effect"
+  let some impl := adapters.get "linux" | throw "missing linux implementation"
+  unless linux.o && linux.T == impl.T do throw "unexpected linux signature"
+  let defs := bk.defs.flatMap fun d =>
+    if d.k == "linux" then adapters.defs
+    else if (adapters.get d.k).isSome then []
+    else [d]
+  let linked := Book.of defs
+  linked.check
+  return linked
+
 def exportBook (path : String) : IO Unit := do
   let input ← IO.FS.readFile path
   let bk ← IO.ofExcept (Book.parse input)
   IO.ofExcept bk.check
+  let bk ← match ← IO.getEnv "BENDTT_ADAPTERS" with
+    | none => pure bk
+    | some file => do
+      let adapters ← IO.ofExcept (Book.parse (← IO.FS.readFile file))
+      IO.ofExcept (linkEffects bk adapters)
+  let bk ← match ← IO.getEnv "BENDTT_LINK" with
+    | none => pure bk
+    | some dir => do
+      let read := fun name => do IO.ofExcept (Book.parse (← IO.FS.readFile (dir ++ "/" ++ name)))
+      let effects ← read "effects.bendtt"
+      let adapters ← read "Adapters.bendtt"
+      let runtime ← IO.ofExcept (linkEffects effects adapters)
+      let floats ← read "f32.bendtt"
+      IO.ofExcept (Link.program runtime floats bk (← IO.FS.readFile (path ++ ".link")))
   if bk.defs.any (fun d => !(operands d.k).isEmpty) && !numericBase bk then
     throw (IO.userError "unexpected Bend numeric representation")
   IO.FS.withFile (path ++ ".checked") .write fun out => do
     for d in bk.defs do
       unless signature (operands d.k) d.T do throw (IO.userError s!"unexpected operator type: {d.k}")
       out.putStrLn s!"{d.k}\t{d.o}\t{emit d.T}\t{emit d.v}"
-  if let some path ← IO.getEnv "BENDTT_ADAPTERS" then
-    let adapters ← IO.FS.readFile path
-    IO.FS.withFile (path ++ ".terms") .write fun out => do
-      for line in adapters.splitOn "\n" do
-        let [name, body] := line.splitOn "\t" | throw (IO.userError "invalid adapter")
-        let (t, stop) ← IO.ofExcept (((Term.parse []).run body.toUTF8).run 0)
-        unless stop == body.utf8ByteSize do throw (IO.userError s!"trailing input in {name}")
-        out.putStrLn s!"{name}\t{emit t}"
 
 #eval show IO Unit from do
   let some path ← IO.getEnv "BENDTT_EXPORT" | throw (IO.userError "missing BENDTT_EXPORT")

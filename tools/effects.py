@@ -4,22 +4,6 @@ import re, subprocess, sys, tempfile
 from pathlib import Path
 from compile_bend import ROOT, base_terms, checked_book
 
-# The requests to the driver. `io.finish` turns the value of a whole program into one.
-WRAPPERS = {
-    "io.emit": "λx0 => (.Emit, (x0, ()))",
-    "io.finish": "λ{(,): λ{.Emit: λx0 => (.Exit, (io.zero, ())); λ{.Exit: λ{(,): λx0 => λx1 => (io.status x0)}; "
-                 "λ{.Halt: λ{(,): λx0 => λ{(,): λx1 => λx2 => (io.tell (io.utf8 x1 io.line) λx3 => (io.status x0))}}; "
-                 "λx0 => λx1 => (x0, x1)}}}}",
-    "io.status": "λ+x0 => (io.exit (U32.is__lt x0 io.statuses) x0)",
-    "io.exit": "λ{(,): λ{.True: λx0 => λx1 => (.Exit, (x1, ())); λ{.False: λx0 => λx1 => "
-               "(io.tell io.refusal λx2 => (.Exit, (io.first, ()))); λ{}}}}",
-    "io.tell": "λx0 => λx1 => (.io.linux, (io.zero, (io.second, (io.zero, (io.zero, (io.zero, (x0, (x1, ()))))))))",
-    "io.answer": "λx0 => λ{(,): λx1 => λ{(,): λx2 => λx3 => (io.finish (x0 (.Reply, (x1, (x2, (x3, ()))))))}}",
-    "io.linux": "λx0 => λx1 => λx2 => λx3 => λx4 => λx5 => λ-x6 => λx7 => "
-                "(.io.linux, (x0, (x1, (x2, (x3, (x4, (x5, ((io.answer x7), ()))))))))",
-    "File": "U32",
-    "Socket": "U32", "Listener": "U32",
-}
 # Bend's names for the effects in `bend/effects.bend`, as the export writes them.
 EFFECTS = {
     "IO.print": "print", "IO.write": "write", "IO.print__err": "print__err", "IO.now": "now",
@@ -58,10 +42,7 @@ def library(checked, source, prefix):
 
 def main():
     with tempfile.TemporaryDirectory() as tmp:
-        adapters = Path(tmp) / "adapters"
-        adapters.write_text("\n".join(f"{k}\t{v}" for k, v in WRAPPERS.items()), encoding="utf8")
-        checked = checked_book(sys.argv[1], adapters)
-        wrappers = dict(line.split("\t") for line in adapters.with_suffix(".terms").read_text(encoding="utf8").splitlines())
+        checked = checked_book(sys.argv[1], ROOT / "kernel/Adapters.bendtt")
         floats = ROOT / "bend/f32.bend"
         export = Path(tmp) / "floats.bendtt"
         subprocess.run(["bend", floats, "-o", export], check=True)
@@ -74,8 +55,10 @@ def main():
     aliases = {name: f'(ref "io.{target}")' for name, target in EFFECTS.items()}
     aliases.update({f"F32.{name}": f'(ref "fp.{target}")' for name, target in FLOATS.items()})
     aliases["U32.to__f32"] = '(ref "fp.from__word")'
-    found |= wrappers | aliases
-    terms, waiting = {}, [*WRAPPERS, *aliases, "io.monotonic", "io.wall"]
+    handles = {name: '(ref "U32")' for name in ("File", "Socket", "Listener")}
+    found |= handles | aliases
+    terms, waiting = {}, ["io.emit", "io.finish", "io.status", "io.exit", "io.tell", "io.answer", "io.linux",
+                          *handles, *aliases, "io.monotonic", "io.wall"]
     while waiting:
         name = waiting.pop(0)
         if name not in terms and name not in base:

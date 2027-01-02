@@ -25,9 +25,12 @@ def base_terms():
     return terms_in("Base.antt")
 
 
-def checked_book(export, adapters=None):
+def checked_book(export, adapters=None, link=False):
     env = dict(os.environ, LEAN_PATH=str(ROOT / "build/kernel"), BENDTT_EXPORT=str(export))
     env.pop("BENDTT_ADAPTERS", None)
+    env.pop("BENDTT_LINK", None)
+    if link:
+        env["BENDTT_LINK"] = env["LEAN_PATH"]
     if adapters is not None:
         env["BENDTT_ADAPTERS"] = str(adapters)
     subprocess.run(["lean", str(ROOT / "kernel/Export.lean")], env=env, check=True)
@@ -36,46 +39,50 @@ def checked_book(export, adapters=None):
                 (line.rstrip("\n").split("\t") for line in rows)}
 
 
-def reachable(found, entry, numbers):
-    ours = base_terms() | terms_in("Effects.antt")
-    target = entry or "main"
-    if target not in found:
-        raise SystemExit(f"Bend did not export {target}")
-    kind = found[target][1]
-    if entry is None:
-        if not kind.startswith('(app erased (ref "IO") '):
-            raise SystemExit("`main` isn't an IO program, so name a function to call")
-        start = '(app once (ref "io.finish") (app once (app erased (ref "main") (lab "()")) (ref "io.emit")))'
-    else:
-        call = f'(ref "{entry}")'
-        for number in numbers:
-            arg = re.fullmatch(r'\(all (once|many) \(ref "U32"\) (.*)\)', kind)
-            if not arg:
-                raise SystemExit(f"{entry} does not take these U32 arguments")
-            kind = arg[2]
-            call = f"(app {arg[1]} {call} (u32_term {int(number)}))"
-        if kind != '(ref "U32")':
-            raise SystemExit(f"the call to {entry} does not return U32")
-        start = f'(tup once (lab "Exit") (tup once {call} (lab "()")))'
-    terms, waiting = {"io.start": start}, [target]
+def library_names(source):
+    definitions = re.findall(r"(?m)^def (\w+)\(", (ROOT / "bend" / source).read_text(encoding="utf8"))
+    names = {name.replace("_", "__") for name in definitions}
+    text = (ROOT / "build/kernel" / source).with_suffix(".bendtt").read_text(encoding="utf8")
+    return "\t".join(k for k in re.findall(r"(?m)^(?:opaque )?(\S+) :", text)
+                     if re.split(r"\.|_7e_", k)[0] in names)
+
+
+def linked_book(export, call, effects):
+    original = checked_book(export)
+    mappings = ["\t".join(call), library_names("effects.bend"), library_names("f32.bend")]
+    for name, (opaque, kind, _) in original.items():
+        clock = CLOCKS.get(name.rpartition("_3a_")[2])
+        if opaque and kind == CLOCK and clock:
+            mappings.append(f"{name}\t{clock}")
+    for name, term in effects.items():
+        target = re.fullmatch(r'\(ref "([^"]+)"\)', term)
+        if target and not name.startswith(("io.", "fp.")):
+            mappings.append(f"{name}\t{target[1]}")
+    pathlib.Path(str(export) + ".link").write_text("\n".join(mappings), encoding="utf8")
+    return checked_book(export, link=True)
+
+
+def reachable(export, call):
+    effects = terms_in("Effects.antt")
+    ours = base_terms() | effects
+    found = linked_book(export, call, effects)
+    terms, waiting, seen = {}, ["io.start"], set()
     while waiting:
         name = waiting.pop()
-        if name in terms:
+        if name in seen:
             continue
-        clock = CLOCKS.get(name.rpartition("_3a_")[2])
-        if name in found and found[name][:2] == (True, CLOCK) and clock:
-            terms[name] = f'(ref "{clock}")'
-            continue
-        if name in ours:
-            if name in found and not found[name][0] and found[name][2] != ours[name]:
-                raise SystemExit(f"{name} differs from the definition that the proofs use")
-            continue
+        seen.add(name)
         if name not in found:
-            raise SystemExit(f"no definition of {name}")
-        if found[name][0]:
+            raise SystemExit(f"no checked definition of {name}")
+        opaque, _, body = found[name]
+        if opaque:
             raise SystemExit(f"{name} is foreign code, which this compiler doesn't have")
-        terms[name] = found[name][2]
-        waiting += re.findall(r'\(ref "([^"]+)"\)', terms[name])
+        if name in ours:
+            if body != ours[name]:
+                raise SystemExit(f"{name} differs from the definition that the proofs use")
+        else:
+            terms[name] = body
+        waiting.extend(re.findall(r'\(ref "([^"]+)"\)', body))
     return terms
 
 
@@ -90,7 +97,6 @@ from BendMir.Bend use
 from BendMir.Effects use with_base
 from BendMir.Emit use crate_of, main_from, main_of, routines_of, source_of
 from BendMir.Mir use paged, payload
-from BendMir.Numbers use u32_term
 from std.List use List, [], ◌∷◌
 from std.Option use none, some
 from std.Path use refl, ◌≡◌
@@ -165,7 +171,7 @@ def main():
         mounted = pathlib.Path("/work") / work.relative_to(ROOT)
         export = work / "program.bendtt"
         subprocess.run(["bend", source, "-o", str(export)], check=True)
-        terms = reachable(checked_book(export), entry, numbers)
+        terms = reachable(export, call)
         (work / "program.antt").write_text(module(terms, bool(options)), encoding="utf8")
         assemble = ["bend-mir", "bash", "/work/tools/assemble.sh", str(mounted / "program.antt")]
         if not options:

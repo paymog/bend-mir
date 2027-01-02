@@ -1,0 +1,32 @@
+IO : ∀-x0 : *(.Q1) -> *(.Q1) =
+  λ-x0 => ∀-x1 : *(.Q1) -> ∀x2 : ∀x2 : x0 -> (IO.OP -Unit) -> (IO.OP -Unit)
+
+IO.OP.arms : ∀-x0 : *(.Q1) -> ∀x1 : <Emit, Halt, Exit, io.linux> -> *(.Q1) =
+  λ-x0 => λ{.Emit: Σx1 : x0 -> <()>; λ{.Halt: Σx1 : U32 -> Σx2 : String -> <()>; λ{.Exit: Σx1 : U32 -> <()>; λ{.io.linux: Σj : U32 -> Σa : U32 -> Σb : U32 -> Σc : U32 -> Σd : U32 -> Σbytes : (List -.Q2 -U32) -> Σnext : ∀reply : io.Raw -> (IO.OP -x0) -> <()>; λ{}}}}}
+
+IO.OP : ∀-x0 : *(.Q1) -> *(.Q1) =
+  λ-x0 => Σx1 : <Emit, Halt, Exit, io.linux> -> (IO.OP.arms -x0 x1)
+
+io.Raw : *(.Q2) =
+  Σerr : U32 -> Σvalue : U32 -> (List -.Q2 -U32)
+
+io.emit : ∀value : Unit -> (IO.OP -Unit) =
+  λvalue => (.Emit, (value, ()))
+
+io.tell : ∀bytes : (List -.Q2 -U32) -> ∀k : ∀r : io.Raw -> (IO.OP -Unit) -> (IO.OP -Unit) =
+  λbytes => λk => (.io.linux, (zero, (second, (zero, (zero, (zero, (bytes, (k, ()))))))))
+
+io.exit : ∀valid : Bool -> ∀code : U32 -> (IO.OP -Unit) =
+  λ{(,): λ{.True: λu => λcode => (.Exit, (code, ())); λ{.False: λu => λcode => (io.tell refusal λr => (.Exit, (first, ()))); λ{}}}}
+
+io.status : ∀code : U32 -> (IO.OP -Unit) =
+  λ+code => (io.exit (U32.is__lt code statuses) code)
+
+io.finish : ∀op : (IO.OP -Unit) -> (IO.OP -Unit) =
+  λ{(,): λ{.Emit: λv => (.Exit, (zero, ())); λ{.Exit: λ{(,): λcode => λu => (io.status code)}; λ{.Halt: λ{(,): λcode => λ{(,): λmsg => λu => (io.tell (utf8 msg line) λreply => (io.status code))}}; λtag => λfields => (tag, fields)}}}}
+
+io.answer : ∀k : ∀r : Reply -> (IO.OP -Unit) -> ∀raw : io.Raw -> (IO.OP -Unit) =
+  λk => λ{(,): λerr => λ{(,): λvalue => λbytes => (io.finish (k (.Reply, (err, (value, (bytes, ()))))))}}
+
+linux : ∀x0 : U32 -> ∀x1 : U32 -> ∀x2 : U32 -> ∀x3 : U32 -> ∀x4 : U32 -> ∀x5 : (List -.Q2 -U32) -> (IO -Reply) =
+  λj => λa => λb => λc => λd => λbytes => λ-R => λk => (.io.linux, (j, (a, (b, (c, (d, (bytes, ((io.answer k), ()))))))))

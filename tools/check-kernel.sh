@@ -10,3 +10,8 @@ echo '776bfba6f08e9cbebb26fb3d43fa892b80d1d74b0a57698db4bc5d6b5db5b567  build/ke
 lean -R build/kernel -o build/kernel/BendTT.olean build/kernel/BendTT.lean
 lean -R kernel -o build/kernel/Operators.olean kernel/Operators.lean
 lean -R kernel -o build/kernel/Evaluation.olean kernel/Evaluation.lean
+lean -R kernel -o build/kernel/Responses.olean kernel/Responses.lean
+lean -R kernel -o build/kernel/Link.olean kernel/Link.lean
+bend bend/effects.bend -o build/kernel/effects.bendtt
+bend bend/f32.bend -o build/kernel/f32.bendtt
+cp kernel/Adapters.bendtt build/kernel/

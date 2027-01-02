@@ -46,7 +46,9 @@ def ne(x: F32, y: F32) -> Bool:
 def lt(x: F32, y: F32) -> Bool:
   less(raw(x), raw(y))
 
-def le(+x: F32, +y: F32) -> Bool:
+def le(x_in: F32, y_in: F32) -> Bool:
+  +x = x_in
+  +y = y_in
   Bool.or(eq(x, y), lt(x, y))
 
 def gt(x: F32, y: F32) -> Bool:
@@ -115,7 +117,9 @@ def sum(+x: U32, +y: U32) -> U32:
 def add(x: F32, y: F32) -> F32:
   boxed(sum(raw(x), raw(y)))
 
-def sub(+x: F32, +y: F32) -> F32:
+def sub(x_in: F32, y_in: F32) -> F32:
+  +x = x_in
+  +y = y_in
   boxed(quiet(raw(x), raw(y), sum(raw(x), raw(neg(y)))))
 
 def sticky(pair: Nat & Nat) -> U32:
@@ -161,7 +165,8 @@ def cut(+x: U32) -> U32:
 def trunc(x: F32) -> F32:
   boxed(cut(raw(x)))
 
-def floor(+x: F32) -> F32:
+def floor(x_in: F32) -> F32:
+  +x = x_in
   +t = trunc(x)
   Bool.pick(F32, lt(x, t), sub(t, 1.0), t)
 
