@@ -1,17 +1,17 @@
-from Prim.Native.Nat use suc
+from Prim.Native.Nat use suc, ℕ
 from BendMir.Bend use Book, Evaluates, Term, app, applies, done, erased, in_function, is_value, lam, many, once, ref, rename, step, var
 from BendMir.Calls use and_then, another, called, no_more, unused
 from BendMir.ExpireRow use box, queue, unbox
 from BendMir.IdleScan use Slot, first, restore, tasks, values
-from BendMir.Parking use finish, twice, pair, park, parked, saved
+from BendMir.Parking use finish, twice, pair, park, parked
 from BendMir.Print use eta, execute
 from BendMir.QueueOrder use All, items, next_value
 from BendMir.TimerScan use Alarm, time, two, cancel
-from BendMir.UpdateRow use slice
+from BendMir.UpdateRow use running
 from BendMir.Utf8 use book, core
 from BendMir.Words use bit, width, value_width
 from std.Bool use false, true
-from std.List use List, ◌∷◌
+from std.List use List
 from std.Path use refl, ◌≡◌
 
 abbrev pub timer : Alarm → Term
@@ -51,17 +51,16 @@ mod _ (user : Book) where
       (rw (twice user s rows)
         (unbox user (app once (app erased (ref "IO.pure") (ref "DriverSlice")) (app once (app once (ref "io.prepared") s) rows)) (eta (eta k)) refl))
 
-  pub resume : (f b : List Term) (rows k t : Term) → All user f → All user b → is_value (book user) rows ≡ true → is_value (book user) t ≡ true
-      → Evaluates (book user) (app once (callback rows k) (saved f b t)) (app once k (slice f (t ∷ b) rows))
-  resume f b rows k t vf vb h vt =
-    let bk = book user in let s = saved f b t in let y = slice f (t ∷ b) rows in
-    let tail = BendMir.QueueOrder.cons user t b vt vb in
-    let v : is_value bk s ≡ true = rw (vf,vt,vb) refl in
-    let w : is_value bk y ≡ true = rw (next_value user f (t ∷ b) vf tail,h) refl in
+  pub resume : (n : ℕ) (f b : List Term) (rows k : Term) → All user f → All user b → is_value (book user) rows ≡ true
+      → Evaluates (book user) (app once (callback rows k) (two "Tuple" (width n) (queue (items f) (items b)))) (app once k (running n f b rows))
+  resume n f b rows k vf vb h =
+    let bk = book user in let s = two "Tuple" (width n) (queue (items f) (items b)) in let y = running n f b rows in
+    let v : is_value bk s ≡ true = rw (value_width bk (core user) n,vf,vb) refl in
+    let w : is_value bk y ≡ true = rw (value_width bk (core user) n,next_value user f b vf vb,h) refl in
     step _ _ _ (applies once once _ _ v refl)
       (rw (cancel user s (prepare rows), BendMir.WriteReply.cancel user s (eta k))
         (and_then bk (prepared s rows k v)
           (called bk "IO.pure" _ refl (unused (ref "DriverSlice") _ _ (another once _ y _ _ refl w
-            (BendMir.UpdateRow.prepare user 63 f (t ∷ b) vf tail rows h (done _))
+            (BendMir.UpdateRow.prepare user n f b vf vb rows h (done _))
             (unused (ref "Unit") _ _ (another once _ (eta (eta (eta k))) _ _ refl refl (done _) no_more)))) refl refl
             (and_then bk (eta_step (eta (eta k)) y w) (and_then bk (eta_step (eta k) y w) (eta_step k y w))))))

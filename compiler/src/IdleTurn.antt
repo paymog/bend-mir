@@ -110,7 +110,7 @@ mod _ (user : Book) where
       let t : is_value bk (selected a) ≡ true = rw (value_width bk (core user) a.id) refl in
       let h : is_value bk s ≡ true = rw (v,t,w) refl in
       and_then bk (unwrap user (eta c) s h) (and_then bk (unwrap user c s h)
-        (and_then bk (BendMir.Repark.resume user (list user f) (list user b) (table user xs) (loop k) (selected a) v w (cells user xs) t)
+        (and_then bk (BendMir.Repark.resume user 63 (list user f) (list user (alarm a ∷ b)) (table user xs) (loop k) v (valid_list user (alarm a ∷ b)) (cells user xs))
           (restart user k _ (value user xs (list user f) (list user (alarm a ∷ b)) v (valid_list user (alarm a ∷ b))))))
 
     parked : (xs : List (Cell user)) (a : Alarm) (f b : List (Slot user)) (k : Term) (d : Option Alarm) (model : Trace)

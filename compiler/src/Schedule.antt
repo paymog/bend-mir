@@ -1,0 +1,75 @@
+from Prim.Native.Nat use ℕ
+from BendMir.AlarmTurn use cells
+from BendMir.Allocation use quantum
+from BendMir.Bend use Book, Term, Evaluates, app, calls, done, get, is_value, lab, once, ref, step, tup
+from BendMir.Calls use argument, another, called, no_more, unused
+from BendMir.Close use list, valid_list
+from BendMir.Drain use main, start
+from BendMir.DriverTurn use completed, stop
+from BendMir.ExpireRow use box
+from BendMir.Fork use fork, step_fork, task
+from BendMir.Mailboxes use Cell, table
+from BendMir.Ownership use Valid, back, front, initial, resume, roll, runnable
+from BendMir.Print use eta, execute
+from BendMir.QueueOrder use reverse
+from BendMir.RequestTurn use next
+from BendMir.TimerQueue use order
+from BendMir.TimerScan use Task, other
+from BendMir.UpdateRow use running
+from BendMir.Utf8 use book
+from BendMir.Words use unit
+from BendMir.WriteReply use finish
+from std.Bool use true
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use some
+from std.Path use refl, ◌≡◌, ◌∙◌
+
+mod _ (user : Book) where
+  abbrev pub state : List (Cell user) → List (Task user) → List (Task user) → ℕ → Term → Term
+  state xs f b n k = finish (execute (app once (ref "io.drive") (running n (list user f) (list user b) (table user xs))) k)
+
+  pub schedule : get (book user) "io.start" ≡ some start → Valid user [] [ runnable user main ] [] ×
+      Evaluates (book user) (ref "io.start") (state [] [ runnable user main ] [] 63 (eta (ref "io.emit")))
+  schedule entry = let bk = book user in
+    (initial user,step _ _ _ (calls "io.start" [] start start entry refl refl)
+      (argument bk once (ref "io.finish") refl refl
+        (called bk "io.schedule" _ refl (another once _ main _ _ refl refl (done _) (unused (ref "Unit") _ _
+          (another once _ (ref "io.emit") _ _ refl refl (done _) no_more))) refl refl (done _))))
+
+  assoc : (xs ys zs : List (Task user)) → (xs ++ ys) ++ zs ≡ xs ++ (ys ++ zs)
+  assoc [] _ _ = refl
+  assoc (x ∷ xs) ys zs = rw (assoc xs ys zs) refl
+
+  reversed : (xs ys : List (Task user)) → reverse (list user xs) (list user ys) ≡ list user (BendMir.TimerQueue.reverse user xs ++ ys)
+  reversed [] ys = refl
+  reversed (x ∷ xs) ys = rw (assoc (BendMir.TimerQueue.reverse user xs) [ x ] ys) (reversed xs (x ∷ ys))
+
+  right : (xs : List (Task user)) → xs ++ [] ≡ xs
+  right [] = refl
+  right (_ ∷ xs) = rw (right xs) refl
+
+  pub rotate : (xs : List (Cell user)) (b : List (Task user)) (n : ℕ) (k : Term) → Valid user xs [] b →
+      Valid user xs (order user [] b) [] × (state xs [] b n k ≡ state xs (order user [] b) [] n k)
+  rotate xs b n k h = (roll user xs [] b h,by (order user [] b) (reversed b [] ∙ std.Path.ap (list user) (right (order user [] b))))
+    where
+      by : (f : List (Task user)) → reverse (list user b) [] ≡ list user f → state xs [] b n k ≡ state xs f [] n k
+      by [] eq = rw (eq) refl
+      by (x ∷ xs0) eq = rw (eq) refl
+
+  abbrev pub current : (w : Term) → is_value (book user) w ≡ true → Task user
+  current w v = other "RunTask" (tup once w unit) refl (rw (v) refl)
+
+  mod _ (xs : List (Cell user)) (f b : List (Task user)) (n : ℕ) (w k : Term) (v : is_value (book user) w ≡ true) where
+    pub complete : Valid user xs (current w v ∷ f) b → is_value (book user) k ≡ true
+        → Evaluates (book user) (execute w (eta stop)) (tup once (lab "io.done") unit)
+        → Valid user xs f b × Evaluates (book user) (state xs (current w v ∷ f) b n k) (next user xs 63 f b k)
+    complete h vk e = ((h.0,λ a. omega only (h.1 a)),argument (book user) once (ref "io.finish") refl refl
+      (completed user n w (list user f) (list user b) (table user xs) k v (valid_list user f) (valid_list user b) (cells user xs) vk e))
+
+    pub split : (c p : Term) → Valid user xs (current w v ∷ f) b → is_value (book user) k ≡ true
+        → is_value (book user) c ≡ true → is_value (book user) p ≡ true → Evaluates (book user) (execute w (eta stop)) (fork c p)
+        → let t = box (task p) in let a = front user n f t in let z = back user n (runnable user (task c) ∷ b) t in
+          Valid user xs a z × Evaluates (book user) (state xs (current w v ∷ f) b n k) (next user xs (quantum n) a z k)
+    split c p h vk vc vp e = let r = resume user xs f (runnable user (task c) ∷ b) n (box (task p)) (h.0,λ a. omega only (h.1 a)) in
+      (r.0,argument (book user) once (ref "io.finish") refl refl (rw (r.1,r.2)
+        (step_fork user n w c p (list user f) (list user b) (table user xs) k v vc vp (valid_list user f) (valid_list user b) (cells user xs) vk e)))

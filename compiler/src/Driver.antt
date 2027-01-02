@@ -14,7 +14,7 @@ from BendMir.Emit use
 use BendMir.Behaves
 from BendMir.Behaves use
     Did, Job, RunsFor, Replies, Reply, Request, after_bytes, are_octets, asks_again, at_once, call, fails, data_for, packet, given_by, gives, interrupted, is_full,
-    is_supported, is_write, nothing_done, number_of, received_by, octets, refused, retries, system_request, takes, takes_nothing, without_call
+    is_supported, is_write, nothing_done, number_of, few_jobs, received_by, octets, refused, retries, system_request, takes, takes_nothing, without_call
 use BendMir.Emit
 from BendMir.Env use Value, both, unit_value, number
 use BendMir.Env
@@ -1563,33 +1563,6 @@ mod _ (labels more : List String) (begins : labels ≡ known_labels ++ more) (fe
 
   number_low : (j : Job) (v : ℕ) → v ≡ kind + number_of j → v % 2 ^ 32 ≡ number_of j
   number_low j v is = let less = few_jobs j in omega only (is, less)
-    where
-      few_jobs : (j : Job) → number_of j < 25
-      few_jobs Job.writes = omega
-      few_jobs Job.gets_time = omega
-      few_jobs Job.gives_input = omega
-      few_jobs Job.opens = omega
-      few_jobs Job.reads = omega
-      few_jobs Job.reads_at = omega
-      few_jobs Job.writes_at = omega
-      few_jobs Job.measures = omega
-      few_jobs Job.gets_flags = omega
-      few_jobs Job.closes = omega
-      few_jobs Job.entropy = omega
-      few_jobs Job.sleeps = omega
-      few_jobs Job.stream_socket = omega
-      few_jobs Job.datagram_socket = omega
-      few_jobs Job.bind_ip = omega
-      few_jobs Job.connect_ip = omega
-      few_jobs Job.listen_on = omega
-      few_jobs Job.accept_one = omega
-      few_jobs Job.reuse = omega
-      few_jobs Job.send_tcp = omega
-      few_jobs Job.send_udp = omega
-      few_jobs Job.send_empty = omega
-      few_jobs Job.recv_udp = omega
-      few_jobs Job.poll_one = omega
-      few_jobs Job.socket_error = omega
 
   requests : (g : ℕ) → Earlier g
   requests zero q H K ψ h r m less few next it = absurd (omega only (less, few))

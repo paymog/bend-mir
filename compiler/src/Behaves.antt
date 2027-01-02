@@ -55,6 +55,33 @@ number_of recv_udp = 22
 number_of poll_one = 23
 number_of socket_error = 24
 
+pub few_jobs : (j : Job) → number_of j < 25
+few_jobs Job.writes = omega
+few_jobs Job.gets_time = omega
+few_jobs Job.gives_input = omega
+few_jobs Job.opens = omega
+few_jobs Job.reads = omega
+few_jobs Job.reads_at = omega
+few_jobs Job.writes_at = omega
+few_jobs Job.measures = omega
+few_jobs Job.gets_flags = omega
+few_jobs Job.closes = omega
+few_jobs Job.entropy = omega
+few_jobs Job.sleeps = omega
+few_jobs Job.stream_socket = omega
+few_jobs Job.datagram_socket = omega
+few_jobs Job.bind_ip = omega
+few_jobs Job.connect_ip = omega
+few_jobs Job.listen_on = omega
+few_jobs Job.accept_one = omega
+few_jobs Job.reuse = omega
+few_jobs Job.send_tcp = omega
+few_jobs Job.send_udp = omega
+few_jobs Job.send_empty = omega
+few_jobs Job.recv_udp = omega
+few_jobs Job.poll_one = omega
+few_jobs Job.socket_error = omega
+
 -- An offset is `c + d`. Of `bytes`, Linux gets the low eight bits.
 pub record Request : Type 0 where
   pub job : Job
