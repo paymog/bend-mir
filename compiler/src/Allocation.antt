@@ -1,0 +1,129 @@
+from Prim.Native.Nat use ℕ, suc, zero
+from BendMir.Bend use bound, under, Book, Term, Evaluates, app, applies, done, erased, is_value, in_function, lab, lam, var, lets, once, ref, step, unannotate
+from BendMir.Calls use another, called, first, second, no_more, unused, and_then, function
+from BendMir.ClockWord use inside
+from BendMir.ExpireRow use box, unbox, buffered, queue
+from BendMir.Expiry use one
+from BendMir.Numbers use u32_term
+from BendMir.Print use eta, execute
+from BendMir.QueueOrder use items, All, cons, head, tail, next_value
+from BendMir.TimerScan use two, cancel
+from BendMir.UpdateRow use boxes, both, boxes_value, prepare, running
+from BendMir.Utf8 use book, core
+from BendMir.Words use width, value_width, data_width, unit
+from native.List use length
+from std.Bool use true
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use ap, refl, ◌≡◌
+from BendMir.Parallel use Closed, ren_closed
+from BendMir.ClockWord use closed
+
+abbrev pub run : Term → Term
+run t = one "RunTask" (box t)
+
+abbrev pub quantum : ℕ → ℕ
+quantum zero = 63
+quantum (suc n) = n
+
+abbrev pub front : ℕ → List Term → Term → List Term
+front zero f t = f
+front (suc _) f t = run t ∷ f
+
+abbrev pub back : ℕ → List Term → Term → List Term
+back zero b t = run t ∷ b
+back (suc _) b t = b
+
+abbrev pub assignment : Term → ℕ → Term
+assignment k count = box (app once k (width count))
+
+abbrev pub answer : Term → Term
+answer k = lam once (lam erased (lam once (app once k (var 2))))
+
+pub count : (xs : List Term) (row : Term) → length (xs ++ [ row ]) ≡ suc (length xs)
+count [] _ = refl
+count (_ ∷ xs) row = ap suc (count xs row)
+
+mod _ (user : Book) where
+  pub request : (a : Term) (room : ℕ) (k : Term) → is_value (book user) k ≡ true → Closed k
+      → Evaluates (book user) (execute (app once (app erased (ref "io.allocate") a) (u32_term room)) k)
+          (one "io.mail" (two "Allocate" (u32_term room) (answer k)))
+  request a room k v h = called (book user) "io.allocate" _ refl
+      (unused a _ _ (another once _ (u32_term room) _ _ refl refl (done _)
+        (unused (ref "Unit") _ _ (another once _ k _ _ refl v (done _) no_more)))) refl refl
+      (rw (ren_closed suc k h, ren_closed suc k h, ren_closed suc k h) (done _))
+
+  pub deliver : (k done_k : Term) (id : ℕ) → Closed k → is_value (book user) done_k ≡ true
+      → Evaluates (book user) (execute (box (assignment (answer k) id)) done_k) (app once k (width id))
+  deliver k done_k id h v = let bk = book user in
+    and_then bk (unbox user (assignment (answer k) id) done_k v) (and_then bk (unbox user (app once (answer k) (width id)) (eta done_k) refl)
+      (step _ _ _ (in_function once _ _ _ (in_function erased _ _ _ (applies once once (lam erased (lam once (app once k (var 2)))) (width id) (value_width bk (core user) id) refl)))
+        (rw (h (under (under (bound [ width id ]))),ren_closed suc (width id) (closed id),ren_closed suc (width id) (closed id))
+          (step _ _ _ (in_function once _ _ _ (applies erased erased _ _ refl refl)) (rw (h (under (bound [ ref "Unit" ])), closed id (under (bound [ ref "Unit" ])))
+            (step _ _ _ (applies once once _ _ refl refl) (rw (h (bound [ eta (eta done_k) ]), closed id (bound [ eta (eta done_k) ])) (done _))))))))
+
+  pub append : (xs ys : List Term) → All user xs → All user ys → Evaluates (book user)
+      (app once (app once (app erased (app erased (ref "List.append") (lab "Q1")) (ref "DriverRow")) (items xs)) (items ys)) (items (xs ++ ys))
+  append [] ys h v = called (book user) "List.append" _ refl (unused (lab "Q1") _ _ (unused (ref "DriverRow") _ _
+      (another once _ (items []) _ _ refl h (done _) (another once _ (items ys) _ _ refl v (done _) no_more)))) refl refl
+      (done _)
+  append (x ∷ xs) ys h v = called (book user) "List.append" _ refl (unused (lab "Q1") _ _ (unused (ref "DriverRow") _ _
+      (another once _ (items (x ∷ xs)) _ _ refl h (done _) (another once _ (items ys) _ _ refl v (done _) no_more)))) refl refl
+      (second (book user) once (lab "Con") refl (second (book user) once x (head user x xs h)
+        (first (book user) once unit refl (append xs ys (tail user x xs h) v))))
+
+  pub front_value : (n : ℕ) (f : List Term) (t : Term) → All user f → All user (front n f t)
+  front_value zero f t h = h
+  front_value (suc _) f t h = cons user (run t) f refl h
+
+  pub back_value : (n : ℕ) (b : List Term) (t : Term) → All user b → All user (back n b t)
+  back_value zero b t h = cons user (run t) b refl h
+  back_value (suc _) b t h = h
+
+  pub continue : (n : ℕ) (f b : List Term) (t : Term) → All user f → All user b → is_value (book user) t ≡ true
+      → Evaluates (book user) (app once (app once (app once (ref "io.continue__task") (width n)) (queue (items f) (items b))) t)
+          (two "Tuple" (width (quantum n)) (queue (items (front n f t)) (items (back n b t))))
+  continue zero f b t vf vb h = called (book user) "io.continue__task" _ refl
+      (another once _ (width zero) _ _ refl (value_width (book user) (core user) zero) (done _)
+        (another once _ (queue (items f) (items b)) _ _ refl (rw (vf,vb) refl) (done _)
+          (another once _ t _ _ refl h (done _) no_more))) refl refl (done _)
+  continue (suc n) f b t vf vb h = called (book user) "io.continue__task" _ refl
+      (another once _ (width (suc n)) _ _ refl (value_width (book user) (core user) (suc n)) (done _)
+        (another once _ (queue (items f) (items b)) _ _ refl (rw (vf,vb) refl) (done _)
+          (another once _ t _ _ refl h (done _) no_more))) refl refl (done _)
+
+  abbrev pub fresh : ℕ → Term
+  fresh room = buffered user room (items []) []
+
+  abbrev pub allocated : List Term → ℕ → ℕ → ℕ → List Term → List Term → Term → Term
+  allocated xs room waits n f b k = let t = assignment k (length xs) in
+      running (quantum n) (front n f t) (back n b t) (boxes (suc (length xs)) (xs ++ [ fresh room ]) waits)
+
+  pub allocate : (xs : List Term) (room waits n : ℕ) (f b : List Term) (k done_k : Term)
+      → All user xs → All user f → All user b → is_value (book user) k ≡ true → is_value (book user) done_k ≡ true
+      → Evaluates (book user) (execute (app once (app once (app once (app once (ref "io.handle__mail")
+          (boxes (length xs) xs waits)) (two "Allocate" (u32_term room) k)) (width n)) (queue (items f) (items b))) done_k)
+          (app once done_k (allocated xs room waits n f b k))
+  allocate xs room waits n f b k done_k h vf vb vk v =
+    let bk = book user in let count = length xs in let rows = xs ++ [ fresh room ] in
+    let more = both user xs [ fresh room ] h refl in
+    let valid = boxes_value user (suc count) rows waits more in
+    let t = assignment k count in let a = front n f t in let z = back n b t in
+    let va = front_value n f t vf in let vz = back_value n b t vb in
+    let y = allocated xs room waits n f b k in
+    let vy : is_value bk y ≡ true = rw (value_width bk (core user) (quantum n), next_value user a z va vz,valid) refl in
+    called bk "io.handle__mail" _ refl
+      (another once _ (boxes count xs waits) _ _ refl (boxes_value user count xs waits h) (done _)
+        (another once _ (two "Allocate" (u32_term room) k) _ _ refl (rw (vk) refl) (done _)
+          (another once _ (width n) _ _ refl (value_width bk (core user) n) (done _)
+            (another once _ (queue (items f) (items b)) _ _ refl (rw (vf,vb) refl) (done _)
+              (unused (ref "Unit") _ _ (another once _ done_k _ _ refl v (done _) no_more))))))
+      (rw (data_width count,data_width waits) refl) (rw (data_width count,data_width waits) refl)
+      (rw (data_width count,data_width waits) (and_then bk (function bk once (eta done_k) (function bk erased (ref "Unit")
+        (step _ _ _ (unannotate _ _) (and_then bk (inside user once _ (append xs [ fresh room ] h refl) refl)
+          (step _ _ _ (lets once (items rows) _ more refl) (done _))))))
+        (rw (cancel user (items rows) (width n), cancel user (items rows) (items f), cancel user (items rows) (items b),
+             cancel user (items rows) (width count), cancel user (items rows) (width waits), BendMir.Parking.twice user (items rows) k, BendMir.Parking.twice user (items rows) (width count))
+          (called bk "IO.pure" _ refl (unused (ref "DriverSlice") _ _
+            (another once _ y _ _ refl vy (prepare user (quantum n) a z va vz (boxes (suc count) rows waits) valid (continue n f b t vf vb refl))
+              (unused (ref "Unit") _ _ (another once _ (eta done_k) _ _ refl refl (done _) no_more)))) refl refl
+            (step _ _ _ (applies once once _ _ vy refl) (rw (cancel user y done_k) (done _)))))))

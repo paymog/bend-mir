@@ -1,0 +1,87 @@
+from Prim.Native.Nat use ℕ, zero, suc
+from BendMir.Bend use Book, Term, Evaluates, app, done, is_value, lab, once, ref, tup
+from BendMir.Calls use and_then, argument
+from BendMir.Diagnostic use report
+from BendMir.DriverTurn use completed, stop
+from BendMir.Expiry use one
+from BendMir.Idle use drive, done_tasks, deadlock, message
+from BendMir.Print use eta, execute
+from BendMir.QueueOrder use All, cons, reverse, take
+from BendMir.Semantics use Implements, Trace, prepend, finish as status
+from BendMir.UpdateRow use boxes, boxes_value, slice, three
+from BendMir.Utf8 use book
+from BendMir.Words use unit, width
+from BendMir.WriteReply use finish, unwrap
+from BendMir.WriteTrace use token
+from RattleLinuxInputs.Inputs use Inputs
+from std.Bool use true
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+abbrev pub outcome : Inputs → ℕ → Trace
+outcome _ zero = status 0
+outcome input (suc _) = report input 1 message
+
+mod _ (user : Book) where
+  pub record Job : Type 0 where
+    pub work : Term
+    pub live : is_value (book user) work ≡ true
+    pub returns : Evaluates (book user) (execute work (eta stop)) (tup once (lab "io.done") unit)
+
+  abbrev pub tasks : List Job → List Term
+  tasks [] = []
+  tasks (x ∷ xs) = one "RunTask" x.work ∷ tasks xs
+
+  values : (xs : List Job) → All user (tasks xs)
+  values [] = refl
+  values (x ∷ xs) = cons user (one "RunTask" x.work) (tasks xs) (rw (x.live) refl) (values xs)
+
+  abbrev rev : List Job → List Job → List Job
+  rev [] ys = ys
+  rev (x ∷ xs) ys = rev xs (x ∷ ys)
+
+  reversed : (xs ys : List Job) → reverse (tasks xs) (tasks ys) ≡ tasks (rev xs ys)
+  reversed [] _ = refl
+  reversed (x ∷ xs) ys = reversed xs (x ∷ ys)
+
+  abbrev Emit : Term → Type 0
+  Emit k = Evaluates (book user) (app once k token) (app once (ref "io.emit") token)
+
+  extend : (k : Term) → Emit k → Emit (eta (eta (eta k)))
+  extend k p = and_then (book user) (unwrap user (eta (eta k))) (and_then (book user) (unwrap user (eta k)) (and_then (book user) (unwrap user k) p))
+
+  mod _ (input : Inputs) (count : ℕ) (rows : List Term) (n : ℕ) (h : All user rows) where
+    abbrev Runs : Term → Term → Type 1
+    Runs x k = Implements input (book user) (finish (drive x k)) (outcome input n)
+
+    step_job : (x : Job) (xs ys : List Job) (k : Term) → is_value (book user) k ≡ true
+        → Runs (slice (tasks xs) (tasks ys) (boxes count rows n)) (eta (eta (eta k)))
+        → Runs (slice (tasks (x ∷ xs)) (tasks ys) (boxes count rows n)) k
+    step_job x xs ys k v tail = prepend input (book user) (argument (book user) once (ref "io.finish") refl refl
+        (completed user 63 x.work (tasks xs) (tasks ys) (boxes count rows n) k x.live (values xs) (values ys)
+          (boxes_value user count rows n h) v x.returns)) tail
+
+  empty : (input : Inputs) (count : ℕ) (rows : List Term) (n : ℕ) (h : All user rows) (k : Term) → is_value (book user) k ≡ true → Emit k
+      → Runs input count rows n h (slice [] [] (boxes count rows n)) k
+  empty input count rows zero h k v p = done_tasks user k v input 63 count rows h p
+  empty input count rows (suc n) h k v _ = deadlock user k v input 63 count rows n h
+
+  mod _ (input : Inputs) (count : ℕ) (rows : List Term) (n : ℕ) (h : All user rows) where
+    forward : (xs : List Job) (k : Term) → is_value (book user) k ≡ true → Emit k
+        → Runs input count rows n h (three "DriverSlice" (width 63) (take (tasks xs) []) (boxes count rows n)) k
+    forward [] k v p = empty input count rows n h k v p
+    forward (x ∷ xs) k v p = step_job input count rows n h x xs [] k v (next xs (forward xs (eta (eta (eta k))) refl (extend k p)))
+      where
+        next : (ts : List Job) → Runs input count rows n h (three "DriverSlice" (width 63) (take (tasks ts) []) (boxes count rows n)) (eta (eta (eta k)))
+            → Runs input count rows n h (slice (tasks ts) [] (boxes count rows n)) (eta (eta (eta k)))
+        next [] q = q
+        next (_ ∷ _) q = q
+
+    drain : (xs ys : List Job) (k : Term) → is_value (book user) k ≡ true → Emit k
+        → Runs input count rows n h (slice (tasks xs) (tasks ys) (boxes count rows n)) k
+    drain [] ys k v p = rw (reversed ys []) (forward (rev ys []) k v p)
+    drain (x ∷ xs) ys k v p = step_job input count rows n h x xs ys k v (drain xs ys (eta (eta (eta k))) refl (extend k p))
+
+    pub terminate : (xs ys : List Job) → Implements input (book user)
+        (finish (drive (slice (tasks xs) (tasks ys) (boxes count rows n)) (ref "io.emit"))) (outcome input n)
+    terminate xs ys = drain xs ys (ref "io.emit") refl (done _)

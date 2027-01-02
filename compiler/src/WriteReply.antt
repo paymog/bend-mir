@@ -72,7 +72,7 @@ mod _ (user : Book) where
         (step _ _ _ (applies once once _ _ refl refl)
           (done _)))
 
-  cancel : (v k : Term) → BendMir.Bend.substitute (bound [ v ]) (eta (BendMir.Bend.rename suc k)) ≡ eta k
+  pub cancel : (v k : Term) → BendMir.Bend.substitute (bound [ v ]) (eta (BendMir.Bend.rename suc k)) ≡ eta k
   cancel v k = std.Path.ap (λ f. lam once (app once f (var 0)))
       (substitute_renamed (BendMir.Bend.under (bound [ v ])) suc (BendMir.Bend.rename suc k)
         ∙ sym (BendMir.Substitution.rename_substituted suc (bound [ v ]) (BendMir.Bend.rename suc k))

@@ -28,7 +28,7 @@ agrees a b = by (ltb b a) (ltb a b) refl refl
         (eqb-eq-false_iff a b).1 (omega only ((ltb-eq-true_iff a b).0 y))) refl
     by false false x y = rw ((eqb-eq-true_iff a b).1 (omega only ((ltb-eq-false_iff b a).0 x, (ltb-eq-false_iff a b).0 y))) refl
 
-small : (a b : ℕ) → wait a b < modulus
+pub small : (a b : ℕ) → wait a b < modulus
 small a b = by (ltb b a)
   where
     by : (x : Bool) → cond x (min ((a - b) / 1000000 + 1) 2147483647) 0 < modulus
@@ -39,7 +39,7 @@ abbrev pub test : ℕ → ℕ → Term → Term → Term
 test a b x y = app many (app many (app once (app once (ref "io.same__alarm") (width a)) (width b)) x) y
 
 mod _ (user : Book) where
-  zero : (n : ℕ) {x : Term} → n < modulus → Evaluates (book user) x (u32_term n)
+  pub zero : (n : ℕ) {x : Term} → n < modulus → Evaluates (book user) x (u32_term n)
       → Evaluates (book user) (app once (ref "io.is__zero") x) (bit (eqb n 0))
   zero n h x = called (book user) "io.is__zero" _ refl (u32_argument (book user) (core user) once n refl x no_more) refl refl
       (eq_u32 (book user) (extended [] user) n 0 h omega (done _) (literal user "U32.lit0" 0 refl))

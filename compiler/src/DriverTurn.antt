@@ -1,0 +1,81 @@
+from Prim.Native.Nat use ℕ, suc
+from BendMir.Bend use Book, Term, Evaluates, app, applies, done, erased, in_function, is_value, lab, lam, once, ref, rename, step, tup, var
+from BendMir.Calls use and_then, another, called, function, no_more, unused
+from BendMir.ExpireRow use box, queue, unbox
+from BendMir.Expiry use one
+from BendMir.Print use eta, execute
+from BendMir.QueueOrder use All, items, next_value
+from BendMir.TimerScan use two, cancel
+from BendMir.UpdateRow use prepare, slice, three
+from BendMir.Utf8 use book, core
+from BendMir.Words use width, value_width, unit
+from std.Bool use true
+from std.List use List
+from std.Path use refl, ◌≡◌
+
+abbrev pub active : ℕ → Term → Term → Term → Term
+active n t q rows = three "DriverSlice" (width n) (one "Some" (two "Tuple" t q)) rows
+
+abbrev pub turn : ℕ → Term → Term → Term → Term
+turn n t q rows = app once (app once (app once (app once (ref "io.one__task") (app once (ref "io.observe") t)) (width n)) q) rows
+
+abbrev repeat : Term
+repeat = lam once (box (app once (ref "io.drive") (var 0)))
+
+abbrev pub callback : Term → Term
+callback k = lam once (execute (app once repeat (var 0)) (eta (rename suc (eta k))))
+
+abbrev pub finished : Term
+finished = tup once (lab "Finished") unit
+
+abbrev pub stop : Term
+stop = lam once (tup once (lab "io.done") unit)
+
+mod _ (user : Book) where
+  pub drive : (n : ℕ) (t q rows k : Term) → is_value (book user) t ≡ true → is_value (book user) q ≡ true
+      → is_value (book user) rows ≡ true → is_value (book user) k ≡ true
+      → Evaluates (book user) (execute (app once (ref "io.drive") (active n t q rows)) k)
+          (execute (turn n t q rows) (eta (callback k)))
+  drive n t q rows k vt vq vr vk = let bk = book user in let s = active n t q rows in
+    let v : is_value bk s ≡ true = rw (value_width bk (core user) n,vt,vq,vr) refl in
+    and_then bk (function bk once k (function bk erased (ref "Unit")
+      (called bk "io.drive" _ refl (another once _ s _ _ refl v (done _) no_more) refl refl (done _))))
+      (called bk "io.drive__step" _ refl (another once _ s _ _ refl v (done _)
+        (another once _ (ref "io.drive") _ _ refl refl (done _)
+          (unused (ref "Unit") _ _ (another once _ k _ _ refl vk (done _) no_more)))) refl refl
+        (called bk "IO.bind" _ refl (unused (ref "DriverSlice") _ _ (unused (ref "Unit") _ _
+          (another once _ (box (turn n t q rows)) _ _ refl refl (done _)
+            (another once _ repeat _ _ refl refl (done _) (unused (ref "Unit") _ _ (another once _ (eta k) _ _ refl refl (done _) no_more)))))) refl refl
+          (unbox user (turn n t q rows) (callback k) refl)))
+
+  pub resume : (k s : Term) → is_value (book user) s ≡ true → Evaluates (book user)
+      (app once (eta (callback k)) s) (execute (app once (ref "io.drive") s) (eta (eta (eta k))))
+  resume k s v = step _ _ _ (applies once once _ _ v refl) (rw (cancel user s (callback k))
+      (step _ _ _ (applies once once _ _ v refl) (rw (BendMir.WriteReply.cancel user s (eta k))
+        (step _ _ _ (in_function once _ _ _ (in_function erased _ _ _ (applies once once _ _ v refl)))
+          (unbox user (app once (ref "io.drive") s) (eta (eta k)) refl)))))
+
+  pub observe : (w : Term) → is_value (book user) w ≡ true → Evaluates (book user) (execute w (eta stop)) (tup once (lab "io.done") unit)
+      → Evaluates (book user) (app once (ref "io.observe") (one "RunTask" w)) finished
+  observe w h p = let bk = book user in called bk "io.observe" _ refl
+      (another once _ (one "RunTask" w) _ _ refl (rw (h) refl) (done _) no_more) refl refl
+      (called bk "io.view" _ refl (another once _ (box w) _ _ refl refl (done _) no_more) refl refl
+        (called bk "io.action" _ refl (another once _ (tup once (lab "io.done") unit) _ _ refl refl
+          (and_then bk (unbox user w stop refl) p) no_more) refl refl (done _)))
+
+  pub completed : (n : ℕ) (w : Term) (f b : List Term) (rows k : Term) → is_value (book user) w ≡ true → All user f → All user b
+      → is_value (book user) rows ≡ true → is_value (book user) k ≡ true
+      → Evaluates (book user) (execute w (eta stop)) (tup once (lab "io.done") unit)
+      → Evaluates (book user) (execute (app once (ref "io.drive") (active n (one "RunTask" w) (queue (items f) (items b)) rows)) k)
+          (execute (app once (ref "io.drive") (slice f b rows)) (eta (eta (eta k))))
+  completed n w f b rows k h vf vb vr vk p = let bk = book user in let q = queue (items f) (items b) in
+    let vq : is_value bk q ≡ true = rw (vf,vb) refl in let s = slice f b rows in
+    let v : is_value bk s ≡ true = rw (next_value user f b vf vb,vr) refl in
+    and_then bk (drive n (one "RunTask" w) q rows k (rw (h) refl) vq vr vk)
+      (called bk "io.one__task" _ refl (another once _ finished _ _ refl refl (observe w h p)
+        (another once _ (width n) _ _ refl (value_width bk (core user) n) (done _)
+          (another once _ q _ _ refl vq (done _) (another once _ rows _ _ refl vr (done _)
+            (unused (ref "Unit") _ _ (another once _ (eta (callback k)) _ _ refl refl (done _) no_more)))))) refl refl
+        (called bk "IO.pure" _ refl (unused (ref "DriverSlice") _ _ (another once _ s _ _ refl v
+          (prepare user 63 f b vf vb rows vr (done _)) (unused (ref "Unit") _ _ (another once _ (eta (eta (callback k))) _ _ refl refl (done _) no_more)))) refl refl
+          (step _ _ _ (applies once once _ _ v refl) (rw (cancel user s (eta (callback k))) (resume k s v)))))

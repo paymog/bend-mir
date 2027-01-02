@@ -22,8 +22,11 @@ three k x y z = tup once (lab k) (tup once x (tup once y (tup once z unit)))
 abbrev pub boxes : ℕ → List Term → ℕ → Term
 boxes count xs n = three "Boxes" (width count) (items xs) (width n)
 
+abbrev pub running : ℕ → List Term → List Term → Term → Term
+running n f b rows = three "DriverSlice" (width n) (next f b) rows
+
 abbrev pub slice : List Term → List Term → Term → Term
-slice f b rows = three "DriverSlice" (width 63) (next f b) rows
+slice = running 63
 
 abbrev pub change : Term → List Term → List Term → ℕ → Term
 change action left right count = app once (app once (app once (app once (ref "io.change__row") action) (items left)) (items right)) (width count)
@@ -83,6 +86,16 @@ mod _ (user : Book) where
   invalid_index input xs n count f k h v vf vk = complete user input 1 invalid omega (omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,(omega,tt)))))))))))))))
       (absent xs [] n count f k h v refl vf vk)
 
+  pub prepare : (n : ℕ) (f b : List Term) → All user f → All user b → (rows : Term) → is_value (book user) rows ≡ true → {x : Term}
+      → Evaluates (book user) x (two "Tuple" (width n) (queue (items f) (items b)))
+      → Evaluates (book user) (app once (app once (ref "io.prepared") x) rows) (running n f b rows)
+  prepare n f b vf vb rows v p = let w = value_width (book user) (core user) n in
+    called (book user) "io.prepared" _ refl
+      (another once _ (two "Tuple" (width n) (queue (items f) (items b))) _ _ refl (rw (w,vf,vb) refl) p
+        (another once _ rows _ _ refl v (done _) no_more)) refl refl
+      (second (book user) once (lab "DriverSlice") refl (second (book user) once (width n) w
+        (first (book user) once _ refl (dequeue user f b vf vb))))
+
   pub record Change : Type 0 where
     pub row : Term
     pub waits : ℕ
@@ -98,14 +111,6 @@ mod _ (user : Book) where
 
     pub value : is_value (book user) update ≡ true
     value = rw (r.vr, value_width (book user) (core user) r.waits, r.vf, r.vb) refl
-
-    pub prepare : (rows : Term) → is_value (book user) rows ≡ true → Evaluates (book user)
-        (app once (app once (ref "io.prepared") (two "Tuple" (width 63) (queue (items r.f) (items r.b)))) rows) (slice r.f r.b rows)
-    prepare rows v = called (book user) "io.prepared" _ refl
-        (another once _ (two "Tuple" (width 63) (queue (items r.f) (items r.b))) _ _ refl (rw (r.vf,r.vb) refl) (done _)
-          (another once _ rows _ _ refl v (done _) no_more)) refl refl
-        (second (book user) once (lab "DriverSlice") refl (second (book user) once (width 63) refl
-          (first (book user) once _ refl (dequeue user r.f r.b r.vf r.vb))))
 
     abbrev pub state : List Term → List Term → ℕ → Term
     state left right count = slice r.f r.b (boxes count (reverse left (r.row ∷ right)) r.waits)
@@ -129,7 +134,7 @@ mod _ (user : Book) where
           (rw (cancel user (items rows) (items r.f), cancel user (items rows) (items r.b), cancel user (items rows) (width count), cancel user (items rows) (width r.waits))
           (called bk "IO.pure" _ refl (unused (ref "DriverSlice") _ _
             (another once _ (state left right count) _ _ refl (rw (next_value user r.f r.b r.vf r.vb,valid) refl)
-              (prepare (boxes count rows r.waits) valid) (unused (ref "Unit") _ _ (another once _ (eta k) _ _ refl refl (done _) no_more)))) refl refl
+              (prepare 63 r.f r.b r.vf r.vb (boxes count rows r.waits) valid (done _)) (unused (ref "Unit") _ _ (another once _ (eta k) _ _ refl refl (done _) no_more)))) refl refl
             (step _ _ _ (applies once once _ _ (rw (next_value user r.f r.b r.vf r.vb,valid) refl) refl)
               (rw (BendMir.TimerScan.cancel user (state left right count) k) (done _))))))
 

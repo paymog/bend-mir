@@ -148,3 +148,10 @@ pub mod QueueOrder
 pub mod UpdateRow
 pub mod AlarmRow
 pub mod Idle
+pub mod Earliest
+pub mod IdleScan
+pub mod Parking
+pub mod Repark
+pub mod Allocation
+pub mod DriverTurn
+pub mod Drain
