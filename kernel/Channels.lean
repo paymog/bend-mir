@@ -70,11 +70,10 @@ private theorem restore (t : Term) (xs : List Arg) :
   case App q f x ih _ => exact ih ((q,x) :: xs)
 
 -- Filter by the first lookup so a hidden name cannot expose a later definition.
-def visible (bk : Book) := Book.of (bk.defs.filter fun d => (bk.get d.k).any fun e => !e.o)
+def restrict (bk : Book) (keep : String → Bool) := Book.of (bk.defs.filter fun d => keep d.k)
 
-theorem visibleGet (bk : Book) (k : String) :
-    (visible bk).get k = (bk.get k).filter (fun d => !d.o) := by
-  let keep := fun (name : String) => (bk.get name).any fun e => !e.o
+theorem restrictedGet (bk : Book) (keep : String → Bool) (k : String) :
+    (restrict bk keep).get k = if keep k then bk.get k else none := by
   have lookup (ds : List Def) : (ds.filter (fun d => keep d.k)).find? (·.k == k) =
       if keep k then ds.find? (·.k == k) else none := by
     induction ds with
@@ -86,7 +85,13 @@ theorem visibleGet (bk : Book) (k : String) :
   rw [get_find]
   change (bk.defs.filter fun d => keep d.k).find? (·.k == k) = _
   rw [lookup, ← get_find]
-  unfold keep
+
+def visible (bk : Book) := restrict bk fun name => (bk.get name).any fun e => !e.o
+
+theorem visibleGet (bk : Book) (k : String) :
+    (visible bk).get k = (bk.get k).filter (fun d => !d.o) := by
+  unfold visible
+  rw [restrictedGet]
   cases bk.get k with
   | none => rfl
   | some d => cases h : d.o <;> simp [h,Option.filter]
@@ -298,22 +303,22 @@ def restored (bk out : Book) (ts : Types) (ns : Names) : Bool :=
   (bk.defs.all fun d => d.k == "DriverPayload" || d.k == "DriverPayload.arms" ||
     match out.get d.k with
     | none => false
-    | some e => d.T == e.T && d.o == e.o && (reductions bk FUEL d.v (undo bk ts ns e.v)).isSome) &&
+    | some e => d.T == e.T && d.o == e.o && d.v == undo bk ts ns e.v) &&
   ns.all fun (orig,name) => match out.get name with
     | none => false
     | some e => ren Nat.succ orig == orig && !e.o && (exposed bk orig (undo bk ts ns e.v) (reductions bk FUEL)).isSome
 
 theorem recovered (bk out : Book) (ts : Types) (ns : Names) (ok : restored bk out ts ns = true)
-    (typed : bk.WellTyped) (d : Def) (mem : d ∈ bk.defs)
+    (d : Def) (mem : d ∈ bk.defs)
     (ordinary : d.k ≠ "DriverPayload" ∧ d.k ≠ "DriverPayload.arms") :
-    ∃ e, out.get d.k = some e ∧ d.T = e.T ∧ d.o = e.o ∧ Pars (visible bk) d.v (undo bk ts ns e.v) := by
+    ∃ e, out.get d.k = some e ∧ d.T = e.T ∧ d.o = e.o ∧ d.v = undo bk ts ns e.v := by
   have h := List.all_eq_true.mp (Bool.and_eq_true_iff.mp ok).1 d mem
   cases g : out.get d.k with
   | none => simp [ordinary.1, ordinary.2, g] at h
   | some e =>
     simp [ordinary.1, ordinary.2, g] at h
     obtain ⟨⟨t,o⟩,p⟩ := h
-    exact ⟨e,rfl,t,o, (Option.get _ p).down typed⟩
+    exact ⟨e,rfl,t,o,p⟩
 
 theorem specializedCall (bk out : Book) (ts : Types) (ns : Names) (ok : restored bk out ts ns = true)
     (typed : bk.WellTyped) (orig : Term) (name : String) (mem : (orig,name) ∈ ns) :
@@ -683,11 +688,11 @@ theorem Together.letValue (h : Together bk out ts ns a b) (p : Together bk out t
   exact ⟨_,_,pars_trans (pars2 (Let q) .lett l f) (.step (.unlet par_refl par_refl) .refl),
     pars_trans (pars2 (Let q) .lett m g) (.step (.unlet par_refl par_refl) .refl),e.beta z⟩
 
-theorem ordinaryBody (ok : restored bk out ts ns = true) (typed : bk.WellTyped)
+theorem ordinaryBody (ok : restored bk out ts ns = true)
     (d : Def) (mem : d ∈ bk.defs) (ordinary : d.k ≠ "DriverPayload" ∧ d.k ≠ "DriverPayload.arms") :
     ∃ e, out.get d.k = some e ∧ d.T = e.T ∧ d.o = e.o ∧ Together bk out ts ns d.v e.v := by
-  obtain ⟨e,lookup,t,o,p⟩ := recovered bk out ts ns ok typed d mem ordinary
-  exact ⟨e,lookup,t,o,_,_,p,.refl,pairedUndo ok e.v⟩
+  obtain ⟨e,lookup,t,o,p⟩ := recovered bk out ts ns ok d mem ordinary
+  exact ⟨e,lookup,t,o,_,_,.refl,.refl,p.symm ▸ pairedUndo ok e.v⟩
 
 theorem wrapperCall (ok : restored bk out ts ns = true) (typed : bk.WellTyped) (cl : out.Closed)
     (orig : Term) (name : String) (mem : (orig,name) ∈ ns) : Together bk out ts ns orig (Ref name) := by
@@ -743,7 +748,7 @@ theorem checkedBodies (user : Book) (input : bk.check = .ok ()) (ok : specialize
   rw [get_find] at lookup
   have name : d.k = k := by simpa using List.find?_some lookup
   subst k
-  exact ordinaryBody restore typed d (List.mem_of_find?_eq_some lookup) ⟨ordinary,other⟩
+  exact ordinaryBody restore d (List.mem_of_find?_eq_some lookup) ⟨ordinary,other⟩
 
 theorem opaqueStable {k : String} {d : Def} (lookup : bk.get k = some d) (op : d.o = true)
     (p : Pars (visible bk) (Ref k) a) : a = Ref k := by
@@ -815,7 +820,7 @@ def Outcome (bk : Book) (ts : Types) (ns : Names) : Option Term → Option Term 
   | some x, some y => Paired bk ts ns x y
   | _, _ => False
 
-theorem pairedWalk {e f : Env} {xs ys : List Arg} {o : Option Term} (w : Walk bk a e xs o)
+theorem pairedWalk {source : Book} {e f : Env} {xs ys : List Arg} {o : Option Term} (w : Walk source a e xs o)
     (h : Paired bk ts ns a b) (env : EnvPair bk ts ns e f) (args : Spines bk ts ns xs ys) (target : Book) :
     ∃ r, Walk target b f ys r ∧ Outcome bk ts ns o r := by
   induction w generalizing b f ys with
@@ -874,22 +879,18 @@ theorem pairedWalk {e f : Env} {xs ys : List Arg} {o : Option Term} (w : Walk bk
       exact ⟨_,.app node' t,z⟩
     | atom => have eq := Named.notNode (a := App ..) (by assumption); simp_all
 
-
 def Executes (out : Book) (call : Term) : Option Term → Prop
   | none => Value out call
   | some t => Eval out call t
 
-def CallsAs (bk out : Book) (ts : Types) (ns : Names) (orig : Term) (name : String) :=
-  ∃ e, out.get name = some e ∧ e.o = false ∧ Pars (visible bk) orig (undo bk ts ns e.v) ∧
-    ∀ xs ys r, Spines bk ts ns xs ys → Values out ys → Walk bk (undo bk ts ns e.v) [] xs r →
-      ∃ z, Executes out (spine (Ref name) ys) z ∧ Outcome bk ts ns r z
+def Dispatch (bk out : Book) (ts : Types) (ns : Names) (body : Term) (name : String) :=
+  ∀ xs ys r, Spines bk ts ns xs ys → Values out ys → Walk bk body [] xs r →
+    ∃ z, Executes out (spine (Ref name) ys) z ∧ Outcome bk ts ns r z
 
-private theorem dispatch (ok : restored bk out ts ns = true) {name : String} {e : Def}
-    (lookup : out.get name = some e) (clear : e.o = false) (p : Pars (visible bk) a (undo bk ts ns e.v)) :
-    CallsAs bk out ts ns a name := by
-  refine ⟨e,lookup,clear,p,?_⟩
+private theorem dispatch {name : String} {e : Def} (lookup : out.get name = some e)
+    (paired : Paired bk ts ns a e.v) : Dispatch bk out ts ns a name := by
   intro xs ys r args vals walk
-  obtain ⟨z,w,h⟩ := pairedWalk walk (pairedUndo ok e.v) (f := []) (fun _ => .var) args out
+  obtain ⟨z,w,h⟩ := pairedWalk walk paired (f := []) (fun _ => .var) args out
   cases z with
   | none => exact ⟨none,Value.call lookup vals w,h⟩
   | some t => exact ⟨some t,Eval.call lookup vals w,h⟩
@@ -897,8 +898,8 @@ private theorem dispatch (ok : restored bk out ts ns = true) {name : String} {e 
 theorem checkedCalls (user : Book) (input : bk.check = .ok ()) (ok : specialize bk user = .ok out) :
     out = bk ∨ ∃ ts ns, agrees bk out ts = true ∧
       (∀ k d, bk.get k = some d → d.o = false → k ≠ "DriverPayload" → k ≠ "DriverPayload.arms" →
-        CallsAs bk out ts ns (Ref k) k) ∧
-      (∀ orig name, (orig,name) ∈ ns → CallsAs bk out ts ns orig name) := by
+        ∃ e, out.get k = some e ∧ e.o = false ∧ Paired bk ts ns d.v e.v ∧ Dispatch bk out ts ns d.v k) ∧
+      (∀ orig name, (orig,name) ∈ ns → ∃ body, Pars (visible bk) orig body ∧ Dispatch bk out ts ns body name) := by
   obtain unchanged | ⟨ts,ns,_,agree,restore,_⟩ := specializationChecked bk user out ok
   · exact .inl unchanged
   have typed := (book_check bk input).1
@@ -908,11 +909,347 @@ theorem checkedCalls (user : Book) (input : bk.check = .ok ()) (ok : specialize 
     rw [get_find] at found
     have name : d.k = k := by simpa using List.find?_some found
     subst k
-    obtain ⟨e,g,_,o,p⟩ := recovered bk out ts ns restore typed d (List.mem_of_find?_eq_some found) ⟨ordinary,other⟩
-    exact dispatch restore g (o.symm.trans clear) (.step (.delta (transparent lookup clear) (typed _ _ lookup).2.2) p)
+    obtain ⟨e,g,_,o,p⟩ := recovered bk out ts ns restore d (List.mem_of_find?_eq_some found) ⟨ordinary,other⟩
+    have paired : Paired bk ts ns d.v e.v := p.symm ▸ pairedUndo restore e.v
+    exact ⟨e,g,o.symm.trans clear,paired,dispatch g paired⟩
   · intro orig name mem
     obtain ⟨e,g,o,p⟩ := specializedCall bk out ts ns restore typed orig name mem
-    exact dispatch restore g o p
+    exact ⟨_,p,dispatch g (pairedUndo restore e.v)⟩
+
+def Replaced (bk : Book) (ts : Types) (ns : Names) (a b : Term) :=
+  undoAdapter bk ts b = some a ∨ ∃ k, b = Ref k ∧ (a,k) ∈ ns
+
+inductive Head (bk : Book) (ts : Types) (ns : Names) : Term → Term → Prop where
+  | ordinary (k : String) : Head bk ts ns (Ref k) (Ref k)
+  | replaced {a b : Term} : Replaced bk ts ns a b → Head bk ts ns a b
+
+theorem Paired.decompose (h : Paired bk ts ns a b) (named : Named a) :
+    ∃ u v xs ys, Head bk ts ns u v ∧ Spines bk ts ns xs ys ∧ a = spine u xs ∧ b = spine v ys := by
+  induction h <;> try simp [Named,unspine] at named
+  case ref k => exact ⟨_,_,[],[],.ordinary k,.nil,Eq.refl _,Eq.refl _⟩
+  case atom rep => exact ⟨_,_,[],[],.replaced rep,.nil,Eq.refl _,Eq.refl _⟩
+  case app _ _ l r0 q f x ih _ =>
+    rw [headArgs] at named
+    obtain ⟨u,v,xs,ys,k,args,p,r⟩ := ih named
+    refine ⟨u,v,xs ++ [(q,l)],ys ++ [(q,r0)],k,?_,?_,?_⟩
+    · clear p r k ih
+      induction args with
+      | nil => exact .cons x .nil
+      | cons t _ j => exact .cons t j
+    · rw [spine_snoc,p]
+    · rw [spine_snoc,r]
+
+def Ordinary (bk : Book) (ts : Types) (ns : Names) (k : String) :=
+  ∀ u v, Replaced bk ts ns u v → (unspine u []).1 ≠ Ref k
+
+def untouched (ns : Names) (k : String) : Bool :=
+  !(operations.any (·.1 == k) || ns.any fun pair => (pair.1.unspine []).1 == Ref k)
+
+theorem ordinary {k : String} (ok : untouched ns k = true) : Ordinary bk ts ns k := by
+  simp [untouched] at ok
+  intro u v rep eq
+  obtain adapter | ⟨name,_,mem⟩ := rep
+  · unfold undoAdapter at adapter
+    simp only [bind, Option.bind, guard, pure] at adapter
+    split at adapter <;> try contradiction
+    split at adapter <;> try contradiction
+    rename_i name dst found
+    split at adapter <;> try contradiction
+    split at adapter <;> try contradiction
+    cases adapter
+    have key : name = k := Ref.inj eq
+    exact ok.1 name dst (List.mem_of_find?_eq_some found) key
+  · exact ok.2 u name mem eq
+
+theorem Paired.arguments {k : String} {xs : List Arg} (paired : Paired bk ts ns (spine (Ref k) xs) b)
+    (plain : Ordinary bk ts ns k) : ∃ ys, b = spine (Ref k) ys ∧ Spines bk ts ns xs ys := by
+  have root := spine_head (t := spine (Ref k) xs) (k := k) (xs := xs) (Eq.refl _)
+  obtain ⟨u,v,ps,ys,head,args,p,e⟩ := paired.decompose ⟨k,congrArg Prod.fst root⟩
+  rw [p,unspine_spine] at root
+  cases head with
+  | ordinary j =>
+    simp only [unspine,Prod.mk.injEq,Ref.injEq] at root
+    obtain ⟨rfl,rfl⟩ := root
+    exact ⟨ys,e,args⟩
+  | replaced rep => exact False.elim (plain u v rep ((headArgs u ps).symm.trans (congrArg Prod.fst root)))
+
+def localBook (bk : Book) (ns : Names) := restrict (visible bk) fun k =>
+  untouched ns k && k != "DriverPayload" && k != "DriverPayload.arms"
+
+theorem localLookup {k : String} {d : Def} (found : (localBook bk ns).get k = some d) :
+    bk.get k = some d ∧ d.o = false ∧ k ≠ "DriverPayload" ∧ k ≠ "DriverPayload.arms" ∧ untouched ns k = true := by
+  unfold localBook at found
+  rw [restrictedGet,visibleGet] at found
+  split at found <;> try contradiction
+  rename_i h
+  simp at h
+  cases g : bk.get k with
+  | none => simp [g] at found
+  | some e =>
+    cases p : e.o <;> simp [g,p,Option.filter] at found
+    subst e
+    exact ⟨rfl,p,h.1.2,h.2,h.1.1⟩
+
+private theorem locked {k : String} (e : (unspine a []).1 = Ref k) (v : Value (localBook bk ns) a) :
+    untouched ns k = true := by
+  cases v <;> try simp [unspine] at e
+  case call found _ _ =>
+    simp [unspine_spine,unspine] at e
+    subst k
+    exact (localLookup found).2.2.2.2
+
+private theorem running {k : String} (e : (unspine a []).1 = Ref k) (step : Eval (localBook bk ns) a b) :
+    untouched ns k = true := by
+  induction step <;> try simp [unspine,headArgs] at e
+  case call found _ _ =>
+    simp [unspine_spine,unspine] at e
+    subst k
+    exact (localLookup found).2.2.2.2
+  case app_f ih => exact ih e
+  case app_x v _ _ _ => exact locked e v
+
+section
+variable (ok : restored bk out ts ns = true)
+include ok
+
+theorem localBody {k : String} {d : Def} (found : (localBook bk ns).get k = some d) :
+    ∃ e, (visible out).get k = some e ∧ Paired bk ts ns d.v e.v := by
+  obtain ⟨lookup,clear,h,g,_⟩ := localLookup found
+  rw [get_find] at lookup
+  have key : d.k = k := by simpa using List.find?_some lookup
+  subst k
+  obtain ⟨e,p,_,o,r⟩ := recovered bk out ts ns ok d (List.mem_of_find?_eq_some lookup) ⟨h,g⟩
+  exact ⟨e,transparent p (o.symm.trans clear),r.symm ▸ pairedUndo ok e.v⟩
+
+theorem localValue (v : Value (localBook bk ns) a) (h : Paired bk ts ns a b) : Value (visible out) b := by
+  induction v using Value.rec (motive_2 := fun xs _ => ∀ ys, Spines bk ts ns xs ys → Values (visible out) ys) generalizing b
+  case nil args => cases args; exact .nil
+  case cons ih it ys args =>
+    cases args with
+    | cons x xs => exact .cons (fun live => ih live x) (it _ xs)
+  case call found _ walk ih =>
+    obtain ⟨ys,rfl,args⟩ := h.arguments (ordinary (localLookup found).2.2.2.2)
+    obtain ⟨d,p,pair⟩ := localBody ok found
+    obtain ⟨z,w,hz⟩ := pairedWalk walk pair (f := []) (fun _ => .var) args (visible out)
+    cases z with
+    | none => exact .call p (ih _ args) w
+    | some => contradiction
+  all_goals cases h <;> first | solve | constructor; all_goals solve_by_elim | simp_all [Named,unspine]
+
+theorem localValues {xs ys : List Arg} (v : Values (localBook bk ns) xs) (h : Spines bk ts ns xs ys) : Values (visible out) ys := by
+  induction h with
+  | nil => exact .nil
+  | cons p _ ih => cases v with | cons x xs => exact .cons (fun l => localValue ok (x l) p) (ih xs)
+
+omit ok in
+private theorem notReplaced (step : Eval (localBook bk ns) a x) (named : Named a) : ¬Replaced bk ts ns a b := by
+  obtain ⟨k,e⟩ := named
+  exact fun rep => ordinary (running e step) a b rep e
+
+theorem localEval (step : Eval (localBook bk ns) a x) (h : Paired bk ts ns a b) :
+    ∃ y, Eval (visible out) b y ∧ Paired bk ts ns x y := by
+  have no := notReplaced (ts := ts) (b := b) step
+  induction step generalizing b with
+  | call found vals walk =>
+    obtain ⟨ys,rfl,args⟩ := h.arguments (ordinary (localLookup found).2.2.2.2)
+    obtain ⟨d,p,pair⟩ := localBody ok found
+    obtain ⟨z,w,hz⟩ := pairedWalk walk pair (f := []) (fun _ => .var) args (visible out)
+    cases z with
+    | none => contradiction
+    | some t => exact ⟨t,.call p (localValues ok vals args) w,hz⟩
+  | app_f s ih =>
+    cases h with
+    | atom => exact False.elim (no (by assumption) (by assumption))
+    | app f v =>
+      obtain ⟨y,g,p⟩ := ih f (notReplaced s)
+      exact ⟨_,.app_f g,.app p v⟩
+  | app_x vf live s ih =>
+    cases h with
+    | atom => exact False.elim (no (by assumption) (by assumption))
+    | app f v =>
+      obtain ⟨y,g,p⟩ := ih v (notReplaced s)
+      exact ⟨_,.app_x (localValue ok vf f) live g,.app f p⟩
+  | beta live v copy =>
+    cases h with
+    | atom => exact False.elim (no (by assumption) (by assumption))
+    | app f arg =>
+      cases f with
+      | atom => simp_all [Named,unspine]
+      | lam body => exact ⟨_,.beta live (fun l => localValue ok (v l) arg) (fun q => arg.copyable (copy q)),body.beta arg⟩
+  | split live v =>
+    cases h with
+    | atom => exact False.elim (no (by assumption) (by assumption))
+    | app f arg =>
+      have vv := localValue ok v arg
+      cases f with
+      | atom => simp_all [Named,unspine]
+      | prj g => cases arg with
+        | atom => simp_all [Named,unspine]
+        | tup l r => exact ⟨_,.split live vv,.app (.app g l) r⟩
+  | hit live =>
+    cases h with
+    | atom => exact False.elim (no (by assumption) (by assumption))
+    | app f arg =>
+      cases f with
+      | atom => simp_all [Named,unspine]
+      | mat yes _ => cases arg with
+        | atom => simp_all [Named,unspine]
+        | lab => exact ⟨_,.hit live,yes⟩
+  | miss live ne =>
+    cases h with
+    | atom => exact False.elim (no (by assumption) (by assumption))
+    | app f arg =>
+      cases f with
+      | atom => simp_all [Named,unspine]
+      | mat _ rest => cases arg with
+        | atom => simp_all [Named,unspine]
+        | lab => exact ⟨_,.miss live ne,.app rest .lab⟩
+  | ann => cases h with
+    | atom => simp_all [Named,unspine]
+    | ann p _ => exact ⟨_,.ann,p⟩
+  | lett l s ih => cases h with
+    | atom => simp_all [Named,unspine]
+    | «let» p body =>
+      obtain ⟨_,g,z⟩ := ih p (notReplaced s)
+      exact ⟨_,.lett l g,.let z body⟩
+  | unlet v copy => cases h with
+    | atom => simp_all [Named,unspine]
+    | «let» p body => exact ⟨_,.unlet (fun l => localValue ok (v l) p) (fun q => p.copyable (copy q)),body.beta p⟩
+  | tup_a l s ih => cases h with
+    | atom => simp_all [Named,unspine]
+    | tup p q =>
+      obtain ⟨_,g,z⟩ := ih p (notReplaced s)
+      exact ⟨_,.tup_a l g,.tup z q⟩
+  | tup_b v s ih => cases h with
+    | atom => simp_all [Named,unspine]
+    | tup p q =>
+      obtain ⟨_,g,z⟩ := ih q (notReplaced s)
+      exact ⟨_,.tup_b (fun l => localValue ok (v l) p) g,.tup p z⟩
+  | rwt s ih => cases h with
+    | atom => simp_all [Named,unspine]
+    | rwt p q r =>
+      obtain ⟨_,g,z⟩ := ih p (notReplaced s)
+      exact ⟨_,.rwt g,.rwt z q r⟩
+  | cast => cases h with
+    | atom => simp_all [Named,unspine]
+    | rwt p _ r => cases p <;> first | exact ⟨_,.cast,r⟩ | simp_all [Named,unspine]
+  | min_a s ih => cases h with
+    | atom => simp_all [Named,unspine]
+    | min p q =>
+      obtain ⟨_,g,z⟩ := ih p (notReplaced s)
+      exact ⟨_,.min_a g,.min z q⟩
+  | min_b v s ih => cases h with
+    | atom => simp_all [Named,unspine]
+    | min p q =>
+      obtain ⟨_,g,z⟩ := ih q (notReplaced s)
+      exact ⟨_,.min_b (localValue ok v p) g,.min p z⟩
+  | meet x y => cases h with
+    | atom => simp_all [Named,unspine]
+    | min p q => cases p <;> cases q <;> first | exact ⟨_,.meet x y,.same _⟩ | simp_all [Named,unspine]
+
+theorem localRun (run : Nonempty (Evaluation.Evaluates (localBook bk ns) a x)) (h : Paired bk ts ns a b) :
+    ∃ y, Nonempty (Evaluation.Evaluates (visible out) b y) ∧ Paired bk ts ns x y := by
+  have steps := Evaluation.evaluates_iff.mp run
+  clear run
+  induction steps with
+  | initial => exact ⟨_,⟨.done⟩,h⟩
+  | next _ s ih =>
+    obtain ⟨t,path,p⟩ := ih
+    obtain ⟨y,step,related⟩ := localEval ok s p
+    exact ⟨y,Evaluation.evaluates_iff.mpr (.next (Evaluation.evaluates_iff.mp path) step),related⟩
+end
+
+theorem checkedRun (user : Book) (ok : specialize bk user = .ok out) :
+    out = bk ∨ ∃ ts ns, agrees bk out ts = true ∧
+      ∀ a b x, Paired bk ts ns a b → Nonempty (Evaluation.Evaluates (localBook bk ns) a x) →
+        ∃ y, Nonempty (Evaluation.Evaluates (visible out) b y) ∧ Paired bk ts ns x y ∧
+          (Value (localBook bk ns) x → Value (visible out) y) ∧ (∀ k, x = Lab k → y = Lab k) := by
+  obtain unchanged | ⟨ts,ns,_,agree,restore,_⟩ := specializationChecked bk user out ok
+  · exact .inl unchanged
+  refine .inr ⟨ts,ns,agree,?_⟩
+  intro a b x h run
+  obtain ⟨y,e,p⟩ := localRun restore run h
+  refine ⟨y,e,p,fun v => localValue restore v p,?_⟩
+  intro k eq
+  subst x
+  cases p <;> first | rfl | simp_all [Named,unspine]
+
+inductive Literal : Term → Prop where
+  | lab : Literal (Lab k)
+  | tup {l r : Term} : Literal l → Literal r → Literal (Tup q l r)
+
+theorem Paired.literal (p : Paired bk ts ns a b) (h : Literal a) : b = a := by
+  induction p <;> cases h <;> first | rfl | solve | simp_all [Named,unspine] | solve | congr 1 <;> solve_by_elim
+
+theorem wordLiteral (bits : List Bool) : Literal (wordOf bits) := by
+  induction bits with
+  | nil => exact .tup .lab .lab
+  | cons _ _ ih => exact .tup .lab (.tup (.tup .lab .lab) (.tup ih .lab))
+
+theorem numberLiteral (n : Nat) : Literal (u32Term n) := .tup .lab (.tup (wordLiteral _) .lab)
+
+theorem bytesLiteral (xs : List Nat) : Literal (Responses.listTerm xs) := by
+  induction xs with
+  | nil => exact .tup .lab .lab
+  | cons n _ ih => exact .tup .lab (.tup (numberLiteral n) (.tup ih .lab))
+
+def Physical (q : Query) := Literal q.job ∧ Literal q.a ∧ Literal q.b ∧ Literal q.c ∧ Literal q.d ∧ Literal q.data
+
+private theorem fieldPair (p : Paired bk ts ns (Tup Q1 a x) b) (h : Literal a) :
+    ∃ y, b = Tup Q1 a y ∧ Paired bk ts ns x y := by
+  cases p with
+  | atom => simp_all [Named,unspine]
+  | tup l r => exact ⟨_,by rw [l.literal h],r⟩
+
+theorem packetPair {q : Query} {k : Term} (fields : Physical q) (live : Value (localBook bk ns) (q.packet k))
+    (p : Paired bk ts ns (q.packet k) b) : ∃ j, b = q.packet j ∧ Paired bk ts ns k j := by
+  obtain ⟨_,rfl,p1⟩ := fieldPair p .lab
+  obtain ⟨_,rfl,p2⟩ := fieldPair p1 fields.1
+  obtain ⟨_,rfl,p3⟩ := fieldPair p2 fields.2.1
+  obtain ⟨_,rfl,p4⟩ := fieldPair p3 fields.2.2.1
+  obtain ⟨_,rfl,p5⟩ := fieldPair p4 fields.2.2.2.1
+  obtain ⟨_,rfl,p6⟩ := fieldPair p5 fields.2.2.2.2.1
+  obtain ⟨_,rfl,p7⟩ := fieldPair p6 fields.2.2.2.2.2
+  have v : Value (localBook bk ns) (answer k) := by
+    iterate 7 replace live := (value_tup live).2
+    exact (value_tup live).1 rfl
+  have keep := locked (k := "io.answer") (by rfl) v
+  cases p7 with
+  | atom => simp_all [Named,unspine]
+  | tup f z =>
+    obtain ⟨ys,e,args⟩ := Paired.arguments (xs := [(Q1,k)]) f (ordinary keep)
+    cases args with
+    | cons p rest =>
+      cases rest
+      exact ⟨_,by rw [e,z.literal .lab]; rfl,p⟩
+
+theorem physicalWords (job a b c d : Nat) (xs : List Nat) :
+    Physical ⟨u32Term job,u32Term a,u32Term b,u32Term c,u32Term d,Responses.listTerm xs⟩ :=
+  ⟨numberLiteral _,numberLiteral _,numberLiteral _,numberLiteral _,numberLiteral _,bytesLiteral _⟩
+
+theorem localDriver (ok : restored bk out ts ns = true) {es : List (Query × Protocol.Result)}
+    (run : Driver (localBook bk ns) a es x) (h : Paired bk ts ns a b) (fields : ∀ e ∈ es, Physical e.1) :
+    ∃ y, Driver (visible out) b es y ∧ Paired bk ts ns x y := by
+  induction run generalizing b with
+  | stop path =>
+    obtain ⟨y,e,p⟩ := localRun ok (Evaluation.evaluates_iff.mpr path) h
+    exact ⟨y,.stop (Evaluation.evaluates_iff.mp e),p⟩
+  | ask path live _ ih =>
+    obtain ⟨y,e,p⟩ := localRun ok (Evaluation.evaluates_iff.mpr path) h
+    have value := localValue ok live p
+    obtain ⟨j,rfl,cb⟩ := packetPair (fields _ (List.mem_cons_self ..)) live p
+    obtain ⟨z,d,g⟩ := ih (.app (.app .ref cb) (.same _)) (fun ev mem => fields ev (List.mem_cons_of_mem _ mem))
+    exact ⟨z,.ask (Evaluation.evaluates_iff.mp e) value d,g⟩
+
+theorem checkedTrace (user : Book) (ok : specialize bk user = .ok out) :
+    out = bk ∨ ∃ ts ns, agrees bk out ts = true ∧
+      ∀ t es v, Driver (localBook bk ns) t es v → (∀ e ∈ es, Physical e.1) → Literal v → Driver (visible out) t es v := by
+  obtain unchanged | ⟨ts,ns,_,agree,restore,_⟩ := specializationChecked bk user out ok
+  · exact .inl unchanged
+  refine .inr ⟨ts,ns,agree,?_⟩
+  intro t es v run fields lit
+  obtain ⟨y,e,p⟩ := localDriver restore run (.same t) fields
+  exact p.literal lit ▸ e
 
 end
 
