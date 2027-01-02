@@ -28,9 +28,11 @@ def apply (target : String) (a : Term) (i : Nat) (ts : Types) :=
   let r := App Q0 (Ref target) a
   App Q1 (if target.endsWith "__send" then App Q1 r (pack i) else r) (unpack a i ts)
 
+abbrev Names := List (Term × String)
+
 structure Work where
   types : Types := []
-  names : List (Term × String) := []
+  names : Names := []
   pending : List Def := []
   active : List (String × List Arg) := []
 
@@ -133,25 +135,176 @@ def change (bk user : Book) (ks : List String) (ts : Types) (d : Def) : StateM W
   if d.o || (user.get d.k).isNone then return d
   return {d with v := ← rewrite bk ks ts FUEL d.v}
 
-def transform (bk user : Book) (ks : List String) (ts : Types) : List Def × Types := Id.run do
+def transform (bk user : Book) (ks : List String) (ts : Types) : List Def × Types × Names := Id.run do
   let mut work : Work := {}
   let mut defs := []
   for d in bk.defs do
     let (e,w) := change bk user ks ts d work
     defs := e :: (w.pending ++ defs)
     work := {w with pending := []}
-  return (defs.reverse,work.types)
+  return (defs.reverse,work.types,work.names)
+
+structure Site where
+  target : String
+  args : List Arg
+
+def sites : Term → List Arg → List Site
+  | Ref k, xs => if operations.any (·.2 == k) then [⟨k,xs⟩] else []
+  | App q f x, xs => sites f ((q,x) :: xs) ++ sites x []
+  | Ann a b, _ | Let _ a b, _ | Term.Min a b, _ | All _ a b, _
+  | Sig _ a b, _ | Tup _ a b, _ | Mat _ a b, _ => sites a [] ++ sites b []
+  | Typ a, _ | Lam _ a, _ | Prj a, _ => sites a []
+  | Eql a b c, _ | Rwt a b c, _ => sites a [] ++ sites b [] ++ sites c []
+  | Var _, _ | Enu _, _ | Lab _, _ | Efq, _ | Rfl, _ => []
+
+def Site.payload (s : Site) := match s.args with
+  | (Q0,a) :: _ => a
+  | _ => Efq
+
+def Site.code (s : Site) (bk : Book) (ts : Types) := (index bk s.payload ts).1
+
+def Site.expected (s : Site) (bk : Book) (ts : Types) :=
+  let i := s.code bk ts
+  let decoder := (Q1, unpack s.payload i ts)
+  (Q0,s.payload) :: (if s.target == "io.mail__send" || s.target == "io.mail__try__send"
+    then [(Q1, pack i), decoder] else [decoder])
+
+def Site.valid (s : Site) (bk : Book) (ts : Types) : Bool :=
+  let i := s.code bk ts
+  let prefixArgs := s.expected bk ts
+  ren Nat.succ s.payload == s.payload && i < ts.length && s.args.take prefixArgs.length == prefixArgs
+
+def usesOf (out : Book) := out.defs.flatMap fun d => sites d.v []
+
+def agrees (bk out : Book) (ts : Types) : Bool :=
+  let ss := usesOf out
+  let payloads := (ss.map Site.payload).eraseDups
+  ss.all (·.valid bk ts) && payloads.all fun a => payloads.all fun b =>
+    (index bk a ts).1 == (index bk b ts).1 || !sameType bk a b
+
+def undoAdapter (bk : Book) (ts : Types) (t : Term) : Option Term := do
+  let (Ref k,(Q0,a) :: _) := t.unspine [] | none
+  let some (name,_) := operations.find? (·.2 == k) | none
+  guard (t == apply k a (index bk a ts).1 ts)
+  return App Q0 (Ref name) a
+
+def undo (bk : Book) (ts : Types) (ns : Names) : Term → Term
+  | Ref k => ((ns.find? (·.2 == k)).map Prod.fst).getD (Ref k)
+  | App q f x => match undoAdapter bk ts (App q f x) with
+    | some t => t
+    | none => App q (undo bk ts ns f) (undo bk ts ns x)
+  | Let q x y => Let q (undo bk ts ns x) (undo bk ts ns y)
+  | Ann x y => Ann (undo bk ts ns x) y
+  | Tup q x y => Tup q (undo bk ts ns x) (undo bk ts ns y)
+  | Lam q x => Lam q (undo bk ts ns x)
+  | Prj x => Prj (undo bk ts ns x)
+  | Mat k x y => Mat k (undo bk ts ns x) (undo bk ts ns y)
+  | Rwt e p f => Rwt (undo bk ts ns e) p (undo bk ts ns f)
+  | t => t
+
+abbrev Evidence (bk : Book) (x y : Term) := Option (PLift (bk.WellTyped → Pars bk x y))
+
+def exposed (bk : Book) (x y : Term) (next : (a b : Term) → Evidence bk a b) : Evidence bk x y :=
+  match h : x.unspine [] with
+  | (Ref k,(Q0,a) :: args) => match g : bk.get k with
+    | some d => match p : specializeArgs ((Q0,a) :: args) d.v d.T with
+      | some (body,ty) => do
+        guard (!d.o)
+        let ⟨e⟩ ← next body y
+        return ⟨fun wt => pars_trans (wrapper bk x k d _ body ty h g wt p) (e wt)⟩
+      | none => none
+    | none => none
+  | _ => none
+
+private def pairProof {bk : Book} (go : (a b : Term) → Evidence bk a b)
+    (C : Term → Term → Term) (congr : ∀ {x y a b}, Par bk x y → Par bk a b → Par bk (C x a) (C y b))
+    (x a y b : Term) : Evidence bk (C x a) (C y b) := do
+  let ⟨p⟩ ← go x y
+  let ⟨v⟩ ← go a b
+  return ⟨fun wt => pars2 C congr (p wt) (v wt)⟩
+
+def reductions (bk : Book) : Nat → (x y : Term) → Evidence bk x y
+  | 0, _, _ => none
+  | n+1, x, y =>
+    if h : x = y then some ⟨fun _ => h ▸ Pars.refl⟩ else
+    let go := reductions bk n
+    let structural : Evidence bk x y := match x, y with
+    | App q f a, App r g b => if h : q = r then h ▸ pairProof go (App q) Par.app f a g b else none
+    | Let q f a, Let r g b => if h : q = r then h ▸ pairProof go (Let q) Par.lett f a g b else none
+    | Tup q f a, Tup r g b => if h : q = r then h ▸ pairProof go (Tup q) Par.tup f a g b else none
+    | Ann f a, Ann g b => pairProof go Ann Par.ann f a g b
+    | Rwt e a f, Rwt r b g => do
+      let ⟨p⟩ ← go e r
+      let ⟨v⟩ ← go a b
+      let ⟨w⟩ ← go f g
+      return ⟨fun wt => pars3 Rwt Par.rwt (p wt) (v wt) (w wt)⟩
+    | Lam q f, Lam r g => do
+      if h : q = r then
+        let ⟨p⟩ ← go f g
+        return ⟨fun wt => h ▸ pars_map (Lam q) (fun z => .lam z (.inl rfl)) (p wt)⟩
+      else none
+    | Prj f, Prj g => do
+      let ⟨p⟩ ← go f g
+      return ⟨fun wt => pars_map Prj Par.prj (p wt)⟩
+    | Mat k f a, Mat j g b => if h : k = j then h ▸ pairProof go (Mat k) Par.mat f a g b else none
+    | _, _ => none
+    structural <|> exposed bk x y go
+
+def restored (bk out : Book) (ts : Types) (ns : Names) : Bool :=
+  (bk.defs.all fun d => d.k == "DriverPayload" || d.k == "DriverPayload.arms" ||
+    match out.get d.k with
+    | none => false
+    | some e => d.T == e.T && d.o == e.o && (reductions bk FUEL d.v (undo bk ts ns e.v)).isSome) &&
+  ns.all fun (orig,name) => match out.get name with
+    | none => false
+    | some e => !e.o && (exposed bk orig (undo bk ts ns e.v) (reductions bk FUEL)).isSome
+
+theorem recovered (bk out : Book) (ts : Types) (ns : Names) (ok : restored bk out ts ns = true)
+    (typed : bk.WellTyped) (d : Def) (mem : d ∈ bk.defs)
+    (ordinary : d.k ≠ "DriverPayload" ∧ d.k ≠ "DriverPayload.arms") :
+    ∃ e, out.get d.k = some e ∧ d.T = e.T ∧ d.o = e.o ∧ Pars bk d.v (undo bk ts ns e.v) := by
+  have h := List.all_eq_true.mp (Bool.and_eq_true_iff.mp ok).1 d mem
+  cases g : out.get d.k with
+  | none => simp [ordinary.1, ordinary.2, g] at h
+  | some e =>
+    simp [ordinary.1, ordinary.2, g] at h
+    obtain ⟨⟨t,o⟩,p⟩ := h
+    exact ⟨e,rfl,t,o, (Option.get _ p).down typed⟩
+
+theorem specializedCall (bk out : Book) (ts : Types) (ns : Names) (ok : restored bk out ts ns = true)
+    (typed : bk.WellTyped) (orig : Term) (name : String) (mem : (orig,name) ∈ ns) :
+    ∃ e, out.get name = some e ∧ e.o = false ∧ Pars bk orig (undo bk ts ns e.v) := by
+  have h := List.all_eq_true.mp (Bool.and_eq_true_iff.mp ok).2 (orig,name) mem
+  cases g : out.get name with
+  | none => simp [g] at h
+  | some e =>
+    simp [g] at h
+    exact ⟨e,rfl,h.1,(Option.get _ h.2).down typed⟩
 
 def specialize (bk user : Book) : Except String Book := do
   if (user.get "Chan").isNone then return bk
   let ks := wrappers user
-  let (_,ts) := transform bk user ks []
+  let (_,ts,_) := transform bk user ks []
   if ts.isEmpty then return bk
-  let (defs,seen) := transform bk user ks ts
+  let (defs,seen,ns) := transform bk user ks ts
   unless seen == ts do throw "inconsistent channel payload types"
   let out := Book.of defs
+  unless agrees bk out ts do throw "inconsistent channel operation adapters"
+  unless restored bk out ts ns do throw "channel specialization changed a source definition"
   out.check
   return out
+
+theorem specializationChecked (bk user out : Book) (ok : specialize bk user = .ok out) :
+    out = bk ∨ ∃ ts ns, agrees bk out ts = true ∧ restored bk out ts ns = true := by
+  unfold specialize at ok
+  simp only [bind, Except.bind, pure, Except.pure] at ok
+  split at ok
+  · exact .inl (Except.ok.inj ok).symm
+  split at ok
+  · exact .inl (Except.ok.inj ok).symm
+  iterate 4 split at ok <;> try contradiction
+  cases ok
+  exact .inr ⟨_, _, by assumption, by assumption⟩
 
 open Evaluation
 
@@ -188,6 +341,36 @@ theorem transfer (bk : Book) (a x : Term) (i : Nat) (ts : Types) (valid : i < ts
   have p : Par bk (App Q1 (pack i) x) (cons (tag i) x) :=
     Par.beta (f := cons (tag i) (Var 0)) par_refl par_refl
   exact .step (.app par_refl p) (delivered bk a x i ts valid closed)
+
+theorem checkedSite (bk out : Book) (ts : Types) (ok : agrees bk out ts = true)
+    (s : Site) (mem : s ∈ usesOf out) :
+    Closed s.payload ∧ s.code bk ts < ts.length ∧ s.expected bk ts <+: s.args := by
+  have good := List.all_eq_true.mp (Bool.and_eq_true_iff.mp ok).1 s mem
+  simp only [Site.valid, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at good
+  refine ⟨ren_closed good.1.1, good.1.2, s.args.drop (s.expected bk ts).length, ?_⟩
+  simpa only [good.2] using List.take_append_drop (s.expected bk ts).length s.args
+
+theorem checkedTransfer (bk out : Book) (ts : Types) (ok : agrees bk out ts = true)
+    (s r : Site) (sent : s ∈ usesOf out) (received : r ∈ usesOf out)
+    (send : (s.target == "io.mail__send" || s.target == "io.mail__try__send") = true)
+    (recv : (r.target == "io.mail__send" || r.target == "io.mail__try__send") = false)
+    (compatible : sameType bk s.payload r.payload = true) (x : Term) :
+    ∃ encoder decoder,
+      [(Q0,s.payload),(Q1,encoder)] <+: s.args ∧ [(Q0,r.payload),(Q1,decoder)] <+: r.args ∧
+      Pars out (App Q1 decoder (App Q1 encoder x)) (App Q1 (App Q0 (Ref "IO.pure") r.payload) x) := by
+  have member (t : Site) (h : t ∈ usesOf out) : t.payload ∈ ((usesOf out).map Site.payload).eraseDups := by
+    exact List.mem_eraseDups.mpr (List.mem_map.mpr ⟨t,h,rfl⟩)
+  have row := List.all_eq_true.mp (Bool.and_eq_true_iff.mp ok).2 _ (member s sent)
+  have eq := List.all_eq_true.mp row _ (member r received)
+  simp [compatible] at eq
+  have a := (checkedSite bk out ts ok s sent).2.2
+  obtain ⟨closed,lt,b⟩ := checkedSite bk out ts ok r received
+  simp only [Site.expected, send, recv, ite_true, Bool.false_eq_true, ite_false] at a b
+  refine ⟨pack (s.code bk ts), unpack r.payload (r.code bk ts) ts, ?_, b, ?_⟩
+  · exact List.IsPrefix.trans ⟨[_],rfl⟩ a
+  · change s.code bk ts = r.code bk ts at eq
+    rw [eq]
+    exact transfer out r.payload x _ ts lt closed
 
 theorem indexed (bk : Book) (a : Term) (ts : Types) :
     let (i,more) := (index bk a).run ts
