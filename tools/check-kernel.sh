@@ -15,6 +15,7 @@ lean -R kernel -o build/kernel/Projection.olean kernel/Projection.lean
 lean -R kernel -o build/kernel/Protocol.olean kernel/Protocol.lean
 lean -R kernel -o build/kernel/Primitives.olean kernel/Primitives.lean
 lean -R kernel -o build/kernel/Link.olean kernel/Link.lean
+lean -R kernel -o build/kernel/Pool.olean kernel/Pool.lean
 bend bend/effects.bend -o build/kernel/effects.bendtt
 bend bend/f32.bend -o build/kernel/f32.bendtt
 cp kernel/Adapters.bendtt build/kernel/

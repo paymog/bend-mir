@@ -1,4 +1,4 @@
-import Link
+import Pool
 import Projection
 
 open Term Quan Numeric
@@ -63,7 +63,8 @@ def exportBook (path : String) : IO Unit := do
       let runtime ← IO.ofExcept (linkEffects effects adapters)
       let floats ← read "f32.bendtt"
       let clocks := ((← IO.getEnv "BENDTT_CLOCKS").getD "").splitOn "\t" |>.filter (!·.isEmpty)
-      IO.ofExcept (Link.program clocks effects runtime floats bk (← IO.FS.readFile (path ++ ".link")))
+      let linked ← IO.ofExcept (Link.program clocks effects runtime floats bk (← IO.FS.readFile (path ++ ".link")))
+      IO.ofExcept (Pool.share linked bk)
   if bk.defs.any (fun d => !(operands d.k).isEmpty) && !numericBase bk then
     throw (IO.userError "unexpected Bend numeric representation")
   for d in bk.defs do
