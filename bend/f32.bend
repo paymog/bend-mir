@@ -1,4 +1,5 @@
 import Base
+import ./bignat.bend as Big
 
 def raw(x: F32) -> U32:
   match x:
@@ -237,3 +238,201 @@ def sqrt(a: F32) -> F32:
   +x = raw(a)
   value = Bool.pick(U32, U32.is_eq(sign(x), 0), root_bits(align(x)), 4290772992)
   boxed(quiet(x, x, Bool.pick(U32, Bool.or(U32.is_eq(mag(x), 0), U32.is_eq(x, 2139095040)), x, value)))
+
+# Use units of one quarter of the upper ULP so both rounding boundaries are integers.
+def grow(x: Big.Big, k: U32) -> Big.Big:
+  Big.scale_add(x, Big.zero(), k, 0)
+
+def times_power(n: Nat, +base: U32, x: Big.Big) -> Big.Big:
+  match n:
+    case 0n: x
+    case 1n+k: times_power(k, base, grow(x, base))
+
+def twice_power(+n: U32) -> Big.Big:
+  last = U32.shln(1, U32.to_nat(U32.mod(n, 15)))
+  times_power(U32.to_nat(U32.div(n, 15)), 32768, Big.from_word(last))
+
+def decimal_digit(fuel: Nat, +x: Big.Big, +d: Big.Big, digit: U32) -> U32 & Big.Big:
+  match fuel:
+    case 0n: (digit, x)
+    case 1n+k:
+      +take = Cmp.is_ge(Big.cmp(x, d))
+      decimal_digit(k, Bool.pick(Big.Big, take, Big.sub(x, d), x), d, (digit + Bool.pick(U32, take, 1, 0) : U32))
+
+def even_word(n: U32) -> Bool:
+  U32.is_eq(U32.and(n, 1), 0)
+
+def decimal_fixed(+s: String, +len: Nat, +point: Nat, inside: Bool) -> String:
+  match inside:
+    case True{}: String.concat([String.take(s, point), ".", String.drop(s, point)])
+    case False{}: String.append(s, String.repeat("0", Nat.sub(point, len)))
+
+def decimal_format(+s: String, +len: Nat, +e: U32, scientific: Bool, small: Bool) -> String:
+  match scientific small:
+    case True{} _:
+      tail = Bool.pick(String, Nat.is_eq(len, 1n), "", String.append(".", String.drop(s, 1n)))
+      power = (U32.max(e, 60) - U32.min(e, 60) : U32)
+      String.concat([String.take(s, 1n), tail, Bool.pick(String, U32.is_lt(e, 60), "e-", "e+"), U32.show(power)])
+    case False{} True{}:
+      String.concat(["0.", String.repeat("0", U32.to_nat((59 - e : U32))), s])
+    case False{} False{}:
+      +point = U32.to_nat((e - 59 : U32))
+      decimal_fixed(s, len, point, Nat.is_lt(point, len))
+
+def decimal_text(+digits: U32, limit: U32, count: Nat, exponent10: U32) -> String:
+  +carry = U32.is_eq(digits, limit)
+  +e = (exponent10 + Bool.pick(U32, carry, 1, 0) : U32)
+  decimal_format(U32.show(Bool.pick(U32, carry, 1, digits)), Bool.pick(Nat, carry, 1n, count), e,
+    Bool.or(U32.is_ge(e, 81), U32.is_le(e, 53)), U32.is_lt(e, 60))
+
+def decimal_digits(fuel: Nat, done: Bool, acc: U32, rounded_value: U32, limit: U32, count: Nat, e: U32,
+    pair: U32 & Big.Big, +d: Big.Big, +lo: Big.Big, +hi: Big.Big, +even: Bool) -> String:
+  match fuel done:
+    case 0n _: decimal_text(rounded_value, limit, count, e)
+    case 1n+k True{}: decimal_text(rounded_value, limit, count, e)
+    case 1n+k False{}:
+      (q, +r) = pair
+      +v = (acc * 10 + q : U32)
+      +gap = Big.sub(d, r)
+      +side = Big.cmp(r, gap)
+      +up = Bool.or(Cmp.is_gt(side), Bool.and(Cmp.is_eq(side), Bool.not(even_word(v))))
+      +distance = Big.cmp(Bool.pick(Big.Big, up, gap, r), Bool.pick(Big.Big, up, hi, lo))
+      fits = Bool.or(Cmp.is_lt(distance), Bool.and(Cmp.is_eq(distance), even))
+      decimal_digits(k, fits, v, (v + Bool.pick(U32, up, 1, 0) : U32), (limit * 10 : U32), 1n+count, e,
+        decimal_digit(9n, grow(r, 10), d, 0), d, grow(lo, 10), grow(hi, 10), even)
+
+def decimal_scale(fuel: Nat, +x: Big.Big, +d: Big.Big, +lo: Big.Big, +hi: Big.Big, e: U32, even: Bool, direction: Cmp) -> String:
+  match fuel direction:
+    case 1n+k LT{}:
+      +next = grow(x, 10)
+      step = Bool.pick(Cmp, Cmp.is_lt(Big.cmp(next, d)), LT{}, EQ{})
+      decimal_scale(k, next, d, grow(lo, 10), grow(hi, 10), (e - 1 : U32), even, step)
+    case 1n+k GT{}:
+      +next = grow(d, 10)
+      step = Bool.pick(Cmp, Cmp.is_ge(Big.cmp(x, grow(next, 10))), GT{}, EQ{})
+      decimal_scale(k, x, next, lo, hi, (e + 1 : U32), even, step)
+    case _ _:
+      decimal_digits(9n, False{}, 0, 0, 1, 0n, e, decimal_digit(9n, x, d, 0), d, lo, hi, even)
+
+def decimal_finite(+x: U32, zero: Bool, infinite: Bool) -> String:
+  match zero infinite:
+    case True{} _: "0"
+    case False{} True{}: "inf"
+    case False{} False{}:
+      +e = exponent(x)
+      +unit = twice_power((U32.max(e, 152) - 152 : U32))
+      +d = twice_power((152 - U32.min(e, 152) : U32))
+      +n = Big.mul(Big.from_word(U32.shln(fraction(x), 2n)), unit)
+      +hi = Big.double(unit)
+      half = Bool.and(U32.is_gt(e, 1), U32.is_eq(fraction(x), 8388608))
+      step = Bool.pick(Cmp, Cmp.is_lt(Big.cmp(n, d)), LT{}, Bool.pick(Cmp, Cmp.is_ge(Big.cmp(n, grow(d, 10))), GT{}, EQ{}))
+      decimal_scale(45n, n, d, Bool.pick(Big.Big, half, unit, hi), hi, 60, even_word(x), step)
+
+def decimal_signed(+x: U32, invalid: Bool) -> String:
+  match invalid:
+    case True{}: "nan"
+    case False{}:
+      prefix = Bool.pick(String, U32.is_eq(sign(x), 0), "", "-")
+      String.append(prefix, decimal_finite(x, U32.is_eq(mag(x), 0), U32.is_eq(mag(x), 2139095040)))
+
+def show(x: F32) -> String:
+  +bits = raw(x)
+  decimal_signed(bits, isnan(bits))
+
+def decimal_pack(signbit: U32, e: U32, tail: Bool, qr: Big.Big & Big.Big) -> F32:
+  (q, r) = qr
+  sticky_bit = Bool.or(tail, Bool.not(Big.is_zero(r)))
+  boxed(pack(signbit, e, U32.or(Big.to_word(q), Bool.pick(U32, sticky_bit, 1, 0))))
+
+def decimal_normal(fuel: Nat, below: Bool, signbit: U32, e: U32, x: Big.Big, +d: Big.Big, tail: Bool) -> F32:
+  match fuel below:
+    case 1n+k True{}:
+      +next = Big.double(x)
+      decimal_normal(k, Cmp.is_lt(Big.cmp(next, d)), signbit, (e - 1 : U32), next, d, tail)
+    case _ _:
+      decimal_pack(signbit, e, tail, Big.divmod(grow(grow(x, 8192), 8192), d))
+
+# The adjusted decimal exponent is between -46 and 38. The estimate is at most six bits high.
+def decimal_ratio(signbit: U32, +place: Nat, count: Nat, digits: Big.Big, tail: Bool) -> F32:
+  +offset = (59n + count : Nat)
+  +e = (U32.div((U32.from_nat(place) * 3322 : U32), 1000) + 232 : U32)
+  num = times_power(Nat.sub(place, offset), 10, digits)
+  den = times_power(Nat.sub(offset, place), 10, Big.from_word(1))
+  +x = Big.mul(num, twice_power((427 - U32.min(e, 427) : U32)))
+  +d = Big.mul(den, twice_power((U32.max(e, 427) - 427 : U32)))
+  decimal_normal(6n, Cmp.is_lt(Big.cmp(x, d)), signbit, e, x, d, tail)
+
+def decimal_range(low: Bool, high: Bool, signbit: U32, place: Nat, count: Nat, digits: Big.Big, tail: Bool) -> F32:
+  match low high:
+    case True{} _: boxed(signbit)
+    case False{} True{}: boxed(U32.or(signbit, 2139095040))
+    case False{} False{}: decimal_ratio(signbit, place, count, digits, tail)
+
+def decimal_result(ok: Bool, signbit: U32, plus: Nat, minus: Nat, +count: Nat, digits: Big.Big, tail: Bool) -> Maybe<&2, F32>:
+  match ok:
+    case False{}: None{}
+    case True{}:
+      +place = Nat.sub((59n + plus : Nat), minus)
+      small = Bool.or(Nat.is_eq(count, 0n), Nat.is_lt(place, 14n))
+      Some{decimal_range(small, Nat.is_gt(place, 98n), signbit, place, count, digits, tail)}
+
+def exponent_digits(s: String, ok: Bool, +value: Nat, +limit: Nat, +negative: Bool, signbit: U32,
+    plus: Nat, minus: Nat, count: Nat, digits: Big.Big, tail: Bool) -> Maybe<&2, F32>:
+  match s ok:
+    case _ False{}: None{}
+    case SNil{} True{}:
+      decimal_result(True{}, signbit, (plus + Bool.pick(Nat, negative, 0n, value) : Nat),
+        (minus + Bool.pick(Nat, negative, value, 0n) : Nat), count, digits, tail)
+    case SCon{Chr{+c}, rest} True{}:
+      n = U32.to_nat(U32.mod((c - 48 : U32), 10))
+      exponent_digits(rest, Char.is_digit(Chr{c}), Nat.min(limit, (value * 10n + n : Nat)), limit,
+        negative, signbit, plus, minus, count, digits, tail)
+
+def decimal_exponent(s: String, negative: Bool, ok: Bool, signbit: U32, +plus: Nat, +minus: Nat,
+    count: Nat, digits: Big.Big, tail: Bool) -> Maybe<&2, F32>:
+  match s:
+    case SNil{}: None{}
+    case SCon{h, rest}:
+      exponent_digits(SCon{h, rest}, ok, 0n, (plus + minus + 200n : Nat), negative, signbit, plus, minus, count, digits, tail)
+
+# All binary32 rounding boundaries have at most 113 significant decimal digits.
+def decimal_scan(s: String, ok: Bool, seen: Bool, +dot: Bool, signbit: U32, plus: Nat, minus: Nat,
+    +count: Nat, +digits: Big.Big, tail: Bool) -> Maybe<&2, F32>:
+  match s ok:
+    case _ False{}: None{}
+    case SNil{} True{}: decimal_result(seen, signbit, plus, minus, count, digits, tail)
+    case SCon{'.', rest} True{}:
+      decimal_scan(rest, Bool.not(dot), seen, True{}, signbit, plus, minus, count, digits, tail)
+    case SCon{'e', SCon{'-', rest}} True{}:
+      decimal_exponent(rest, True{}, seen, signbit, plus, minus, count, digits, tail)
+    case SCon{'e', SCon{'+', rest}} True{}:
+      decimal_exponent(rest, False{}, seen, signbit, plus, minus, count, digits, tail)
+    case SCon{'e', rest} True{}:
+      decimal_exponent(rest, False{}, seen, signbit, plus, minus, count, digits, tail)
+    case SCon{Chr{+c}, rest} True{}:
+      +n = U32.mod((c - 48 : U32), 10)
+      +nonzero = U32.is_ne(n, 0)
+      +significant = Bool.or(nonzero, Nat.is_ne(count, 0n))
+      +keep = Nat.is_lt(count, 113n)
+      acc = Bool.pick(Big.Big, keep, Big.scale_add(digits, Big.zero(), 10, n), digits)
+      decimal_scan(rest, Char.is_digit(Chr{c}), True{}, dot, signbit,
+        (plus + Bool.pick(Nat, significant, 1n, 0n) : Nat), (minus + Bool.pick(Nat, dot, 1n, 0n) : Nat),
+        (count + Bool.pick(Nat, Bool.and(keep, significant), 1n, 0n) : Nat), acc, Bool.or(tail, Bool.and(nonzero, Bool.not(keep))))
+
+def decimal_special(nan: Bool, inf: Bool, signbit: U32, s: String) -> Maybe<&2, F32>:
+  match nan inf:
+    case True{} _: Some{boxed(U32.or(signbit, 2143289344))}
+    case False{} True{}: Some{boxed(U32.or(signbit, 2139095040))}
+    case False{} False{}: decimal_scan(s, True{}, False{}, False{}, signbit, 0n, 0n, 0n, Big.zero(), False{})
+
+def decimal_unsigned(signbit: U32, +s: String) -> Maybe<&2, F32>:
+  decimal_special(String.eq(s, "nan"), Bool.or(String.eq(s, "inf"), String.eq(s, "infinity")), signbit, s)
+
+def decimal_sign(s: String) -> Maybe<&2, F32>:
+  match s:
+    case SCon{'-', rest}: decimal_unsigned(2147483648, rest)
+    case SCon{'+', rest}: decimal_unsigned(0, rest)
+    case other: decimal_unsigned(0, other)
+
+def read(s: String) -> Maybe<&2, F32>:
+  decimal_sign(String.to_lower(String.trim_start(s)))

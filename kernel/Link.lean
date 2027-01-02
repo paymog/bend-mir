@@ -101,6 +101,8 @@ def bindings : List (String × String) :=
    ("File.write__bytes", "io.write__bytes"),
    ("File.write__at", "io.write__at"),
    ("File.close", "io.close"),
+   ("F32.show", "fp.show"),
+   ("F32.read", "fp.read"),
    ("F32.bits", "fp.raw"),
    ("F32.abs", "fp.absolute"),
    ("F32.neg", "fp.neg"),
