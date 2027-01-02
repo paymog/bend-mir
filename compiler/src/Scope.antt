@@ -60,6 +60,9 @@ fixed e s (eql a b t) keep ok = rw (fixed e s a keep (both _ _ ok).0, fixed e s 
 fixed e s rfl keep ok = refl
 fixed e s (rwt x p f) keep ok = rw (fixed e s x keep (both _ _ ok).0, fixed (true ∷ true ∷ e) (under (under s)) p (more {e = true ∷ e} {s = under s} (more {e = e} {s = s} keep)) (both _ _ (both _ _ ok).1).0, fixed e s f keep (both _ _ (both _ _ ok).1).1) refl
 
+pub term_closed : (t : Term) → scoped [] t ≡ true → BendMir.Parallel.Closed t
+term_closed t h s = fixed [] s t (λ _ never. absurd (false≢true never)) h
+
 abbrev pub checked : Book → Bool
 checked [] = true
 checked (d ∷ ds) = scoped [] d.1 && checked ds
@@ -70,5 +73,5 @@ closed (d ∷ ds) ok k v g = pick (closed ds (both _ _ ok).1) (same d.0 k) g
   where
     pick : ClosedBook ds → (b : Bool) → cond b (some d.1) (get ds k) ≡ some v → (s : ℕ → Term) → substitute s v ≡ v
     pick _ true eq s = subst (λ t. substitute s t ≡ t) (some-injective _ _ eq)
-        (fixed [] s d.1 (λ _ never. absurd (false≢true never)) (both _ _ ok).0)
+        (term_closed d.1 (both _ _ ok).0 s)
     pick rest false eq s = rest k v eq s

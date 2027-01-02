@@ -47,7 +47,7 @@ mod _ (book : Book) (closed : ClosedBook book) where
         some (subst (λ i. Conv book (app p a x) (app i b y)) e (combine p f v))
   congruent _ _ _ = none
 
-  abbrev convert_at : ℕ → EqRel
+  abbrev pub convert_at : ℕ → EqRel
   convert_at zero _ _ = none
   convert_at (suc n) a b = elim (equal a b) [
     | some e ↦ some (b, subst (Pars book a) e (stay a), stay b)

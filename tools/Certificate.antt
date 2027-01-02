@@ -36,6 +36,10 @@ source_closed = closed book refl
 pub source_unique : {t u v : Term} → Plain u → Plain v → Evaluates book t u → Evaluates book t v → u ≡ v
 source_unique = unique book source_closed
 
+pub channel_sites : BendMir.Signatures.Rows (BendMir.Sites.Safe (with_base (user ++ extra))) user
+channel_sites = let library = with_base (user ++ extra) in
+  extract (BendMir.Sites.evidence library (closed library refl) 400000 user) refl
+
 pub typed : Runtime book
 typed =
     let c = closed (with_base (user ++ extra)) refl in
