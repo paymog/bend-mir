@@ -182,3 +182,5 @@ pub mod Sleep
 pub mod Errno
 pub mod Entropy
 pub mod Clocks
+pub mod AlarmTurn
+pub mod IdleTurn

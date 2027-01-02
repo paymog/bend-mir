@@ -44,7 +44,7 @@ resume k = app once (ref "io.answer") (eta (then_do ignore k))
 abbrev pub plan : Inputs → ℕ → Trace → Trace
 plan input ms rest = perform input read (λ r. perform input (sleep (due 0 ms r.bytes)) (λ _. rest))
 
-bounded : (xs : List ℕ) → Octets xs → all (λ x. ltb x modulus) xs ≡ true
+pub bounded : (xs : List ℕ) → Octets xs → all (λ x. ltb x modulus) xs ≡ true
 bounded [] _ = refl
 bounded (x ∷ xs) h = rw ((ltb-eq-true_iff x modulus).1 (omega only h.0),bounded xs h.1) refl
 
