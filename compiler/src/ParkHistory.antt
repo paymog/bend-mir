@@ -90,10 +90,10 @@ mod _ (user : Book) (input : Inputs) (xs : List (Cell user)) (k : Term) (cb : Te
       abbrev pub Sleep : Term → Type 1
       Sleep source = Late → Early → Tracked user input source sleeping
 
-      pub start : (source : Term) (n : ℕ) (w : Selected user) → At user source xs (selected user w ∷ u) z n k
-          → Evaluates (book user) (action user w) (request_term (sleep a) cb) → busy → Sleep source
-      start source n w h e shared l p = let g = pop xs u z (selected user w) (ordinary user w) h.0 in
-        prefix user input h.3 (BendMir.SleepTurn.turn user input xs f b k a cb v n w late early (invariant user g) h.1 e shared
+      pub start : (source : Term) (n : ℕ) (w : Selected user) (q : Request) → q.job ≡ BendMir.Behaves.sleeps → q.bytes ≡ (sleep a).bytes → At user source xs (selected user w ∷ u) z n k
+          → Evaluates (book user) (action user w) (request_term q cb) → busy → Sleep source
+      start source n w q job bytes h e shared l p = let g = pop xs u z (selected user w) (ordinary user w) h.0 in
+        prefix user input h.3 (BendMir.SleepTurn.turn user input xs f b k a cb v n w q job bytes late early (invariant user g) h.1 e shared
           (λ r events ok _. wake g h.2 l r events ok) (λ _. defer g h.2 p))
 
       pub retry : (source : Term) (n : ℕ) → At user source xs (pause a ∷ u) z n k → busy → Sleep source

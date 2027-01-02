@@ -32,14 +32,20 @@ abbrev pub wrap : ℕ → Term → Term
 wrap zero k = k
 wrap (suc n) k = eta (wrap n k)
 
-abbrev defer : Alarm → Term → Term → Term → Term
-defer a z cb d = app once (app many (app once (app once (ref "io.defer__sleep") d) z) (time a)) cb
+abbrev defer : List ℕ → Term → Term → Term → Term
+defer a z cb d = app once (app many (app once (app once (ref "io.defer__sleep") d) z) (list_term a)) cb
 
-abbrev later : Alarm → Term → Term → Term
-later a z cb = lam once (box (defer a (raise 1 z) (raise 1 cb)
-    (app once (ref "io.is__zero") (app many (app many (ref "io.time__left") (time a)) (var 0)))))
+abbrev defer_raw : Term → Term → Term → Term
+defer_raw a z cb = app once (app many (app once (app once (ref "io.defer__sleep")
+    (app once (ref "io.is__zero") (app many (app many (ref "io.time__left") a) (var 2)))) z) a) cb
 
-abbrev pub paused : Alarm → Term → Term → Term → Term
+abbrev execute_at : Term → Term
+execute_at t = app once (app erased t (var 1)) (lam once (app once (var 1) (var 0)))
+
+abbrev later : List ℕ → Term → Term → Term
+later a z cb = lam once (lam erased (lam once (execute_at (defer_raw (raise 3 (list_term a)) (raise 3 z) (raise 3 cb)))))
+
+abbrev pub paused : List ℕ → Term → Term → Term → Term
 paused a z cb k = reply (eta (then_do (later a z cb) (eta k)))
 
 abbrev pub action : Bool → Alarm → Term → Term → Term → Term
@@ -51,24 +57,24 @@ mod _ (user : Book) where
   strip zero k s h = done _
   strip (suc n) k s h = and_then (book user) (unwrap user (wrap n k) s h) (strip n k s h)
 
-  pub start : (a : Alarm) (n : ℕ) (z cb k : Term) → is_value (book user) z ≡ true → is_value (book user) cb ≡ true → is_value (book user) k ≡ true
-      → Evaluates (book user) (execute (shared n z (fields (sleep a)) cb) k) (request_term read (paused a z cb k))
-  start a n z cb k vz v vk = let bk = book user in let base = core user in let q = sleep a in
-    called bk "io.shared__call" _ refl (another once _ (bit true) _ _ refl refl (check user (fields q) "U32.lit11" 11 omega refl)
-      (another once _ (bit false) _ _ refl refl (check user (fields q) "U32.lit23" 23 omega refl)
+  pub start : (q : BendMir.Behaves.Request) (n : ℕ) (z cb k : Term) → is_value (book user) z ≡ true → is_value (book user) cb ≡ true → is_value (book user) k ≡ true
+      → q.job ≡ BendMir.Behaves.sleeps → Evaluates (book user) (execute (shared n z (fields q) cb) k) (request_term read (paused q.bytes z cb k))
+  start q n z cb k vz v vk job = let bk = book user in let base = core user in
+    called bk "io.shared__call" _ refl (another once _ (bit true) _ _ refl refl (std.Path.subst (λ j. Evaluates bk (BendMir.Dispatch.test (fields q) "U32.lit11") (bit (native.Bool.eqb (BendMir.Behaves.number_of j) 11))) job (check user (fields q) "U32.lit11" 11 omega refl))
+      (another once _ (bit false) _ _ refl refl (std.Path.subst (λ j. Evaluates bk (BendMir.Dispatch.test (fields q) "U32.lit23") (bit (native.Bool.eqb (BendMir.Behaves.number_of j) 23))) job (check user (fields q) "U32.lit23" 23 omega refl))
         (another once _ (width n) _ _ refl (value_width bk base n) (done _)
-          (another once _ z _ _ refl vz (done _) (u32_argument bk base many 11 refl (done _)
+          (another once _ z _ _ refl vz (done _) (u32_argument bk base many (BendMir.Behaves.number_of q.job) refl (done _)
         (u32_argument bk base once q.a refl (done _)
         (u32_argument bk base once q.b refl (done _)
         (u32_argument bk base once q.c refl (done _)
         (u32_argument bk base once q.d refl (done _)
         (another once _ (list_term q.bytes) _ _ refl (list_value user q.bytes) (done _) (another once _ cb _ _ refl v (done _) (unused (ref "Unit") _ _ (another once _ k _ _ refl vk (done _) no_more))))))))))))) refl refl
-      (called bk "io.sleep__task" _ refl (another once _ z _ _ refl vz (done _) (another many _ (time a) _ _ refl refl (done _)
-        (another once _ cb _ _ refl v (done _) (unused (ref "Unit") _ _ (another once _ (eta k) _ _ refl refl (done _) no_more))))) refl refl
-        (called bk "IO.bind" _ refl (unused words _ _ (unused pair _ _
-          (another once _ (box clock) _ _ refl refl (done _) (another once _ (later a z cb) _ _ refl refl (done _)
+      (called bk "io.sleep__task" _ refl (another once _ z _ _ refl vz (done _) (another many _ (list_term q.bytes) _ _ refl (list_value user q.bytes) (done _)
+        (another once _ cb _ _ refl v (done _) (unused (ref "Unit") _ _ (another once _ (eta k) _ _ refl refl (done _) no_more))))) (rw (BendMir.ClockWord.copyable q.bytes) refl) (rw (BendMir.ClockWord.copyable q.bytes) refl)
+        (rw (BendMir.ClockWord.copyable q.bytes) (called bk "IO.bind" _ refl (unused words _ _ (unused pair _ _
+          (another once _ (box clock) _ _ refl refl (done _) (another once _ (later q.bytes z cb) _ _ refl refl (done _)
             (unused (ref "Unit") _ _ (another once _ (eta (eta k)) _ _ refl refl (done _) no_more)))))) refl refl
-          (and_then bk (unbox user clock (then_do (later a z cb) (eta k)) refl) (request user _ refl))))
+          (and_then bk (unbox user clock (then_do (later q.bytes z cb) (eta k)) refl) (request user _ refl)))))
 
   submit : (a : Alarm) (z cb k : Term) → is_value (book user) z ≡ true → is_value (book user) cb ≡ true
       → Evaluates (book user) (execute (app once (app once (app once (app once (app once (app once (app once (app once (app once (ref "io.run__call") (width 0)) z) (ref "U32.lit11")) (ref "U32.lit0")) (ref "U32.lit0")) (ref "U32.lit0")) (ref "U32.lit0")) (time a)) cb) (wrap 5 k)) (action true a z cb k)
@@ -77,13 +83,13 @@ mod _ (user : Book) where
       (literal user "U32.lit11" 11 refl) (zero_u32 bk base) (zero_u32 bk base) (zero_u32 bk base) (zero_u32 bk base) vz v refl
 
   decide : (a : Alarm) (z cb k : Term) (xs : List ℕ) → is_value (book user) z ≡ true → is_value (book user) cb ≡ true → Octets xs
-      → Evaluates (book user) (execute (defer a z cb (app once (ref "io.is__zero") (app many (app many (ref "io.time__left") (time a)) (list_term xs)))) (wrap 4 k))
+      → Evaluates (book user) (execute (defer (sleep a).bytes z cb (app once (ref "io.is__zero") (app many (app many (ref "io.time__left") (time a)) (list_term xs)))) (wrap 4 k))
           (action (due a xs) a z cb k)
   decide a z cb k xs vz v oct = by (due a xs) (is_zero user (wait (tick a) (nanos_at xs)) (small (tick a) (nanos_at xs))
     (measured user a.hi a.lo a.ns xs a.high a.low a.normalized oct))
     where
       by : (d : Bool) → Evaluates (book user) (app once (ref "io.is__zero") (app many (app many (ref "io.time__left") (time a)) (list_term xs))) (bit d)
-          → Evaluates (book user) (execute (defer a z cb (app once (ref "io.is__zero") (app many (app many (ref "io.time__left") (time a)) (list_term xs)))) (wrap 4 k)) (action d a z cb k)
+          → Evaluates (book user) (execute (defer (sleep a).bytes z cb (app once (ref "io.is__zero") (app many (app many (ref "io.time__left") (time a)) (list_term xs)))) (wrap 4 k)) (action d a z cb k)
       by true e = called (book user) "io.defer__sleep" _ refl (another once _ (bit true) _ _ refl refl e
         (another once _ z _ _ refl vz (done _) (another many _ (time a) _ _ refl refl (done _)
           (another once _ cb _ _ refl v (done _) (unused (ref "Unit") _ _ (another once _ (wrap 4 k) _ _ refl refl (done _) no_more)))))) refl refl (submit a z cb k vz v)
@@ -92,10 +98,10 @@ mod _ (user : Book) where
           (another once _ cb _ _ refl v (done _) (unused (ref "Unit") _ _ (another once _ (wrap 4 k) _ _ refl refl (done _) no_more)))))) refl refl (done _)
 
   pub after : (a : Alarm) (z cb k : Term) (r : Reply) → is_value (book user) z ≡ true → is_value (book user) cb ≡ true → Octets r.bytes
-      → Evaluates (book user) (app once (paused a z cb k) (reply_term r)) (finish (action (due a r.bytes) a z cb k))
+      → Evaluates (book user) (app once (paused (sleep a).bytes z cb k) (reply_term r)) (finish (action (due a r.bytes) a z cb k))
   after a z cb k r vz v oct = let bk = book user in let xs = list_term r.bytes in let t = wrap 3 k in
     and_then bk (receive user _ r) (argument bk once (ref "io.finish") refl refl
-      (and_then bk (continue user (later a z cb) (eta k) xs (list_value user r.bytes))
+      (and_then bk (continue user (later (sleep a).bytes z cb) (eta k) xs (list_value user r.bytes))
         (step _ _ _ (in_function once _ _ _ (in_function erased _ _ _ (applies once once _ _ (list_value user r.bytes) refl)))
           (rw (drop user 2 xs z,drop user 2 xs cb)
             (step _ _ _ (in_function once _ _ _ (applies erased erased _ _ refl refl))
