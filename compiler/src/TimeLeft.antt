@@ -4,8 +4,10 @@ from BendMir.Bend use Book, Evaluates, Term, app, done, many, once, erased, ref,
 from BendMir.Calls use another, and_then, called, unused, no_more
 from BendMir.Carry use binding
 from BendMir.ClockTests use ge, gt, greater, minimum, or_bit, and_bit
-from BendMir.ClockWord use millis, milliseconds, at_word, copyable, binding as bind_once, stamp, valid, inside, closed, timestamp
-from BendMir.DecodeWord use Octets, offset, small, word, decode
+from BendMir.ClockWord use raw_millis, raw_ms, raw, same_ms, milliseconds, at_word, copyable, binding as bind_once, stamp, valid, inside, closed
+from BendMir.DecodeWord use Octets, offset, bounded, raw_word, skip_words, decode, widen, octet_read
+from BendMir.Utf8Text use Words
+from native.List use drop
 from BendMir.Print use closed_list
 from BendMir.Deadline use instant
 from BendMir.Division use mod_u32
@@ -20,10 +22,19 @@ from BendMir.Words use width, bit, value_width, data_width
 from std.List use List, [], ◌∷◌
 from native.Bool use ltb, ltb-eq-true_iff, ltb-eq-false_iff, eqb, eqb-eq-true_iff, eqb-eq-false_iff
 from std.Bool use Bool, true, false, not, cond, ◌&&◌, ◌||◌
-from std.Path use refl, ap, ◌∙◌, ◌≡◌
+from std.Path use refl, ◌∙◌, ◌≡◌
 
 abbrev pub nanos_at : List ℕ → ℕ
 nanos_at xs = milliseconds xs * 1000000 + at_word xs 8 % 1000000
+
+abbrev pub raw_ns : List ℕ → ℕ
+raw_ns xs = raw_ms xs * 1000000 + raw xs 8 % 1000000
+
+pub same_ns : (xs : List ℕ) → Octets xs → raw_ns xs ≡ nanos_at xs
+same_ns xs h = rw (same_ms xs h,octet_read (drop 8 xs) 4 (offset xs 8 h)) refl
+
+pub canonical : (hi lo ns : ℕ) → hi < modulus → lo < modulus → ns < modulus → raw_ns (stamp hi lo ns) ≡ instant hi lo ns
+canonical hi lo ns h l n = same_ns (stamp hi lo ns) (valid hi lo ns) ∙ rw (BendMir.ClockWord.exact hi lo ns h l n,decode ns [ 0, 0, 0, 0 ] n) omega
 
 abbrev pub extra : ℕ → ℕ → ℕ → ℕ → Bool
 extra a b x y = (not (ltb a b) && ltb y x) || (ltb b a && eqb x y)
@@ -78,21 +89,21 @@ mod _ (user : Book) where
             (sub_gives bk base once once a b refl refl (done _) (done _)) x)
             (to_nat_u32 bk base once 2147483647 refl omega (literal user "U32.lit2147483647" 2147483647 refl))))
 
-  pub compute : (hi lo ns : ℕ) (now : List ℕ) → hi < modulus → lo < modulus → ns < 1000000000 → Octets now
-      → Evaluates (book user) (app many (app many (ref "io.time__left") (list_term (stamp hi lo ns))) (list_term now))
-        (u32_term (delay ((hi * modulus + lo) * 1000 + ns / 1000000) (milliseconds now) (ns % 1000000) (at_word now 8 % 1000000)))
-  compute hi lo ns now h l n oct =
+  compute : (end now : List ℕ) → Words end → Words now
+      → Evaluates (book user) (app many (app many (ref "io.time__left") (list_term end)) (list_term now))
+        (u32_term (delay (raw_ms end) (raw_ms now) (raw end 8 % 1000000) (raw now 8 % 1000000)))
+  compute end now ok oct =
     let bk = book user in let c = core user in
-    let end = stamp hi lo ns in let k = at_word now 8 in
-    let a = (hi * modulus + lo) * 1000 + ns / 1000000 in let b = milliseconds now in
+    let ns = raw end 8 in let k = raw now 8 in
+    let a = raw_ms end in let b = raw_ms now in
     let x = ns % 1000000 in let y = k % 1000000 in
     let later = not (ltb a b) && ltb y x in let whole = ltb b a && eqb x y in
     let delta = cond (later || whole) 1 0 in
     let million = literal user "U32.lit1000000" 1000000 refl in
     called bk "io.time__left" _ refl (another many _ (list_term end) _ _ refl (list_value user end) (done _)
-      (another many _ (list_term now) _ _ refl (list_value user now) (done _) no_more)) refl (rw (copyable now) refl)
-      (rw (copyable now) (let_nat _ a (timestamp user hi lo ns h l omega)
-        (rw (ren_closed suc (list_term now) (closed_list now),ren_closed suc (list_term now) (closed_list now),ren_closed suc (list_term now) (closed_list now),
+      (another many _ (list_term now) _ _ refl (list_value user now) (done _) no_more)) (rw (copyable end) refl) (rw (copyable end,copyable now) refl)
+      (rw (copyable end,copyable now) (let_nat _ a (raw_millis user end ok)
+        (rw (ren_closed suc (list_term end) (closed_list end),ren_closed suc (list_term end) (closed_list end),closed_list end (under (bound [ width a ])),ren_closed suc (list_term now) (closed_list now),ren_closed suc (list_term now) (closed_list now),ren_closed suc (list_term now) (closed_list now),
                   closed_list now (bound [ width a ]),closed_list now (under (under (bound [ width a ]))),
                   ren_closed suc (width a) (closed a),
                   ren_closed suc (width a) (closed a),
@@ -100,8 +111,8 @@ mod _ (user : Book) where
                   ren_closed suc (width a) (closed a),
                   ren_closed suc (width a) (closed a),
                   ren_closed suc (width a) (closed a))
-                (let_nat _ b (millis user now oct)
-          (rw (closed_list now (under (bound [ width b ])),ren_closed suc (width b) (closed b),
+                (let_nat _ b (raw_millis user now oct)
+          (rw (closed_list end (bound [ width b ]),closed_list now (under (bound [ width b ])),ren_closed suc (width b) (closed b),
                   ren_closed suc (width b) (closed b),
                   ren_closed suc (width b) (closed b),
                   ren_closed suc (width b) (closed b),
@@ -109,16 +120,16 @@ mod _ (user : Book) where
                   closed a (under (under (bound [ width b ]))),
                   closed a (under (under (under (bound [ width b ])))),
                   closed a (under (under (under (under (under (bound [ width b ])))))))
-                (binding bk _ x (mod_u32 bk c once once ns 1000000 refl refl omega omega
-            (same_number bk c (decode ns [ 0, 0, 0, 0 ] omega) (word user end 8 (valid hi lo ns))) million)
+                (binding bk _ x (mod_u32 bk c once once ns 1000000 refl refl (bounded _ 4 (skip_words end 8 ok)) omega
+            (raw_word user end 8 ok) million)
             (rw (closed_list now (bound [ u32_term x ]),closed a (under (bound [ u32_term x ])),
                   closed a (under (under (bound [ u32_term x ]))),
                   closed a (under (under (under (under (bound [ u32_term x ]))))),
                   closed b (under (bound [ u32_term x ])),
                   closed b (under (under (bound [ u32_term x ]))),
                   closed b (under (under (under (under (bound [ u32_term x ]))))))
-                (binding bk _ y (mod_u32 bk c once once k 1000000 refl refl (small _ 4 (offset now 8 oct)) omega
-              (word user now 8 oct) million)
+                (binding bk _ y (mod_u32 bk c once once k 1000000 refl refl (bounded _ 4 (skip_words now 8 oct)) omega
+              (raw_word user now 8 oct) million)
               (rw (closed a (bound [ u32_term y ]),
                   closed a (under (bound [ u32_term y ])),
                   closed a (under (under (under (bound [ u32_term y ])))),
@@ -138,16 +149,19 @@ mod _ (user : Book) where
                   closed b (bound [ width delta ]))
                 (finish a b delta (done _)))))))))))))))))
 
+  pub compare : (end now : List ℕ) → Words end → Words now
+      → Evaluates (book user) (app many (app many (ref "io.time__left") (list_term end)) (list_term now))
+        (u32_term (wait (raw_ns end) (raw_ns now)))
+  compare end now ok oct = same_number (book user) (core user) (exact (raw_ms end) (raw_ms now) (raw end 8 % 1000000) (raw now 8 % 1000000) omega omega) (compute end now ok oct)
+
   pub measured : (hi lo ns : ℕ) (xs : List ℕ) → hi < modulus → lo < modulus → ns < 1000000000 → Octets xs
       → Evaluates (book user) (app many (app many (ref "io.time__left") (list_term (stamp hi lo ns))) (list_term xs))
         (u32_term (wait (instant hi lo ns) (nanos_at xs)))
-  measured hi lo ns xs h l n oct = same_number (book user) (core user)
-      (exact ((hi * modulus + lo) * 1000 + ns / 1000000) (milliseconds xs) (ns % 1000000) (at_word xs 8 % 1000000) omega omega ∙
-        ap (λ t. wait t (nanos_at xs)) omega) (compute hi lo ns xs h l n oct)
+  measured hi lo ns xs h l n oct = rw (← canonical hi lo ns h l omega,← same_ns xs oct)
+    (compare (stamp hi lo ns) xs (widen (stamp hi lo ns) (valid hi lo ns)) (widen xs oct))
 
   pub remaining : (hi lo ns i j k : ℕ) → hi < modulus → lo < modulus → ns < 1000000000 → i < modulus → j < modulus → k < 1000000000
       → Evaluates (book user) (app many (app many (ref "io.time__left") (list_term (stamp hi lo ns))) (list_term (stamp i j k)))
         (u32_term (wait (instant hi lo ns) (instant i j k)))
-  remaining hi lo ns i j k h l n u v w = same_number (book user) (core user)
-      (ap (wait (instant hi lo ns)) (rw (BendMir.ClockWord.exact i j k u v omega,decode k [ 0, 0, 0, 0 ] omega) omega))
-      (measured hi lo ns (stamp i j k) h l n (valid i j k))
+  remaining hi lo ns i j k h l n u v w = rw (← canonical hi lo ns h l omega,← canonical i j k u v omega)
+    (compare (stamp hi lo ns) (stamp i j k) (widen (stamp hi lo ns) (valid hi lo ns)) (widen (stamp i j k) (valid i j k)))

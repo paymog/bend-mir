@@ -5,6 +5,7 @@ from BendMir.Calls use another, both, called, no_more, unused
 from BendMir.Numbers use and_u32, same_number, u32_argument, or_u32, shift_up_u32, u32_term
 from BendMir.Utf8 use book, cons, shift, core, list_value, literal
 from BendMir.Wide use masks
+from BendMir.Utf8Text use Words
 from BendMir.Registers use modulus
 from BendMir.Words use value_width, width
 from std.List use List, [], ◌∷◌
@@ -56,17 +57,45 @@ pub decode : (n : ℕ) (tail : List ℕ) → n < modulus → read (little n tail
 decode n [] h = omega
 decode n (_ ∷ _) h = omega
 
+abbrev pub unpack : List ℕ → ℕ → ℕ
+unpack [] _ = 0
+unpack (_ ∷ _) zero = 0
+unpack (x ∷ xs) (suc n) = bit_or x (unpack xs n * 256 % modulus)
+
+pub bounded : (xs : List ℕ) (n : ℕ) → Words xs → unpack xs n < modulus
+bounded [] _ _ = omega
+bounded (_ ∷ _) zero _ = omega
+bounded (x ∷ xs) (suc n) h = native.Bits.bit_or-lt-two-pow 32 x (unpack xs n * 256 % modulus) h.0 omega
+
+pub widen : (xs : List ℕ) → Octets xs → Words xs
+widen [] _ = tt
+widen (x ∷ xs) h = (omega only h.0,widen xs h.1)
+
+pub octet_read : (xs : List ℕ) (n : ℕ) → Octets xs → unpack xs n ≡ read xs n
+octet_read [] _ _ = refl
+octet_read (_ ∷ _) zero _ = refl
+octet_read (x ∷ xs) (suc n) h = rw (octet_read xs n h.1) (join x (read xs n) h.0)
+
+pub skip_words : (xs : List ℕ) (n : ℕ) → Words xs → Words (drop n xs)
+skip_words xs zero h = h
+skip_words [] (suc _) _ = tt
+skip_words (_ ∷ xs) (suc n) h = skip_words xs n h.1
+
 mod _ (user : Book) where
+  pub raw_take : (xs : List ℕ) (n : ℕ) {t : Term} → Words xs → Evaluates (book user) t (list_term xs)
+      → Evaluates (book user) (app once (app once (ref "io.take__word") t) (width n)) (u32_term (unpack xs n))
+  raw_take [] n _ p = called (book user) "io.take__word" _ refl
+      (another once _ (list_term []) _ _ refl refl p (another once _ (width n) _ _ refl (value_width (book user) (core user) n) (done _) no_more)) refl refl (literal user "U32.lit0" 0 refl)
+  raw_take (x ∷ xs) zero _ p = called (book user) "io.take__word" _ refl
+      (another once _ (list_term (x ∷ xs)) _ _ refl (list_value user (x ∷ xs)) p (another once _ (width 0) _ _ refl refl (done _) no_more)) refl refl (literal user "U32.lit0" 0 refl)
+  raw_take (x ∷ xs) (suc n) (h,hs) p = called (book user) "io.take__word" _ refl
+      (another once _ (list_term (x ∷ xs)) _ _ refl (list_value user (x ∷ xs)) p (another once _ (width (suc n)) _ _ refl (value_width (book user) (core user) (suc n)) (done _) no_more)) refl refl
+      (or_u32 (book user) (core user) once once x (unpack xs n * 256 % modulus) refl refl h omega (done _)
+        (shift_up_u32 (book user) (core user) once once (unpack xs n) 8 refl refl (bounded xs n hs) (raw_take xs n hs (done _)) (done _)))
+
   pub take : (xs : List ℕ) (n : ℕ) {t : Term} → Octets xs → Evaluates (book user) t (list_term xs)
       → Evaluates (book user) (app once (app once (ref "io.take__word") t) (width n)) (u32_term (read xs n))
-  take [] n _ p = called (book user) "io.take__word" _ refl
-      (another once _ (list_term []) _ _ refl refl p (another once _ (width n) _ _ refl (value_width (book user) (core user) n) (done _) no_more)) refl refl (literal user "U32.lit0" 0 refl)
-  take (x ∷ xs) zero _ p = called (book user) "io.take__word" _ refl
-      (another once _ (list_term (x ∷ xs)) _ _ refl (list_value user (x ∷ xs)) p (another once _ (width 0) _ _ refl refl (done _) no_more)) refl refl (literal user "U32.lit0" 0 refl)
-  take (x ∷ xs) (suc n) (h,hs) p = called (book user) "io.take__word" _ refl
-      (another once _ (list_term (x ∷ xs)) _ _ refl (list_value user (x ∷ xs)) p (another once _ (width (suc n)) _ _ refl (value_width (book user) (core user) (suc n)) (done _) no_more)) refl refl
-      (rw (std.Path.sym (join x (read xs n) h)) (or_u32 (book user) (core user) once once x (read xs n * 256 % modulus) refl refl omega omega (done _)
-        (shift_up_u32 (book user) (core user) once once (read xs n) 8 refl refl (small xs n hs) (take xs n hs (done _)) (done _))))
+  take xs n h p = same_number (book user) (core user) (octet_read xs n h) (raw_take xs n (widen xs h) p)
 
   pub skip : (xs : List ℕ) (n : ℕ) → Evaluates (book user)
       (app once (app once (app erased (app erased (ref "List.drop") (lab "Q2")) (ref "U32")) (list_term xs)) (width n)) (list_term (drop n xs))
@@ -83,12 +112,16 @@ mod _ (user : Book) where
       (unused (lab "Q2") _ _ (unused (ref "U32") _ _ (another once _ (list_term (x ∷ xs)) _ _ refl (list_value user (x ∷ xs)) (done _)
         (another once _ (width (suc n)) _ _ refl (value_width (book user) (core user) (suc n)) (done _) no_more)))) refl refl (skip xs n)
 
-  pub word : (xs : List ℕ) (n : ℕ) → Octets xs → Evaluates (book user)
-      (app once (app once (ref "io.word__at") (list_term xs)) (width n)) (u32_term (read (drop n xs) 4))
-  word xs n h = called (book user) "io.word__at" _ refl
+  pub raw_word : (xs : List ℕ) (n : ℕ) → Words xs → Evaluates (book user)
+      (app once (app once (ref "io.word__at") (list_term xs)) (width n)) (u32_term (unpack (drop n xs) 4))
+  raw_word xs n h = called (book user) "io.word__at" _ refl
       (another once _ (list_term xs) _ _ refl (list_value user xs) (done _)
         (another once _ (width n) _ _ refl (value_width (book user) (core user) n) (done _) no_more)) refl refl
-      (take (drop n xs) 4 (offset xs n h) (skip xs n))
+      (raw_take (drop n xs) 4 (skip_words xs n h) (skip xs n))
+
+  pub word : (xs : List ℕ) (n : ℕ) → Octets xs → Evaluates (book user)
+      (app once (app once (ref "io.word__at") (list_term xs)) (width n)) (u32_term (read (drop n xs) 4))
+  word xs n h = same_number (book user) (core user) (octet_read (drop n xs) 4 (offset xs n h)) (raw_word xs n (widen xs h))
 
   low : (n : ℕ) {x : Term} → n < modulus → Evaluates (book user) x (u32_term n)
       → Evaluates (book user) (app once (app once (ref "U32.and") x) (ref "U32.lit255")) (u32_term (n % 256))

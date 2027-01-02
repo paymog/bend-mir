@@ -34,6 +34,13 @@ Words = all (λ n. ltb n modulus)
 small : (x : ℕ) (xs : List ℕ) → Words (x ∷ xs) ≡ true → (x < modulus) × (Words xs ≡ true)
 small x xs h = let p = both _ _ h in ((ltb-eq-true_iff x modulus).0 p.0,p.1)
 
+numbers : (xs : List ℕ) → Words xs ≡ true → BendMir.Utf8Text.Words xs
+numbers [] _ = tt
+numbers (x ∷ xs) h = let p = small x xs h in (p.0,numbers xs p.1)
+
+pub body : (q : Request) → are_words q ≡ true → BendMir.Utf8Text.Words q.bytes
+body q h = (numbers (q.a ∷ q.b ∷ q.c ∷ q.d ∷ q.bytes) h).1.1.1.1
+
 bytes : (xs ys : List ℕ) → Words xs ≡ true → Words ys ≡ true → list_term xs ≡ list_term ys → xs ≡ ys
 bytes [] [] _ _ _ = refl
 bytes [] (_ ∷ _) _ _ p = absurd (false≢true (ap pair (ap right p)))
