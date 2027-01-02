@@ -34,15 +34,18 @@ abbrev pub empty : Bool → Term
 empty true = one "Done" token
 empty false = nothing
 
-abbrev pub call : Bool → Term → Term → Term → Term
-call send a reply arms = app once (app once (app erased (ref (name send)) a) reply) (prj arms)
+abbrev pub decoder : Term → Term
+decoder f = lam once (box (app once (raise 1 f) (var 0)))
+
+abbrev pub call : String → Term → Term → Term → Term
+call send a reply arms = app once (app once (app erased (ref send) a) reply) (decoder arms)
 
 abbrev pub wrap : String → Term → Term
 wrap label ty = lam once (lam erased (lam once (app once (app erased (app once (app erased (ref "IO.pure") (raise 3 ty))
     (one label (var 2))) (var 1)) (lam once (app once (var 1) (var 0))))))
 
 mod _ (user : Book) where
-  finish : (label : String) (ty x k : Term) → is_value (book user) x ≡ true
+  pub finish : (label : String) (ty x k : Term) → is_value (book user) x ≡ true
       → Evaluates (book user) (execute (app once (wrap label ty) x) (eta (eta k))) (app once k (one label x))
   finish label ty x k v = let bk = book user in let t = one label x in let h : is_value bk t ≡ true = rw (v) refl in
     step _ _ _ (in_function once _ _ _ (in_function erased _ _ _ (applies once once _ _ v refl)))
@@ -53,45 +56,57 @@ mod _ (user : Book) where
               (unused (ref "Unit") _ _ (another once _ (eta (eta (eta k))) _ _ refl refl (done _) no_more)))) refl refl
               (and_then bk (unwrap user (eta (eta k)) t h) (and_then bk (unwrap user (eta k) t h) (unwrap user k t h)))))))))
 
-  bind : (a ty arms x k : Term) (tag label : String) → Selects tag a arms → Closed a → is_value (book user) x ≡ true
+  abbrev pub Decodes : String → Term → Term → Type 0
+  Decodes tag f x = (k : Term) → Evaluates (book user) (execute (app once f (one tag x)) (eta k)) (app once (eta k) x)
+
+  pub direct : (tag : String) (a arms x : Term) → Selects tag a arms → Closed a → is_value (book user) x ≡ true → Decodes tag (prj arms) x
+  direct tag a arms x sel c v k = decode user tag a arms x (eta k) sel c v refl
+
+  pub boxed : (tag : String) (f x : Term) → is_value (book user) x ≡ true → Decodes tag f x → Decodes tag (decoder f) x
+  boxed tag f x v p k = let bk = book user in let t = one tag x in
+    step _ _ _ (in_function once _ _ _ (in_function erased _ _ _ (applies once once _ _ (rw (v) refl) refl)))
+      (rw (drop user 2 t f) (and_then bk (unbox user (app once f t) (eta k) refl)
+        (and_then bk (p (eta k)) (unwrap user (eta k) x v))))
+
+  bind : (a ty arms x k : Term) (tag label : String) → Decodes tag arms x → is_value (book user) x ≡ true
       → Evaluates (book user) (execute (app once (app once (app erased (app erased (ref "IO.bind") a) ty)
-          (box (app once (prj arms) (one tag x)))) (wrap label ty)) (eta k)) (app once k (one label x))
-  bind a ty arms x k tag label sel c v = let bk = book user in let t = app once (prj arms) (one tag x) in let g = wrap label ty in
+          (box (app once (decoder arms) (one tag x)))) (wrap label ty)) (eta k)) (app once k (one label x))
+  bind a ty arms x k tag label sel v = let bk = book user in let t = app once (decoder arms) (one tag x) in let g = wrap label ty in
     called bk "IO.bind" _ refl (unused a _ _ (unused ty _ _ (another once _ (box t) _ _ refl refl (done _)
       (another once _ g _ _ refl refl (done _) (unused (ref "Unit") _ _ (another once _ (eta k) _ _ refl refl (done _) no_more)))))) refl refl
-      (and_then bk (unbox user t (then_do g k) refl) (and_then bk (decode user tag a arms x (eta (then_do g k)) sel c v refl)
+      (and_then bk (unbox user t (then_do g k) refl) (and_then bk (boxed tag arms x v sel (then_do g k))
         (and_then bk (continue user g k x v) (finish label ty x k v))))
 
-  pub packet : (send : Bool) (a arms x k : Term) (tag : String) → Selects tag a arms → Closed a
+  pub packet : (send : Bool) (a arms x k : Term) (tag : String) → Decodes tag arms x
       → is_value (book user) x ≡ true → is_value (book user) k ≡ true
-      → Evaluates (book user) (execute (call send a (one "Some" (one tag x)) arms) k) (app once k (one (returned send) x))
-  packet true a arms x k tag sel c v h = let bk = book user in
+      → Evaluates (book user) (execute (call (name send) a (one "Some" (one tag x)) arms) k) (app once k (one (returned send) x))
+  packet true a arms x k tag sel v h = let bk = book user in
     called bk (name true) _ refl (unused a _ _ (another once _ (one "Some" (one tag x)) _ _ refl (rw (v) refl) (done _)
-      (another once _ (prj arms) _ _ refl refl (done _) (unused (ref "Unit") _ _ (another once _ k _ _ refl h (done _) no_more))))) refl refl
-      (bind a (result true a) arms x k tag (returned true) sel c v)
-  packet false a arms x k tag sel c v h = let bk = book user in
+      (another once _ (decoder arms) _ _ refl refl (done _) (unused (ref "Unit") _ _ (another once _ k _ _ refl h (done _) no_more))))) refl refl
+      (bind a (result true a) arms x k tag (returned true) sel v)
+  packet false a arms x k tag sel v h = let bk = book user in
     called bk (name false) _ refl (unused a _ _ (another once _ (one "Some" (one tag x)) _ _ refl (rw (v) refl) (done _)
-      (another once _ (prj arms) _ _ refl refl (done _) (unused (ref "Unit") _ _ (another once _ k _ _ refl h (done _) no_more))))) refl refl
-      (bind a (result false a) arms x k tag (returned false) sel c v)
+      (another once _ (decoder arms) _ _ refl refl (done _) (unused (ref "Unit") _ _ (another once _ k _ _ refl h (done _) no_more))))) refl refl
+      (bind a (result false a) arms x k tag (returned false) sel v)
 
   pub absent : (send : Bool) (a arms k : Term) → is_value (book user) k ≡ true
-      → Evaluates (book user) (execute (call send a nothing arms) k) (app once k (empty send))
+      → Evaluates (book user) (execute (call (name send) a nothing arms) k) (app once k (empty send))
   absent true a arms k h = let bk = book user in
     called bk (name true) _ refl (unused a _ _ (another once _ nothing _ _ refl refl (done _)
-      (another once _ (prj arms) _ _ refl refl (done _) (unused (ref "Unit") _ _ (another once _ k _ _ refl h (done _) no_more))))) refl refl
+      (another once _ (decoder arms) _ _ refl refl (done _) (unused (ref "Unit") _ _ (another once _ k _ _ refl h (done _) no_more))))) refl refl
       (called bk "IO.pure" _ refl (unused (result true a) _ _ (another once _ (empty true) _ _ refl refl (done _)
         (unused (ref "Unit") _ _ (another once _ (eta k) _ _ refl refl (done _) no_more)))) refl refl (unwrap user k (empty true) refl))
   absent false a arms k h = let bk = book user in
     called bk (name false) _ refl (unused a _ _ (another once _ nothing _ _ refl refl (done _)
-      (another once _ (prj arms) _ _ refl refl (done _) (unused (ref "Unit") _ _ (another once _ k _ _ refl h (done _) no_more))))) refl refl
+      (another once _ (decoder arms) _ _ refl refl (done _) (unused (ref "Unit") _ _ (another once _ k _ _ refl h (done _) no_more))))) refl refl
       (called bk "IO.pure" _ refl (unused (result false a) _ _ (another once _ (empty false) _ _ refl refl (done _)
         (unused (ref "Unit") _ _ (another once _ (eta k) _ _ refl refl (done _) no_more)))) refl refl (unwrap user k (empty false) refl))
 
   pub accepted : (send : Bool) (a arms t k : Term) (tag : String) → Selects tag a arms → Closed a
       → is_value (book user) t ≡ true → accepts tag t ≡ true → is_value (book user) k ≡ true
-      → (x : Term) × (t ≡ one tag x) × Evaluates (book user) (execute (call send a (one "Some" t) arms) k) (app once k (one (returned send) x))
+      → (x : Term) × (t ≡ one tag x) × Evaluates (book user) (execute (call (name send) a (one "Some" t) (prj arms)) k) (app once k (one (returned send) x))
   accepted send a arms t k tag sel c v h vk = let p = payload user tag t v h in
-    (p.0,p.1,rw (p.1) (packet send a arms p.0 k tag sel c p.2 vk))
+    (p.0,p.1,rw (p.1) (packet send a (prj arms) p.0 k tag (direct tag a arms p.0 sel c p.2) p.2 vk))
 
   mod _ (tag : String) where
     abbrev pub available : {cap m : ℕ} {t : Term} → Row user (accepts tag) cap t m → Option Term
@@ -104,7 +119,7 @@ mod _ (user : Book) where
     available (closed _ [] _ _ _) = none
     available (closed _ (x ∷ _) _ _ _) = some x
 
-    abbrev Ready : Option Term → Type 0
+    abbrev pub Ready : Option Term → Type 0
     Ready none = Unit
     Ready (some x) = (is_value (book user) x ≡ true) × (accepts tag x ≡ true)
 
@@ -121,7 +136,7 @@ mod _ (user : Book) where
     pub receive : {cap m : ℕ} {t : Term} (r : Row user (accepts tag) cap t m) (a arms packet0 k : Term)
         → available r ≡ some packet0 → Selects tag a arms → Closed a → is_value (book user) k ≡ true
         → (x : Term) × (packet0 ≡ one tag x) × Evaluates (book user)
-            (execute (call false a (one "Some" packet0) arms) k) (app once k (one "Some" x))
+            (execute (call (name false) a (one "Some" packet0) (prj arms)) k) (app once k (one "Some" x))
     receive r a arms packet0 k found sel c vk =
       let p : Ready (some packet0) = std.Path.subst Ready found (safe r) in
       accepted false a arms packet0 k tag sel c p.0 p.1 vk

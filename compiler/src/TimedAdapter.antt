@@ -1,0 +1,95 @@
+from Prim.Native.String use String
+from Prim.Native.Nat use ℕ
+from BendMir.Bend use Book, Term, Evaluates, app, done, erased, is_value, lab, once, prj, ref
+from BendMir.Calls use and_then, another, called, first, second, no_more, unused
+from BendMir.ExpireRow use box, unbox
+from BendMir.Expiry use one, nothing
+from BendMir.MailAdapter use unpack, resumed
+from BendMir.Numbers use u32_term, u32_argument
+from BendMir.Packets use result
+from BendMir.Print use eta, execute
+from BendMir.Select use message
+from BendMir.Tags use accepts, pack, encode
+from BendMir.Timed use then_do
+from BendMir.Utf8 use book, core
+from BendMir.Words use width, value_width, unit
+from BendMir.RequestTurn use Selected, action, observed, live, active_task
+from BendMir.Mailboxes use Cell, rows, Preserved
+from BendMir.TimerScan use Task
+from native.List use length
+from std.List use List
+from std.Bool use true, false, Bool, cond, false≢true
+from std.Path use refl, ◌≡◌
+
+abbrev pub name : Bool → String
+name true = "io.sent__poll"
+name false = "io.recv__poll"
+
+abbrev pub poll : Bool → Term → Term
+poll side a = app erased (app erased (app erased (app erased (ref "Poll") (lab "Q1")) (lab "Q1")) (result side a)) (std.Bool.cond side a (ref "Unit"))
+
+abbrev timed : ℕ → Term → ℕ → Term
+timed id item ms = app once (app once (app once (ref "io.mail__timed") (width id)) item) (u32_term ms)
+
+abbrev pub send : Term → String → Term → ℕ → Term → ℕ → Term
+send a tag arms id x ms = app once (app once (app once (app once (app once (app erased (ref "io.mail__try__send") a) (pack tag)) (prj arms)) (width id)) x) (u32_term ms)
+
+abbrev pub recv : Term → Term → ℕ → ℕ → Term
+recv a arms id ms = app once (app once (app once (app erased (ref "io.mail__try__recv") a) (prj arms)) (width id)) (u32_term ms)
+
+mod _ (user : Book) where
+  submit : (side : Bool) (a arms : Term) (id ms : ℕ) (original item k : Term) → is_value (book user) item ≡ true
+      → Evaluates (book user) original item
+      → Evaluates (book user) (execute (app once (app once (app erased (app erased (ref "IO.bind") (ref "DriverAnswer")) (poll side a))
+          (box (timed id original ms))) (unpack (name side) a arms)) (eta k))
+        (one "io.mail" (message id item ms (resumed (name side) a arms k)))
+  submit side a arms id ms original item k v p = let bk = book user in let f = unpack (name side) a arms in let t = timed id original ms in
+    called bk "IO.bind" _ refl (unused (ref "DriverAnswer") _ _ (unused (poll side a) _ _ (another once _ (box t) _ _ refl refl (done _)
+      (another once _ f _ _ refl refl (done _) (unused (ref "Unit") _ _ (another once _ (eta k) _ _ refl refl (done _) no_more)))))) refl refl
+      (and_then bk (unbox user t (then_do f k) refl) (called bk "io.mail__timed" _ refl (another once _ (width id) _ _ refl (value_width bk (core user) id) (done _)
+        (another once _ item _ _ refl v p (u32_argument bk (core user) once ms refl (done _)
+          (unused (ref "Unit") _ _ (another once _ (eta (then_do f k)) _ _ refl refl (done _) no_more))))) refl refl (done _)))
+
+  pub deliver : (a : Term) (tag : String) (arms : Term) (id ms : ℕ) (x k : Term) → is_value (book user) x ≡ true → is_value (book user) k ≡ true
+      → (accepts tag (one tag x) ≡ true) × Evaluates (book user) (execute (send a tag arms id x ms) k)
+        (one "io.mail" (message id (one "Some" (one tag x)) ms (resumed (name true) a arms k)))
+  deliver a tag arms id ms x k vx vk = let bk = book user in let encoded = encode user tag x vx in
+    (encoded.1,called bk "io.mail__try__send" _ refl (unused a _ _ (another once _ (pack tag) _ _ refl refl (done _)
+      (another once _ (prj arms) _ _ refl refl (done _) (another once _ (width id) _ _ refl (value_width bk (core user) id) (done _)
+        (another once _ x _ _ refl vx (done _) (u32_argument bk (core user) once ms refl (done _)
+          (unused (ref "Unit") _ _ (another once _ k _ _ refl vk (done _) no_more)))))))) refl refl
+      (submit true a arms id ms (one "Some" (app once (pack tag) x)) (one "Some" (one tag x)) k (rw (vx) refl)
+        (second bk once (lab "Some") refl (first bk once unit refl encoded.0))))
+
+  pub receive : (a arms : Term) (id ms : ℕ) (k : Term) → is_value (book user) k ≡ true
+      → Evaluates (book user) (execute (recv a arms id ms) k) (one "io.mail" (message id nothing ms (resumed (name false) a arms k)))
+  receive a arms id ms k vk = let bk = book user in
+    called bk "io.mail__try__recv" _ refl (unused a _ _ (another once _ (prj arms) _ _ refl refl (done _)
+      (another once _ (width id) _ _ refl (value_width bk (core user) id) (done _) (u32_argument bk (core user) once ms refl (done _)
+        (unused (ref "Unit") _ _ (another once _ k _ _ refl vk (done _) no_more)))))) refl refl
+      (submit false a arms id ms nothing nothing k refl (done _))
+
+  mod _ (xs : List (Cell user)) (cell : Cell user) (w : Selected user) where
+    abbrev id : ℕ
+    id = length (rows user xs)
+
+    abbrev pub Checked : Bool → Term → Term → ℕ → Type 0
+    Checked put item cb ms = (is_value (book user) item ≡ true) × (is_value (book user) cb ≡ true) ×
+      (put ≡ true → cell.accept item ≡ true) ×
+      Evaluates (book user) (action user w) (one "io.mail" (message id (cond put (one "Some" item) nothing) ms cb))
+
+    pub sending : (tag : String) (a arms k x : Term) (ms : ℕ) → cell.accept ≡ accepts tag → is_value (book user) x ≡ true
+        → is_value (book user) k ≡ true → Evaluates (book user) (action user w) (execute (send a tag arms id x ms) k)
+        → Checked true (one tag x) (resumed (name true) a arms k) ms
+    sending tag a arms k x ms h v vk p = let g = deliver a tag arms id ms x k v vk in
+      (rw (v) refl,refl,λ _. rw (h) g.0,and_then (book user) p g.1)
+
+    pub receiving : (a arms k : Term) (ms : ℕ) → is_value (book user) k ≡ true
+        → Evaluates (book user) (action user w) (execute (recv a arms id ms) k)
+        → Checked false nothing (resumed (name false) a arms k) ms
+    receiving a arms k ms vk p = (refl,refl,λ bad. absurd (false≢true bad),and_then (book user) p (receive a arms id ms k vk))
+
+    pub immediate : (ys : List (Cell user)) (f b : List (Task user)) (n : ℕ) (k : Term) (vk : is_value (book user) k ≡ true)
+        (put : Bool) (item cb : Term) → Checked put item cb 0 → Preserved user xs ys cell f b n (active_task user w) k (live user w) vk
+    immediate ys f b n k vk put item cb p = BendMir.Mailboxes.immediate user xs ys cell f b n (active_task user w) k (live user w) vk
+      put item cb p.0 p.1 p.2 (observed user w p.3)

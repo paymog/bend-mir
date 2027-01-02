@@ -10,8 +10,7 @@ from BendMir.ExpireRow use queue
 from BendMir.QueueOrder use items
 from BendMir.Utf8Text use Words
 from BendMir.Drain use extend
-from BendMir.Expiry use one, nothing
-from BendMir.Mailboxes use Cell, rows, table
+from BendMir.Mailboxes use Cell, table
 from BendMir.Monotonic use read
 from BendMir.Ownership use front, back
 from BendMir.Prefix use At, resume
@@ -26,8 +25,7 @@ from BendMir.Utf8 use book
 from BendMir.WriteReply use boxed
 from RattleDenotation.Platform use Event
 from RattleLinuxInputs.Inputs use Inputs
-from native.List use length
-from std.Bool use Bool, true, cond, ◌&&◌
+from std.Bool use Bool, true, ◌&&◌
 from std.List use List, ◌∷◌, ◌++◌
 from std.Path use refl, ◌≡◌
 
@@ -61,18 +59,17 @@ mod _ (user : Book) (input : Inputs) (source : Term) (f b : List (Task user)) (n
 
   pub timed : (xs ys : List (Cell user)) (x : Cell user) (h : At user source (xs ++ (x ∷ ys)) (selected user w ∷ f) b n k)
       (put : Bool) (item cb : Term) (ms : ℕ) (model : Reply → Trace) → 0 < ms → (small : ms < modulus)
-      → (vi : is_value (book user) item ≡ true) → is_value (book user) cb ≡ true → (tag : put ≡ true → x.accept item ≡ true)
-      → Evaluates (book user) (action user w) (one "io.mail" (BendMir.Select.message (length (rows user xs)) (cond put (one "Some" item) nothing) ms cb))
+      → (request0 : BendMir.TimedAdapter.Checked user xs x w put item cb ms)
       → ((r : Reply) (events : List Event) (ok : Replies input read r events) →
-          let p = BendMir.Mailboxes.resume user xs ys x f b n (active_task user w) k (live user w) h.1 put item cb ms input r events small vi tag ok in
+          let p = BendMir.Mailboxes.resume user xs ys x f b n (active_task user w) k (live user w) h.1 put item cb ms input r events small request0.0 request0.2 ok in
           let cells = xs ++ (p.0 ∷ ys) in
           let g = change user xs ys x f b p.0 p.8 refl (pop (xs ++ (x ∷ ys)) f b (selected user w) (ordinary user w) h.0) in
           let target = state user cells g.0 g.1 p.3 (resume k) in
           At user target cells g.0 g.1 p.3 (resume k) → Implements input (book user) target (model r))
       → Implements input (book user) source (perform input read model)
-  timed xs ys x h put item cb ms model pos small vi vc tag e rest =
+  timed xs ys x h put item cb ms model pos small request0 rest =
     prepend input (book user) h.3 (rw (repr user f,repr user b)
-      (BendMir.Mailboxes.timed user xs ys x f b n (active_task user w) k (live user w) h.1 put item cb ms input model pos small vi vc tag (observed user w e)
-        (λ r events ok. let p = BendMir.Mailboxes.resume user xs ys x f b n (active_task user w) k (live user w) h.1 put item cb ms input r events small vi tag ok in
+      (BendMir.Mailboxes.timed user xs ys x f b n (active_task user w) k (live user w) h.1 put item cb ms input model pos small request0.0 request0.1 request0.2 (observed user w request0.3)
+        (λ r events ok. let p = BendMir.Mailboxes.resume user xs ys x f b n (active_task user w) k (live user w) h.1 put item cb ms input r events small request0.0 request0.2 ok in
           let g = change user xs ys x f b p.0 p.8 refl (pop (xs ++ (x ∷ ys)) f b (selected user w) (ordinary user w) h.0) in
           rw (← g.3,← g.4) (rest r events ok (g.2,refl,extend user k h.2,done _)))))

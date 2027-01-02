@@ -39,12 +39,21 @@ mod _ (user : Book) where
         ∙ std.Path.ap (rename suc) (cancel user (ref "Unit") t))
         (step _ _ _ (applies once once _ _ vk refl) (rw (cancel user k t) (done _))))
 
-  pub dispatch : (send : Bool) (w : Waiter user) (f k : Term) → w.k ≡ one "Wake" f → BendMir.Parallel.Closed f → BendMir.Parallel.Closed w.item
+  pub dispatch : (send : Bool) (w : Waiter user) (f k : Term) → w.k ≡ one "Wake" f
       → is_value (book user) k ≡ true
       → Evaluates (book user) (execute (box (box (wake w.k (returned user send w)))) k)
           (execute (app once f (two "Answered" (bit true) (returned user send w))) (eta (eta (eta (eta k)))))
-  dispatch send w f k g cf ci vk = and_then (book user) (unbox _ k vk)
-      (and_then (book user) (unbox _ (eta k) refl) (BendMir.Expiry.deliver user send w f (eta (eta k)) g cf ci refl))
+  dispatch send w f k g vk = let bk = book user in let item = returned user send w in let u = eta (eta (eta k)) in
+    and_then bk (unbox _ k vk) (and_then bk (unbox _ (eta k) refl)
+      (and_then bk (unbox (app once (app once (ref "io.timeout__waiter") w.k) item) (eta (eta k)) refl)
+        (rw (g) (called bk "io.timeout__waiter" _ refl
+          (another once _ (one "Wake" f) _ _ refl (std.Path.subst (λ x. is_value bk x ≡ true) g w.ready) (done _)
+            (another once _ item _ _ refl (item_value send) (done _)
+              (BendMir.Calls.unused (ref "Unit") _ _ (another once _ u _ _ refl refl (done _) no_more)))) refl refl (done _)))))
+    where
+      item_value : (s : Bool) → is_value (book user) (returned user s w) ≡ true
+      item_value true = rw (w.payload) refl
+      item_value false = refl
 
   abbrev pub after : Bool → Option (Waiter user) → Term → ℕ → Term → Term → Term
   after _ none row n f b = changed row (width n) (queue f b)

@@ -2,10 +2,8 @@ from Prim.Native.Nat use ℕ, suc
 from Prim.Native.String use String
 from BendMir.AlarmMatch use same
 from BendMir.Behaves use list_term
-from BendMir.Bend use Book, Evaluates, Term, app, applies, done, in_function, step, erased, is_data, is_value, lab, lam, many, once, ref, rename, tup, var
+from BendMir.Bend use Book, Evaluates, Term, app, done, erased, is_data, is_value, lab, lam, many, once, ref, rename, tup, var
 from BendMir.Calls use another, called, no_more
-from BendMir.Print use execute, eta
-from BendMir.Parallel use Closed, ren_closed
 from BendMir.Deadline use instant
 from BendMir.TimerScan use Alarm, two, time, cancel, bind
 from BendMir.Utf8 use book, core, push
@@ -200,28 +198,3 @@ mod _ (user : Book) where
              cancel user (bit (due a w.end_at)) w.k,
              cancel user (bit (due a w.end_at)) (rows false xs))
           (decide false a w xs (due a w.end_at) (run false a xs)))))
-
-  pub deliver : (send : Bool) (w : Waiter) (f k : Term) → w.k ≡ one "Wake" f → Closed f → Closed w.item
-      → is_value (book user) k ≡ true
-      → Evaluates (book user) (execute (wake w.k (returned send w)) k)
-          (execute (app once f (two "Answered" (bit true) (returned send w))) (eta (eta k)))
-  deliver send w f k box cf ci vk =
-    let item = returned send w in
-    let cv = item_closed send ci in
-    let ck : Closed w.k = std.Path.subst Closed (std.Path.sym box) (λ s. rw (cf s) refl) in
-    rw (ren_closed suc w.k ck, ren_closed suc w.k ck, ren_closed suc item cv, ren_closed suc item cv)
-      (step _ _ _ (in_function once _ _ _ (applies erased erased _ _ refl refl))
-        (rw (ck (BendMir.Bend.under (BendMir.Bend.bound [ ref "Unit" ])), cv (BendMir.Bend.under (BendMir.Bend.bound [ ref "Unit" ])))
-          (step _ _ _ (applies once once _ _ vk refl)
-            (rw (ck (BendMir.Bend.bound [ k ]), cv (BendMir.Bend.bound [ k ]), box)
-              (called (book user) "io.timeout__waiter" _ refl
-                (another once _ (one "Wake" f) _ _ refl (std.Path.subst (λ x. is_value (book user) x ≡ true) box w.ready) (done _)
-                  (another once _ item _ _ refl (item_value send) (done _)
-                    (BendMir.Calls.unused (ref "Unit") _ _ (another once _ (eta k) _ _ refl refl (done _) no_more)))) refl refl (done _))))))
-    where
-      item_closed : (s : Bool) → Closed w.item → Closed (returned s w)
-      item_closed true c r = rw (c r) refl
-      item_closed false _ _ = refl
-      item_value : (s : Bool) → is_value (book user) (returned s w) ≡ true
-      item_value true = rw (w.payload) refl
-      item_value false = refl
