@@ -22,8 +22,14 @@ io.exit : ∀valid : Bool -> ∀code : U32 -> (IO.OP -Unit) =
 io.status : ∀code : U32 -> (IO.OP -Unit) =
   λ+code => (io.exit (U32.is__lt code statuses) code)
 
+io.reported : ∀ok : Bool -> ∀code : U32 -> (IO.OP -Unit) =
+  λ{(,): λ{.True: λu => λcode => (io.status code); λ{.False: λu => λcode => (io.tell short__write λr => (.Exit, (first, ()))); λ{}}}}
+
+io.ack : ∀code : U32 -> ∀reply : io.Raw -> (IO.OP -Unit) =
+  λcode => λ{(,): λerr => λrest => (io.reported (U32.is__eq err zero) code)}
+
 io.finish : ∀op : (IO.OP -Unit) -> (IO.OP -Unit) =
-  λ{(,): λ{.Emit: λv => (.Exit, (zero, ())); λ{.Exit: λ{(,): λcode => λu => (io.status code)}; λ{.Halt: λ{(,): λcode => λ{(,): λmsg => λu => (io.tell (utf8 msg line) λreply => (io.status code))}}; λtag => λfields => (tag, fields)}}}}
+  λ{(,): λ{.Emit: λv => (.Exit, (zero, ())); λ{.Exit: λ{(,): λcode => λu => (io.status code)}; λ{.Halt: λ{(,): λcode => λ{(,): λmsg => λu => (io.tell (utf8 msg line) λreply => (io.ack code reply))}}; λtag => λfields => (tag, fields)}}}}
 
 io.answer : ∀k : ∀r : Reply -> (IO.OP -Unit) -> ∀raw : io.Raw -> (IO.OP -Unit) =
   λk => λ{(,): λerr => λ{(,): λvalue => λbytes => (io.finish (k (.Reply, (err, (value, (bytes, ()))))))}}

@@ -1,13 +1,13 @@
 from Prim.Native.Nat use ℕ, ◌<◌
-from BendMir.Behaves use Request, Reply, Replies, asks_again, at_once, exit_term, fails, gives, if_any,
-    reply_term, request_term, takes, takes_nothing, without_call, writes
+from BendMir.Behaves use Reply, Replies, reply_term, request_term
 from BendMir.Bend use Book, Evaluates, Term, app, done, is_value, lab, once, ref, tup
 from BendMir.Calls use and_then, another, argument, called, no_more
-from BendMir.Diagnostic use status
-from BendMir.Output use delivered, write_exact
+from BendMir.Diagnostic use lost
+from BendMir.ShortWrite use failure
+from BendMir.Output use bounded, delivered, write_exact
 from BendMir.Print use callback, eta, output, execute, print, print_err, write
 from BendMir.Registers use modulus
-from BendMir.Semantics use Trace, Implements, end, invoke, prepend
+from BendMir.Semantics use Trace, Implements, invoke, prepend
 from BendMir.Utf8 use book, list_value
 from BendMir.Utf8Text use Valid, Words, bytes, text, valid_bytes
 from BendMir.Words use unit
@@ -17,21 +17,7 @@ from RattleLinuxInputs.Inputs use Inputs
 from native.Bool use eqb, ltb-eq-true_iff
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Option use none, none-ne-some, some
-from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
-
-small : (xs : List ℕ) (r : Reply) → if_any xs ≡ some r → r.error < modulus
-small [] r e = let h = ap (λ x. elim x [ some t ↦ t.error | none ↦ 0 ]) e in omega only h
-small (_ ∷ _) r e = absurd (none-ne-some _ e)
-
-pub bounded : (input : Inputs) {q : Request} {r : Reply} {events : List Event}
-    → Replies input q r events → q.job ≡ writes → r.error < modulus
-bounded input (at_once q r now) w = small q.bytes r (sym (ap (λ j. without_call input j q) w) ∙ now)
-bounded input (asks_again _ _ _ _ _ _ rest) w = bounded input rest w
-bounded input (fails _ _ _ _ _ h) _ = omega only h
-bounded input (gives _ _ _ _ _ _) _ = omega
-bounded input (takes_nothing _ _ _ _) _ = omega
-bounded input (takes _ _ _ _ _ _ _ _ later) w = bounded input later w
+from std.Path use refl, ◌∙◌, ◌≡◌
 
 pub exact : (input : Inputs) (fd : ℕ) (xs tail : List ℕ) {r : Reply} {events : List Event}
     → Valid tail → Replies input (output fd (bytes xs tail)) r events
@@ -43,14 +29,14 @@ abbrev pub token : Term
 token = tup once (lab "Unit") unit
 
 abbrev pub result : Term → Bool → Term
-result k good = cond good (finish (app once k token)) (exit_term 1)
+result k good = cond good (finish (app once k token)) (finish (execute (ref "io.lost") (eta (eta (eta (eta (eta (eta k))))))))
 
-abbrev pub continue : Bool → Trace → Trace
-continue true next = next
-continue false _ = BendMir.Semantics.finish 1
+abbrev pub continue : Inputs → Bool → Trace → Trace
+continue _ true next = next
+continue input false _ = lost input
 
 abbrev pub output_trace : Inputs → ℕ → List ℕ → Trace → Trace
-output_trace input fd xs next = BendMir.Semantics.perform input (output fd xs) (λ r. continue (eqb r.error 0) next)
+output_trace input fd xs next = BendMir.Semantics.perform input (output fd xs) (λ r. continue input (eqb r.error 0) next)
 
 mod _ (user : Book) where
   pub forward : (fd : ℕ) (xs : List ℕ) (k : Term) {t : Term}
@@ -66,10 +52,10 @@ mod _ (user : Book) where
       (and_then (book user) (argument (book user) once (ref "io.finish") refl refl (resume user r (eta k) (bounded input p refl)))
         (complete (eqb r.error 0)))
     where
-      complete : (b : Bool) → Evaluates (book user) (finish (reply_to (eta k) b)) (result k b)
-      complete true = argument (book user) once (ref "io.finish") refl refl (unwrap user k)
-      complete false = called (book user) "io.finish" _ refl
-          (another once _ (exit_term 1) _ _ refl refl (done _) no_more) refl refl (status user 1 omega)
+      complete : (b : Bool) → Evaluates (book user) (finish (reply_to (eta (eta (eta (eta k)))) b)) (result k b)
+      complete true = argument (book user) once (ref "io.finish") refl refl (and_then (book user) (unwrap user (eta (eta (eta k)))) (and_then (book user) (unwrap user (eta (eta k)))
+          (and_then (book user) (unwrap user (eta k)) (unwrap user k))))
+      complete false = done _
 
   mod _ (input : Inputs) where
     pub perform : (fd : ℕ) (xs : List ℕ) (k : Term) {t : Term} {s : Trace} → fd < modulus → Valid xs
@@ -80,9 +66,9 @@ mod _ (user : Book) where
         (rw ((ltb-eq-true_iff fd modulus).1 h, v.0) refl) refl (forward fd xs k p)
         (λ r events reply. prepend input (book user) (answered input fd xs k r events reply) (go (eqb r.error 0)))
       where
-        go : (b : Bool) → Implements input (book user) (result k b) (continue b s)
+        go : (b : Bool) → Implements input (book user) (result k b) (continue input b s)
         go true = next
-        go false = end _ 1 omega (done _)
+        go false = failure user input (eta (eta (eta (eta (eta (eta k)))))) refl
 
     pub stdout : (xs : List ℕ) (k : Term) {x : Term} {s : Trace} → Words xs → is_value (book user) k ≡ true
         → Evaluates (book user) x (text xs) → Implements input (book user) (finish (app once k token)) s

@@ -10,6 +10,7 @@ abbrev answer := call "io.answer"
 abbrev exit (code : Term) := cons "Exit" code
 abbrev halt (code message : Term) := Tup Q1 (Lab "Halt") (Tup Q1 code (Tup Q1 message (Lab "()")))
 abbrev tell (data cont : Term) := App Q1 (call "io.tell" data) cont
+abbrev acknowledged (code : Term) := Lam Q1 (App Q1 (call "io.ack" (ren Nat.succ code)) (Var 0))
 abbrev status := call "io.status"
 abbrev diagnostic (message : Term) := App Q1 (call "io.utf8" message) (Ref "io.line")
 
@@ -22,7 +23,7 @@ def answerBody := Lam Q1 (Prj (Lam Q1 (Prj (Lam Q1 (Lam Q1
 def finishBody := Prj (Mat "Emit" (Lam Q1 (exit (Ref "io.zero")))
   (Mat "Exit" (Prj (Lam Q1 (Lam Q1 (status (Var 1)))))
     (Mat "Halt" (Prj (Lam Q1 (Prj (Lam Q1 (Lam Q1
-      (tell (diagnostic (Var 1)) (Lam Q1 (status (Var 3)))))))))
+      (tell (diagnostic (Var 1)) (Lam Q1 (App Q1 (call "io.ack" (Var 3)) (Var 0)))))))))
       (Lam Q1 (Lam Q1 (Tup Q1 (Var 1) (Var 0)))))))
 
 def tellBody := Lam Q1 (Lam Q1 (request (Ref "io.zero") (Ref "io.second") (Ref "io.zero")
@@ -121,7 +122,7 @@ theorem exitStep (ok : checks bk = true) (h : Value bk t) :
     (.cons (fun _ => .tup (fun _ => .lab) (.tup (fun _ => h) .lab)) .nil) rfl
 
 theorem haltStep (ok : checks bk = true) (h : Value bk t) (m : Value bk u) :
-    Eval bk (finish (halt t u)) (tell (diagnostic u) (Lam Q1 (status (ren Nat.succ t)))) := by
+    Eval bk (finish (halt t u)) (tell (diagnostic u) (acknowledged t)) := by
   exact reduce (args := [(Q1,halt t u)]) (lookupBody ok (body := finishBody) (by simp))
     (.cons (fun _ => .tup (fun _ => .lab) (.tup (fun _ => h) (.tup (fun _ => m) .lab))) .nil) rfl
 

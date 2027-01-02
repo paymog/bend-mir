@@ -57,6 +57,9 @@ def second() -> U32:
 def statuses() -> U32:
   256
 
+def short_write() -> List<&2, U32>:
+  utf8("bend: a short write on a standard stream", line())
+
 def refusal() -> List<&2, U32>:
   utf8("bend: exit code must be in 0..255", line())
 
@@ -394,10 +397,15 @@ def either(-A: Type, is_first: Bool, a: IO(A), b: IO(A)) -> IO(A):
     case False{}:
       b
 
+def lost() -> IO(Unit):
+  do IO<Unit>:
+    reply : Reply <- linux(0, 2, 0, 0, 0, short_write())
+    IO.exit(1)
+
 def put(file: U32, bytes: List<&2, U32>) -> IO(Unit):
   do IO<Unit>:
     reply : Reply <- linux(0, file, 0, 0, 0, bytes)
-    either(Unit, U32.is_eq(error_of(reply), 0), IO.pure(Unit, Unit{}), IO.exit(1))
+    either(Unit, U32.is_eq(error_of(reply), 0), IO.pure(Unit, Unit{}), lost())
 
 def print(text: String) -> IO(Unit):
   put(1, utf8(text, line()))

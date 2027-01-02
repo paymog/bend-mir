@@ -130,6 +130,7 @@ pub mod Utf8Text
 pub mod Diagnostic
 pub mod Print
 pub mod WriteReply
+pub mod ShortWrite
 pub mod WriteTrace
 pub mod OutputEntry
 pub mod Semantics

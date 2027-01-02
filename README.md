@@ -59,7 +59,7 @@ The theorem is only as good as these parts, which are not proved:
 - `compiler/src/Bend.antt`, a copy by hand of Bend's evaluation rules.
 - `compiler/src/Behaves.antt`, which says what each request asks of Linux and what the program gets back.
 - [AnTT proves UTF-8 encoding](compiler/src/Utf8Text.antt) against the linked definitions, including the U32 operations, replacement of invalid scalars and the final LF. The separate [Lean reduction](kernel/TextEncoding.lean) still assumes `NumericCorrect`.
-- [Output traces](compiler/src/WriteTrace.antt) cover `IO.print`, `IO.write` and `IO.print_err`. The continuation runs after success. Write errors exit with status 1. [Diagnostics](compiler/src/Diagnostic.antt) cover `IO.die`, including invalid exit codes. These proofs concern Linux writes, not native buffering or scheduling.
+- [Output traces](compiler/src/WriteTrace.antt) cover `IO.print`, `IO.write` and `IO.print_err`. The continuation runs after success. If a standard write or `IO.die` diagnostic fails, the driver attempts one [short-write message](compiler/src/ShortWrite.antt) on stderr and exits 1, even if that attempt fails. [Diagnostics](compiler/src/Diagnostic.antt) cover `IO.die`, including invalid exit codes. These proofs concern Linux writes, not native buffering, SIGPIPE delivery or scheduling.
 - Equivalence of the replacement effects in `bend/effects.bend` to Bend's native runtime. The protocol proof does not cover the native event loop, libc buffering, error messages or scheduling. The arithmetic fragment interpreter has no general equivalence proof against the kernel.
 - AnTT, and Rattle's model of x86-64 and Linux.
 

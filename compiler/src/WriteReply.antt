@@ -1,12 +1,12 @@
 from Prim.Native.Nat use suc, ◌<◌
-from BendMir.Behaves use Reply, exit_term, list_term, reply_term
+from BendMir.Behaves use Reply, list_term, reply_term
 from BendMir.Bend use Book, Evaluates, Term, app, applies, bound, done, erased, in_function, is_value, lab, lam, once, ref, step, tup, var
 from BendMir.Calls use and_then, another, called, no_more, unused
-from BendMir.Numbers use u32_argument, u32_term, zero_u32
+from BendMir.Numbers use u32_term, zero_u32
 from BendMir.Print use callback, closed_list, eta, execute, on_reply
 from BendMir.Registers use modulus
 from BendMir.Substitution use substitute_renamed, substitute_var
-from BendMir.Utf8 use book, core, list_value, literal
+from BendMir.Utf8 use book, core, list_value
 from BendMir.WordTests use eq_u32
 from BendMir.Words use bit, unit
 from native.Bool use eqb
@@ -29,11 +29,14 @@ token = tup once (lab "Unit") unit
 abbrev ok : Term
 ok = lam erased (lam once (app once (app erased (app once (app erased (ref "IO.pure") (ref "Unit")) token) (var 1)) (lam once (app once (var 1) (var 0)))))
 
+abbrev pub quit : Term
+quit = lam erased (lam once (app once (app erased (app once (ref "IO.exit") (ref "U32.lit1")) (var 1)) (lam once (app once (var 1) (var 0)))))
+
 abbrev stop : Term
-stop = lam erased (lam once (app once (app erased (app once (ref "IO.exit") (ref "U32.lit1")) (var 1)) (lam once (app once (var 1) (var 0)))))
+stop = lam erased (lam once (app once (app erased (ref "io.lost") (var 1)) (lam once (app once (var 1) (var 0)))))
 
 abbrev pub reply_to : Term → Bool → Term
-reply_to k good = cond good (app once k token) (exit_term 1)
+reply_to k good = cond good (app once k token) (execute (ref "io.lost") (eta (eta k)))
 
 mod _ (user : Book) where
   pub unbox : (r : Reply) (k : Term) → Evaluates (book user) (app once (callback k) (reply_term r))
@@ -67,8 +70,7 @@ mod _ (user : Book) where
           (unused (ref "Unit") _ _ (another once _ k _ _ refl h (done _) no_more)))))) refl refl
       (step _ _ _ (in_function once _ _ _ (applies erased erased _ _ refl refl))
         (step _ _ _ (applies once once _ _ refl refl)
-          (called (book user) "IO.exit" _ refl (u32_argument (book user) (core user) once 1 refl (literal user "U32.lit1" 1 refl)
-            (unused (ref "Unit") _ _ (another once _ (eta (eta k)) _ _ refl refl (done _) no_more))) refl refl (done _))))
+          (done _)))
 
   cancel : (v k : Term) → BendMir.Bend.substitute (bound [ v ]) (eta (BendMir.Bend.rename suc k)) ≡ eta k
   cancel v k = std.Path.ap (λ f. lam once (app once f (var 0)))
@@ -77,25 +79,19 @@ mod _ (user : Book) where
         ∙ std.Path.ap (BendMir.Bend.rename suc) (substitute_renamed (bound [ v ]) suc k ∙ substitute_var k))
 
   pub resume : (r : Reply) (k : Term) → r.error < modulus → Evaluates (book user)
-      (app once (action k) (boxed r)) (reply_to k (eqb r.error 0))
+      (app once (action k) (boxed r)) (reply_to (eta (eta (eta k))) (eqb r.error 0))
   resume r k h =
     let stable = BendMir.Parallel.ren_closed suc (list_term r.bytes) (closed_list r.bytes) in
     step _ _ _ (applies once once _ _ (rw (list_value user r.bytes) refl) refl)
-      (subst (λ f. Evaluates (book user) (execute (app once on_reply (boxed r)) f) (reply_to k (eqb r.error 0)))
+      (subst (λ f. Evaluates (book user) (execute (app once on_reply (boxed r)) f) (reply_to (eta (eta (eta k))) (eqb r.error 0)))
         (sym (cancel (boxed r) (eta k)))
         (step _ _ _ (in_function once _ _ _ (in_function erased _ _ _
           (applies once once _ _ (rw (list_value user r.bytes) refl) refl)))
           (step _ _ _ (in_function once _ _ _ (applies erased erased _ _ refl refl))
             (step _ _ _ (applies once once _ _ refl refl)
               (rw (stable, stable, closed_list r.bytes (BendMir.Bend.under (bound [ ref "Unit" ])),
-                closed_list r.bytes (bound [ eta (eta k) ])) (and_then (book user)
-                (decide (eqb r.error 0) (eta (eta (eta k))) refl
+                closed_list r.bytes (bound [ eta (eta k) ])) (decide (eqb r.error 0) (eta (eta (eta k))) refl
                   (eq_u32 (book user) (BendMir.Extension.extended [] user) r.error 0 h omega
                     (called (book user) "io.error__of" _ refl
                       (another once _ (boxed r) _ _ refl (rw (list_value user r.bytes) refl) (done _) no_more) refl refl (done _))
-                    (zero_u32 (book user) (core user))))
-                (peel (eqb r.error 0))))))))
-    where
-      peel : (b : Bool) → Evaluates (book user) (reply_to (eta (eta (eta k))) b) (reply_to k b)
-      peel true = and_then (book user) (unwrap (eta (eta k))) (and_then (book user) (unwrap (eta k)) (unwrap k))
-      peel false = done _
+                    (zero_u32 (book user) (core user)))))))))

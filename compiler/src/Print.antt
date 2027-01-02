@@ -20,7 +20,7 @@ abbrev pub execute : Term → Term → Term
 execute f k = app once (app erased f (ref "Unit")) k
 
 abbrev pub on_reply : Term
-on_reply = (lam once (lam erased (lam once (app once (app erased (app once (app once (app once (app erased (ref "io.either") (ref "Unit")) (app once (app once (ref "U32.is__eq") (app once (ref "io.error__of") (var 2))) (ref "U32.lit0"))) (lam erased (lam once (app once (app erased (app once (app erased (ref "IO.pure") (ref "Unit")) (tup once (lab "Unit") (lab "()"))) (var 1)) (lam once (app once (var 1) (var 0))))))) (lam erased (lam once (app once (app erased (app once (ref "IO.exit") (ref "U32.lit1")) (var 1)) (lam once (app once (var 1) (var 0))))))) (var 1)) (lam once (app once (var 1) (var 0)))))))
+on_reply = (lam once (lam erased (lam once (app once (app erased (app once (app once (app once (app erased (ref "io.either") (ref "Unit")) (app once (app once (ref "U32.is__eq") (app once (ref "io.error__of") (var 2))) (ref "U32.lit0"))) (lam erased (lam once (app once (app erased (app once (app erased (ref "IO.pure") (ref "Unit")) (tup once (lab "Unit") (lab "()"))) (var 1)) (lam once (app once (var 1) (var 0))))))) (lam erased (lam once (app once (app erased (ref "io.lost") (var 1)) (lam once (app once (var 1) (var 0))))))) (var 1)) (lam once (app once (var 1) (var 0)))))))
 
 abbrev pub callback : Term → Term
 callback k = app once (ref "io.answer") (eta (lam once (execute (app once on_reply (var 0)) (eta (rename suc (eta k))))))

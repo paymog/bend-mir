@@ -1,4 +1,5 @@
-from Prim.Native.Nat use ℕ, ◌%◌
+from Prim.Native.Nat use ℕ, ◌%◌, ◌<◌
+from BendMir.Registers use modulus
 from BendMir.Behaves use Replies, Reply, Request, asks_again, at_once, fails, gives, if_any, is_write, octets,
     takes, takes_nothing, without_call, writes
 from RattleDenotation.Platform use Event, replied
@@ -7,7 +8,7 @@ from RattleLinuxInputs.Inputs use Inputs
 from native.List use get_or, map-drop, take, take-append-drop
 from std.Bool use false≢true
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Option use none-ne-some, some
+from std.Option use none, none-ne-some, some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 -- Interpret a write trace using only the bytes and return counts visible at the syscall boundary.
@@ -43,3 +44,16 @@ mod _ (input : Inputs) where
       (tail.0, rw (w) (join (take n (octets q.bytes)) (delivered rest) tail.0 ∙
         ap (λ xs. take n (octets q.bytes) ++ xs) (tail.1 ∙ map-drop (λ x. x % 256) n q.bytes) ∙
         take-append-drop n (octets q.bytes)), tail.2)
+
+small : (xs : List ℕ) (r : Reply) → if_any xs ≡ some r → r.error < modulus
+small [] r e = let h = ap (λ x. elim x [ some t ↦ t.error | none ↦ 0 ]) e in omega only h
+small (_ ∷ _) r e = absurd (none-ne-some _ e)
+
+pub bounded : (input : Inputs) {q : Request} {r : Reply} {events : List Event}
+    → Replies input q r events → q.job ≡ writes → r.error < modulus
+bounded input (at_once q r now) w = small q.bytes r (sym (ap (λ j. without_call input j q) w) ∙ now)
+bounded input (asks_again _ _ _ _ _ _ rest) w = bounded input rest w
+bounded input (fails _ _ _ _ _ h) _ = omega only h
+bounded input (gives _ _ _ _ _ _) _ = omega
+bounded input (takes_nothing _ _ _ _) _ = omega
+bounded input (takes _ _ _ _ _ _ _ _ later) w = bounded input later w
