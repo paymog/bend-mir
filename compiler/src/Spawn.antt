@@ -1,6 +1,6 @@
 from Prim.Native.Nat use ℕ, ◌<◌
 from BendMir.Bend use Book, Evaluates, app, done, lam, Term, get, is_value, lab, once, ref, rfl, tup
-from BendMir.Drain use Job, Tree, leaf, branch, send, exits, fails, exits_now, fails_now, returns, splits, main, scheduled, start, model
+from BendMir.Drain use Job, Tree, leaf, branch, nap, sleeping, send, eligible, cost, exits, fails, exits_now, fails_now, returns, splits, main, scheduled, start, model
 from BendMir.Registers use modulus
 from BendMir.Diagnostic use halt
 from BendMir.Behaves use exit_term, request_term, are_words, is_supported
@@ -35,11 +35,23 @@ abbrev strip : Term → Term
 strip (lam once (app once k _)) = k
 strip _ = rfl
 
+abbrev peel : Term → Term
+peel (lam once (app once (lam once (app once _ k)) _)) = strip (strip k)
+peel _ = rfl
+
+abbrev clocked : Option (Term × List BendMir.Evaluator.Claimed) → Term
+clocked (some (t,_)) = extract (project t)
+  where
+    extract : Term → Term
+    extract (app once _ k) = peel (peel k)
+    extract _ = rfl
+clocked _ = rfl
+
 abbrev resume : Option (Term × List BendMir.Evaluator.Claimed) → Term
 resume (some (t,_)) = extract (project t)
   where
     extract : Term → Term
-    extract (app once _ (lam once (app once (lam once (app once _ k)) _))) = strip (strip (strip k))
+    extract (app once _ k) = strip (peel k)
     extract _ = rfl
 resume _ = rfl
 
@@ -66,6 +78,7 @@ mod _ (user : Book) (fuel : ℕ) where
   Checks (branch x y) a = let r = children (run a) in
     (is_value (book user) r.0 ≡ true) × (is_value (book user) r.1 ≡ true)
       × (run a ≡ some (fork r.0 r.1,[])) × Checks x (action (box (task r.0))) × Checks y (action (box (box (task r.1))))
+  Checks (nap ms x) a = let k = clocked (run a) in (ms < modulus) × (run a ≡ some (request_term BendMir.Monotonic.read (BendMir.Solo.clock ms k),[])) × Checks x (finish (app once k token))
   Checks (send fd xs x y) a = Output a fd xs x y (Checks x (finish (app once (resume (run a)) token)))
 
   verify : (a w : Term) {v : Term} → Evaluates (book user) (action w) a → run a ≡ some (v,[]) → Evaluates (book user) (action w) v
@@ -85,8 +98,10 @@ mod _ (user : Book) (fuel : ℕ) where
   job (branch x y) a h w v p = let r = children (run a) in let c = box (task r.0) in let d = box (box (task r.1)) in
     splits w r.0 r.1 x y v h.0 h.1 (verify a w p h.2)
       (job x (action c) h.3 c refl (done _)) (job y (action d) h.4 d refl (done _))
+  job (nap ms x) a h w v p = let k = clocked (run a) in
+    sleeping w k ms x v h.0 (verify a w p h.1) (λ r. job x (finish (app once k token)) h.2 (BendMir.Solo.restored k r) refl (BendMir.Solo.action user k r))
   job (send fd xs x y) a h w v p = dispatch a fd xs x y _ h (job x (finish (app once (resume (run a)) token))) w v p
 
-  pub certify : (t : Tree) (input : Inputs) → Checks t (action (box main)) → get (book user) "io.start" ≡ some start
+  pub certify : (t : Tree) (input : Inputs) → eligible (cost t) [ t ] 63 ≡ true → Checks t (action (box main)) → get (book user) "io.start" ≡ some start
       → Implements input (book user) (ref "io.start") (model input t)
-  certify t input h = scheduled user input t (job t (action (box main)) h (box main) refl (done _))
+  certify t input safe h = scheduled user input t safe (job t (action (box main)) h (box main) refl (done _))

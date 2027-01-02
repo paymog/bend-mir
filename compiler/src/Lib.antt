@@ -205,3 +205,4 @@ pub mod LiveExit
 pub mod Pass
 pub mod RandomExit
 pub mod SendJob
+pub mod Solo

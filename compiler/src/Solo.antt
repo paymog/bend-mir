@@ -1,0 +1,70 @@
+from Prim.Native.Nat use ℕ, zero, suc, ◌<◌
+from BendMir.Allocation use quantum, run
+from BendMir.Behaves use Reply, request_term
+from BendMir.Bend use Book, Term, Evaluates, app, once, ref, is_value
+from BendMir.Calls use and_then, argument
+from BendMir.ClockWord use valid
+from BendMir.DriverTurn use stop
+from BendMir.ExpireRow use box, unbox
+from BendMir.Expiry use one
+from BendMir.Monotonic use octets, read, reply
+from BendMir.Parking use sleep
+from BendMir.Print use eta, execute
+from BendMir.Registers use modulus
+from BendMir.RequestTurn use regular_turn, fresh, launch, deliver, saved
+from BendMir.RunCall use task
+from BendMir.Semantics use Implements, Trace
+from BendMir.SharedSleep use strip
+from BendMir.Sleep use bounded, plan, after, wake, resume, later
+from BendMir.Timed use due, then_do
+from BendMir.UpdateRow use running
+from BendMir.Utf8 use book
+from BendMir.WriteReply use finish, boxed
+from BendMir.WriteTrace use token
+from RattleLinuxInputs.Inputs use Inputs
+from std.Bool use true, false≢true, ◌&&◌
+from std.List use [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+abbrev pub clock : ℕ → Term → Term
+clock ms k = reply (eta (then_do (later ms) k))
+
+abbrev cb : Term → Term
+cb k = resume (eta (eta k))
+
+abbrev pub restored : Term → Reply → Term
+restored k r = box (task (saved (cb k)) (boxed r))
+
+abbrev pub extend : Term → Term
+extend k = eta (eta (eta k))
+
+mod _ (user : Book) where
+  pub action : (k : Term) (r : Reply) → Evaluates (book user) (execute (restored k r) (eta stop)) (finish (app once k token))
+  action k r = let bk = book user in and_then bk (unbox user (task (saved (cb k)) (boxed r)) (eta stop) refl)
+    (and_then bk (deliver user (cb k) r (eta (eta stop)) refl refl) (and_then bk (wake user (eta (eta k)) r)
+      (argument bk once (ref "io.finish") refl refl (strip user 2 k token refl))))
+
+  mod _ (input : Inputs) (rows : Term) (vr : is_value (book user) rows ≡ true) where
+    abbrev Runs : ℕ → Term → Term → Trace → Type 1
+    Runs n w k model = Implements input (book user) (finish (execute (app once (ref "io.drive") (running n (one "RunTask" w ∷ []) [] rows)) k)) model
+
+    pub single : (n : ℕ) (w k : Term) (q : BendMir.Behaves.Request) (c : Term) (model : Reply → Trace) → is_value (book user) w ≡ true → is_value (book user) k ≡ true → is_value (book user) c ≡ true
+        → Evaluates (book user) (execute w (eta stop)) (request_term q c) → (BendMir.Behaves.are_words q && BendMir.Behaves.is_supported q.job q) ≡ true
+        → ((r : Reply) (events : std.List.List RattleDenotation.Platform.Event) → BendMir.Behaves.Replies input q r events → Runs (quantum n) (box (task (saved c) (boxed r))) (extend k) (model r))
+        → Runs n w k (BendMir.Semantics.perform input q model)
+    single n w k q c model v vk vc p ok next = regular_turn user input n (one "RunTask" w) [] [] rows k q c model refl refl vr vc
+      (launch user n (fresh w v) [] [] rows k q c vc refl refl vr vk p) ok (λ h. absurd (false≢true h))
+      (λ r events legal. rw (rotate n (task (saved c) (boxed r))) (next r events legal))
+      where
+        rotate : (i : ℕ) (t : Term) → running (quantum i) (BendMir.Allocation.front i [] t) (BendMir.Allocation.back i [] t) rows ≡ running (quantum i) (run t ∷ []) [] rows
+        rotate zero _ = refl
+        rotate (suc _) _ = refl
+
+    pub pause : (s : Trace) (n : ℕ) (w k : Term) (ms : ℕ) (c : Term) → ms < modulus → is_value (book user) w ≡ true → is_value (book user) k ≡ true
+        → Evaluates (book user) (execute w (eta stop)) (request_term read (clock ms c))
+        → ((r : Reply) → Runs (quantum (quantum n)) (restored c r) (extend (extend k)) s) → Runs n w k (plan input ms s)
+    pause s n w k ms c h v vk p next = single n w k read (clock ms c) (λ r. BendMir.Semantics.perform input (sleep (due 0 ms r.bytes)) (λ _. s)) v vk refl p refl
+      (λ r events legal. let a = due 0 ms r.bytes in let t = task (saved (clock ms c)) (boxed r) in
+        single (quantum n) (box t) (extend k) (sleep a) (cb c) (λ _. s) refl refl refl
+          (and_then (book user) (unbox user t (eta stop) refl) (and_then (book user) (deliver user (clock ms c) r (eta (eta stop)) refl refl)
+            (after user ms r c h (octets input legal refl)))) (rw (bounded (sleep a).bytes (valid a.hi a.lo a.ns)) refl) (λ r0 _ _. next r0))

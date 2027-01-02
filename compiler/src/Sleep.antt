@@ -35,10 +35,10 @@ ask ms xs = app once (app once (app once (app once (app once (app once (ref "io.
 abbrev wait : ℕ → Term → Term
 wait ms xs = app once (app once (app erased (app erased (ref "IO.bind") (ref "Reply")) (ref "Unit")) (box (ask ms xs))) ignore
 
-abbrev later : ℕ → Term
+abbrev pub later : ℕ → Term
 later ms = lam once (box (wait ms (var 0)))
 
-abbrev resume : Term → Term
+abbrev pub resume : Term → Term
 resume k = app once (ref "io.answer") (eta (then_do ignore k))
 
 abbrev pub plan : Inputs → ℕ → Trace → Trace
@@ -76,7 +76,7 @@ mod _ (user : Book) where
             (another once _ (list_term (sleep (due 0 ms xs)).bytes) _ _ refl refl (compute user ms xs small h)
               (unused (ref "Unit") _ _ (another once _ _ _ _ refl refl (done _) no_more)))))))) refl refl (done _)))
 
-  after : (ms : ℕ) (r : Reply) (k : Term) → ms < modulus → Octets r.bytes → Evaluates (book user)
+  pub after : (ms : ℕ) (r : Reply) (k : Term) → ms < modulus → Octets r.bytes → Evaluates (book user)
       (app once (reply (eta (then_do (later ms) k))) (reply_term r)) (request_term (sleep (due 0 ms r.bytes)) (resume (eta (eta k))))
   after ms r k small h = let bk = book user in let xs = list_term r.bytes in
     and_then bk (receive user _ r) (called bk "io.finish" _ refl
@@ -87,7 +87,7 @@ mod _ (user : Book) where
               (rw (drop user 3 (ref "Unit") xs) (step _ _ _ (applies once once _ _ refl refl)
                 (rw (drop user 2 (eta (eta k)) xs) (submit ms r.bytes (eta (eta k)) small h))))))) no_more) refl refl (done _))
 
-  wake : (k : Term) (r : Reply) → Evaluates (book user) (app once (resume k) (reply_term r)) (finish (app once k token))
+  pub wake : (k : Term) (r : Reply) → Evaluates (book user) (app once (resume k) (reply_term r)) (finish (app once k token))
   wake k r = let bk = book user in let h : is_value bk (boxed r) ≡ true = rw (list_value user r.bytes) refl in
     called bk "io.answer" _ refl (another once _ (eta (then_do ignore k)) _ _ refl refl (done _)
       (another once _ (reply_term r) _ _ refl (rw (list_value user r.bytes) refl) (done _) no_more)) refl refl

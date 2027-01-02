@@ -265,6 +265,7 @@ def printed (bk : Book) : Option String := do
 inductive Jobs where
   | done
   | fork (child parent : Jobs)
+  | sleep (ms : Nat) (next : Jobs)
   | output (fd : Nat) (xs : List Nat) (line : Bool) (next : Jobs)
   | exit (code : Nat)
   | die (code : Nat) (xs : List Nat)
@@ -277,6 +278,9 @@ def Jobs.evidence (resumed : Bool) : Jobs → String × String
     let words := xs.foldr (fun _ rest => s!"(omega,{rest})") "tt"
     if resumed then (s!"(BendMir.SendJob.reported {n} ({ns}))", s!"(BendMir.Spawn.warning {n} ({ns}) refl omega refl refl)") else
       (s!"(BendMir.Drain.fails {n} ({ns}))", s!"(omega,{words},refl)")
+  | .sleep ms next =>
+    let (t,h) := next.evidence true
+    (s!"(BendMir.Drain.nap {ms} {t})", s!"(omega,refl,{h})")
   | .output fd xs line next =>
     let (t,h) := next.evidence true
     let ns := xs.foldr (fun x rest => s!"{x} ∷ {rest}") "[]"
@@ -296,6 +300,10 @@ def jobs (bk : Book) : Nat → Term → Jobs → Option (Jobs × Nat)
       guard (!d.o)
       jobs bk n d.v rest
     | App Q1 (App Q0 (Ref "IO.pure") (Ref "Unit")) (Tup Q1 (Lab "Unit") (Lab "()")) => return (rest,n)
+    | App Q1 (App Q0 (Ref "IO.pure") (Ref "U32")) (Ref key) =>
+      let _ ← word bk key
+      return (rest,n)
+    | App Q1 (Ref "IO.sleep") (Ref key) => return (.sleep (← word bk key) rest,n)
     | App Q1 (Ref "IO.exit") (Ref key) => return (.exit (← word bk key),n)
     | App Q1 (App Q1 (App Q0 (Ref "IO.die") (Ref "Unit")) (Ref key)) xs =>
       return (.die (← word bk key) ((← letters bk xs).map Prod.snd),n)
@@ -304,10 +312,10 @@ def jobs (bk : Book) : Nat → Term → Jobs → Option (Jobs × Nat)
         let codes := (← letters bk xs).map Prod.snd
         return (.output (if op == "IO.print__err" then 2 else 1) codes (op != "IO.write") rest,n)
       else none
-    | App Q1 (App Q0 (Ref "IO.spawn") (Ref "Unit")) child =>
+    | App Q1 (App Q0 (Ref "IO.spawn") _) child =>
       let (c,left) ← jobs bk n child .done
       return (.fork c rest,left)
-    | App Q1 (App Q1 (App Q0 (App Q0 (Ref "IO.bind") (Ref "Unit")) (Ref "Unit")) first) (Lam Q1 next) =>
+    | App Q1 (App Q1 (App Q0 (App Q0 (Ref "IO.bind") (Ref "Unit")) _) first) (Lam Q1 next) =>
       let (tail,left) ← jobs bk n next rest
       jobs bk (min left n) first tail
     | _ => none
@@ -320,14 +328,33 @@ def blockedReceive (bk : Book) (t : Term) : Option String := do
   let cap ← word bk key
   return establish "BendMir.Drain.outcome input 1" s!"BendMir.Deadlock.certify user 2000 {cap} omega input (refl,refl,refl,refl) refl"
 
+def Jobs.noSleep : Jobs → Bool
+  | .sleep .. => false
+  | .fork c p => c.noSleep && p.noSleep
+  | .output _ _ _ t => t.noSleep
+  | _ => true
+
+-- Keep enough turns for a failed standard write and its fallback before a sleeping child runs.
+def Jobs.finishes : Jobs → Nat → Bool
+  | .output _ _ _ t, n+1 => t.finishes n
+  | .done, _ => true
+  | _, _ => false
+
+def Jobs.isolated : Jobs → Nat → Bool
+  | .sleep _ t, slice => t.isolated ((slice + 62) % 64)
+  | .output _ _ _ t, slice => t.isolated ((slice + 63) % 64)
+  | .fork c p, slice => (c.noSleep && p.noSleep) || (slice >= 2 && p.finishes (slice - 2) && c.isolated 63)
+  | _, _ => true
+
 def scheduled (bk : Book) : Option String := do
   let entry ← bk.get "io.start"
   let App Q1 (Ref "io.finish") (App Q1 (App Q0 (App Q1 (Ref "io.schedule") _) (Ref "Unit")) (Ref "io.emit")) := entry.v | none
   let d ← bk.get "main"
   if let some proof := blockedReceive bk d.v then return proof
   let (tree,_) ← jobs bk 2000 d.v .done
+  guard (tree.isolated 63)
   let (shape,h) := tree.evidence false
-  return establish s!"BendMir.Drain.model input {shape}" s!"BendMir.Spawn.certify user 2000 {shape} input {h} refl"
+  return establish s!"BendMir.Drain.model input {shape}" s!"BendMir.Spawn.certify user 2000 {shape} input refl {h} refl"
 
 def compile (bk : Book) : String := (proof bk <|> computedExit bk).getD "
 abbrev pub compiled_user : Book
