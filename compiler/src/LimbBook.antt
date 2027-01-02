@@ -47,6 +47,9 @@ limbs =
     ("big.power__of__two", (prj (mat "End" (mat "()" (ref "U32.lit1") efq) (mat "Limb" (prj (lam many (prj (prj (mat "End" (mat "()" (mat "()" (lett once (app once (app once (ref "U32.mul") (app once (app once (ref "U32.mul") (app once (app once (ref "U32.mul") (app once (app once (ref "U32.mul") (app once (app once (app once (ref "big.factor") (var 0)) (ref "U32.lit1")) (ref "U32.lit2"))) (app once (app once (app once (ref "big.factor") (var 0)) (ref "U32.lit2")) (ref "U32.lit4")))) (app once (app once (app once (ref "big.factor") (var 0)) (ref "U32.lit4")) (ref "U32.lit16")))) (app once (app once (app once (ref "big.factor") (var 0)) (ref "U32.lit8")) (ref "U32.lit256")))) (app once (app once (app once (ref "big.factor") (var 0)) (ref "U32.lit16")) (ref "U32.lit65536"))) (app once (app once (app once (app erased (ref "Bool.pick") (ref "U32")) (app once (app once (ref "U32.is__lt") (var 1)) (ref "U32.lit32"))) (var 0)) (ref "U32.lit0"))) efq) efq) (lam once (lam once (mat "()" (ref "U32.lit0") efq)))))))) efq)))) ∷
     ("big.shln", (lam once (lam once (app once (app once (ref "U32.mul") (var 1)) (app once (ref "big.power__of__two") (var 0)))))) ∷
     ("big.shrn", (lam once (lam once (app once (app once (ref "U32.div") (var 1)) (app once (ref "big.power__of__two") (var 0)))))) ∷
+    ("big.pick", (prj (mat "GT" (mat "()" (lam once (lam once (var 0))) efq) (lam once (lam once (lam once (lam once (var 1)))))))) ∷
+    ("big.smaller", (lam many (lam many (app once (app once (app once (ref "big.pick") (app once (app once (ref "big.cmp") (var 1)) (var 0))) (var 1)) (var 0))))) ∷
+    ("big.larger", (lam many (lam many (app once (app once (app once (ref "big.pick") (app once (app once (ref "big.cmp") (var 1)) (var 0))) (var 0)) (var 1))))) ∷
     ("Cmp.arms", (mat "LT" (enu ["()"]) (mat "EQ" (enu ["()"]) (mat "GT" (enu ["()"]) efq)))) ∷
     ("Cmp", (sig once (enu ["LT", "EQ", "GT"]) (app once (ref "Cmp.arms") (var 0)))) ∷
     []
@@ -151,6 +154,9 @@ types =
     ("big.power__of__two", (all once (ref "big.Big") (ref "U32"))) ∷
     ("big.shln", (all once (ref "U32") (all once (ref "big.Big") (ref "U32")))) ∷
     ("big.shrn", (all once (ref "U32") (all once (ref "big.Big") (ref "U32")))) ∷
+    ("big.pick", (all once (ref "Cmp") (all once (ref "big.Big") (all once (ref "big.Big") (ref "big.Big"))))) ∷
+    ("big.smaller", (all many (ref "big.Big") (all many (ref "big.Big") (ref "big.Big")))) ∷
+    ("big.larger", (all many (ref "big.Big") (all many (ref "big.Big") (ref "big.Big")))) ∷
     ("Sigma.arms", (all erased (enu ["Q0", "Q1", "Q2"]) (all erased (enu ["Q0", "Q1", "Q2"]) (all erased (typ (var 1)) (all erased (all erased (var 0) (typ (var 2))) (all once (enu ["Tuple"]) (typ (min (var 4) (var 3))))))))) ∷
     ("Sigma", (all erased (enu ["Q0", "Q1", "Q2"]) (all erased (enu ["Q0", "Q1", "Q2"]) (all erased (typ (var 1)) (all erased (all erased (var 0) (typ (var 2))) (typ (min (var 3) (var 2)))))))) ∷
     ("Pair", (all erased (typ (lab "Q1")) (all erased (typ (lab "Q1")) (typ (lab "Q1"))))) ∷

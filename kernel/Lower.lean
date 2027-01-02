@@ -55,32 +55,51 @@ structure Arithmetic where
   left : Nat
 
 -- Limit certificate search, not the program's recursion or the size of a limb value.
-def arithmetic (bk : Book) (out : Bool) (fuel : Nat) (t : Term) : Option Arithmetic := do
+def arithmetic (bk : Book) (env : List String) (out : Bool) (fuel : Nat) (t : Term) : Option Arithmetic := do
   let n+1 := fuel | none
   match out, t with
+  | true, Let Q1 x body =>
+    if let some a := arithmetic bk env false n x then
+      let b ← arithmetic bk (a.expr :: env) true (min n a.left) body
+      return ⟨s!"(BendMir.LimbProgram.local_nat {a.expr} {b.expr})", s!"({a.valid},{b.valid})", b.left⟩
+  | false, Var i =>
+    let x ← env[i]?
+    return ⟨s!"(BendMir.LimbProgram.slot {i} {x})", "refl", n⟩
   | true, App Q1 (Ref "U32.from__nat") x =>
-    let a ← arithmetic bk false n x
+    let a ← arithmetic bk env false n x
     return {a with expr := s!"(narrow {a.expr})"}
   | true, App Q1 (Ref k) (App Q1 (App Q1 (Ref "Nat.cmp") x) y) =>
     let d ← bk.get k
     let Prj (Mat "LT" (Mat "()" (Ref l) Efq) (Mat "EQ" (Mat "()" (Ref e) Efq) (Mat "GT" (Mat "()" (Ref g) Efq) Efq))) := d.v | none
-    let a ← arithmetic bk false n x
-    let b ← arithmetic bk false (min a.left n) y
+    let a ← arithmetic bk env false n x
+    let b ← arithmetic bk env false (min a.left n) y
     return ⟨s!"(BendMir.LimbProgram.rank {reprStr k} {← arm bk l} {← arm bk e} {← arm bk g} {a.expr} {b.expr})",
       s!"(refl,refl,refl,refl,{a.valid},{b.valid})", b.left⟩
   | true, App Q1 (App Q1 (Ref k) v) x =>
     if k == "U32.shln" || k == "U32.shrn" then
       let m := numberOf v
       guard (v == u32Term m)
-      let a ← arithmetic bk false n x
+      let a ← arithmetic bk env false n x
       let op := if k == "U32.shln" then "left_by" else "right_by"
       return {a with expr := s!"({op} {m} {a.expr})"}
   | false, App Q1 (Ref "U32.to__nat") x =>
     let m := numberOf x
     if x == u32Term m then return ⟨s!"(word {m})", "tt", n⟩
   | false, App Q1 (Ref "Nat.double") x =>
-    let a ← arithmetic bk false n x
+    let a ← arithmetic bk env false n x
     return {a with expr := s!"(twice_nat {a.expr})"}
+  | false, App Q1 (Ref k) x =>
+    let d ← bk.get k
+    if d.v == Prj (Mat "Zero" (Mat "()" (nilTag "Zero") Efq) (Mat "Succ" (Prj (Lam Q1 (Mat "()" (Var 0) Efq))) Efq)) then
+      let a ← arithmetic bk env false n x
+      return ⟨s!"(BendMir.LimbProgram.predecessor {reprStr k} {a.expr})", s!"(refl,{a.valid})", a.left⟩
+  | false, App Q2 (App Q2 (Ref k) x) y =>
+    if k == "Nat.min" || k == "Nat.max" then
+      let a ← arithmetic bk env false n x
+      let b ← arithmetic bk env false (min a.left n) y
+      let op := if k == "Nat.min" then "smaller" else "larger"
+      let h := if k == "Nat.min" then "" else "refl,"
+      return ⟨s!"(BendMir.LimbProgram.{op} {a.expr} {b.expr})", s!"({h}{a.valid},{b.valid})", b.left⟩
   | false, App q (App Q1 (Ref k) x) y =>
     let op := match k, q with
       | "Nat.add", Q1 => some "total"
@@ -90,20 +109,20 @@ def arithmetic (bk : Book) (out : Bool) (fuel : Nat) (t : Term) : Option Arithme
       | "Nat.mul", Q2 => some "times"
       | _, _ => none
     if let some name := op then
-      let a ← arithmetic bk false n x
-      let b ← arithmetic bk false (min a.left n) y
+      let a ← arithmetic bk env false n x
+      let b ← arithmetic bk env false (min a.left n) y
       return ⟨s!"({name} {a.expr} {b.expr})", s!"({a.valid},{b.valid})", b.left⟩
   | false, Tup Q1 (Lab "Succ") (Tup Q1 x (Lab "()")) =>
     let m := sizeOfNat x
     if m + 1 < 2^32 && isWidth m x then return ⟨s!"(literal {m + 1})", "tt", n⟩
-    let a ← arithmetic bk false n x
+    let a ← arithmetic bk env false n x
     return {a with expr := s!"(more {a.expr})"}
   | false, Tup Q1 (Lab "Zero") (Lab "()") => return ⟨"(literal 0)", "tt", n⟩
   | _, _ => pure ()
   let (r,x,h) ← reduction bk t
-  let a ← arithmetic bk out n x
+  let a ← arithmetic bk env out n x
   let op := if out then "invoke" else "call"
-  return ⟨s!"(BendMir.LimbProgram.{op} {r} {a.expr})", s!"({h},{a.valid})", a.left⟩
+  return ⟨s!"(BendMir.LimbProgram.{op} {r} {a.expr})", s!"(refl,{h},{a.valid})", a.left⟩
 termination_by fuel
 
 def establish (spec evidence : String) := s!"
@@ -122,7 +141,7 @@ def computedExit (bk : Book) : Option String := do
   guard (entry.v == App Q1 (Ref "io.finish") (App Q1 (App Q0 (Ref "main") (Ref "Unit")) (Ref "io.emit")))
   let d ← bk.get "main"
   let Lam Q0 (Lam Q1 (App Q1 (App Q0 (App Q1 (Ref "IO.exit") t) (Var 1)) (Lam Q1 (App Q1 (Var 1) (Var 0))))) := d.v | none
-  let a ← arithmetic bk true 2000 t
+  let a ← arithmetic bk [] true 2000 t
   let args := s!"user expression {a.valid} omega (BendMir.LimbIO.closed _ refl) (BendMir.LimbIO.closed _ refl) refl refl"
   return s!"abbrev pub expression : Output
 expression = {a.expr}
@@ -147,7 +166,7 @@ original_trace input = BendMir.LimbIO.original {args} input"
 def proof (bk : Book) : Option String := do
   let d ← bk.get "io.start"
   let Tup Q1 (Lab "Exit") (Tup Q1 t (Lab "()")) := d.v | none
-  let a ← arithmetic bk true 2000 t
+  let a ← arithmetic bk [] true 2000 t
   return s!"abbrev pub expression : Output
 expression = {a.expr}
 

@@ -191,3 +191,14 @@ def shln(x: U32, n: Big) -> U32:
 
 def shrn(x: U32, n: Big) -> U32:
   U32.div(x, power_of_two(n))
+
+def pick(order: Cmp, less: Big, greater: Big) -> Big:
+  match order:
+    case GT{}: greater
+    case _: less
+
+def smaller(+x: Big, +y: Big) -> Big:
+  pick(cmp(x, y), x, y)
+
+def larger(+x: Big, +y: Big) -> Big:
+  pick(cmp(x, y), y, x)
