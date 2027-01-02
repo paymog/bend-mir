@@ -1,0 +1,60 @@
+-- Canonical data cannot change under conversion between two evaluations.
+from Prim.Native.Nat use ℕ, suc, zero
+from Prim.Native.String use String
+from BendMir.Bend use Book, Evaluates, Term, lab, once, tup
+from BendMir.Behaves use exit_term, list_term, reply_term, Reply
+from BendMir.Bits use bits
+from BendMir.Numbers use u32_term
+from BendMir.Operators use Shape, a_nat, a_u32
+from BendMir.Parallel use Par, Pars, advance, confluent, p_lab, p_tup, stay
+from BendMir.Reduces use ClosedBook, evaluation
+from BendMir.Results use term_of
+from BendMir.Words use width, word_of
+from std.Bool use Bool
+from std.List use List, [], ◌∷◌
+from std.Path use refl, sym, subst, ◌∙◌, ◌≡◌
+
+pub data Plain : Term → Type 0 where
+  tag : (s : String) → Plain (lab s)
+  pair : {a b : Term} → Plain a → Plain b → Plain (tup once a b)
+
+natural : (n : ℕ) → Plain (width n)
+natural zero = pair (tag _) (tag _)
+natural (suc n) = pair (tag _) (pair (natural n) (tag _))
+
+word : (xs : List Bool) → Plain (word_of xs)
+word [] = pair (tag _) (tag _)
+word (b ∷ xs) = pair (tag _) (pair (pair (tag _) (tag _)) (pair (word xs) (tag _)))
+
+number : (n : ℕ) → Plain (u32_term n)
+number n = pair (tag _) (pair (word (bits n)) (tag _))
+
+pub operand : (s : Shape) (n : ℕ) → Plain (term_of s n)
+operand a_nat n = natural n
+operand a_u32 n = number n
+
+bytes : (xs : List ℕ) → Plain (list_term xs)
+bytes [] = pair (tag _) (tag _)
+bytes (x ∷ xs) = pair (tag _) (pair (number x) (pair (bytes xs) (tag _)))
+
+pub answer : (r : Reply) → Plain (reply_term r)
+answer r = pair (number r.error) (pair (number r.value) (bytes r.bytes))
+
+pub status : (n : ℕ) → Plain (exit_term n)
+status n = pair (tag _) (pair (number n) (tag _))
+
+mod _ (book : Book) where
+  fixed : {t u : Term} → Plain t → Par book t u → t ≡ u
+  fixed (tag _) (p_lab _) = refl
+  fixed (pair a b) (p_tup _ x y) = rw (fixed a x, fixed b y) refl
+
+  pub unchanged : {t u : Term} → Plain t → Pars book t u → t ≡ u
+  unchanged _ (stay _) = refl
+  unchanged {t = t} p (advance {b = b} one rest) =
+      let eq = fixed p one in eq ∙ unchanged (subst Plain eq p) rest
+
+  pub unique : (closed : ClosedBook book) {t u v : Term} → Plain u → Plain v
+      → Evaluates book t u → Evaluates book t v → u ≡ v
+  unique closed a b p q =
+      let common = confluent book (evaluation book closed p) (evaluation book closed q) in
+      unchanged a common.1 ∙ sym (unchanged b common.2)

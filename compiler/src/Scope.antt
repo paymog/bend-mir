@@ -1,0 +1,74 @@
+-- Check every variable, including erased terms and both binders of a rewrite motive.
+from Prim.Native.Nat use suc, zero, ℕ
+from BendMir.Bend use
+    Book, Term, all, ann, app, efq, enu, eql, get, lab, lam, lett, mat, min, prj, ref, rename, rfl,
+    rwt, same, sig, substitute, tup, typ, under, var
+from BendMir.Calls use both
+from BendMir.Code use flag_of
+from BendMir.Reduces use ClosedBook
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use some, none-ne-some, some-injective
+from std.Path use ap, refl, subst, ◌≡◌
+
+abbrev pub scoped : List Bool → Term → Bool
+scoped e (var i) = flag_of e i
+scoped e (ref k) = true
+scoped e (ann x t) = scoped e x && scoped e t
+scoped e (lam q f) = scoped (true ∷ e) f
+scoped e (app q f x) = scoped e f && scoped e x
+scoped e (tup q a b) = scoped e a && scoped e b
+scoped e (prj h) = scoped e h
+scoped e (lab k) = true
+scoped e (mat k h m) = scoped e h && scoped e m
+scoped e efq = true
+scoped e (lett q v f) = scoped e v && scoped (true ∷ e) f
+scoped e (typ x) = scoped e x
+scoped e (min a b) = scoped e a && scoped e b
+scoped e (all q a b) = scoped e a && scoped (true ∷ e) b
+scoped e (sig q a b) = scoped e a && scoped (true ∷ e) b
+scoped e (enu ks) = true
+scoped e (eql a b t) = scoped e a && (scoped e b && scoped e t)
+scoped e rfl = true
+scoped e (rwt x p f) = scoped e x && (scoped (true ∷ true ∷ e) p && scoped e f)
+
+abbrev Keeps : List Bool → (ℕ → Term) → Type 0
+Keeps e s = (i : ℕ) → flag_of e i ≡ true → s i ≡ var i
+
+more : {e : List Bool} {s : ℕ → Term} → Keeps e s → Keeps (true ∷ e) (under s)
+more keep zero _ = refl
+more keep (suc i) inside = ap (rename suc) (keep i inside)
+
+fixed : (e : List Bool) (s : ℕ → Term) (t : Term) → Keeps e s → scoped e t ≡ true → substitute s t ≡ t
+fixed e s (var i) keep ok = keep i ok
+fixed e s (ref k) keep ok = refl
+fixed e s (ann x t) keep ok = rw (fixed e s x keep (both _ _ ok).0, fixed e s t keep (both _ _ ok).1) refl
+fixed e s (lam q f) keep ok = rw (fixed (true ∷ e) (under s) f (more keep) ok) refl
+fixed e s (app q f x) keep ok = rw (fixed e s f keep (both _ _ ok).0, fixed e s x keep (both _ _ ok).1) refl
+fixed e s (tup q a b) keep ok = rw (fixed e s a keep (both _ _ ok).0, fixed e s b keep (both _ _ ok).1) refl
+fixed e s (prj h) keep ok = rw (fixed e s h keep ok) refl
+fixed e s (lab k) keep ok = refl
+fixed e s (mat k h m) keep ok = rw (fixed e s h keep (both _ _ ok).0, fixed e s m keep (both _ _ ok).1) refl
+fixed e s efq keep ok = refl
+fixed e s (lett q v f) keep ok = rw (fixed e s v keep (both _ _ ok).0, fixed (true ∷ e) (under s) f (more keep) (both _ _ ok).1) refl
+fixed e s (typ x) keep ok = rw (fixed e s x keep ok) refl
+fixed e s (min a b) keep ok = rw (fixed e s a keep (both _ _ ok).0, fixed e s b keep (both _ _ ok).1) refl
+fixed e s (all q a b) keep ok = rw (fixed e s a keep (both _ _ ok).0, fixed (true ∷ e) (under s) b (more keep) (both _ _ ok).1) refl
+fixed e s (sig q a b) keep ok = rw (fixed e s a keep (both _ _ ok).0, fixed (true ∷ e) (under s) b (more keep) (both _ _ ok).1) refl
+fixed e s (enu ks) keep ok = refl
+fixed e s (eql a b t) keep ok = rw (fixed e s a keep (both _ _ ok).0, fixed e s b keep (both _ _ (both _ _ ok).1).0, fixed e s t keep (both _ _ (both _ _ ok).1).1) refl
+fixed e s rfl keep ok = refl
+fixed e s (rwt x p f) keep ok = rw (fixed e s x keep (both _ _ ok).0, fixed (true ∷ true ∷ e) (under (under s)) p (more {e = true ∷ e} {s = under s} (more {e = e} {s = s} keep)) (both _ _ (both _ _ ok).1).0, fixed e s f keep (both _ _ (both _ _ ok).1).1) refl
+
+abbrev pub checked : Book → Bool
+checked [] = true
+checked (d ∷ ds) = scoped [] d.1 && checked ds
+
+pub closed : (book : Book) → checked book ≡ true → ClosedBook book
+closed [] _ k v g = absurd (none-ne-some _ g)
+closed (d ∷ ds) ok k v g = pick (closed ds (both _ _ ok).1) (same d.0 k) g
+  where
+    pick : ClosedBook ds → (b : Bool) → cond b (some d.1) (get ds k) ≡ some v → (s : ℕ → Term) → substitute s v ≡ v
+    pick _ true eq s = subst (λ t. substitute s t ≡ t) (some-injective _ _ eq)
+        (fixed [] s d.1 (λ _ never. absurd (false≢true never)) (both _ _ ok).0)
+    pick rest false eq s = rest k v eq s

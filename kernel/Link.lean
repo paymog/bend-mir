@@ -1,5 +1,6 @@
 import Primitives
 import Tasks
+import TextEncoding
 
 open Term Quan
 namespace Link
@@ -191,6 +192,7 @@ def program (localClocks : List String) (originalIO ioDefs floats user : Book) (
   unless Responses.checks result do throw "incompatible Linux request or reply representation"
   unless Protocol.checks result do throw "unrecognized Linux adapter implementation"
   unless Tasks.checks result do throw "unrecognized task queue or continuation adapter"
+  unless TextEncoding.checks result do throw "unrecognized UTF-8 encoder"
   unless Primitives.checks result do throw "unrecognized clock or entropy adapter"
   return result
 

@@ -78,3 +78,7 @@ mod Stream
 pub mod Resources
 pub mod Startup
 pub mod PollBudget
+pub mod Parallel
+pub mod Reduces
+pub mod Canonical
+pub mod Scope

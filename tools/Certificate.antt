@@ -4,7 +4,10 @@ from Build.Whole use book, capacity, is_compiled, main, user
 from Prim.Native.Nat use ℕ
 from BendMir.Behaves use Runs, RunsFor, does
 from BendMir.Observations use observable
-from BendMir.Bend use ref
+from BendMir.Bend use Evaluates, Term, ref
+from BendMir.Canonical use Plain, unique
+from BendMir.Reduces use ClosedBook
+from BendMir.Scope use closed
 from BendMir.Emit use crate_of, limits
 from BendMir.Startup use BeforeIO, Paid, paid_image
 from Rattle.linux.specs.Settings use inputs_of
@@ -20,7 +23,13 @@ from RattleMini.Program use usual_config
 from std.Bool use true
 from std.List use [], ◌∷◌
 from std.Option use some
-from std.Path use subst, ◌≡◌
+from std.Path use refl, subst, ◌≡◌
+
+pub source_closed : ClosedBook book
+source_closed = closed book refl
+
+pub source_unique : {t u v : Term} → Plain u → Plain v → Evaluates book t u → Evaluates book t v → u ≡ v
+source_unique = unique book source_closed
 
 pub correct : (runs : (input : Inputs) → are_possible input ≡ true → Runs input book (ref "io.start"))
     → MeetsClaim usual_config (link x86_64 limits linux_calls [ crate_of main ]) 0

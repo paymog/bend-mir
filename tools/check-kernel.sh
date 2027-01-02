@@ -14,6 +14,7 @@ lean -R kernel -o build/kernel/Evaluation.olean kernel/Evaluation.lean
 lean -R kernel -o build/kernel/Responses.olean kernel/Responses.lean
 lean -R kernel -o build/kernel/Projection.olean kernel/Projection.lean
 lean -R kernel -o build/kernel/Protocol.olean kernel/Protocol.lean
+lean -R kernel -o build/kernel/TextEncoding.olean kernel/TextEncoding.lean
 lean -R kernel -o build/kernel/Primitives.olean kernel/Primitives.lean
 lean -R kernel -o build/kernel/Loops.olean kernel/Loops.lean
 lean -R kernel -o build/kernel/Tasks.olean kernel/Tasks.lean

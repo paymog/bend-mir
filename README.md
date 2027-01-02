@@ -22,6 +22,8 @@ The compiler, the garbage collector and the loop that talks to Linux are all par
 
 [`Numeric.safe`](kernel/Operators.lean) proves that live operator arguments in Bend's checked core have the expected representations. It uses Bend's own preservation theorem, checks the numeric definitions and signatures, and proves the exact shape of `Nat` and all 32 bits of `U32`. The build checks the export with that kernel before it selects definitions.
 
+AnTT checks every variable in the executable’s source book, including erased arguments and rewrite motives. [Parallel reduction](compiler/src/Parallel.antt) is confluent. [Each evaluation](compiler/src/Reduces.antt) reduces in this relation. On that book, `Certificate.source_unique` proves that two evaluations from the same term cannot return different trees of labels and ordinary pairs. These include natural numbers, words, Linux replies and exit terms. This does not establish subject reduction.
+
 [`Evaluation.all_fit`](kernel/Evaluation.lean) extends this result to every step of a finite evaluation of a typed term in the checked book. Lean checks both directions between the kernel rules and a Lean version of the backend rules. The build checks the original export, then checks the linked book with the replacement libraries, Linux request adapters and generated entry point. It compares each reachable shared body with the one in AnTT.
 
 The scheduler and both socket retry loops have no attempt limit. When other tasks are queued, each accept and UDP receive yields even if the socket was already readable. Each step passes Bend’s termination check. After the kernel checks the linked book, [the driver linker](kernel/Loops.lean) replaces three opaque effects with core loops. It rechecks types and closure, not termination of the loops. `Loops.linked` proves the resulting book is well typed. `Loops.iteration` proves the exact one-step reduction. `Loops.unchanged` proves that all other definitions stay the same.
@@ -54,6 +56,7 @@ The theorem is only as good as these parts, which are not proved:
 - The file read by `tools/image.py` must be the file you run. Each checked build proves that the backend computes every piece and that those pieces reconstruct the literal bytes read from disk. Both claims in `tools/Certificate.antt` still require the source execution premise.
 - `compiler/src/Bend.antt`, a copy by hand of Bend's evaluation rules.
 - `compiler/src/Behaves.antt`, which says what each request asks of Linux and what the program gets back.
+- [UTF-8 encoding](kernel/TextEncoding.lean) and the final LF are proved for every string against the linked definitions. The reduction to kernel steps assumes `NumericCorrect` for addition, masking, right shift and comparison.
 - Equivalence of the replacement effects in `bend/effects.bend` to Bend's native runtime. The protocol proof does not cover the native event loop, libc buffering, error messages or scheduling. The arithmetic fragment interpreter has no general equivalence proof against the kernel.
 - AnTT, and Rattle's model of x86-64 and Linux.
 
