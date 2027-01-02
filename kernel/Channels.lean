@@ -187,17 +187,21 @@ def layout (out : Book) (ts : Types) : Bool := Id.run do
       | .reaches field => field == Sig Q1 a unitTy
       | _ => false
 
+def pureBody := Lam Q0 (Lam Q1 (Lam Q0 (Lam Q1 (App Q1 (Var 0) (Var 2)))))
+
 def agrees (bk out : Book) (ts : Types) : Bool :=
   let ss := usesOf out
   let payloads := (ss.map Site.payload).eraseDups
-  ss.all (·.valid bk ts) && payloads.all fun a => payloads.all fun b =>
+  decide ((out.get "IO.pure").map Def.v = some pureBody) && ss.all (·.valid bk ts) && payloads.all fun a => payloads.all fun b =>
     (index bk a ts).1 == (index bk b ts).1 || !sameType bk a b
 
 def undoAdapter (bk : Book) (ts : Types) (t : Term) : Option Term := do
   let (Ref k,(Q0,a) :: _) := t.unspine [] | none
   let some (name,_) := operations.find? (·.2 == k) | none
   guard (t == apply k a (index bk a ts).1 ts)
-  return App Q0 (Ref name) a
+  let source := App Q0 (Ref name) a
+  guard (ren Nat.succ source == source && ren Nat.succ t == t)
+  return source
 
 def undo (bk : Book) (ts : Types) (ns : Names) : Term → Term
   | Ref k => ((ns.find? (·.2 == k)).map Prod.fst).getD (Ref k)
@@ -268,7 +272,7 @@ def restored (bk out : Book) (ts : Types) (ns : Names) : Bool :=
     | some e => d.T == e.T && d.o == e.o && (reductions bk FUEL d.v (undo bk ts ns e.v)).isSome) &&
   ns.all fun (orig,name) => match out.get name with
     | none => false
-    | some e => !e.o && (exposed bk orig (undo bk ts ns e.v) (reductions bk FUEL)).isSome
+    | some e => ren Nat.succ orig == orig && !e.o && (exposed bk orig (undo bk ts ns e.v) (reductions bk FUEL)).isSome
 
 theorem recovered (bk out : Book) (ts : Types) (ns : Names) (ok : restored bk out ts ns = true)
     (typed : bk.WellTyped) (d : Def) (mem : d ∈ bk.defs)
@@ -290,7 +294,7 @@ theorem specializedCall (bk out : Book) (ts : Types) (ns : Names) (ok : restored
   | none => simp [g] at h
   | some e =>
     simp [g] at h
-    exact ⟨e,rfl,h.1,(Option.get _ h.2).down typed⟩
+    exact ⟨e,rfl,h.1.2,(Option.get _ h.2).down typed⟩
 
 def specialize (bk user : Book) : Except String Book := do
   if (user.get "Chan").isNone then return bk
@@ -307,7 +311,7 @@ def specialize (bk user : Book) : Except String Book := do
   return out
 
 theorem specializationChecked (bk user out : Book) (ok : specialize bk user = .ok out) :
-    out = bk ∨ ∃ ts ns, layout out ts = true ∧ agrees bk out ts = true ∧ restored bk out ts ns = true := by
+    out = bk ∨ ∃ ts ns, layout out ts = true ∧ agrees bk out ts = true ∧ restored bk out ts ns = true ∧ out.check = .ok () := by
   unfold specialize at ok
   simp only [bind, Except.bind, pure, Except.pure] at ok
   split at ok
@@ -316,7 +320,7 @@ theorem specializationChecked (bk user out : Book) (ok : specialize bk user = .o
   · exact .inl (Except.ok.inj ok).symm
   iterate 5 split at ok <;> try contradiction
   cases ok
-  exact .inr ⟨_, _, by assumption, by assumption, by assumption⟩
+  exact .inr ⟨_, _, by assumption, by assumption, by assumption, by assumption⟩
 
 open Evaluation
 
@@ -357,7 +361,7 @@ theorem transfer (bk : Book) (a x : Term) (i : Nat) (ts : Types) (valid : i < ts
 theorem checkedSite (bk out : Book) (ts : Types) (ok : agrees bk out ts = true)
     (s : Site) (mem : s ∈ usesOf out) :
     Closed s.payload ∧ s.code bk ts < ts.length ∧ s.expected bk ts <+: s.args := by
-  have good := List.all_eq_true.mp (Bool.and_eq_true_iff.mp ok).1 s mem
+  have good := List.all_eq_true.mp (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp ok).1).2 s mem
   simp only [Site.valid, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at good
   refine ⟨ren_closed good.1.1, good.1.2, s.args.drop (s.expected bk ts).length, ?_⟩
   simpa only [good.2] using List.take_append_drop (s.expected bk ts).length s.args
@@ -410,6 +414,36 @@ theorem checkedField (bk out : Book) (ts : Types) (ok : agrees bk out ts = true)
       rw [← body]
       exact .step (.delta u (live _ _ u)) .refl
 
+private theorem runArms {bk : Book} {a x start : Term} {i : Nat} (js : List Nat) (mem : i ∈ js)
+    (ca : Closed a) (cx : Closed x) (v : Value bk x)
+    (p : Reached bk start (App Q1 (App Q1 (arms a i js) (Lab (tag i))) (Tup Q1 x (Lab "()")))) :
+    Reached bk start (App Q1 (App Q0 (Ref "IO.pure") a) x) := by
+  induction js with
+  | nil => simp at mem
+  | cons j js ih =>
+    simp only [arms,List.foldr_cons] at p
+    by_cases eq : tag i = tag j
+    · simp only [eq,beq_self_eq_true,ite_true] at p
+      have h := Reached.next p (.app_f (.hit rfl))
+      have u := Reached.next h (.split rfl (.tup (fun _ => v) .lab))
+      have b := Reached.next u (.app_f (.beta rfl (fun _ => v) (by intro h; cases h)))
+      have e := Reached.next b (.beta rfl (fun _ => .lab) (by intro h; cases h))
+      have fixed := closed_ren (r := Nat.succ) cx
+      unfold Term.Closed at ca cx
+      simpa only [inst,sub,Subst.up,Subst.one,ca,fixed,cx] using e
+    · have ne : i ≠ j := fun e => eq (congrArg tag e)
+      exact ih ((List.mem_cons.mp mem).resolve_left ne) (.next p (.app_f (.miss rfl eq)))
+
+theorem runTransfer (bk : Book) (a x : Term) (i : Nat) (ts : Types) (valid : i < ts.length)
+    (ca : Closed a) (cx : Closed x) (v : Value bk x) :
+    Nonempty (Evaluation.Evaluates bk (App Q1 (unpack a i ts) (App Q1 (pack i) x))
+      (App Q1 (App Q0 (Ref "IO.pure") a) x)) := by
+  apply Evaluation.evaluates_iff.mpr
+  apply runArms (List.range ts.length) (List.mem_range.mpr valid) ca cx v
+  have p : Eval bk (App Q1 (pack i) x) (cons (tag i) x) :=
+    Eval.beta (f := cons (tag i) (Var 0)) rfl (fun _ => v) (by intro h; cases h)
+  exact .next (.next .initial (.app_x .prj rfl p)) (.split rfl (.tup (fun _ => .lab) (.tup (fun _ => v) .lab)))
+
 theorem checkedTransfer (bk out : Book) (ts : Types) (ok : agrees bk out ts = true)
     (s r : Site) (sent : s ∈ usesOf out) (received : r ∈ usesOf out)
     (send : (s.target == "io.mail__send" || s.target == "io.mail__try__send") = true)
@@ -417,7 +451,9 @@ theorem checkedTransfer (bk out : Book) (ts : Types) (ok : agrees bk out ts = tr
     (compatible : sameType bk s.payload r.payload = true) (x : Term) :
     ∃ encoder decoder,
       [(Q0,s.payload),(Q1,encoder)] <+: s.args ∧ [(Q0,r.payload),(Q1,decoder)] <+: r.args ∧
-      Pars out (App Q1 decoder (App Q1 encoder x)) (App Q1 (App Q0 (Ref "IO.pure") r.payload) x) := by
+      Pars out (App Q1 decoder (App Q1 encoder x)) (App Q1 (App Q0 (Ref "IO.pure") r.payload) x) ∧
+      (Closed x → Value out x → Nonempty (Evaluation.Evaluates out (App Q1 decoder (App Q1 encoder x))
+        (App Q1 (App Q0 (Ref "IO.pure") r.payload) x))) := by
   have member (t : Site) (h : t ∈ usesOf out) : t.payload ∈ ((usesOf out).map Site.payload).eraseDups := by
     exact List.mem_eraseDups.mpr (List.mem_map.mpr ⟨t,h,rfl⟩)
   have row := List.all_eq_true.mp (Bool.and_eq_true_iff.mp ok).2 _ (member s sent)
@@ -430,7 +466,7 @@ theorem checkedTransfer (bk out : Book) (ts : Types) (ok : agrees bk out ts = tr
   · exact List.IsPrefix.trans ⟨[_],rfl⟩ a
   · change s.code bk ts = r.code bk ts at eq
     rw [eq]
-    exact transfer out r.payload x _ ts lt closed
+    exact ⟨transfer out r.payload x _ ts lt closed,runTransfer out r.payload x _ ts lt closed⟩
 
 theorem indexed (bk : Book) (a : Term) (ts : Types) :
     let (i,more) := (index bk a).run ts
@@ -487,5 +523,178 @@ theorem mismatch (a x : Term) (i j : Nat) (ts : Types) (valid : j < ts.length)
     · have ne : j ≠ k := fun e => eq (congrArg tag e)
       simp only [eq, ite_false]
       exact ih ((List.mem_cons.mp mem).resolve_left ne)
+
+inductive Paired (bk : Book) (ts : Types) (ns : Names) : Term → Term → Prop where
+  | var : Paired bk ts ns (Var i) (Var i)
+  | ref : Paired bk ts ns (Ref k) (Ref k)
+  | lab : Paired bk ts ns (Lab k) (Lab k)
+  | enu : Paired bk ts ns (Enu ks) (Enu ks)
+  | efq : Paired bk ts ns Efq Efq
+  | rfl : Paired bk ts ns Rfl Rfl
+  | ann : Paired bk ts ns x x' → Paired bk ts ns y y' → Paired bk ts ns (Ann x y) (Ann x' y')
+  | let : Paired bk ts ns x x' → Paired bk ts ns y y' → Paired bk ts ns (Let q x y) (Let q x' y')
+  | typ : Paired bk ts ns x x' → Paired bk ts ns (Typ x) (Typ x')
+  | min : Paired bk ts ns x x' → Paired bk ts ns y y' → Paired bk ts ns (Term.Min x y) (Term.Min x' y')
+  | all : Paired bk ts ns x x' → Paired bk ts ns y y' → Paired bk ts ns (All q x y) (All q x' y')
+  | lam : Paired bk ts ns x x' → Paired bk ts ns (Lam q x) (Lam q x')
+  | app : Paired bk ts ns x x' → Paired bk ts ns y y' → Paired bk ts ns (App q x y) (App q x' y')
+  | sig : Paired bk ts ns x x' → Paired bk ts ns y y' → Paired bk ts ns (Sig q x y) (Sig q x' y')
+  | tup : Paired bk ts ns x x' → Paired bk ts ns y y' → Paired bk ts ns (Tup q x y) (Tup q x' y')
+  | prj : Paired bk ts ns x x' → Paired bk ts ns (Prj x) (Prj x')
+  | mat : Paired bk ts ns x x' → Paired bk ts ns y y' → Paired bk ts ns (Mat k x y) (Mat k x' y')
+  | eql : Paired bk ts ns x x' → Paired bk ts ns y y' → Paired bk ts ns z z' → Paired bk ts ns (Eql x y z) (Eql x' y' z')
+  | rwt : Paired bk ts ns x x' → Paired bk ts ns y y' → Paired bk ts ns z z' → Paired bk ts ns (Rwt x y z) (Rwt x' y' z')
+  | atom : Closed a → Closed b → (undoAdapter bk ts b = some a ∨ ∃ k, b = Ref k ∧ (a,k) ∈ ns) → Paired bk ts ns a b
+
+section
+variable {bk : Book} {ts : Types} {ns : Names} {a b x y : Term}
+
+theorem Paired.same (t : Term) : Paired bk ts ns t t := by
+  induction t <;> constructor! <;> assumption
+
+theorem Paired.rename (h : Paired bk ts ns a b) (r : Ren) : Paired bk ts ns (ren r a) (ren r b) := by
+  induction h generalizing r
+  case atom p q h => rw [closed_ren p, closed_ren q]; exact .atom p q h
+  all_goals simp only [ren]; constructor! <;> solve_by_elim
+
+theorem liftPair {s t : Subst} (h : ∀ i, Paired bk ts ns (s i) (t i)) :
+    ∀ i, Paired bk ts ns (Subst.up s i) (Subst.up t i) := by
+  intro i; cases i
+  · exact .var
+  · exact (h _).rename Nat.succ
+
+theorem Paired.subst (h : Paired bk ts ns a b) {s t : Subst} (p : ∀ i, Paired bk ts ns (s i) (t i)) :
+    Paired bk ts ns (sub s a) (sub t b) := by
+  induction h generalizing s t
+  case atom f g h => rw [f s,g t]; exact .atom f g h
+  case var => exact p _
+  all_goals simp only [sub]; constructor! <;> solve_by_elim [liftPair]
+
+theorem Paired.beta (h : Paired bk ts ns a b) (p : Paired bk ts ns x y) :
+    Paired bk ts ns (inst a x) (inst b y) := by
+  apply h.subst
+  intro i; cases i
+  · exact p
+  · exact .var
+private theorem undoClosed {a b : Term} (ok : undoAdapter bk ts b = some a) : Closed a ∧ Closed b := by
+  unfold undoAdapter at ok
+  simp only [bind, Option.bind, guard, pure] at ok
+  split at ok <;> try contradiction
+  split at ok <;> try contradiction
+  split at ok <;> try contradiction
+  split at ok <;> try contradiction
+  cases ok
+  simp_all [closed_iff]
+
+theorem pairedUndo {out : Book} (ok : restored bk out ts ns = true) (t : Term) :
+    Paired bk ts ns (undo bk ts ns t) t := by
+  induction t <;> simp only [undo]
+  case Ref k =>
+    cases p : ns.find? (·.2 == k) with
+    | none => exact .ref
+    | some pair =>
+      have mem := List.mem_of_find?_eq_some p
+      have eq : pair.2 = k := by simpa using List.find?_some p
+      have h := List.all_eq_true.mp (Bool.and_eq_true_iff.mp ok).2 pair mem
+      cases g : out.get pair.2 with
+      | none => simp [g] at h
+      | some e =>
+        simp [g] at h
+        exact .atom (ren_closed h.1.1) (fun _ => rfl) (.inr ⟨k,rfl,by rw [← eq]; exact mem⟩)
+  case App q f x ih jh =>
+    split
+    next h => exact .atom (undoClosed h).1 (undoClosed h).2 (.inl h)
+    next => exact .app ih jh
+  all_goals constructor! <;> first | assumption | exact .same _
+
+-- Each side can unfold a different number of wrappers before their bodies correspond.
+def Together (bk out : Book) (ts : Types) (ns : Names) (a b : Term) :=
+  ∃ u v, Pars bk a u ∧ Pars out b v ∧ Paired bk ts ns u v
+
+variable {out : Book}
+
+theorem Together.subst (h : Together bk out ts ns a b) {s t : Subst}
+    (p : ∀ i, Paired bk ts ns (s i) (t i)) : Together bk out ts ns (sub s a) (sub t b) := by
+  obtain ⟨u,v,f,g,e⟩ := h
+  exact ⟨_,_,pars_map (sub s) (par_sub · fun _ => par_refl) f,
+    pars_map (sub t) (par_sub · fun _ => par_refl) g,e.subst p⟩
+
+theorem Together.beta (h : Together bk out ts ns a b) (p : Together bk out ts ns x y) (q r : Quan) :
+    Together bk out ts ns (App q (Lam r a) x) (App q (Lam r b) y) := by
+  obtain ⟨u,v,f,g,e⟩ := h
+  obtain ⟨i,j,l,m,z⟩ := p
+  exact ⟨_,_,pars_trans (pars2 (App q) .app (pars_map (Lam r) (.lam · (.inl rfl)) f) l) (.step (.beta par_refl par_refl) .refl),
+    pars_trans (pars2 (App q) .app (pars_map (Lam r) (.lam · (.inl rfl)) g) m) (.step (.beta par_refl par_refl) .refl),e.beta z⟩
+
+theorem Together.letValue (h : Together bk out ts ns a b) (p : Together bk out ts ns x y) (q : Quan) :
+    Together bk out ts ns (Let q x a) (Let q y b) := by
+  obtain ⟨u,v,f,g,e⟩ := h
+  obtain ⟨i,j,l,m,z⟩ := p
+  exact ⟨_,_,pars_trans (pars2 (Let q) .lett l f) (.step (.unlet par_refl par_refl) .refl),
+    pars_trans (pars2 (Let q) .lett m g) (.step (.unlet par_refl par_refl) .refl),e.beta z⟩
+
+theorem ordinaryBody (ok : restored bk out ts ns = true) (typed : bk.WellTyped)
+    (d : Def) (mem : d ∈ bk.defs) (ordinary : d.k ≠ "DriverPayload" ∧ d.k ≠ "DriverPayload.arms") :
+    ∃ e, out.get d.k = some e ∧ d.T = e.T ∧ d.o = e.o ∧ Together bk out ts ns d.v e.v := by
+  obtain ⟨e,lookup,t,o,p⟩ := recovered bk out ts ns ok typed d mem ordinary
+  exact ⟨e,lookup,t,o,_,_,p,.refl,pairedUndo ok e.v⟩
+
+theorem wrapperCall (ok : restored bk out ts ns = true) (typed : bk.WellTyped) (cl : out.Closed)
+    (orig : Term) (name : String) (mem : (orig,name) ∈ ns) : Together bk out ts ns orig (Ref name) := by
+  obtain ⟨e,lookup,_,p⟩ := specializedCall bk out ts ns ok typed orig name mem
+  exact ⟨_,_,p,.step (.delta lookup (cl _ _ lookup)) .refl,pairedUndo ok e.v⟩
+
+theorem Together.instantiated (h : Together bk out ts ns a b) (p : Together bk out ts ns x y) :
+    Together bk out ts ns (inst a x) (inst b y) := by
+  obtain ⟨u,v,f,g,e⟩ := h
+  obtain ⟨i,j,l,m,z⟩ := p
+  exact ⟨_,_,pars2 inst par_inst f l,pars2 inst par_inst g m,e.beta z⟩
+
+def resumeValue (act result body : Term) := App Q1 (App Q0 act result) (Lam Q1 body)
+
+private theorem resumeDecoder (ok : agrees bk out ts = true) {act ty : Term} (result body : Term)
+    (v : Value out y) (run : Nonempty (Evaluation.Evaluates out act (App Q1 (App Q0 (Ref "IO.pure") ty) y))) :
+    Nonempty (Evaluation.Evaluates out (resumeValue act result body) (inst body y)) := by
+  have bodyOk : (out.get "IO.pure").map Def.v = some pureBody :=
+    of_decide_eq_true (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp ok).1).1
+  have call : Eval out (resumeValue (App Q1 (App Q0 (Ref "IO.pure") ty) y) result body) (App Q1 (Lam Q1 body) y) := by
+    exact Protocol.reduce (args := [(Q0,ty),(Q1,y),(Q0,result),(Q1,Lam Q1 body)]) bodyOk
+      (.cons (by simp [Quan.live]) (.cons (fun _ => v) (.cons (by simp [Quan.live]) (.cons (fun _ => .lam) .nil)))) rfl
+  have lift {t : Term} (h : Reached out act t) : Reached out (resumeValue act result body) (resumeValue t result body) := by
+    induction h with
+    | initial => exact .initial
+    | next _ step ih => exact .next ih (.app_f (.app_f step))
+  exact Evaluation.evaluates_iff.mpr (.next (.next (lift (Evaluation.evaluates_iff.mp run)) call)
+    (.beta rfl (fun _ => v) (by intro h; cases h)))
+
+theorem checkedContinuation (ok : agrees bk out ts = true)
+    (s r : Site) (sent : s ∈ usesOf out) (received : r ∈ usesOf out)
+    (send : (s.target == "io.mail__send" || s.target == "io.mail__try__send") = true)
+    (recv : (r.target == "io.mail__send" || r.target == "io.mail__try__send") = false)
+    (compatible : sameType bk s.payload r.payload = true)
+    (result : Term) (body : Together bk out ts ns a b) (payload : Together bk out ts ns x y) (cy : Closed y) (vy : Value out y) :
+    ∃ encoder decoder,
+      [(Q0,s.payload),(Q1,encoder)] <+: s.args ∧ [(Q0,r.payload),(Q1,decoder)] <+: r.args ∧
+      Nonempty (Evaluation.Evaluates out (resumeValue (App Q1 decoder (App Q1 encoder y)) result b) (inst b y)) ∧
+      Together bk out ts ns (inst a x) (inst b y) := by
+  obtain ⟨enc,dec,h,g,_,run⟩ := checkedTransfer bk out ts ok s r sent received send recv compatible y
+  exact ⟨enc,dec,h,g,resumeDecoder ok result b vy (run cy vy),body.instantiated payload⟩
+
+theorem checkedBodies (user : Book) (input : bk.check = .ok ()) (ok : specialize bk user = .ok out) :
+    out = bk ∨ ∃ ts ns, agrees bk out ts = true ∧
+      (∀ k d, bk.get k = some d → k ≠ "DriverPayload" → k ≠ "DriverPayload.arms" →
+        ∃ e, out.get k = some e ∧ d.T = e.T ∧ d.o = e.o ∧ Together bk out ts ns d.v e.v) ∧
+      (∀ orig name, (orig,name) ∈ ns → Together bk out ts ns orig (Ref name)) := by
+  obtain unchanged | ⟨ts,ns,_,agree,restore,checked⟩ := specializationChecked bk user out ok
+  · exact .inl unchanged
+  have typed := (book_check bk input).1
+  refine .inr ⟨ts,ns,agree,?_,wrapperCall restore typed (book_check out checked).2.1⟩
+  intro k d lookup ordinary other
+  rw [get_find] at lookup
+  have name : d.k = k := by simpa using List.find?_some lookup
+  subst k
+  exact ordinaryBody restore typed d (List.mem_of_find?_eq_some lookup) ⟨ordinary,other⟩
+
+end
 
 end Channels
