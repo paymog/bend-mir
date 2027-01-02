@@ -1,6 +1,6 @@
-from Build.Layout use value as hints
-from Build.Statics use value as statics
-from Build.Whole use book, capacity, is_compiled, main, user, value
+from Build.CheckedLayout use value as hints
+from Build.Image use computed, image, pieces, reconstructed
+from Build.Whole use book, capacity, is_compiled, main, user
 from Prim.Native.Nat use ℕ
 from BendMir.Behaves use Runs, RunsFor, does
 from BendMir.Observations use observable
@@ -14,21 +14,23 @@ from RattleLanguage.Target use x86_64
 from RattleLinux.SystemCalls use linux_calls
 from RattleLinuxInputs.Inputs use Inputs, are_possible
 from RattleMini.Program use usual_config
-from RattleMiniProof.Link.Claim use file_from
-from RattleMiniProof.Theorem use AreComputed
 from std.Bool use true
-from std.List use List, [], ◌∷◌
+from std.List use [], ◌∷◌
 from std.Option use some
-from std.Path use ◌≡◌
+from std.Path use subst, ◌≡◌
 
 pub correct : (runs : (input : Inputs) → are_possible input ≡ true → Runs input book (ref "io.start"))
-    → (pieces : List (List ℕ)) → AreComputed value statics hints pieces
     → MeetsClaim usual_config (link x86_64 limits linux_calls [ crate_of main ]) 0
-        (does book (ref "io.start") runs) (file_of (file_from pieces))
-correct runs = executable_is_right user "io.start" capacity main is_compiled runs hints
+        (does book (ref "io.start") runs) (file_of image)
+correct runs = subst
+    (λ bytes. MeetsClaim usual_config (link x86_64 limits linux_calls [ crate_of main ]) 0
+      (does book (ref "io.start") runs) (file_of bytes)) reconstructed
+    (executable_is_right user "io.start" capacity main is_compiled runs hints pieces computed)
 
 pub observes : ((d : ℕ) (input : Inputs) → are_possible input ≡ true → RunsFor input book (some d) (ref "io.start"))
-    → (pieces : List (List ℕ)) → AreComputed value statics hints pieces
     → MeetsClaim usual_config (link x86_64 limits linux_calls [ crate_of main ]) 0
-        (observable book (ref "io.start")) (file_of (file_from pieces))
-observes runs = executable_observes user "io.start" capacity main is_compiled runs hints
+        (observable book (ref "io.start")) (file_of image)
+observes runs = subst
+    (λ bytes. MeetsClaim usual_config (link x86_64 limits linux_calls [ crate_of main ]) 0
+      (observable book (ref "io.start")) (file_of bytes)) reconstructed
+    (executable_observes user "io.start" capacity main is_compiled runs hints pieces computed)

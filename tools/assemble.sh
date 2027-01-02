@@ -36,9 +36,14 @@ else
     echo "cannot verify a build with missing function bodies" >&2
     exit 1
   fi
+  # Survey's constructors are opaque. Check the pieces again against concrete hints.
+  limits=(--step-limit 400000000000 --memory-limit 256GiB)
+  export imports=$root/bootstrap/imports
+  source "$root/bootstrap/modules.sh"
+  "$ANTT" nf --whole "${limits[@]}" src/Layout.antt value | define CheckedLayout Hints
   python3 /work/tools/image.py
-  cp /work/tools/Certificate.antt src/
-  echo 'pub mod Certificate' >> src/Lib.antt
-  "$ANTT" check --step-limit 400000000000 --memory-limit 256GiB src/Certificate.antt
+  cp /work/tools/{Reduction,Certificate}.antt src/
+  printf 'pub mod %s\n' Reduction Image Certificate >> src/Lib.antt
+  "$ANTT" check "${limits[@]}" src/Certificate.antt
   mv program "$output"
 fi
