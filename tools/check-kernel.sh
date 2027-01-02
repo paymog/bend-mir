@@ -18,6 +18,7 @@ lean -R kernel -o build/kernel/TextEncoding.olean kernel/TextEncoding.lean
 lean -R kernel -o build/kernel/Primitives.olean kernel/Primitives.lean
 lean -R kernel -o build/kernel/Loops.olean kernel/Loops.lean
 lean -R kernel -o build/kernel/Tasks.olean kernel/Tasks.lean
+lean -R kernel -o build/kernel/Alarms.olean kernel/Alarms.lean
 lean -R kernel -o build/kernel/Channels.olean kernel/Channels.lean
 lean -R kernel -o build/kernel/Link.olean kernel/Link.lean
 lean -R kernel -o build/kernel/Pool.olean kernel/Pool.lean

@@ -981,9 +981,12 @@ def mail_recv(-A: Type, unpack: DriverPayload -> IO(A), id: Nat) -> IO(Maybe<&1,
 type DriverAnswer is Type:
   Answered{late: Bool, result: Maybe<&1, DriverPayload>}
 
+type DriverWake is Type:
+  Wake{k: DriverAnswer -> IO(Unit)}
+
 type DriverWaiter is Type:
   Immediate{k: DriverAnswer -> IO(Unit)}
-  Pending{id: Nat, end: List<&2, U32>, k: DriverAnswer -> IO(Unit)}
+  Pending{id: Nat, end: List<&2, U32>, next: DriverWake}
 
 def mail_timed(id: Nat, item: Maybe<&1, DriverPayload>, ms: U32) -> IO(DriverAnswer):
   import "./linux.c"
@@ -1130,14 +1133,16 @@ def cut_timer(hit: Bool, task: DriverTask, cut: DriverCut) -> DriverCut:
     case True{} Cut{False{}, rest}: Cut{True{}, rest}
     case _ Cut{removed, rest}: Cut{removed, task <> rest}
 
-def cancel_timer(tasks: List<&1, DriverTask>, +id: Nat, +end: List<&2, U32>) -> DriverCut:
-  match tasks:
-    case Nil{}:
-      Cut{False{}, []}
-    case Con{Timer{+other, +stamp}, tail}:
-      cut_timer(same_alarm(id, other, end, stamp), Timer{other, stamp}, cancel_timer(tail, id, end))
-    case Con{task, tail}:
-      retain(task, cancel_timer(tail, id, end))
+# The front is in FIFO order. The back is reversed, so its last match is the oldest.
+def cancel_timer(tasks: List<&1, DriverTask>, done: Bool, +front: Bool, +id: Nat, +end: List<&2, U32>) -> DriverCut:
+  match tasks done:
+    case rest True{}: Cut{False{}, rest}
+    case Nil{} False{}: Cut{False{}, []}
+    case Con{Timer{+other, +stamp}, tail} False{}:
+      +hit = same_alarm(id, other, end, stamp)
+      cut_timer(hit, Timer{other, stamp}, cancel_timer(tail, Bool.and(front, hit), front, id, end))
+    case Con{task, tail} False{}:
+      retain(task, cancel_timer(tail, False{}, front, id, end))
 
 def cut_back(front: List<&1, DriverTask>, cut: DriverCut) -> DriverQueue:
   match cut:
@@ -1146,25 +1151,25 @@ def cut_back(front: List<&1, DriverTask>, cut: DriverCut) -> DriverQueue:
 def cut_front(cut: DriverCut, back: List<&1, DriverTask>, id: Nat, end: List<&2, U32>) -> DriverQueue:
   match cut:
     case Cut{True{}, front}: DriverQueue{front, back}
-    case Cut{False{}, front}: cut_back(front, cancel_timer(back, id, end))
+    case Cut{False{}, front}: cut_back(front, cancel_timer(back, False{}, False{}, id, end))
 
 def cancel(q: DriverQueue, +id: Nat, end: List<&2, U32>) -> DriverQueue:
   match q end:
     case DriverQueue{front, back} Nil{}:
       DriverQueue{front, back}
     case DriverQueue{front, back} Con{+h, +t}:
-      cut_front(cancel_timer(front, id, h <> t), back, id, h <> t)
+      cut_front(cancel_timer(front, False{}, True{}, id, h <> t), back, id, h <> t)
 
 def wake(q: DriverQueue, waiter: DriverWaiter, result: Maybe<&1, DriverPayload>) -> DriverQueue:
   match waiter:
-    case Pending{id, end, k}:
+    case Pending{id, end, Wake{k}}:
       box_queue(cancel(q, id, end), k(Answered{False{}, result}))
 
     case Immediate{k}: box_queue(q, k(Answered{False{}, result}))
 
 def answer_mail(waiter: DriverWaiter, result: Maybe<&1, DriverPayload>) -> IO(Unit):
   match waiter:
-    case Pending{id, end, k}:
+    case Pending{id, end, Wake{k}}:
       k(Answered{False{}, result})
     case Immediate{k}: k(Answered{False{}, result})
 
@@ -1402,46 +1407,55 @@ def make_waiter(now: Bool, id: Nat, ms: U32, k: DriverAnswer -> IO(Unit)) -> IO(
     case False{}:
       do IO<DriverWaiter>:
         stamp : List<&2, U32> <- clock(1)
-        return Pending{id, deadline(ms, stamp), k}
+        return Pending{id, deadline(ms, stamp), Wake{k}}
 
 def alarm_matches(stamp: List<&2, U32>, +end: List<&2, U32>) -> Bool:
   match stamp:
     case Nil{}: False{}
     case Con{h, t}: same_alarm(0n, 0n, h <> t, end)
 
+def timeout_waiter(next: DriverWake, item: Maybe<&1, DriverPayload>) -> IO(Unit):
+  match next:
+    case Wake{k}: k(Answered{True{}, item})
+
 def keep_sender(head: DriverSend, rest: List<&1, DriverSend> & Maybe<&1, IO(Unit)>) -> List<&1, DriverSend> & Maybe<&1, IO(Unit)>:
   (tail, task) = rest
   (head <> tail, task)
 
-def pop_sender(hit: Bool, item: DriverPayload, id: Nat, stamp: List<&2, U32>, k: DriverAnswer -> IO(Unit), rest: List<&1, DriverSend> & Maybe<&1, IO(Unit)>) -> List<&1, DriverSend> & Maybe<&1, IO(Unit)>:
+def pop_sender(hit: Bool, item: DriverPayload, id: Nat, stamp: List<&2, U32>, k: DriverWake, rest: List<&1, DriverSend> & Maybe<&1, IO(Unit)>) -> List<&1, DriverSend> & Maybe<&1, IO(Unit)>:
   match hit rest:
-    case True{} Tuple{tail, None{}}: (tail, Some{k(Answered{True{}, Some{item}})})
-    case _ Tuple{tail, task}: (Sender{item, Pending{id, stamp, k}} <> tail, task)
+    case True{} Tuple{tail, _}: (tail, Some{timeout_waiter(k, Some{item})})
+    case False{} Tuple{tail, task}: (Sender{item, Pending{id, stamp, k}} <> tail, task)
 
-def expire_sender(pending: List<&1, DriverSend>, +end: List<&2, U32>) -> List<&1, DriverSend> & Maybe<&1, IO(Unit)>:
-  match pending:
-    case Nil{}: ([], None{})
-    case Con{Sender{item, Immediate{k}}, tail}:
-      keep_sender(Sender{item, Immediate{k}}, expire_sender(tail, end))
-    case Con{Sender{item, Pending{id, +stamp, k}}, tail}:
-      pop_sender(alarm_matches(stamp, end), item, id, stamp, k, expire_sender(tail, end))
+# Equal deadlines expire in park order. Stop the scan at the first match.
+def expire_sender(pending: List<&1, DriverSend>, done: Bool, +end: List<&2, U32>) -> List<&1, DriverSend> & Maybe<&1, IO(Unit)>:
+  match pending done:
+    case rest True{}: (rest, None{})
+    case Nil{} False{}: ([], None{})
+    case Con{Sender{item, Immediate{k}}, tail} False{}:
+      keep_sender(Sender{item, Immediate{k}}, expire_sender(tail, False{}, end))
+    case Con{Sender{item, Pending{id, +stamp, k}}, tail} False{}:
+      +hit = alarm_matches(stamp, end)
+      pop_sender(hit, item, id, stamp, k, expire_sender(tail, hit, end))
 
 def keep_receiver(head: DriverWaiter, rest: List<&1, DriverWaiter> & Maybe<&1, IO(Unit)>) -> List<&1, DriverWaiter> & Maybe<&1, IO(Unit)>:
   (tail, task) = rest
   (head <> tail, task)
 
-def pop_receiver(hit: Bool, id: Nat, stamp: List<&2, U32>, k: DriverAnswer -> IO(Unit), rest: List<&1, DriverWaiter> & Maybe<&1, IO(Unit)>) -> List<&1, DriverWaiter> & Maybe<&1, IO(Unit)>:
+def pop_receiver(hit: Bool, id: Nat, stamp: List<&2, U32>, k: DriverWake, rest: List<&1, DriverWaiter> & Maybe<&1, IO(Unit)>) -> List<&1, DriverWaiter> & Maybe<&1, IO(Unit)>:
   match hit rest:
-    case True{} Tuple{tail, None{}}: (tail, Some{k(Answered{True{}, None{}})})
-    case _ Tuple{tail, task}: (Pending{id, stamp, k} <> tail, task)
+    case True{} Tuple{tail, _}: (tail, Some{timeout_waiter(k, None{})})
+    case False{} Tuple{tail, task}: (Pending{id, stamp, k} <> tail, task)
 
-def expire_receiver(pending: List<&1, DriverWaiter>, +end: List<&2, U32>) -> List<&1, DriverWaiter> & Maybe<&1, IO(Unit)>:
-  match pending:
-    case Nil{}: ([], None{})
-    case Con{Immediate{k}, tail}:
-      keep_receiver(Immediate{k}, expire_receiver(tail, end))
-    case Con{Pending{id, +stamp, k}, tail}:
-      pop_receiver(alarm_matches(stamp, end), id, stamp, k, expire_receiver(tail, end))
+def expire_receiver(pending: List<&1, DriverWaiter>, done: Bool, +end: List<&2, U32>) -> List<&1, DriverWaiter> & Maybe<&1, IO(Unit)>:
+  match pending done:
+    case rest True{}: (rest, None{})
+    case Nil{} False{}: ([], None{})
+    case Con{Immediate{k}, tail} False{}:
+      keep_receiver(Immediate{k}, expire_receiver(tail, False{}, end))
+    case Con{Pending{id, +stamp, k}, tail} False{}:
+      +hit = alarm_matches(stamp, end)
+      pop_receiver(hit, id, stamp, k, expire_receiver(tail, hit, end))
 
 def expire_task(task: Maybe<&1, IO(Unit)>, row: DriverRow, waits: Nat, q: DriverQueue) -> DriverChange:
   match task:
@@ -1459,9 +1473,9 @@ def expired_receivers(rest: List<&1, DriverWaiter> & Maybe<&1, IO(Unit)>, room: 
 def expire_row(row: DriverRow, end: List<&2, U32>, waits: Nat, q: DriverQueue) -> DriverChange:
   match row:
     case Buffered{free, data, senders}:
-      expired_senders(expire_sender(senders, end), free, data, waits, q)
+      expired_senders(expire_sender(senders, False{}, end), free, data, waits, q)
     case Listening{room, receivers}:
-      expired_receivers(expire_receiver(receivers, end), room, waits, q)
+      expired_receivers(expire_receiver(receivers, False{}, end), room, waits, q)
     case ClosedRow{data}:
       Changed{ClosedRow{data}, waits, 63n, q}
 
@@ -1480,9 +1494,9 @@ def handle_mail(boxes: DriverMailboxes, mail: DriverMail, slice: Nat, q: DriverQ
       more = List.append(&1, DriverRow, rows, [Buffered{room, [], []}])
       IO.pure(DriverSlice, prepared(continue_task(slice, q, answer(count)), Boxes{1n+count, more, waits}))
     case Boxes{count, rows, waits} Deliver{+id, item, sent}:
-      change_at(rows, id, [], count, row => deliver_row(row, item, Pending{id, [], untimed(sent)}, waits, slice, q))
+      change_at(rows, id, [], count, row => deliver_row(row, item, Pending{id, [], Wake{untimed(sent)}}, waits, slice, q))
     case Boxes{count, rows, waits} Receive{+id, got}:
-      change_at(rows, id, [], count, row => recv_row(row, Pending{id, [], untimed(got)}, waits, slice, q))
+      change_at(rows, id, [], count, row => recv_row(row, Pending{id, [], Wake{untimed(got)}}, waits, slice, q))
     case Boxes{count, rows, waits} Timed{+id, item, +ms, k}:
       do IO<DriverSlice>:
         waiter : DriverWaiter <- make_waiter(is_zero(ms), id, ms, k)
