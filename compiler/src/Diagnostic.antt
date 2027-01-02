@@ -6,7 +6,7 @@ from BendMir.Bend use Book, Evaluates, Term, app, applies, done, is_value, lab, 
 from BendMir.Calls use and_then, another, called, unused, first, no_more, second
 from BendMir.Numbers use u32_argument, u32_term
 from BendMir.Output use delivered, write_exact
-from BendMir.Semantics use Trace, Implements, end, invoke, perform, finish
+from BendMir.Semantics use Trace, Implements, end, invoke, perform, finish, prepend
 from BendMir.Utf8 use book, core, list_value, literal
 from BendMir.Utf8Text use Words, bytes, line, text, utf8, valid_bytes, value
 from BendMir.Words use unit
@@ -43,13 +43,15 @@ text_of (k ∷ ks) = tup once (lab "SCon") (tup once (tup once (lab "Chr") (tup 
 abbrev pub stop : Term
 stop = lam once (tup once (lab "Exit") (tup once (ref "io.first") unit))
 
-abbrev pub reporting : Inputs → ℕ → List ℕ → std.Bool.Bool → Trace
-reporting input n xs true = perform input (stderr (bytes xs [ 10 ])) (λ _. finish n)
-reporting input n xs false = perform input (stderr (bytes xs [ 10 ]))
-    (λ _. perform input (stderr (bytes message [ 10 ])) (λ _. finish 1))
+abbrev accepted : Inputs → ℕ → std.Bool.Bool → Trace
+accepted input n true = finish n
+accepted input _ false = perform input (stderr (bytes message [ 10 ])) (λ _. finish 1)
+
+abbrev pub result : Inputs → ℕ → Trace
+result input n = accepted input n (native.Bool.ltb n 256)
 
 abbrev pub report : Inputs → ℕ → List ℕ → Trace
-report input n xs = reporting input n xs (native.Bool.ltb n 256)
+report input n xs = perform input (stderr (bytes xs [ 10 ])) (λ _. result input n)
 
 mod _ (user : Book) where
   abbrev pub Spells : List String → List ℕ → Type 0
@@ -103,12 +105,6 @@ mod _ (user : Book) where
             (called (book user) "io.statuses" _ refl no_more refl refl (literal user "U32.lit256" 256 refl))))
           (u32_argument (book user) (core user) once n refl (done _) no_more)) refl refl (done _))
 
-  pub run : (input : Inputs) (n : ℕ) (xs : List ℕ) {t : Term} → n < 256 → Words xs → Evaluates (book user) t (halt n xs)
-      → Implements input (book user) (app once (ref "io.finish") t) (reporting input n xs true)
-  run input n xs hn hx p = invoke _ (stderr (bytes xs [ 10 ])) (next n)
-      (rw ((valid_bytes xs [ 10 ] (refl,refl)).0) refl) refl (diagnostic n xs hx p)
-      (λ r events h. end _ n omega (step _ _ _ (applies once once _ (reply_term r) (rw (list_value user r.bytes) refl) refl) (status n hn)))
-
   pub refused : (n : ℕ) → 256 ≤ n → n < modulus
       → Evaluates (book user) (app once (ref "io.status") (u32_term n)) (request_term (stderr (bytes message [ 10 ])) stop)
   refused n lo hi = called (book user) "io.status" _ refl (u32_argument (book user) (core user) once n refl (done _) no_more) refl refl
@@ -121,15 +117,15 @@ mod _ (user : Book) where
           (u32_argument (book user) (core user) once n refl (done _) no_more)) refl refl
         (tell (bytes message [ 10 ]) stop refl refusal))
 
-  pub fail : (input : Inputs) (n : ℕ) (xs : List ℕ) {t : Term} → 256 ≤ n → n < modulus → Words xs
-      → Evaluates (book user) t (halt n xs) → Implements input (book user) (app once (ref "io.finish") t) (reporting input n xs false)
-  fail input n xs lo hi hx p = invoke _ (stderr (bytes xs [ 10 ])) (next n)
-      (rw ((valid_bytes xs [ 10 ] (refl,refl)).0) refl) refl (diagnostic n xs hx p)
-      (λ r events h. invoke _ (stderr (bytes message [ 10 ])) stop refl refl
-        (step _ _ _ (applies once once _ (reply_term r) (rw (list_value user r.bytes) refl) refl) (refused n lo hi))
-        (λ s more k. end _ 1 omega (step _ _ _ (applies once once _ (reply_term s) (rw (list_value user s.bytes) refl) refl)
-          (second (book user) once (lab "Exit") refl (first (book user) once unit refl
-            (called (book user) "io.first" _ refl no_more refl refl (literal user "U32.lit1" 1 refl)))))))
+  pub validate : (input : Inputs) (n : ℕ) → n < modulus → Implements input (book user) (app once (ref "io.status") (u32_term n)) (result input n)
+  validate input n h = by (native.Bool.ltb n 256) refl
+    where
+      by : (b : std.Bool.Bool) → native.Bool.ltb n 256 ≡ b → Implements input (book user) (app once (ref "io.status") (u32_term n)) (accepted input n b)
+      by true e = end _ n h (status n ((ltb-eq-true_iff n 256).0 e))
+      by false e = invoke _ (stderr (bytes message [ 10 ])) stop refl refl (refused n ((ltb-eq-false_iff n 256).0 e) h)
+          (λ s more k. end _ 1 omega (step _ _ _ (applies once once _ (reply_term s) (rw (list_value user s.bytes) refl) refl)
+            (second (book user) once (lab "Exit") refl (first (book user) once unit refl
+              (called (book user) "io.first" _ refl no_more refl refl (literal user "U32.lit1" 1 refl))))))
 
   pub die : (a b : Term) (n : ℕ) (xs : List ℕ) {x y k : Term}
       → Evaluates (book user) x (u32_term n) → Evaluates (book user) y (text xs) → is_value (book user) k ≡ true
@@ -142,8 +138,7 @@ mod _ (user : Book) where
 
   pub complete : (input : Inputs) (n : ℕ) (xs : List ℕ) {t : Term} → n < modulus → Words xs
       → Evaluates (book user) t (halt n xs) → Implements input (book user) (app once (ref "io.finish") t) (report input n xs)
-  complete input n xs {t} hn hx p = by (native.Bool.ltb n 256) refl
-    where
-      by : (b : std.Bool.Bool) → native.Bool.ltb n 256 ≡ b → Implements input (book user) (app once (ref "io.finish") t) (reporting input n xs b)
-      by true h = run input n xs ((ltb-eq-true_iff n 256).0 h) hx p
-      by false h = fail input n xs ((ltb-eq-false_iff n 256).0 h) hn hx p
+  complete input n xs hn hx p = invoke _ (stderr (bytes xs [ 10 ])) (next n)
+      (rw ((valid_bytes xs [ 10 ] (refl,refl)).0) refl) refl (diagnostic n xs hx p)
+      (λ r events _. prepend input (book user) (step _ _ _ (applies once once _ (reply_term r) (rw (list_value user r.bytes) refl) refl) (done _))
+        (validate input n hn))

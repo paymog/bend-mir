@@ -97,6 +97,10 @@ def actions (bk : Book) : Term → Option (String × String)
     return (s!"(λ (rest : BendMir.Semantics.Trace). {a.1} ({b.1} rest))", s!"(BendMir.OutputEntry.sequence user input {a.2} {b.2})")
   | Lam Q0 (Lam Q1 (App Q1 (App Q0 (App Q1 (App Q0 (Ref "IO.pure") (Ref "Unit")) (Tup Q1 (Lab "Unit") (Lab "()"))) (Var 1)) (Lam Q1 (App Q1 (Var 1) (Var 0))))) =>
     some ("(λ (rest : BendMir.Semantics.Trace). rest)", "(BendMir.OutputEntry.returned user input)")
+  | Lam Q0 (Lam Q1 (App Q1 (App Q0 (App Q1 (Ref "IO.exit") (Ref k)) (Var 1)) (Lam Q1 (App Q1 (Var 1) (Var 0))))) => do
+    let n ← word bk k
+    return (s!"(λ (_ : BendMir.Semantics.Trace). BendMir.Diagnostic.result input {n})",
+      s!"(BendMir.OutputEntry.terminate user input {reprStr k} {n} omega refl)")
   | Lam Q0 (Lam Q1 (App Q1 (App Q0 (App Q1 f xs) (Var 1)) (Lam Q1 (App Q1 (Var 1) (Var 0))))) => do
     let (mode,valid) ← match f with
       | Ref "IO.print" => some ("BendMir.OutputEntry.line", "tt")

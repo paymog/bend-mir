@@ -2,8 +2,8 @@ from Prim.Native.Nat use ℕ, suc, ◌<◌
 from Prim.Native.String use String
 from BendMir.Bend use Book, Term, app, applies, bound, calls, done, erased, get, in_function, is_value, lam, once, ref, step, under, lab, tup, var
 from BendMir.Calls use first, second, another, argument, called, no_more, unused
-from BendMir.Diagnostic use Spells, report, complete, die, read, text_of
-from BendMir.Numbers use zero_u32
+from BendMir.Diagnostic use Spells, validate, result, report, complete, die, read, text_of
+from BendMir.Numbers use zero_u32, u32_argument, u32_term
 from BendMir.Registers use modulus
 from BendMir.Utf8 use core
 from BendMir.Words use unit
@@ -90,6 +90,15 @@ mod _ (user : Book) (input : Inputs) where
   simple error_line ks xs _ h p = (closed_last error_line ks, λ k _ _ v next. stderr user input xs k h v (read user ks xs p) next)
   simple (diagnostic k n) ks xs (hn,g) h p = (closed_last (diagnostic k n) ks,
       λ t _ _ v _. complete user input n xs hn h (die user (ref "Unit") (ref "Unit") n xs (literal user k n g) (read user ks xs p) v))
+
+  pub terminate : (name : String) (n : ℕ) → n < modulus → get (book user) name ≡ some (u32_term n)
+      → Ready (app once (ref "IO.exit") (ref name)) (λ _. result input n)
+  terminate name n h g = (λ _. refl, λ k _ _ v _. prepend input (book user)
+      (called (book user) "io.finish" _ refl
+        (another once _ (BendMir.Behaves.exit_term n) _ _ refl refl
+          (called (book user) "IO.exit" _ refl (u32_argument (book user) (core user) once n refl (literal user name n g)
+            (unused (ref "Unit") _ _ (another once _ k _ _ refl v (done _) no_more))) refl refl (done _)) no_more) refl refl (done _))
+      (validate user input n h))
 
   pub returned : Ready pure (λ s. s)
   returned = (λ _. refl, λ k _ _ v next. prepend input (book user)
