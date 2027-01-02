@@ -62,6 +62,9 @@ typed =
     let rows = extract (evidence (with_base (user ++ extra)) types c 400000000) refl in
     runtime user extra types c refl refl rows.0 rows.1
 
+pub authorized_mail : BendMir.MailMove.Coverage user input_book input_types typed
+authorized_mail = BendMir.MailMove.cover user input_book input_types refl (closed input_book refl) original_typed source_closed typed
+
 pub scheduler : (input : Inputs) → BendMir.Replay.Execution user input → Start user typed input types × Coverage user typed input
 scheduler input e = (begin user typed input e types refl,coverage user typed input e)
 

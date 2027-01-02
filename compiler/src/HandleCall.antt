@@ -1,6 +1,6 @@
 from Prim.Native.Nat use ℕ
 from Prim.Native.String use String
-from BendMir.Bend use Argument, Book, Term, Evaluates, app, done, erased, is_value, lam, once, prj, ref, spine, tup, efq
+from BendMir.Bend use step, in_function, applies, lab, same, Argument, Book, Term, Evaluates, app, done, erased, is_value, lam, once, prj, ref, spine, tup, efq
 from BendMir.Big use in_one
 from BendMir.Calls use and_then, another, argument, called, in_spine, no_more, unused
 from BendMir.Determined use result_unique
@@ -17,7 +17,10 @@ from BendMir.TimerScan use two
 from BendMir.UpdateRow use three
 from BendMir.Utf8 use book
 from BendMir.WriteTrace use token
-from std.Bool use true, false
+from std.Bool use Bool, ◌||◌, cond, true, false
+from BendMir.Tags use accepts, Selects
+from BendMir.Parallel use Closed
+from BendMir.Encoded use same_itself
 from std.List use List, [], ◌∷◌
 from std.Path use refl, ◌≡◌
 
@@ -25,48 +28,123 @@ abbrev pub row : Term → Term
 row (tup once _ (tup once (tup once _ (tup once x _)) _)) = x
 row _ = efq
 
-mod _ (user : Book) where
-  abbrev pub Reads : Term → Term → Type 0
-  Reads x f = (msg : Term) → Returns (book user) f msg → Evaluates (book user) x (row msg)
+abbrev offered : (Term → Bool) → Term → Bool
+offered f (tup once _ (tup once item _)) = f item
+offered _ _ = true
 
-  extract : (head : Term) (args : List Argument) (x : Term) → is_value (book user) head ≡ true →
-    ((v : Term) → is_value (book user) v ≡ true → (z : Term) × Returns (book user) (spine (app once head v) args) z × (row z ≡ v)) →
-    Reads x (spine (app once head x) args)
-  extract head args x vh make msg (ev,ok) = let bk = book user in
+abbrev accepts_message : (Term → Bool) → Term → Bool
+accepts_message f (tup once (tup once (lab name0) (tup once _ (tup once value _))) _) =
+  cond (same name0 "Deliver") (f value) (cond (same name0 "Timed") (offered f value) (same name0 "Shut" || same name0 "Receive"))
+accepts_message _ _ = false
+
+abbrev pub fits : (Term → Bool) → Term → Bool
+fits f (tup once (lab k) body) = cond (same k "io.mail") (accepts_message f body) false
+fits _ _ = false
+
+mod _ (user : Book) where
+  abbrev Ordinary : String → Term → Bool → Term → Type 0
+  Ordinary tag k side cb = (u : Term) → is_value (book user) u ≡ true →
+    Evaluates (book user) (execute (app once cb nothing) u) (app once k (BendMir.Packets.empty side)) ×
+    ((x : Term) → is_value (book user) x ≡ true →
+      Evaluates (book user) (execute (app once cb (one "Some" (one tag x))) u) (app once k (one (BendMir.Packets.returned side) x)))
+
+  abbrev Timed : Term → Term → Bool → Term → Term → Type 0
+  Timed cb k late item y = (u : Term) → is_value (book user) u ≡ true →
+    Evaluates (book user) (execute (app once (BendMir.PollAnswer.stored user cb) (BendMir.PollAnswer.reply late item)) u) (app once k y)
+
+  pub data Responds (tag : String) (k : Term) : Term → Type 0 where
+    sent : (v item cb : Term) → Ordinary tag k true cb → Responds tag k (one "io.mail" (three "Deliver" v (one tag item) cb))
+    got : (v cb : Term) → Ordinary tag k false cb → Responds tag k (one "io.mail" (two "Receive" v cb))
+    shut : (v cb : Term) → ((u : Term) → is_value (book user) u ≡ true → Evaluates (book user) (execute cb u) (app once k token)) →
+      Responds tag k (one "io.mail" (two "Shut" v cb))
+    offer : (v item cb : Term) (ms : ℕ) → Timed cb k false nothing (one "Ready" (one "Done" token)) →
+      ((late : Bool) → Timed cb k late (one "Some" (one tag item)) (BendMir.PollAnswer.failed late item)) →
+      Responds tag k (one "io.mail" (packet v (one "Some" (one tag item)) ms cb))
+    poll : (v cb : Term) (ms : ℕ) → Timed cb k true nothing (one "Wait" token) → Timed cb k false nothing (one "Ready" nothing) →
+      ((x : Term) → is_value (book user) x ≡ true → Timed cb k false (one "Some" (one tag x)) (one "Ready" (one "Some" x))) →
+      Responds tag k (one "io.mail" (packet v nothing ms cb))
+
+  ordinary : (side : Bool) (tag : String) (a arms k : Term) → Selects tag a arms → Closed a → Ordinary tag k side (resumed (name side) a arms k)
+  ordinary side tag a arms k sel c u vu = (BendMir.MailAdapter.missing user side a arms k u vu,
+    λ x vx. BendMir.MailAdapter.present user side tag a arms k x u sel c vx vu)
+
+  close_reply : (k u : Term) → is_value (book user) u ≡ true →
+    Evaluates (book user) (execute (lam erased (lam once (app once (raise 2 k) token))) u) (app once k token)
+  close_reply k u vu = step _ _ _ (in_function once _ _ _ (applies erased erased _ _ refl refl))
+    (rw (BendMir.Parking.drop user 1 (ref "Unit") k) (step _ _ _ (applies once once _ _ vu refl)
+      (rw (BendMir.Parking.drop user 0 u k) (done _))))
+
+  pub accepted : (tag : String) (k : Term) {msg : Term} → Responds tag k msg → fits (accepts tag) msg ≡ true
+  accepted tag k (sent _ _ _ _) = rw (same_itself tag) refl
+  accepted tag k (got _ _ _) = refl
+  accepted tag k (shut _ _ _) = refl
+  accepted tag k (offer _ _ _ _ _ _) = rw (same_itself tag) refl
+  accepted tag k (poll _ _ _ _ _ _) = refl
+
+  abbrev pub Reads : String → Term → Term → Term → Type 0
+  Reads tag k x f = (msg : Term) → Returns (book user) f msg → Evaluates (book user) x (row msg) × Responds tag k msg
+
+  extract : (tag : String) (k head : Term) (args : List Argument) (x : Term) → is_value (book user) head ≡ true →
+    ((v : Term) → is_value (book user) v ≡ true → (z : Term) × Returns (book user) (spine (app once head v) args) z × (row z ≡ v) × Responds tag k z) →
+    Reads tag k x (spine (app once head x) args)
+  extract tag k head args x vh make msg (ev,ok) = let bk = book user in
     let r = result bk (strict bk (function_result bk (app once head x) args (_,in_one bk false ev refl ok)).1) in
     let reply = make r.0 r.1.1 in
     let e = and_then bk (in_spine bk args (argument bk once head vh refl r.1.0)) reply.1.0 in
-    rw (← result_unique bk e reply.1.1 ev ok,reply.2) r.1.0
+    rw (← result_unique bk e reply.1.1 ev ok) (rw (reply.2) r.1.0,reply.3)
 
-  pub sending : (a : Term) (tag : String) (arms x item k : Term) → is_value (book user) item ≡ true → is_value (book user) k ≡ true →
-    Reads x (execute (send a tag arms x item) k)
-  sending a tag arms x item k vi vk = extract (app once (app once (app erased (ref "io.mail__send") a) (pack tag)) (prj arms))
+  sending : (a : Term) (tag : String) (arms x item k : Term) → Selects tag a arms → Closed a → is_value (book user) item ≡ true → is_value (book user) k ≡ true →
+    Reads tag k x (execute (send a tag arms x item) k)
+  sending a tag arms x item k sel c vi vk = extract tag k (app once (app once (app erased (ref "io.mail__send") a) (pack tag)) (prj arms))
     [ (once,item),(erased,ref "Unit"),(once,k) ] x refl λ v h.
     (one "io.mail" (three "Deliver" v (one tag item) (resumed (name true) a arms k)),
-      ((deliver user a tag arms v item k h vi vk).1,rw (h,vi) refl),refl)
+      ((deliver user a tag arms v item k h vi vk).1,rw (h,vi) refl),refl,sent v item _ (ordinary true tag a arms k sel c))
 
-  pub receiving : (a arms x k : Term) → is_value (book user) k ≡ true →
-    Reads x (execute (app once (app once (app erased (ref "io.mail__recv") a) (prj arms)) x) k)
-  receiving a arms x k vk = extract (app once (app erased (ref "io.mail__recv") a) (prj arms))
+  receiving : (tag : String) (a arms x k : Term) → Selects tag a arms → Closed a → is_value (book user) k ≡ true →
+    Reads tag k x (execute (app once (app once (app erased (ref "io.mail__recv") a) (prj arms)) x) k)
+  receiving tag a arms x k sel c vk = extract tag k (app once (app erased (ref "io.mail__recv") a) (prj arms))
     [ (erased,ref "Unit"),(once,k) ] x refl λ v h.
-    (one "io.mail" (two "Receive" v (resumed (name false) a arms k)),(receive user a arms v k h vk,rw (h) refl),refl)
+    (one "io.mail" (two "Receive" v (resumed (name false) a arms k)),(receive user a arms v k h vk,rw (h) refl),refl,got v _ (ordinary false tag a arms k sel c))
 
-  pub closing : (a x k : Term) → is_value (book user) k ≡ true → Reads x (execute (app once (app erased (ref "io.shut") a) x) k)
-  closing a x k vk = extract (app erased (ref "io.shut") a) [ (erased,ref "Unit"),(once,k) ] x refl λ v h.
+  closing : (tag : String) (a x k : Term) → is_value (book user) k ≡ true → Reads tag k x (execute (app once (app erased (ref "io.shut") a) x) k)
+  closing tag a x k vk = extract tag k (app erased (ref "io.shut") a) [ (erased,ref "Unit"),(once,k) ] x refl λ v h.
     (one "io.mail" (two "Shut" v (lam erased (lam once (app once (raise 2 k) token)))),
       (called (book user) "io.shut" _ refl (unused a _ _ (another once _ v _ _ refl h (done _)
-        (unused (ref "Unit") _ _ (another once _ k _ _ refl vk (done _) no_more)))) refl refl (done _),rw (h) refl),refl)
+        (unused (ref "Unit") _ _ (another once _ k _ _ refl vk (done _) no_more)))) refl refl (done _),rw (h) refl),refl,shut v _ (close_reply k))
 
-  pub offering : (a : Term) (tag : String) (arms x item k : Term) (ms : ℕ) → is_value (book user) item ≡ true → is_value (book user) k ≡ true →
-    Reads x (execute (BendMir.TimedAdapter.send a tag arms x item ms) k)
-  offering a tag arms x item k ms vi vk = extract (app once (app once (app erased (ref "io.mail__try__send") a) (pack tag)) (prj arms))
+  offering : (a : Term) (tag : String) (arms x item k : Term) (ms : ℕ) → Selects tag a arms → Closed a → is_value (book user) item ≡ true → is_value (book user) k ≡ true →
+    Reads tag k x (execute (BendMir.TimedAdapter.send a tag arms x item ms) k)
+  offering a tag arms x item k ms sel c vi vk = extract tag k (app once (app once (app erased (ref "io.mail__try__send") a) (pack tag)) (prj arms))
     [ (once,item),(once,u32_term ms),(erased,ref "Unit"),(once,k) ] x refl λ v h.
     (one "io.mail" (packet v (one "Some" (one tag item)) ms (resumed (BendMir.TimedAdapter.name true) a arms k)),
-      ((BendMir.TimedAdapter.deliver user a tag arms v ms item k h vi vk).1,rw (h,vi) refl),refl)
+      ((BendMir.TimedAdapter.deliver user a tag arms v ms item k h vi vk).1,rw (h,vi) refl),refl,
+      offer v item _ ms (λ u. BendMir.PollAnswer.answer user a arms k u true false _ _ BendMir.PollAnswer.delivered)
+        (λ late u. BendMir.PollAnswer.answer user a arms k u true late _ _ (BendMir.PollAnswer.rejected late tag item sel c vi)))
 
-  pub polling : (a arms x k : Term) (ms : ℕ) → is_value (book user) k ≡ true →
-    Reads x (execute (BendMir.TimedAdapter.recv a arms x ms) k)
-  polling a arms x k ms vk = extract (app once (app erased (ref "io.mail__try__recv") a) (prj arms))
+  polling : (tag : String) (a arms x k : Term) (ms : ℕ) → Selects tag a arms → Closed a → is_value (book user) k ≡ true →
+    Reads tag k x (execute (BendMir.TimedAdapter.recv a arms x ms) k)
+  polling tag a arms x k ms sel c vk = extract tag k (app once (app erased (ref "io.mail__try__recv") a) (prj arms))
     [ (once,u32_term ms),(erased,ref "Unit"),(once,k) ] x refl λ v h.
     (one "io.mail" (packet v nothing ms (resumed (BendMir.TimedAdapter.name false) a arms k)),
-      (BendMir.TimedAdapter.receive user a arms v ms k h vk,rw (h) refl),refl)
+      (BendMir.TimedAdapter.receive user a arms v ms k h vk,rw (h) refl),refl,
+      poll v _ ms (λ u. BendMir.PollAnswer.answer user a arms k u false true _ _ BendMir.PollAnswer.expired)
+        (λ u. BendMir.PollAnswer.answer user a arms k u false false _ _ BendMir.PollAnswer.closed)
+        (λ x vx u. BendMir.PollAnswer.answer user a arms k u false false _ _ (BendMir.PollAnswer.got tag x sel c vx)))
+
+  pub data Call (tag : String) (a k x : Term) : Term → Type 0 where
+    put : (arms item : Term) → Selects tag a arms → Closed a → is_value (book user) item ≡ true →
+      Call tag a k x (execute (send a tag arms x item) k)
+    get : (arms : Term) → Selects tag a arms → Closed a →
+      Call tag a k x (execute (app once (app once (app erased (ref "io.mail__recv") a) (prj arms)) x) k)
+    close : Call tag a k x (execute (app once (app erased (ref "io.shut") a) x) k)
+    try_put : (arms item : Term) (ms : ℕ) → Selects tag a arms → Closed a → is_value (book user) item ≡ true →
+      Call tag a k x (execute (BendMir.TimedAdapter.send a tag arms x item ms) k)
+    try_get : (arms : Term) (ms : ℕ) → Selects tag a arms → Closed a →
+      Call tag a k x (execute (BendMir.TimedAdapter.recv a arms x ms) k)
+
+  pub reads : (tag : String) (a k x : Term) {call : Term} → Call tag a k x call → is_value (book user) k ≡ true → Reads tag k x call
+  reads tag a k x (put arms item s c v) = sending a tag arms x item k s c v
+  reads tag a k x (get arms s c) = receiving tag a arms x k s c
+  reads tag a k x close = closing tag a x k
+  reads tag a k x (try_put arms item ms s c v) = offering a tag arms x item k ms s c v
+  reads tag a k x (try_get arms ms s c) = polling tag a arms x k ms s c
